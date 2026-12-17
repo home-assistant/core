@@ -2000,46 +2000,6 @@ async def test_beta_firmware_switch_off_during_install(
     "climate_radio_thermostat_ct100_plus_different_endpoints",
     "integration",
 )
-async def test_beta_firmware_switch_deleted_while_on(
-    hass: HomeAssistant,
-    client: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test deleting the beta firmware switch while on drops beta firmware."""
-    # Turn the switch on
-    client.async_send_command.return_value = FIRMWARE_UPDATES
-    await hass.services.async_call(
-        SWITCH_DOMAIN,
-        SwitchService.TURN_ON,
-        {TargetKey.ENTITY_ID: NODE_BETA_FIRMWARE_SWITCH},
-        blocking=True,
-    )
-    await hass.async_block_till_done()
-
-    # The update entity offers the beta firmware
-    state = hass.states.get(NODE_UPDATE_ENTITY)
-    assert state
-    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == (
-        "999.999.999"
-    )
-
-    # Delete the switch
-    entity_registry.async_remove(NODE_BETA_FIRMWARE_SWITCH)
-    await hass.async_block_till_done()
-
-    # The update entity offers the stable firmware again
-    assert hass.states.get(NODE_BETA_FIRMWARE_SWITCH) is None
-    state = hass.states.get(NODE_UPDATE_ENTITY)
-    assert state
-    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "11.2.4"
-
-
-@pytest.mark.parametrize("platforms", [[Platform.SWITCH, Platform.UPDATE]])
-@pytest.mark.usefixtures(
-    "entity_registry_enabled_by_default",
-    "climate_radio_thermostat_ct100_plus_different_endpoints",
-    "integration",
-)
 async def test_beta_firmware_switch_on_device_deleted(
     hass: HomeAssistant,
     client: MagicMock,

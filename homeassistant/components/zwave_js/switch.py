@@ -17,7 +17,6 @@ from homeassistant.components.switch import (
 )
 from homeassistant.const import STATE_ON, EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
@@ -251,26 +250,11 @@ class ZWaveBetaFirmwareSwitch(ZWaveNodeBaseEntity, SwitchEntity, RestoreEntity):
             self._beta_firmware_node_ids.add(self.node.node_id)
 
     @override
-    async def async_removed_from_registry(self) -> None:
-        """Stop offering beta firmware for the node when the switch is deleted."""
-        await super().async_removed_from_registry()
-        self._beta_firmware_node_ids.discard(self.node.node_id)
-        # A deleted device takes the update entity with it
-        if (
-            self._attr_is_on
-            and self.registry_entry
-            and self.registry_entry.device_id
-            and dr.async_get(self.hass).async_get(self.registry_entry.device_id)
-        ):
-            self._async_notify_update_entity()
-
-    @override
     async def async_will_remove_from_hass(self) -> None:
         """Stop offering beta firmware for the node."""
         await super().async_will_remove_from_hass()
         self._beta_firmware_node_ids.discard(self.node.node_id)
-        # A disabled switch leaves the update entity behind.
-        # async_removed_from_registry handles a deleted switch.
+        # A disabled switch leaves the update entity behind
         if self._attr_is_on and self.registry_entry and self.registry_entry.disabled:
             self._async_notify_update_entity()
 
