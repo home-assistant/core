@@ -97,6 +97,38 @@
       "counter": {
         "name": "{channel_name} counter"
       }
+    },
+    "switch": {
+      "forced_down": {
+        "name": "Forced down"
+      },
+      "forced_down_channel": {
+        "name": "{channel_name} Forced down"
+      },
+      "forced_off": {
+        "name": "Forced off"
+      },
+      "forced_off_channel": {
+        "name": "{channel_name} Forced off"
+      },
+      "forced_on": {
+        "name": "Forced on"
+      },
+      "forced_on_channel": {
+        "name": "{channel_name} Forced on"
+      },
+      "forced_up": {
+        "name": "Forced up"
+      },
+      "forced_up_channel": {
+        "name": "{channel_name} Forced up"
+      },
+      "inhibit": {
+        "name": "Inhibit"
+      },
+      "inhibit_channel": {
+        "name": "{channel_name} Inhibit"
+      }
     }
   },
   "exceptions": {

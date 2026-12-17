@@ -14,6 +14,8 @@ from pytest_homeassistant.common import (
     load_json_array_fixture,
     load_json_object_fixture,
 )
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.event import Event
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node
@@ -1381,6 +1383,17 @@ def aeotec_zw164_siren_fixture(client, aeotec_zw164_siren_state) -> Node:
     return node
 
 
+@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
+def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
+    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
+) -> Node:
+    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
+    node = Node(client, aeotec_zw164_siren_state)
+    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="lock_popp_electric_strike_lock_control")
 def lock_popp_electric_strike_lock_control_fixture(
     client, lock_popp_electric_strike_lock_control_state
@@ -1617,6 +1630,126 @@ def fibaro_fgms001_unknown_firmware_fixture(
     state = copy.deepcopy(fibaro_fgms001_v2_8_state)
     state.pop("firmwareVersion", None)
     node = Node(client, state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="zooz_zse44_sensor_alarm")
+def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
+    """Load Zooz ZSE44 node with added Sensor Alarm values.
+
+    The state, severity and duration values are the ones zwave-js defines for
+    the Alarm Sensor CC. The string value and the number with another property
+    don't exist in zwave-js and must not get an entity.
+    """
+    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "state",
+                "propertyKey": 0,
+                "propertyName": "state",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "boolean",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose state",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": True,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "severity",
+                "propertyKey": 0,
+                "propertyName": "severity",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "min": 1,
+                    "max": 100,
+                    "unit": "%",
+                    "label": "General Purpose severity",
+                    "ccSpecific": {"sensorType": 0},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 50,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "duration",
+                "propertyKey": 0,
+                "propertyName": "duration",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "unit": "s",
+                    "label": "General Purpose duration",
+                    "description": "For how long the alarm should be active",
+                    "ccSpecific": {"sensorType": 0},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 30,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "text",
+                "propertyKey": 0,
+                "propertyName": "text",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "string",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose text",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": "alarm",
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "level",
+                "propertyKey": 0,
+                "propertyName": "level",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose level",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 3,
+            },
+        ]
+    )
+    node = Node(client, node_state)
     client.driver.controller.nodes[node.node_id] = node
     return node
 
