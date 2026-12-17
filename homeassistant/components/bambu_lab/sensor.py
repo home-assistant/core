@@ -11,7 +11,9 @@ from aiobambulab import (
     BambuLabClient,
     Extruder,
     ExtruderPosition,
+    Filament,
     NozzleModel,
+    PrinterFeature,
     PrinterState,
     PrintState,
     RackSlotState,
@@ -57,6 +59,7 @@ SLOT_EMPTY = "empty"
 RACK_SLOT_EMPTY = "empty"
 RACK_NONE_MOUNTED = "none"
 NO_FILAMENT_LOADED = "none"
+HOTEND_NO_FILAMENT = "none"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -258,6 +261,11 @@ async def async_setup_entry(
         entities += (
             BambuLabRackSlotSensor(client, printer_device_id, number) for number in rack
         )
+        if PrinterFeature.TOOL_CHANGER not in client.features:
+            entities += (
+                BambuLabHotendFilamentSensor(client, printer_device_id, number)
+                for number in rack
+            )
     async_add_entities(entities)
 
 
@@ -506,3 +514,39 @@ class BambuLabRackSlotSensor(BambuLabRackSlotEntity, SensorEntity):
         if (nozzle := self._slot.nozzle) is None:
             return RACK_SLOT_EMPTY
         return nozzle.model if nozzle.tool is ToolType.NOZZLE else nozzle.tool
+
+
+class BambuLabHotendFilamentSensor(BambuLabRackSlotEntity, SensorEntity):
+    """The filament that was last in the hotend of a slot of the rack."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "hotend_filament"
+    _unrecorded_attributes = frozenset({"color"})
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, number: int
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(client, printer_device_id, number)
+        self._attr_unique_id = f"{self._rack_key}_slot_{number}_filament"
+        self._attr_translation_placeholders = {"number": str(number)}
+
+    @property
+    def _filament(self) -> Filament | None:
+        """Return the filament of the hotend, or None if it has none."""
+        return None if (nozzle := self._slot.nozzle) is None else nozzle.filament
+
+    @override
+    @property
+    def native_value(self) -> str | None:
+        """Return the name of the filament, or that the hotend has none."""
+        if (filament := self._filament) is None:
+            return HOTEND_NO_FILAMENT
+        return filament.label
+
+    @override
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the color of the filament."""
+        filament = self._filament
+        return {"color": f"#{filament.color}" if filament and filament.color else None}
