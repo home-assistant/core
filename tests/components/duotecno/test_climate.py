@@ -134,15 +134,22 @@ async def test_remembers_cooling(
         assert (HVACMode.COOL in modes) is can_cool
 
 
+@pytest.mark.parametrize(
+    ("state", "working_mode"),
+    [pytest.param(2, 0, id="was-cooling"), pytest.param(0, 2, id="set-to-cool")],
+)
 async def test_remembers_cooling_after_reload(
     hass: HomeAssistant,
     mock_get_units: MagicMock,
     mock_config_entry: MockConfigEntry,
+    state: int,
+    working_mode: int,
 ) -> None:
     """Test an idle cooling thermostat still shows and offers cool after a reload."""
-    thermostat = _thermostat(2)
+    thermostat = _thermostat(state, working_mode=working_mode)
     await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
     thermostat.get_state.return_value = 0
+    thermostat.get_working_mode.return_value = None
     await thermostat.on_status_update.call_args.args[0]()
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)

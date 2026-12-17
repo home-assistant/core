@@ -106,19 +106,15 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
         """Return off only when switched off, not while the thermostat idles."""
         if not self._unit.is_control_on():
             return HVACMode.OFF
-        mode: HVACMode | None = ACTIVE_MODES.get(self._unit.get_state())
-        if mode is not None:
-            self._last_active_mode = mode
-            return mode
-        working_mode = self._working_mode()
-        if working_mode is not None and working_mode in ACTIVE_MODES:
-            return ACTIVE_MODES[working_mode]
+        for state in (self._unit.get_state(), self._working_mode()):
+            if state in ACTIVE_MODES:
+                self._last_active_mode = ACTIVE_MODES[state]
+                break
         return self._last_active_mode
 
-    def _working_mode(self) -> int | None:
-        """Return whether the thermostat is set to heat (1) or cool (2)."""
-        working_mode = self._unit.get_working_mode()
-        return None if working_mode is None else int(working_mode)
+    def _working_mode(self) -> int:
+        """Return whether the thermostat is set to heat (1) or cool (2), if known."""
+        return int(self._unit.get_working_mode() or 0)
 
     @property
     @override
