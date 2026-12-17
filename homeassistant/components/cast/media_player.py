@@ -350,7 +350,8 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         self._webrtc_controller: CastWebRTCController | None = None
         self._webrtc_lock = asyncio.Lock()
         self._webrtc_failed_at: datetime | None = None
-        self._play_media_calls = 0
+        # Counts commands that take the device over from a camera that is starting.
+        self._takeovers = 0
         self._camera_media: _CameraMedia | None = None
 
         self._cast_view_remove_handler: CALLBACK_TYPE | None = None
@@ -602,6 +603,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
     @override
     def turn_off(self) -> None:
         """Turn off the cast device."""
+        self._takeovers += 1
         self._get_chromecast().quit_app()
 
     @api_error
@@ -758,7 +760,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         """Play a piece of media."""
         chromecast = self._get_chromecast()
         extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
-        self._play_media_calls += 1
+        self._takeovers += 1
         # Handle media_source
         if media_source.is_media_source_id(media_id):
             if await self._async_try_show_camera(media_id, extra):
@@ -1225,7 +1227,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         Return False when it can't, so the caller plays the HLS stream instead,
         unless a newer `play_media` call has the device by then.
         """
-        call = self._play_media_calls
+        call = self._takeovers
         item = media_source.MediaSourceItem.from_uri(
             self.hass, media_id, self.entity_id
         )
@@ -1246,7 +1248,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
                 media_id,
                 err,
             )
-            return call != self._play_media_calls
+            return call != self._takeovers
         return True
 
     @api_error
@@ -1278,6 +1280,7 @@ class CastMediaPlayerEntity(CastDevice, MediaPlayerEntity):
         if entity_id != self.entity_id or self._chromecast is None:
             return
 
+        self._takeovers += 1
         if self._hass_cast_controller is None:
 
             def unregister() -> None:

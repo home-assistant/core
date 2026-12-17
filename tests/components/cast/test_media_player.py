@@ -1,7 +1,7 @@
 """The tests for the Cast Media player platform."""
 
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import timedelta
 import json
@@ -3131,6 +3131,60 @@ async def test_play_media_camera_failed_after_newer_play_media(
 
     quick_play_mock.assert_called_once()
     assert quick_play_mock.call_args[0][2]["media_id"] == "http://example.com/song.mp3"
+
+
+async def _async_turn_off(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        media_player.DOMAIN,
+        MediaPlayerService.TURN_OFF,
+        {TargetKey.ENTITY_ID: SPEAKER},
+        blocking=True,
+    )
+
+
+async def _async_show_view(hass: HomeAssistant) -> None:
+    async_dispatcher_send(
+        hass,
+        SIGNAL_HASS_CAST_SHOW_VIEW,
+        HomeAssistantControllerData(
+            hass_url="url",
+            hass_uuid="12341234",
+            client_id="client_id_1234",
+            refresh_token="refresh_token_1234",
+        ),
+        SPEAKER,
+        "view_path",
+        "url_path",
+    )
+
+
+@pytest.mark.usefixtures("ha_controller_mock")
+@pytest.mark.parametrize(
+    "take_over",
+    [
+        pytest.param(_async_turn_off, id="turn_off"),
+        pytest.param(_async_show_view, id="show_lovelace_view"),
+    ],
+)
+async def test_play_media_camera_failed_after_device_taken_over(
+    hass: HomeAssistant,
+    quick_play_mock: MagicMock,
+    take_over: Callable[[HomeAssistant], Awaitable[None]],
+) -> None:
+    """Test a camera that fails doesn't play HLS after the device was taken over."""
+    await _async_setup_camera_cast(hass)
+    controller, release, started = _blocked_controller(
+        HomeAssistantError("receiver closed")
+    )
+
+    with _patched_camera(controller):
+        camera_call = hass.async_create_task(_async_play_media(hass))
+        await hass.async_add_executor_job(started.wait, 5)
+        await take_over(hass)
+        release.set()
+        await camera_call
+
+    quick_play_mock.assert_not_called()
 
 
 async def test_ha_cast(hass: HomeAssistant, ha_controller_mock) -> None:
