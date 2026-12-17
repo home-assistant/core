@@ -2,18 +2,22 @@
 
 import asyncio
 from collections.abc import Callable, Generator, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
+from http import HTTPStatus
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
     AccountRelation,
     AuthFlow,
     BusinessAgreement,
+    ChargingSessionChargeSettings,
     ConsumptionAddress,
     CustomerAccount,
     CustomerAccountRelations,
     EanPrices,
+    ElectricVehicle,
+    ElectricVehiclesResponse,
     EnergyContract,
     EnergyContractsResponse,
     EngieBeCommunicationError,
@@ -29,6 +33,7 @@ from aioengiebelgium import (
     ServicePoint,
     ServicePointInstallation,
     ServicePointMarketDetails,
+    VehicleCapabilities,
     bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -57,6 +62,11 @@ OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
 GAS_CONVERSION_COEFFICIENT = 11.5
+VEHICLE_ID = 10001
+VEHICLE_WITHOUT_SESSION_ID = 10002
+VEHICLE_WITHOUT_SMART_CHARGING_ID = 10003
+VEHICLE_INACTIVE_ID = 10004
+VEHICLE_WITHOUT_CAPABILITIES_ID = 10005
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
     bare_ean(OFFTAKE_INJECTION_EAN): "ELECTRICITY",
@@ -196,6 +206,87 @@ def build_contracts(*, dynamic: bool = False) -> EnergyContractsResponse:
     )
 
 
+def build_vehicles() -> ElectricVehiclesResponse:
+    """Build the account's vehicles: two support Smart Charge, one of them with a session."""
+    smart = VehicleCapabilities(smart_charging=True)
+    return ElectricVehiclesResponse(
+        items=(
+            ElectricVehicle(
+                id=VEHICLE_ID,
+                active=True,
+                model_name="Model 3",
+                display_name="My car",
+                brand_name="Tesla",
+                capabilities=smart,
+            ),
+            ElectricVehicle(
+                id=VEHICLE_WITHOUT_SESSION_ID,
+                active=True,
+                model_name="Zoe",
+                display_name="Second car",
+                brand_name="Renault",
+                capabilities=smart,
+            ),
+            ElectricVehicle(
+                id=VEHICLE_WITHOUT_SMART_CHARGING_ID,
+                active=True,
+                model_name="e-Up!",
+                display_name="Non-smart car",
+                brand_name="Volkswagen",
+                capabilities=VehicleCapabilities(smart_charging=False),
+            ),
+            ElectricVehicle(
+                id=VEHICLE_INACTIVE_ID,
+                active=False,
+                model_name="i3",
+                display_name="Sold car",
+                brand_name="BMW",
+                capabilities=smart,
+            ),
+            ElectricVehicle(
+                id=VEHICLE_WITHOUT_CAPABILITIES_ID,
+                active=True,
+                model_name="Leaf",
+                display_name="Basic car",
+                brand_name="Nissan",
+            ),
+        )
+    )
+
+
+def build_vehicles_with_smart_charging(vehicle_id: int) -> ElectricVehiclesResponse:
+    """Build the test vehicles with Smart Charge support enabled for one more vehicle."""
+    return ElectricVehiclesResponse(
+        items=tuple(
+            replace(
+                vehicle,
+                capabilities=VehicleCapabilities(smart_charging=True),
+            )
+            if vehicle.id == vehicle_id
+            else vehicle
+            for vehicle in build_vehicles().items
+        )
+    )
+
+
+def build_charge_settings(
+    departure: datetime | None = None,
+) -> ChargingSessionChargeSettings:
+    """Build the charge settings of the latest session."""
+    return ChargingSessionChargeSettings(
+        target_battery_level=80,
+        departure_time_override=departure or datetime(2026, 5, 4, 5, 0, tzinfo=UTC),
+        direct=False,
+    )
+
+
+def build_charge_settings_for_vehicle(vehicle_id: int) -> ChargingSessionChargeSettings:
+    """Return the settings, or a 404 for a vehicle without a Smart Charge session."""
+    if vehicle_id == VEHICLE_WITHOUT_SESSION_ID:
+        raise EngieBeCommunicationError("not found", status=HTTPStatus.NOT_FOUND)
+    return build_charge_settings()
+
+
 def _api_timestamp(moment: datetime) -> datetime:
     """Return a timestamp carrying the fixed Brussels offset the API would send."""
     wall = BRUSSELS_TIME_ZONE.fromutc(moment.replace(tzinfo=BRUSSELS_TIME_ZONE))
@@ -293,6 +384,10 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_energy_contracts.return_value = build_contracts()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
+        client.async_get_electric_vehicles.return_value = ElectricVehiclesResponse()
+        client.async_get_latest_charging_session_charge_settings.side_effect = (
+            build_charge_settings_for_vehicle
+        )
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 

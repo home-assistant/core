@@ -32,11 +32,17 @@ from .coordinator import (
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
+    EngieBeVehiclesCoordinator,
     invalid_auth_error,
     mask_identifier,
+    vehicle_ids_from_identifiers,
 )
 
-_PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+_PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.DATETIME,
+    Platform.SENSOR,
+]
 
 
 @dataclass
@@ -54,6 +60,7 @@ class EngieBeRuntimeData:
 
     client: EngieBeClient
     relations: EngieBeRelationsCoordinator
+    vehicles: EngieBeVehiclesCoordinator
     epex: EngieBeEpexCoordinator | None
     households: dict[str, EngieBeHouseholdCoordinators]
     households_changed_listeners: list[Callable[[], None]] = field(default_factory=list)
@@ -201,6 +208,8 @@ def _async_remove_stale_devices(
     for device_entry in dr.async_entries_for_config_entry(
         device_registry, entry.entry_id
     ):
+        if vehicle_ids_from_identifiers(device_entry.identifiers):
+            continue
         if device_entry.identifiers.isdisjoint(identifiers):
             device_registry.async_remove_device(device_entry.id)
 
@@ -237,7 +246,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> N
     if relations.any_agreements:
         _async_remove_stale_devices(dr.async_get(hass), entry, set(relations.data))
 
-    households = await _async_create_households(hass, entry, client, relations.data)
+    vehicles = EngieBeVehiclesCoordinator(hass, entry, client, relations)
+    households, _ = await asyncio.gather(
+        _async_create_households(hass, entry, client, relations.data),
+        vehicles.async_refresh(),
+    )
 
     epex: EngieBeEpexCoordinator | None = None
     if _needs_epex(households.values()):
@@ -250,6 +263,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> N
     entry.runtime_data = EngieBeRuntimeData(
         client=client,
         relations=relations,
+        vehicles=vehicles,
         epex=epex,
         households=households,
     )
@@ -414,9 +428,26 @@ def _raise_if_removal_not_allowed(entry: EngieBeConfigEntry) -> None:
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: EngieBeConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
-    """Allow removing the device of a business agreement that is no longer active."""
+    """Allow removing the device of a vehicle or agreement that ENGIE no longer lists."""
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
+    if removed_vehicle_ids := vehicle_ids_from_identifiers(device_entry.identifiers):
+        vehicles = runtime_data.vehicles
+        if (
+            not vehicles.last_update_success
+            or vehicles.data is None
+            or not runtime_data.relations.customer_account_numbers
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_vehicles_unknown",
+            )
+        if not removed_vehicle_ids.isdisjoint(vehicles.data):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_listed_vehicle",
+            )
+        return True
     bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)

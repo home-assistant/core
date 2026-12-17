@@ -24,3 +24,6 @@ RELATIONS_SCAN_INTERVAL = timedelta(hours=1)
 PRICES_SCAN_INTERVAL = timedelta(hours=1)
 EPEX_SCAN_INTERVAL = timedelta(hours=1)
 PEAKS_SCAN_INTERVAL = timedelta(hours=1)
+
+VEHICLES_SCAN_INTERVAL = timedelta(minutes=15)
+VEHICLE_DEVICE_PREFIX = "vehicle_"
