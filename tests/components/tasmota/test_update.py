@@ -1278,6 +1278,30 @@ async def test_install_timeout(
     assert _in_progress(hass, entity_id) is False
 
 
+async def test_install_failed_in_intermediate_image(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test install is withdrawn if the device is left in an intermediate image."""
+    aioclient_mock.head(ESP8266_OTA_URL, status=200)
+    entity_id, fake, _ = await _setup_device(hass, mqtt_mock, entity_registry)
+
+    task = _start_install(hass, entity_id)
+    await _settle(hass)
+    fake.restart(f"{NEWER_VERSION}(release-minimal)")
+    await _settle(hass)
+    assert UpdateEntityFeature.INSTALL in _features(hass, entity_id)
+
+    fake.fire("stat/UPGRADE", json.dumps({"Upgrade": "Failed Connection Refused"}))
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await task
+    assert exc_info.value.translation_key == "upgrade_failed"
+    assert _in_progress(hass, entity_id) is False
+    assert UpdateEntityFeature.INSTALL not in _features(hass, entity_id)
+
+
 @pytest.mark.parametrize(
     "message",
     ["Failed Not Enough Space", f"1 or >{INSTALLED_VERSION} to upgrade"],
@@ -1709,6 +1733,24 @@ async def test_install_group_topic(
     assert exc_info.value.translation_key == "topic_group"
     assert exc_info.value.translation_placeholders == {"topic": command_topic}
     assert fake.commands == []
+
+
+async def test_install_full_topic_without_topic(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test install with a FullTopic without %topic%, which has no group topic."""
+    aioclient_mock.head(ESP8266_OTA_URL, status=200)
+    entity_id, fake, _ = await _setup_device(
+        hass, mqtt_mock, entity_registry, config_update={"ft": "%prefix%/%id%/"}
+    )
+    assert fake.cmnd == "cmnd/49A3BC/"
+
+    fake.on_upgrade = lambda: fake.restart(f"{NEWER_VERSION}(release-tasmota)")
+    await _install(hass, entity_id)
+    assert fake.commands == [("OtaUrl", ""), ("OtaUrl", "1"), ("Upgrade", "1")]
 
 
 async def test_install_topic_shared_during_download_check(

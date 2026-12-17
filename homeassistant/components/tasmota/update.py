@@ -11,7 +11,7 @@ from typing import Any, override
 
 import aiohttp
 from awesomeversion import AwesomeVersion
-from hatasmota.const import CONF_TOPIC
+from hatasmota.const import CONF_FULLTOPIC, CONF_TOPIC
 from hatasmota.update import (
     TasmotaFirmware,
     TasmotaUpdate,
@@ -427,6 +427,8 @@ class TasmotaUpdateEntity(
         ):
             _LOGGER.warning("%s: firmware install failed: %s", self.entity_id, err)
         if not self._removed:
+            # The device may still run the intermediate image of a failed upgrade
+            self._update_install_feature()
             self.async_write_ha_state()
 
     def _check_firmware(self) -> TasmotaFirmware:
@@ -497,11 +499,12 @@ class TasmotaUpdateEntity(
             )
         # Tasmota subscribes to <command topic>#, also for the default group
         # topic, so a device whose command topic or group command topic is a
-        # prefix of this command topic receives these commands as well
+        # prefix of this command topic receives these commands as well. There
+        # are no group topics if FullTopic doesn't contain %topic%.
         for mac, other_payload in discovery_data.items():
             if not other_payload:
                 continue
-            if command_topic.startswith(
+            if "%topic%" in other_payload[CONF_FULLTOPIC] and command_topic.startswith(
                 get_topic_command({**other_payload, CONF_TOPIC: DEFAULT_GROUP_TOPIC})
             ):
                 raise ServiceValidationError(
