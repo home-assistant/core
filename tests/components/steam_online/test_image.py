@@ -74,9 +74,9 @@ async def test_load_image_from_url(
 ) -> None:
     """Test image platform loads image from url."""
 
-    respx.get(f"{STEAM_API_URL}20900/capsule_616x353.jpg").respond(
-        status_code=HTTPStatus.OK, content_type="image/jpg", content=b"Test"
-    )
+    respx.get(
+        f"{STEAM_API_URL}20900/0123456789abcdef0123456789abcdef01234567/capsule_616x353.jpg?t=1700000000"
+    ).respond(status_code=HTTPStatus.OK, content_type="image/jpg", content=b"Test")
     config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -104,6 +104,7 @@ async def test_load_image_from_url(
         await async_load_json_object_fixture(hass, "GetPlayerSummaries2.json", DOMAIN)
     )
 
+    # The store doesn't know 1180660, so its image keeps the old fixed path
     respx.get(f"{STEAM_API_URL}1180660/capsule_616x353.jpg").respond(
         status_code=HTTPStatus.OK, content_type="image/jpg", content=b"Test2"
     )
@@ -128,3 +129,10 @@ async def test_load_image_from_url(
     assert body == b"Test2"
     assert resp.content_type == "image/jpg"
     assert resp.content_length == 5
+    assert steam_api.return_value.GetItems.call_count == 2
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert steam_api.return_value.GetItems.call_count == 2

@@ -1,0 +1,33 @@
+{
+  "response": {
+    "store_items": [
+      {
+        "item_type": 0,
+        "id": 20900,
+        "success": 1,
+        "visible": true,
+        "name": "The Witcher: Enhanced Edition",
+        "appid": 20900,
+        "type": 0,
+        "assets": {
+          "asset_url_format": "steam/apps/20900/${FILENAME}?t=1700000000",
+          "main_capsule": "0123456789abcdef0123456789abcdef01234567/capsule_616x353.jpg",
+          "small_capsule": "0123456789abcdef0123456789abcdef01234567/capsule_231x87.jpg",
+          "header": "89abcdef0123456789abcdef0123456789abcdef/header.jpg",
+          "hero_capsule": "fedcba9876543210fedcba9876543210fedcba98/hero_capsule.jpg",
+          "library_capsule": "76543210fedcba9876543210fedcba9876543210/library_capsule.jpg",
+          "library_capsule_2x": "76543210fedcba9876543210fedcba9876543210/library_capsule_2x.jpg",
+          "library_hero": "0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c/library_hero.jpg",
+          "community_icon": "f568912870a4684f9ec76277a1a404dda6bab213",
+          "page_background_path": "app/20900?t=1700000000",
+          "last_modified": 1700000000
+        }
+      },
+      {
+        "item_type": 0,
+        "id": 1180660,
+        "success": 15
+      }
+    ]
+  }
+}

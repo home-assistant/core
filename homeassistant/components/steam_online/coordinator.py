@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import timedelta
+import json
 import logging
 from typing import TYPE_CHECKING, override
 
@@ -13,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, SUBENTRY_TYPE_FRIEND
+from .const import DOMAIN, STEAM_API_URL, STEAM_ASSET_URL, SUBENTRY_TYPE_FRIEND
 
 type SteamConfigEntry = ConfigEntry[SteamDataUpdateCoordinator]
 
@@ -57,6 +58,7 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
     config_entry: SteamConfigEntry
     user_interface: steam.api.interface
     player_interface: steam.api.interface
+    store_interface: steam.api.interface
 
     def __init__(self, hass: HomeAssistant, config_entry: SteamConfigEntry) -> None:
         """Initialize the coordinator."""
@@ -68,6 +70,7 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
             update_interval=timedelta(seconds=30),
         )
         self.game_icons: dict[str, str] = {}
+        self.game_assets: dict[str, dict[str, str]] = {}
 
     @override
     async def _async_setup(self) -> None:
@@ -76,6 +79,32 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
         steam.api.key.set(self.config_entry.data[CONF_API_KEY])
         self.user_interface = steam.api.interface("ISteamUser")
         self.player_interface = steam.api.interface("IPlayerService")
+        self.store_interface = steam.api.interface("IStoreBrowseService")
+
+    def game_asset_url(self, gameid: str, asset: str, fallback: str) -> str:
+        """Return the URL of a game's store asset."""
+        assets = self.game_assets.get(gameid, {})
+        if (filename := assets.get(asset)) and (
+            url_format := assets.get("asset_url_format")
+        ):
+            return STEAM_ASSET_URL + url_format.replace("${FILENAME}", filename)
+        # An asset the store gives no path for keeps the old fixed one
+        return f"{STEAM_API_URL}{gameid}/{fallback}"
+
+    def _fetch_game_assets(self, gameids: set[str]) -> None:
+        """Fetch the store asset paths of games, which can be in hashed folders."""
+        items = self.store_interface.GetItems(
+            input_json=json.dumps(
+                {
+                    "ids": [{"appid": int(gameid)} for gameid in gameids],
+                    "context": {"country_code": "US"},
+                    "data_request": {"include_assets": True},
+                }
+            )
+        )["response"].get("store_items", [])
+        found = {str(item["id"]): item.get("assets", {}) for item in items}
+        # Games without assets are cached too, so they aren't requested again
+        self.game_assets.update({gameid: found.get(gameid, {}) for gameid in gameids})
 
     def _update(self) -> dict[str, PlayerData]:
         """Fetch data from API endpoint."""
@@ -112,6 +141,13 @@ class SteamDataUpdateCoordinator(DataUpdateCoordinator[dict[str, PlayerData]]):
                 self.game_icons.update(
                     {str(game["appid"]): game["img_icon_url"] for game in games}
                 )
+
+        if new_games := {
+            player.gameid
+            for player in players.values()
+            if player.gameid and player.gameid not in self.game_assets
+        }:
+            self._fetch_game_assets(new_games)
 
         return players
 
