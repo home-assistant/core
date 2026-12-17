@@ -11,11 +11,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.music_assistant.const import (
-    ATTR_FAVORITE,
-    ATTR_MEDIA_TYPE,
-    DOMAIN,
-)
+from homeassistant.components.music_assistant.const import DOMAIN
 from homeassistant.components.music_assistant.services import (
     MusicAssistantService,
     MusicAssistantServiceArgument,
@@ -241,7 +237,7 @@ async def test_get_library_action(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
         },
         blocking=True,
         return_response=True,
@@ -263,10 +259,10 @@ async def test_get_library_action_favorite_filter(
     entry = await setup_integration_from_fixtures(hass, music_assistant_client)
     data = {
         CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-        ATTR_MEDIA_TYPE: "album",
+        MusicAssistantServiceArgument.MEDIA_TYPE: "album",
     }
     if favorite is not None:
-        data[ATTR_FAVORITE] = favorite
+        data[MusicAssistantServiceArgument.FAVORITE] = favorite
 
     await hass.services.async_call(
         DOMAIN,
@@ -310,7 +306,7 @@ async def test_get_library_action_with_username(
         MusicAssistantService.GET_LIBRARY,
         {
             CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-            ATTR_MEDIA_TYPE: media_type,
+            MusicAssistantServiceArgument.MEDIA_TYPE: media_type,
             MusicAssistantServiceArgument.USERNAME: "user_user",
         },
         blocking=True,
@@ -336,7 +332,7 @@ async def test_get_library_action_with_unknown_username(
             MusicAssistantService.GET_LIBRARY,
             {
                 CommonServiceArgument.CONFIG_ENTRY_ID: entry.entry_id,
-                ATTR_MEDIA_TYPE: "track",
+                MusicAssistantServiceArgument.MEDIA_TYPE: "track",
                 MusicAssistantServiceArgument.USERNAME: "nobody",
             },
             blocking=True,
