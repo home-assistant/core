@@ -134,30 +134,38 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         only leaves its own entities unavailable.
         """
         packs: dict[str, BluettiModbusPack] = {}
-        # Unit IDs in order, so the first count - 1 are the packs counted.
-        for unit_id, pack in list(self._pack_devices.items())[: max(count - 1, 0)]:
+        for unit_id, pack in self._pack_devices.items():
+            # An empty slot can come before an attached pack.
+            if len(packs) >= count - 1:
+                break
             try:
                 await pack.async_update_with_single_retry()
             except ModbusError as err:
-                if unit_id not in self._unavailable_packs:
-                    _LOGGER.info(
-                        "Battery pack at unit %s is unavailable: %s", unit_id, err
-                    )
-                    self._unavailable_packs.add(unit_id)
+                self._log_pack_unavailable(unit_id, str(err))
+                continue
+            values = pack.values
+            if not values["b_serial"]:
+                continue
+            # An empty slot can still answer with a serial number and zeros.
+            if not pack_is_reporting(values):
+                self._log_pack_unavailable(unit_id, "it reports no data")
                 continue
             if unit_id in self._unavailable_packs:
                 _LOGGER.info("Battery pack at unit %s is back online", unit_id)
                 self._unavailable_packs.discard(unit_id)
-            values = pack.values
-            # An empty slot can still answer with a serial number and zeros.
-            if values["b_serial"] and pack_is_reporting(values):
-                packs[str(values["b_serial"])] = BluettiModbusPack(
-                    unit_id=unit_id, values=values
-                )
+            packs[str(values["b_serial"])] = BluettiModbusPack(
+                unit_id=unit_id, values=values
+            )
         self.packs = packs
         # A counted pack that does not report could be any of the missing ones.
         if len(packs) == count - 1:
             self._async_remove_stale_packs()
+
+    def _log_pack_unavailable(self, unit_id: int, reason: str) -> None:
+        """Log once that a battery pack is unavailable."""
+        if unit_id not in self._unavailable_packs:
+            _LOGGER.info("Battery pack at unit %s is unavailable: %s", unit_id, reason)
+            self._unavailable_packs.add(unit_id)
 
     @callback
     def _async_remove_stale_packs(self) -> None:

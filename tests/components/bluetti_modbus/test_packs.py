@@ -41,6 +41,8 @@ BUILT_IN_SOC_ENTITY = "sensor.balco_260_built_in_battery_soc"
 PACK_1_SOC_ENTITY = "sensor.expansion_pack_1_soc"
 PACK_2_SOC_ENTITY = "sensor.expansion_pack_2_soc"
 PACK_3_SOC_ENTITY = "sensor.expansion_pack_3_soc"
+# Every register of a pack but its serial number.
+SILENT_PACK = dict.fromkeys((*range(51200, 51206), *range(51210, 51248)), 0)
 
 
 @pytest.fixture
@@ -173,6 +175,40 @@ async def test_pack_that_stops_answering(
 
     pack.fail_requests(None)
     await _tick(hass, freezer)
+    await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "79"
+    assert caplog.text.count("Battery pack at unit 43 is back online") == 1
+
+
+@pytest.mark.usefixtures("three_packs")
+async def test_pack_that_goes_silent(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A pack that only answers its serial number is unavailable, logged once."""
+    await setup_integration(hass, mock_config_entry)
+    registers = await async_load_json_object_fixture(
+        hass, "balco260_expansion_packs_registers.json", DOMAIN
+    )
+
+    pack = mock_modbus_connection.for_unit(43)
+    pack.holding.update(SILENT_PACK)
+    await _tick(hass, freezer)
+    await _tick(hass, freezer)
+
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert caplog.text.count("Battery pack at unit 43 is unavailable") == 1
+    assert "Battery pack at unit 43 is back online" not in caplog.text
+
+    pack.load_raw(registers["43"])
     await _tick(hass, freezer)
 
     state = hass.states.get(PACK_3_SOC_ENTITY)
@@ -379,6 +415,19 @@ async def test_no_expansion_pack_is_not_read(
 
 
 @pytest.mark.usefixtures("three_reporting_packs")
+async def test_slots_after_the_counted_packs_are_not_read(
+    hass: HomeAssistant,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """No more slots are read once every counted pack reports."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_modbus_connection.for_unit(43).read_events
+    assert not mock_modbus_connection.for_unit(44).read_events
+
+
+@pytest.mark.usefixtures("three_reporting_packs")
 async def test_detached_pack_is_removed(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
@@ -458,13 +507,11 @@ async def test_replaced_pack_is_removed(
     "pack_registers",
     [
         pytest.param({51206: 0}, id="no_serial"),
-        pytest.param(
-            dict.fromkeys((*range(51200, 51206), *range(51210, 51248)), 0), id="silent"
-        ),
+        pytest.param(SILENT_PACK, id="silent"),
     ],
 )
 @pytest.mark.usefixtures("three_reporting_packs")
-async def test_pack_is_kept_while_a_counted_slot_is_empty(
+async def test_pack_after_an_empty_slot_is_read(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     device_registry: dr.DeviceRegistry,
@@ -472,16 +519,20 @@ async def test_pack_is_kept_while_a_counted_slot_is_empty(
     mock_config_entry: MockConfigEntry,
     pack_registers: dict[int, int],
 ) -> None:
-    """A counted slot without live data may hide that a pack is still attached."""
+    """A pack stays available when a lower slot empties, whose pack is removed."""
     await setup_integration(hass, mock_config_entry)
     attached = _device_identifiers(device_registry, mock_config_entry)
 
-    # The pack at unit 43 is still attached, but no longer among those read.
     mock_modbus_connection.for_unit(41).holding.update(pack_registers)
     mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 3
     await _tick(hass, freezer)
 
-    assert _device_identifiers(device_registry, mock_config_entry) == attached
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "79"
+    assert _device_identifiers(device_registry, mock_config_entry) == (
+        attached - {"4101"}
+    )
 
 
 @pytest.mark.parametrize(
@@ -489,7 +540,7 @@ async def test_pack_is_kept_while_a_counted_slot_is_empty(
     [
         pytest.param(4, UNIT_ID, id="power_station_fails"),
         pytest.param(4, AGGREGATE_SLAVE_ID, id="summary_fails"),
-        pytest.param(3, 42, id="counted_pack_fails"),
+        pytest.param(4, 43, id="counted_pack_fails"),
         pytest.param(0, 43, id="no_pack_counted"),
     ],
 )
@@ -503,7 +554,7 @@ async def test_pack_is_kept_while_the_attached_packs_are_unknown(
     count: int,
     failing_unit_id: int,
 ) -> None:
-    """A pack is only removed once every counted pack was read."""
+    """A pack is only removed once every counted pack reports."""
     await setup_integration(hass, mock_config_entry)
     attached = _device_identifiers(device_registry, mock_config_entry)
 
@@ -530,16 +581,21 @@ async def test_remove_a_detached_pack_by_hand(
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A pack whose empty slot still answers its serial number can be removed."""
+    """A detached pack can be removed while another one is silent."""
     assert await async_setup_component(hass, "config", {})
     await setup_integration(hass, mock_config_entry)
     registers = await async_load_json_object_fixture(
         hass, "balco260_expansion_packs_registers.json", DOMAIN
     )
+    # The pack at unit 41 is silent, the slot at unit 43 only kept the serial number.
     mock_modbus_connection.for_unit(41).load_raw(registers["41"])
+    detached = mock_modbus_connection.for_unit(43)
+    detached.holding.update(SILENT_PACK)
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.holding[PACK_COUNT_ADDRESS] = 3
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_1_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
     built_in = device_registry.async_get_child_device_by_identifier(
@@ -556,8 +612,10 @@ async def test_remove_a_detached_pack_by_hand(
         for device in (*devices, built_in)
     }
 
+    # Which of the two is the counted one is unknown.
     assert responses.pop("4101")["success"]
-    assert responses.keys() == {SERIAL, f"{SERIAL}_battery", "4201", "4301"}
+    assert responses.pop("4301")["success"]
+    assert responses.keys() == {SERIAL, f"{SERIAL}_battery", "4201"}
     # Rejected by the integration, not an error raised while checking.
     assert {response["error"]["code"] for response in responses.values()} == {
         "home_assistant_error"
@@ -565,16 +623,17 @@ async def test_remove_a_detached_pack_by_hand(
 
     await _tick(hass, freezer)
 
-    assert "4101" not in _device_identifiers(device_registry, mock_config_entry)
-
-    mock_modbus_connection.for_unit(41).load_raw(
-        _with_serial_of_pack_1(registers, registers["42"])
+    assert not {"4101", "4301"} & _device_identifiers(
+        device_registry, mock_config_entry
     )
+
+    detached.load_raw(registers["43"])
+    summary.holding[PACK_COUNT_ADDRESS] = 4
     await _tick(hass, freezer)
 
-    state = hass.states.get(PACK_1_SOC_ENTITY)
+    state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
-    assert state.state == "85"
+    assert state.state == "79"
 
 
 @pytest.mark.parametrize(
@@ -597,8 +656,7 @@ async def test_no_pack_is_removed_by_hand_after_a_failed_poll(
     """After a failed poll, which packs are attached is unknown."""
     assert await async_setup_component(hass, "config", {})
     await setup_integration(hass, mock_config_entry)
-    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
-    summary.holding[PACK_COUNT_ADDRESS] = 3
+    mock_modbus_connection.for_unit(43).holding.update(SILENT_PACK)
     await _tick(hass, freezer)
     pack = device_registry.async_get_device_by_identifier(
         (DOMAIN, "4301"), mock_config_entry.entry_id
@@ -680,7 +738,7 @@ async def test_pack_values_in_diagnostics(
     hass_client: ClientSessionGenerator,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Each pack read in the last poll is in the diagnostics, without its serial."""
+    """Each pack reporting in the last poll is in the diagnostics, serial redacted."""
     await setup_integration(hass, mock_config_entry)
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, mock_config_entry)

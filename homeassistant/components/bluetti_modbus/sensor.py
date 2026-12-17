@@ -395,6 +395,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     ),
 )
 
+# The built-in battery's sensors, which each expansion pack has too.
+PACK_SENSOR_DESCRIPTIONS = tuple(
+    description
+    for description in SENSOR_DESCRIPTIONS
+    if description.key in BUILT_IN_BATTERY_KEYS
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -435,14 +442,6 @@ async def async_setup_entry(
 
     _async_update_packs()
     entry.async_on_unload(coordinator.async_add_listener(_async_update_packs))
-
-
-# The built-in battery's sensors, which each expansion pack has too.
-PACK_SENSOR_DESCRIPTIONS = tuple(
-    description
-    for description in SENSOR_DESCRIPTIONS
-    if description.key in BUILT_IN_BATTERY_KEYS
-)
 
 
 class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
