@@ -5,7 +5,7 @@ from datetime import timedelta
 import logging
 from typing import Any, override
 
-from bluetti_modbus_lib import Balco260
+from bluetti_modbus_lib import Balco260, pack_is_reporting
 from modbus_connection import ModbusConnectionError, ModbusError, ModbusProtocolError
 
 from homeassistant.config_entries import ConfigEntry
@@ -34,6 +34,11 @@ class BluettiModbusPack:
 
     unit_id: int
     values: dict[str, Any]
+
+    @property
+    def firmware(self) -> str | None:
+        """Return the firmware version, which a silent pack does not report."""
+        return self.values["b_ver_1"] if self.values["b_ver_count"] else None
 
 
 class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -149,8 +154,11 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     unit_id=unit_id, values=values
                 )
         self.packs = packs
-        # A counted pack that did not answer could be any of the missing ones.
-        if len(packs) == count - 1:
+        # An empty slot can still answer with a serial number, so a pack is only
+        # known to be gone once every counted one reports.
+        if len(packs) == count - 1 and all(
+            pack_is_reporting(pack.values) for pack in packs.values()
+        ):
             self._async_remove_stale_packs()
 
     @callback

@@ -413,24 +413,18 @@ async def async_setup_entry(
     known_packs: set[str] = set()
 
     @callback
-    def _async_add_new_packs() -> None:
-        """Add the packs seen for the first time, told apart by serial number."""
-        # A pack whose device was removed is added again once it is back.
-        known_packs.difference_update(
-            [
-                pack_serial
-                for pack_serial in known_packs
-                if device_registry.async_get_device_by_identifier(
-                    (DOMAIN, pack_serial), entry.entry_id
-                )
-                is None
-            ]
-        )
+    def _async_update_packs() -> None:
+        """Add new packs, and update the firmware version of the known ones."""
+        new_packs: list[str] = []
         for pack_serial, pack in coordinator.packs.items():
-            _async_update_pack_device(device_registry, entry, pack_serial, pack.values)
-        new_packs = [
-            serial for serial in coordinator.packs if serial not in known_packs
-        ]
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, pack_serial), entry.entry_id
+            )
+            # A pack whose device was removed is added again once it is back.
+            if device is None or pack_serial not in known_packs:
+                new_packs.append(pack_serial)
+            elif pack.firmware is not None:
+                device_registry.async_update_device(device.id, sw_version=pack.firmware)
         known_packs.update(new_packs)
         async_add_entities(
             BluettiModbusPackSensor(
@@ -440,40 +434,8 @@ async def async_setup_entry(
             for description in PACK_SENSOR_DESCRIPTIONS
         )
 
-    _async_add_new_packs()
-    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_packs))
-
-
-def _pack_model(values: dict[str, Any]) -> str | None:
-    return values["b_type"] or None
-
-
-def _pack_firmware(values: dict[str, Any]) -> str | None:
-    return values["b_ver_1"] if values["b_ver_count"] else None
-
-
-@callback
-def _async_update_pack_device(
-    device_registry: dr.DeviceRegistry,
-    entry: BluettiModbusConfigEntry,
-    pack_serial: str,
-    values: dict[str, Any],
-) -> None:
-    """Fill in a pack's model and firmware once it reports them.
-
-    A pack first seen reporting only its serial number gets a device without
-    them, and its firmware can change later.
-    """
-    if not pack_is_reporting(values):
-        return
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, pack_serial), entry.entry_id
-    )
-    if device is None:
-        return
-    model, firmware = _pack_model(values), _pack_firmware(values)
-    if (device.model, device.sw_version) != (model, firmware):
-        device_registry.async_update_device(device.id, model=model, sw_version=firmware)
+    _async_update_packs()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_packs))
 
 
 # The built-in battery's sensors, which each expansion pack has too.
@@ -545,15 +507,17 @@ class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, pack_serial)},
             manufacturer="BLUETTI",
-            model=_pack_model(pack.values),
+            model="BC260",
             translation_key="expansion_pack",
             translation_placeholders={
                 "number": str(pack.unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 1)
             },
             serial_number=pack_serial,
-            sw_version=_pack_firmware(pack.values),
             via_device_id=entry.runtime_data.device_id,
         )
+        # Left out when unknown, to keep the version the device already has.
+        if pack.firmware is not None:
+            self._attr_device_info.sw_version = pack.firmware
 
     @property
     @override

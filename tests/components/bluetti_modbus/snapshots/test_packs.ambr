@@ -21,7 +21,7 @@
       'labels': set({
       }),
       'manufacturer': 'BLUETTI',
-      'model': None,
+      'model': 'BC260',
       'model_id': None,
       'name': 'Expansion pack 1',
       'name_by_user': None,
