@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.network import NoURLAvailableError
 
 from .const import CONF_SW_VERSION, CONF_WEBHOOK_ID, DOMAIN
 from .coordinator import (
@@ -30,7 +31,7 @@ from .receiver import async_setup_receiver, async_unload_receiver
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.EVENT, Platform.SENSOR]
 
 
 def _create_device_info(
@@ -130,6 +131,21 @@ async def _async_set_device_push_urls(
         _LOGGER.warning("Device rejected the push URL update: %s", result)
 
 
+async def _async_get_webhook_id(
+    hass: HomeAssistant, entry: GrandstreamConfigEntry
+) -> str:
+    """Return the webhook id of the entry and generate one for older entries."""
+    if webhook_id := entry.data.get(CONF_WEBHOOK_ID):
+        return webhook_id
+
+    webhook_id = webhook.async_generate_id()
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_WEBHOOK_ID: webhook_id}
+    )
+    _LOGGER.debug("Generated a webhook id for entry %s", entry.entry_id)
+    return webhook_id
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) -> None:
     """Set up Grandstream Home integration."""
     _LOGGER.debug("Starting integration initialization: %s", entry.entry_id)
@@ -168,17 +184,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
 
     await coordinator.async_config_entry_first_refresh()
 
-    entry.async_on_unload(
-        await async_setup_receiver(hass, entry.entry_id, entry.data[CONF_WEBHOOK_ID])
-    )
+    webhook_id = await _async_get_webhook_id(hass, entry)
 
-    push_url = webhook.async_generate_url(
-        hass,
-        entry.data[CONF_WEBHOOK_ID],
-        allow_external=False,
-        prefer_external=False,
-    )
-    await _async_set_device_push_urls(hass, api, push_url, entry.entry_id)
+    entry.async_on_unload(await async_setup_receiver(hass, entry.entry_id, webhook_id))
+
+    try:
+        push_url = webhook.async_generate_url(
+            hass,
+            webhook_id,
+            allow_external=False,
+            prefer_external=False,
+        )
+    except NoURLAvailableError as err:
+        _LOGGER.warning(
+            "Cannot reach the device with notifications: %s. The device will not "
+            "report events until an internal URL is configured",
+            err,
+        )
+    else:
+        await _async_set_device_push_urls(hass, api, push_url, entry.entry_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -189,6 +213,6 @@ async def async_unload_entry(
     hass: HomeAssistant, entry: GrandstreamConfigEntry
 ) -> None:
     """Unload config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     await _async_set_device_push_urls(hass, entry.runtime_data.api, "", None)
     async_unload_receiver(hass, entry.data[CONF_WEBHOOK_ID])
-    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

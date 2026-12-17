@@ -38,69 +38,114 @@
       }
     }
   },
-  "device_automation": {
-    "trigger_type": {
-      "abnormal_sound": "Abnormal sound alarm",
-      "admin_auth_failure": "Admin authentication failure alarm",
-      "admin_key_pressed": "Admin key pressed",
-      "call_key_pressed": "Call button pressed",
-      "di_1_alarm": "Digital input 1 alarm",
-      "di_1_door_sensor": "Digital input 1 door sensor",
-      "di_1_doorbell": "Digital input 1 doorbell call",
-      "di_1_open_signal": "Digital input 1 open door signal",
-      "di_2_alarm": "Digital input 2 alarm",
-      "di_2_door_sensor": "Digital input 2 door sensor",
-      "di_2_doorbell": "Digital input 2 doorbell call",
-      "di_2_open_signal": "Digital input 2 open door signal",
-      "di_3_alarm": "Digital input 3 alarm",
-      "di_3_door_sensor": "Digital input 3 door sensor",
-      "di_3_doorbell": "Digital input 3 doorbell call",
-      "di_3_open_signal": "Digital input 3 open door signal",
-      "door_close_timeout": "Door close timeout alarm",
-      "door_opened_any": "Door opened (any method)",
-      "door_opened_ble": "Door opened by Bluetooth",
-      "door_opened_card_face": "Door opened by card and face recognition",
-      "door_opened_card_password": "Door opened by card and password",
-      "door_opened_common_password": "Door opened by common password",
-      "door_opened_face": "Door opened by face recognition",
-      "door_opened_face_card": "Door opened by face recognition and card",
-      "door_opened_face_password": "Door opened by face recognition and password",
-      "door_opened_forced": "Door opened by force",
-      "door_opened_guest_qrcode": "Door opened by guest QR code",
-      "door_opened_http": "Door opened by HTTP",
-      "door_opened_indoor_unit": "Door opened by indoor unit (local)",
-      "door_opened_indoor_unit_remote": "Door opened by indoor unit (remote)",
-      "door_opened_nfc": "Door opened by NFC",
-      "door_opened_password_face": "Door opened by password and face recognition",
-      "door_opened_personal_password": "Door opened by personal password",
-      "door_opened_pin": "Door opened by PIN code",
-      "door_opened_qrcode": "Door opened by QR code",
-      "door_opened_remote": "Door opened remotely",
-      "door_opened_rfid": "Door opened by RFID card",
-      "door_opened_sip": "Door opened by SIP call",
-      "door_opened_temp_password": "Door opened by temporary password",
-      "door_opened_third_party": "Door opened by third-party",
-      "door_opened_touch_pass": "Door opened by Touch Pass",
-      "doorbell_pressed": "Doorbell pressed",
-      "high_temperature": "High temperature alarm",
-      "hostage": "Duress alarm",
-      "keypad_error": "Keypad input errors alarm",
-      "non_scheduled_access": "Non-scheduled access alarm",
-      "personnel_intrusion": "Personnel stay/intrusion alarm",
-      "power_insufficient": "Power insufficient alarm",
-      "quick_key_1_pressed": "Quick key 1 pressed",
-      "quick_key_2_pressed": "Quick key 2 pressed",
-      "quick_key_3_pressed": "Quick key 3 pressed",
-      "quick_key_4_pressed": "Quick key 4 pressed",
-      "remote_unlock_wrong_password": "Remote unlock wrong password alarm",
-      "safe_room_alarm": "Safe room alarm",
-      "sd_card_formatted": "SD card formatted alarm",
-      "sd_card_unavailable": "SD card unavailable alarm",
-      "tamper": "Tamper alarm",
-      "unauthorized_rfid": "Unauthorized RFID card access alarm"
-    }
-  },
   "entity": {
+    "event": {
+      "alarm": {
+        "name": "Alarm",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "abnormal_sound": "Abnormal sound alarm",
+              "admin_auth_failure": "Backend admin continuous authentication failure alarm",
+              "door_close_timeout": "Door close timeout alarm",
+              "high_temperature": "High temperature alarm",
+              "hostage": "Hostage alarm",
+              "keypad_error": "Keypad input error alarm",
+              "non_scheduled_access": "Non-scheduled access alarm",
+              "personnel_intrusion": "Personnel stay/intrusion alarm",
+              "power_insufficient": "Insufficient power alarm",
+              "remote_unlock_wrong_password": "Remote unlock with wrong password alarm",
+              "safe_room_alarm": "Safe room alarm",
+              "sd_card_formatted": "SD card formatted alarm",
+              "sd_card_unavailable": "SD card unavailable alarm",
+              "tamper": "Tamper alarm",
+              "unauthorized_rfid": "Non-authorized RFID card access alarm"
+            }
+          }
+        }
+      },
+      "digital_input": {
+        "name": "Digital input",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "di_1_alarm_active": "Digital input 1 alarm triggered",
+              "di_1_alarm_inactive": "Digital input 1 alarm cleared",
+              "di_1_door_sensor_active": "Digital input 1 door sensor triggered",
+              "di_1_door_sensor_inactive": "Digital input 1 door sensor cleared",
+              "di_1_doorbell_active": "Digital input 1 doorbell call triggered",
+              "di_1_doorbell_inactive": "Digital input 1 doorbell call cleared",
+              "di_1_open_signal_active": "Digital input 1 open door signal triggered",
+              "di_1_open_signal_inactive": "Digital input 1 open door signal cleared",
+              "di_2_alarm_active": "Digital input 2 alarm triggered",
+              "di_2_alarm_inactive": "Digital input 2 alarm cleared",
+              "di_2_door_sensor_active": "Digital input 2 door sensor triggered",
+              "di_2_door_sensor_inactive": "Digital input 2 door sensor cleared",
+              "di_2_doorbell_active": "Digital input 2 doorbell call triggered",
+              "di_2_doorbell_inactive": "Digital input 2 doorbell call cleared",
+              "di_2_open_signal_active": "Digital input 2 open door signal triggered",
+              "di_2_open_signal_inactive": "Digital input 2 open door signal cleared",
+              "di_3_alarm_active": "Digital input 3 alarm triggered",
+              "di_3_alarm_inactive": "Digital input 3 alarm cleared",
+              "di_3_door_sensor_active": "Digital input 3 door sensor triggered",
+              "di_3_door_sensor_inactive": "Digital input 3 door sensor cleared",
+              "di_3_doorbell_active": "Digital input 3 doorbell call triggered",
+              "di_3_doorbell_inactive": "Digital input 3 doorbell call cleared",
+              "di_3_open_signal_active": "Digital input 3 open door signal triggered",
+              "di_3_open_signal_inactive": "Digital input 3 open door signal cleared"
+            }
+          }
+        }
+      },
+      "door_access": {
+        "name": "Door access",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ble": "Bluetooth access",
+              "card_face": "Card and face access",
+              "card_password": "Card and password access",
+              "common_password": "Common password access",
+              "face": "Face recognition access",
+              "face_card": "Face and card access",
+              "face_password": "Face and password access",
+              "forced": "Forced door opening",
+              "guest_qrcode": "Guest QR code access",
+              "http": "HTTP access",
+              "indoor_unit": "Indoor unit access",
+              "indoor_unit_remote": "Indoor unit remote unlock",
+              "nfc": "NFC access",
+              "password_face": "Password and face access",
+              "personal_password": "Personal password access",
+              "pin": "PIN access",
+              "qrcode": "QR code access",
+              "remote": "Remote unlock",
+              "rfid": "RFID card access",
+              "sip": "SIP call access",
+              "temp_password": "Temporary password access",
+              "third_party": "Third party access",
+              "touch_pass": "Touch pass access"
+            }
+          }
+        }
+      },
+      "key_press": {
+        "name": "Key press",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "admin_key": "Admin key pressed",
+              "call_key": "Call key pressed",
+              "doorbell": "Doorbell pressed",
+              "quick_key_1": "Quick key 1 pressed",
+              "quick_key_2": "Quick key 2 pressed",
+              "quick_key_3": "Quick key 3 pressed",
+              "quick_key_4": "Quick key 4 pressed"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "device_status": {
         "name": "Device status",
@@ -128,9 +173,6 @@
     "connection_timeout": {
       "message": "Timed out while connecting to the device"
     },
-    "device_not_found": {
-      "message": "Device not found"
-    },
     "ha_control_disabled": {
       "message": "Home Assistant control is disabled on the device. Please enable it in the device web interface"
     },
@@ -139,15 +181,6 @@
     },
     "no_status": {
       "message": "Failed to fetch device status"
-    }
-  },
-  "selector": {
-    "di_state": {
-      "options": {
-        "active": "Active (triggered)",
-        "any": "Any state change",
-        "inactive": "Inactive (cleared)"
-      }
     }
   }
 }

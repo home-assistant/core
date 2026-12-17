@@ -12,7 +12,9 @@ from homeassistant.components.grandstream_home.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers.device_registry import DeviceRegistry
+from homeassistant.helpers.network import NoURLAvailableError
 
 
 @pytest.mark.usefixtures("mock_gds_api")
@@ -335,3 +337,66 @@ async def test_push_urls_cleared_on_unload(
     await hass.async_block_till_done()
 
     assert mock_gds_api.register_ha_urls.call_args_list[-1] == call("", "", None)
+
+
+async def test_setup_generates_a_missing_webhook_id(
+    hass: HomeAssistant, mock_gds_api: MagicMock
+) -> None:
+    """Test an entry without a webhook id gets one generated and stored."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="GDS3710 EC74D79753C5",
+        unique_id="ec:74:d7:97:53:c5",
+        data={
+            "host": "192.168.1.100",
+            "username": "gdsha",
+            "password": "password",
+            "type": "GDS",
+            "port": 443,
+            "verify_ssl": False,
+        },
+    )
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    webhook_id = entry.data["webhook_id"]
+    assert webhook_id
+    assert mock_gds_api.register_ha_urls.call_args.args[0].endswith(webhook_id)
+
+
+async def test_setup_without_an_internal_url(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the setup succeeds when no internal URL is available."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.webhook.async_generate_url",
+        side_effect=NoURLAvailableError,
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_gds_api.register_ha_urls.assert_not_called()
+    assert "Cannot reach the device with notifications" in caplog.text
+
+
+async def test_unload_keeps_the_notifications_on_a_platform_failure(
+    hass: HomeAssistant, init_integration: MockConfigEntry, mock_gds_api: MagicMock
+) -> None:
+    """Test the device notifications stay when a platform fails to unload."""
+    with patch(
+        "homeassistant.config_entries.ConfigEntries.async_unload_platforms_or_raise",
+        side_effect=ConfigEntryError,
+    ):
+        assert not await hass.config_entries.async_unload(init_integration.entry_id)
+
+    assert init_integration.state is ConfigEntryState.FAILED_UNLOAD
+    assert mock_gds_api.register_ha_urls.call_count == 1
