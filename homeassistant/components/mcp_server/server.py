@@ -48,7 +48,7 @@ def _format_tool(
     )
     mcp_schema: dict[str, Any] = {
         "type": "object",
-        "properties": input_schema["properties"],
+        "properties": input_schema.get("properties", {}),
     }
     # Omitted by to_openapi when the tool has no required parameters.
     if required := input_schema.get("required"):
