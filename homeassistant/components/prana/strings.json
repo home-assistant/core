@@ -6,7 +6,7 @@
       "invalid_device_or_unreachable": "The device is invalid or unreachable"
     },
     "error": {
-      "invalid_device_or_unreachable": "The device is invalid or unreachable"
+      "invalid_device_or_unreachable": "[%key:component::prana::config::abort::invalid_device_or_unreachable%]"
     },
     "step": {
       "confirm": {
