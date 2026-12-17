@@ -6,7 +6,7 @@ from duotecno.unit import ControlUnit, DuoswitchUnit, SwitchUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.const import ATTR_DEVICE_CLASS
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .conftest import mock_unit, setup_units
@@ -39,4 +39,4 @@ async def test_device_class(
 
     state = hass.states.get(f"{platform}.ground_floor_unit")
     assert state is not None
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
