@@ -25,7 +25,9 @@ class FlumeAuth(pyflume.FlumeAuth):
     @override
     def verify_token(self) -> None:
         """Refresh within two minutes of expiry instead of PyFlume's 12 hours."""
-        # Coordinators share a single-use refresh token across executor threads.
+        # PyFlume 0.6.5 only reads the token file during initialization. Later
+        # read_token_file() calls reuse the in-memory token and call this method.
+        # Serialize the expiry check and refresh because refresh tokens are single-use.
         with self._refresh_lock:
             if self._decoded_token["exp"] <= time() + 120:
                 self.refresh_token()
