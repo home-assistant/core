@@ -279,8 +279,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         self._shot_timer_started = False
         self._machine_could_brew = False
         self._shot_timer_connect_now = False
-        # set by the connect and disconnect buttons
-        self._shot_timer_kept = False
+        # set by the disconnect button
         self._shot_timer_released = False
         self._shot_timer_retry_delays = iter(SHOT_TIMER_RETRY_DELAYS)
         self._shot_timer_retry_after = dt_util.utcnow()
@@ -315,29 +314,20 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         """Return whether the machine supports the Bluetooth shot timer."""
         return self._shot_timer_supported
 
-    @property
-    def _shot_timer_wanted(self) -> bool:
-        """Return whether the shot timer should be connected."""
-        return self._shot_timer_kept or (
-            self._machine_can_brew and not self._shot_timer_released
-        )
-
     async def async_keep_shot_timer_connected(self) -> None:
-        """Connect the shot timer and keep it connected, also in standby."""
-        self._shot_timer_kept = True
+        """Connect the shot timer right away."""
         self._shot_timer_released = False
         self._shot_timer_connect_now = True
         self._async_update_shot_timer()
 
     async def async_release_shot_timer(self) -> None:
         """Disconnect the shot timer until the machine is turned on again."""
-        self._shot_timer_kept = False
         self._shot_timer_released = True
         self._async_update_shot_timer()
 
     @callback
     def _async_update_shot_timer(self) -> None:
-        """Run the shot timer while the machine is able to brew, or while kept."""
+        """Keep the shot timer connected unless released by the disconnect button."""
         if not self._shot_timer_supported:
             return
         can_brew = self._machine_can_brew
@@ -349,7 +339,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             self._machine_could_brew = can_brew
         if self._shot_timer_task is not None and not self._shot_timer_task.done():
             return
-        connect = self._shot_timer_wanted
+        connect = not self._shot_timer_released
         connect_now, self._shot_timer_connect_now = self._shot_timer_connect_now, False
         if connect == self._shot_timer_started or (
             connect
@@ -380,7 +370,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             return
         if (err := task.exception()) is not None:
             _LOGGER.error("Error in the Bluetooth shot timer", exc_info=err)
-        if self._shot_timer_connect_now or self._shot_timer_wanted != connect:
+        if self._shot_timer_connect_now or self._shot_timer_released == connect:
             self._async_update_shot_timer()
 
     @callback
