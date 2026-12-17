@@ -56,8 +56,8 @@ async def async_get_config_entry_diagnostics(
         "values": async_redact_data(coordinator.data, TO_REDACT),
         **await _async_raw_registers(coordinator.device),
         "packs": {
-            unit_id: async_redact_data(values, TO_REDACT)
-            for unit_id, values in coordinator.pack_values.items()
+            pack.unit_id: async_redact_data(pack.values, TO_REDACT)
+            for pack in coordinator.packs.values()
         },
         "settings": {
             "last_update_success": settings.last_update_success,

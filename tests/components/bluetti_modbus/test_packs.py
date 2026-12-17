@@ -19,14 +19,13 @@ from pytest_homeassistant.common import (
     load_json_object_fixture,
 )
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
-from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetti_modbus.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 from .conftest import SERIAL, SERIAL_ADDRESS, UNIT_ID, bluetti_data, seed_unit
@@ -34,6 +33,7 @@ from .conftest import SERIAL, SERIAL_ADDRESS, UNIT_ID, bluetti_data, seed_unit
 # The three-pack Balco 260 of bluetti-community/bluetti-modbus#55: the built-in
 # pack and three BC260 packs, the one at unit 41 not reporting.
 PACK_COUNT_ADDRESS = 51001
+BUILT_IN_SOC_ENTITY = "sensor.balco_260_built_in_battery_soc"
 PACK_1_SOC_ENTITY = "sensor.expansion_pack_1_soc"
 PACK_2_SOC_ENTITY = "sensor.expansion_pack_2_soc"
 PACK_3_SOC_ENTITY = "sensor.expansion_pack_3_soc"
@@ -231,7 +231,7 @@ async def test_packs_that_swap_slots_keep_their_readings(
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Each pack's entities and name follow its serial number, not its slot."""
+    """Each pack's entities follow its serial number, not its slot."""
     await setup_integration(hass, mock_config_entry)
 
     registers = await async_load_json_object_fixture(
@@ -248,13 +248,13 @@ async def test_packs_that_swap_slots_keep_their_readings(
     assert state is not None
     assert state.state == "79"
 
-    # A reload builds the pack entities again, from the slots they are in now.
+    # A reload names the packs after the slots they are in now.
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     for entity_id, soc, name in (
-        (PACK_2_SOC_ENTITY, "85", "Expansion pack 2"),
-        (PACK_3_SOC_ENTITY, "79", "Expansion pack 3"),
+        (PACK_2_SOC_ENTITY, "85", "Expansion pack 3"),
+        (PACK_3_SOC_ENTITY, "79", "Expansion pack 2"),
     ):
         state = hass.states.get(entity_id)
         assert state is not None
@@ -288,10 +288,6 @@ async def test_pack_moved_to_another_power_station(
         hass, "balco260_expansion_packs_registers.json", DOMAIN
     )
     other_connection.for_unit(41).load_raw(registers["43"])
-    # The first power station keeps the packs at units 41 and 42.
-    mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 3
-    await _tick(hass, freezer)
-
     other_entry = MockConfigEntry(
         domain=DOMAIN, unique_id="5678", title="Second Balco 260", data=bluetti_data()
     )
@@ -302,10 +298,6 @@ async def test_pack_moved_to_another_power_station(
         ),
     ):
         await setup_integration(hass, other_entry)
-
-    state = hass.states.get(PACK_3_SOC_ENTITY)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
 
     moved_soc_entity = f"{PACK_1_SOC_ENTITY}_2"
     state = hass.states.get(moved_soc_entity)
@@ -319,6 +311,15 @@ async def test_pack_moved_to_another_power_station(
     assert entity is not None
     assert entity.device_id == device.id
     assert entity.unique_id == "5678_4301_b_soc"
+
+    # The first power station keeps the packs at units 41 and 42.
+    mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = 3
+    await _tick(hass, freezer)
+
+    assert hass.states.get(PACK_3_SOC_ENTITY) is None
+    state = hass.states.get(moved_soc_entity)
+    assert state is not None
+    assert state.state == "79"
 
 
 @pytest.mark.parametrize("count", [1, 0])
@@ -337,133 +338,107 @@ async def test_no_expansion_pack_is_not_read(
         assert not mock_modbus_connection.for_unit(unit_id).read_events
 
 
-@pytest.mark.usefixtures("three_packs")
-async def test_remove_a_pack_that_is_gone(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    device_registry: dr.DeviceRegistry,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """A pack no longer attached can be removed, an attached one cannot."""
-    assert await async_setup_component(hass, "config", {})
-    await setup_integration(hass, mock_config_entry)
-    gone = device_registry.async_get_or_create(
-        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, "9999")}
-    )
-    attached = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4201"), mock_config_entry.entry_id
-    )
-    assert attached is not None
-    main = device_registry.async_get_device_by_identifier(
-        (DOMAIN, SERIAL), mock_config_entry.entry_id
-    )
-    assert main is not None
-    built_in = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, f"{SERIAL}_battery"), mock_config_entry.entry_id
-    )
-    assert built_in is not None
-
-    client = await hass_ws_client(hass)
-    for device, removable in (
-        (gone, True),
-        (attached, False),
-        (main, False),
-        (built_in, False),
-    ):
-        response = await client.remove_device(device.id)
-        assert response["success"] is removable
+def _device_identifiers(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry
+) -> set[str]:
+    return {
+        identifier
+        for device in dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+        for _, identifier in device.identifiers
+    }
 
 
 @pytest.mark.usefixtures("three_packs")
-async def test_remove_a_pack_while_not_loaded(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    device_registry: dr.DeviceRegistry,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Without the entry loaded, which packs are attached is unknown."""
-    assert await async_setup_component(hass, "config", {})
-    await setup_integration(hass, mock_config_entry)
-    pack = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4201"), mock_config_entry.entry_id
-    )
-    assert pack is not None
-    await hass.config_entries.async_unload(mock_config_entry.entry_id)
-
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(pack.id)
-
-    assert response["success"] is False
-    # Rejected by the integration, not an error raised while checking.
-    assert response["error"]["code"] == "home_assistant_error"
-
-
-@pytest.mark.parametrize(
-    "unit_id",
-    [
-        pytest.param(1, id="power_station"),
-        pytest.param(AGGREGATE_SLAVE_ID, id="pack_summary"),
-    ],
-)
-@pytest.mark.usefixtures("three_packs")
-async def test_remove_a_pack_after_a_failed_poll(
+async def test_detached_pack_is_removed(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    hass_ws_client: WebSocketGenerator,
     device_registry: dr.DeviceRegistry,
     mock_modbus_connection: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
-    unit_id: int,
 ) -> None:
-    """After a failed poll, which packs are attached is unknown."""
-    assert await async_setup_component(hass, "config", {})
+    """A pack that is no longer attached is removed, and added back on return."""
     await setup_integration(hass, mock_config_entry)
-    gone = device_registry.async_get_or_create(
-        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, "9999")}
+    attached = _device_identifiers(device_registry, mock_config_entry)
+    assert {SERIAL, "4101", "4201", "4301"} <= attached
+
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.holding[PACK_COUNT_ADDRESS] = 3
+    await _tick(hass, freezer)
+
+    assert _device_identifiers(device_registry, mock_config_entry) == (
+        attached - {"4301"}
     )
-    mock_modbus_connection.for_unit(unit_id).fail_requests(
+    assert hass.states.get(PACK_3_SOC_ENTITY) is None
+    state = hass.states.get(PACK_2_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "85"
+    assert hass.states.get(BUILT_IN_SOC_ENTITY) is not None
+
+    summary.holding[PACK_COUNT_ADDRESS] = 4
+    await _tick(hass, freezer)
+
+    assert _device_identifiers(device_registry, mock_config_entry) == attached
+    state = hass.states.get(PACK_3_SOC_ENTITY)
+    assert state is not None
+    assert state.state == "79"
+
+
+@pytest.mark.usefixtures("three_packs")
+async def test_pack_detached_while_not_loaded_is_removed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A pack detached while the entry was not loaded is removed at setup."""
+    await setup_integration(hass, mock_config_entry)
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    summary = mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID)
+    summary.holding[PACK_COUNT_ADDRESS] = 1
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert not {"4101", "4201", "4301"} & _device_identifiers(
+        device_registry, mock_config_entry
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "failing_unit_id"),
+    [
+        pytest.param(4, UNIT_ID, id="power_station_fails"),
+        pytest.param(4, AGGREGATE_SLAVE_ID, id="summary_fails"),
+        pytest.param(3, 42, id="counted_pack_fails"),
+        pytest.param(0, 43, id="no_pack_counted"),
+    ],
+)
+@pytest.mark.usefixtures("three_packs")
+async def test_pack_is_kept_while_the_attached_packs_are_unknown(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    mock_modbus_connection: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    count: int,
+    failing_unit_id: int,
+) -> None:
+    """A pack is only removed once every counted pack was read."""
+    await setup_integration(hass, mock_config_entry)
+    attached = _device_identifiers(device_registry, mock_config_entry)
+
+    mock_modbus_connection.for_unit(AGGREGATE_SLAVE_ID).holding[PACK_COUNT_ADDRESS] = (
+        count
+    )
+    mock_modbus_connection.for_unit(failing_unit_id).fail_requests(
         ModbusTimeoutError("timed out")
     )
     await _tick(hass, freezer)
 
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(gone.id)
-
-    assert response["success"] is False
-    assert response["error"]["code"] == "home_assistant_error"
-
-
-@pytest.mark.usefixtures("three_packs")
-async def test_deleted_pack_comes_back_when_reconnected(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    freezer: FrozenDateTimeFactory,
-    device_registry: dr.DeviceRegistry,
-    mock_modbus_connection: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """A pack deleted while away gets its device back once it answers again."""
-    assert await async_setup_component(hass, "config", {})
-    await setup_integration(hass, mock_config_entry)
-    pack = mock_modbus_connection.for_unit(43)
-    pack.fail_requests(ModbusTimeoutError("timed out"))
-    await _tick(hass, freezer)
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "4301"), mock_config_entry.entry_id
-    )
-    assert device is not None
-
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(device.id)
-    assert response["success"]
-    assert hass.states.get(PACK_3_SOC_ENTITY) is None
-
-    pack.fail_requests(None)
-    await _tick(hass, freezer)
-
     state = hass.states.get(PACK_3_SOC_ENTITY)
     assert state is not None
-    assert state.state == "79"
+    assert state.state == STATE_UNAVAILABLE
+    assert _device_identifiers(device_registry, mock_config_entry) == attached
 
 
 @pytest.mark.usefixtures("three_packs")

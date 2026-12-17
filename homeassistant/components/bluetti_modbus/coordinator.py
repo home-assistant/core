@@ -9,7 +9,8 @@ from bluetti_modbus_lib import Balco260
 from modbus_connection import ModbusConnectionError, ModbusError, ModbusProtocolError
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -25,6 +26,14 @@ _LOGGER = logging.getLogger(__name__)
 _UNREACHABLE_ERRORS = (ModbusConnectionError, ModbusProtocolError, TimeoutError)
 
 type BluettiModbusConfigEntry = ConfigEntry[BluettiModbusRuntimeData]
+
+
+@dataclass(frozen=True, kw_only=True)
+class BluettiModbusPack:
+    """An expansion pack's slot and values, as last read."""
+
+    unit_id: int
+    values: dict[str, Any]
 
 
 class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -47,10 +56,9 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device = device
         self._pack_summary = pack_summary
         self._pack_summary_unavailable = False
-        self._packs = packs or {}
-        # Each expansion pack's values, by unit ID, for the packs that answered
-        # the last poll.
-        self.pack_values: dict[int, dict[str, Any]] = {}
+        self._pack_devices = packs or {}
+        # The expansion packs that answered the last poll, by serial number.
+        self.packs: dict[str, BluettiModbusPack] = {}
         self._unavailable_packs: set[int] = set()
         super().__init__(
             hass,
@@ -120,9 +128,9 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The count includes the built-in pack. A pack that fails to answer
         only leaves its own entities unavailable.
         """
-        pack_values: dict[int, dict[str, Any]] = {}
+        packs: dict[str, BluettiModbusPack] = {}
         # Unit IDs in order, so the first count - 1 are the packs counted.
-        for unit_id, pack in list(self._packs.items())[: max(count - 1, 0)]:
+        for unit_id, pack in list(self._pack_devices.items())[: max(count - 1, 0)]:
             try:
                 await pack.async_update_with_single_retry()
             except ModbusError as err:
@@ -135,8 +143,29 @@ class BluettiModbusDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if unit_id in self._unavailable_packs:
                 _LOGGER.info("Battery pack at unit %s is back online", unit_id)
                 self._unavailable_packs.discard(unit_id)
-            pack_values[unit_id] = pack.values
-        self.pack_values = pack_values
+            values = pack.values
+            if values["b_serial"]:
+                packs[str(values["b_serial"])] = BluettiModbusPack(
+                    unit_id=unit_id, values=values
+                )
+        self.packs = packs
+        # A counted pack that did not answer could be any of the missing ones.
+        if len(packs) == count - 1:
+            self._async_remove_stale_packs()
+
+    @callback
+    def _async_remove_stale_packs(self) -> None:
+        """Remove the devices of the packs that are no longer attached."""
+        device_registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.config_entry.entry_id
+        ):
+            # Only the packs are connected through the power station.
+            if device.via_device_id is not None and not any(
+                (DOMAIN, pack_serial) in device.identifiers
+                for pack_serial in self.packs
+            ):
+                device_registry.async_remove_device(device.id)
 
 
 @dataclass(kw_only=True)

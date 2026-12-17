@@ -9,7 +9,6 @@ from bluetti_modbus_lib import (
 from modbus_connection import ModbusError, ModbusTcpParams
 
 from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
@@ -28,7 +27,7 @@ from .coordinator import (
     BluettiModbusRuntimeData,
 )
 from .device import bms_device, expansion_pack, pack_summary, restricted_device
-from .entity import bluetti_modbus_device_info, built_in_battery_identifier
+from .entity import bluetti_modbus_device_info
 
 PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
@@ -128,31 +127,3 @@ async def async_unload_entry(
 ) -> None:
     """Unload a BLUETTI Modbus config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-
-
-async def async_remove_config_entry_device(
-    hass: HomeAssistant, entry: BluettiModbusConfigEntry, device: dr.AnyDeviceEntry
-) -> bool:
-    """Allow removing an expansion pack that is no longer attached."""
-    # Which packs are attached is only known while the entry is loaded and the
-    # last poll read the pack summary.
-    if entry.state is not ConfigEntryState.LOADED:
-        return False
-    runtime_data = entry.runtime_data
-    if (
-        not runtime_data.coordinator.last_update_success
-        or "d_num_battery_packs" not in runtime_data.coordinator.data
-    ):
-        return False
-    attached = {
-        runtime_data.serial,
-        built_in_battery_identifier(runtime_data.serial),
-    } | {
-        str(values["b_serial"])
-        for values in runtime_data.coordinator.pack_values.values()
-    }
-    return not any(
-        identifier[1] in attached
-        for identifier in device.identifiers
-        if identifier[0] == DOMAIN
-    )
