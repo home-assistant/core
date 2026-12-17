@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from aiohasupervisor import SupervisorClient, SupervisorError
+from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import (
     HomeAssistantUpdateOptions,
     OSUpdate,
@@ -56,10 +56,9 @@ async def update_addon(
         ) from err
 
 
-async def _async_update_supervisor(
-    hass: HomeAssistant, client: SupervisorClient
-) -> None:
+async def _async_update_supervisor(hass: HomeAssistant) -> None:
     """Wait for a pending Supervisor update before installing Core."""
+    client = get_supervisor_client(hass)
     info = await client.supervisor.info()
     if not info.update_available:
         return
@@ -91,36 +90,37 @@ async def _async_update_supervisor(
         )
 
 
-async def update_core(
-    hass: HomeAssistant,
-    version: str | None,
-    backup: bool,
-    *,
-    update_supervisor: bool = True,
-) -> None:
-    """Install Core and any required Supervisor update after the optional backup."""
-    client = get_supervisor_client(hass)
-
+async def async_prepare_core_update(hass: HomeAssistant, backup: bool) -> None:
+    """Create the requested backup and install any pending Supervisor update."""
     if backup:
         from .backup import backup_core_before_update  # noqa: PLC0415
 
         await backup_core_before_update(hass)
 
-    if update_supervisor:
-        try:
-            await _async_update_supervisor(hass, client)
-        except (SupervisorError, TimeoutError) as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="supervisor_update_incomplete",
-            ) from err
+    try:
+        await _async_update_supervisor(hass)
+    except (SupervisorError, TimeoutError) as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="supervisor_update_incomplete",
+        ) from err
 
+
+async def async_install_core_update(hass: HomeAssistant, version: str | None) -> None:
+    """Start the Core install after preparation and any scheduling checks."""
+    client = get_supervisor_client(hass)
     try:
         await client.homeassistant.update(
             HomeAssistantUpdateOptions(version=version, backup=False)
         )
     except SupervisorError as err:
         raise HomeAssistantError(f"Error updating Home Assistant Core: {err}") from err
+
+
+async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
+    """Install a user-requested Core update."""
+    await async_prepare_core_update(hass, backup)
+    await async_install_core_update(hass, version)
 
 
 async def update_os(hass: HomeAssistant, version: str | None, backup: bool) -> None:

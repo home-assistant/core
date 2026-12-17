@@ -37,7 +37,7 @@ from .const import (
     OPTION_CORE_BACKUP_BEFORE_UPDATE,
 )
 from .coordinator import HassioMainDataUpdateCoordinator
-from .update_helper import update_core
+from .update_helper import async_install_core_update, async_prepare_core_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -464,17 +464,11 @@ class AutoUpdateManager:
             OPTION_CORE_BACKUP_BEFORE_UPDATE
         ]
         try:
-            if backup:
-                # Imported here like update_helper does, to keep backup out of
-                # startup
-                from .backup import backup_core_before_update  # noqa: PLC0415
+            await async_prepare_core_update(self._hass, bool(backup))
 
-                await backup_core_before_update(self._hass)
-
-            # Checked again, with nothing awaited until the request: the save
-            # and the backup let the version be skipped or pulled, the data go
-            # stale or another update or backup start. The window only bounds
-            # the start, so a long backup may run past its end. After our own
+            # The version can be skipped or pulled and other jobs can start
+            # during the backup or Supervisor update. The window only bounds
+            # the start, so preparation may run past its end. After our own
             # backup, Supervisor's job for it may still show as running; the
             # backup manager is idle again by the time it returns.
             if (
@@ -491,7 +485,7 @@ class AutoUpdateManager:
                 return
 
             _LOGGER.info("Installing Home Assistant %s automatically", version)
-            await update_core(self._hass, version, False, update_supervisor=False)
+            await async_install_core_update(self._hass, version)
         except HomeAssistantError as err:
             _LOGGER.error(
                 "Automatic update to Home Assistant %s failed: %s", version, err

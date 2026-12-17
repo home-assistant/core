@@ -31,10 +31,7 @@ from homeassistant.components.backup import BackupManagerError, ManagerBackup
 # pylint: disable-next=home-assistant-component-root-import
 from homeassistant.components.backup.manager import AgentBackupStatus
 from homeassistant.components.hassio import DOMAIN
-from homeassistant.components.hassio.const import (
-    EVENT_SUPERVISOR_EVENT,
-    REQUEST_REFRESH_DELAY,
-)
+from homeassistant.components.hassio.const import REQUEST_REFRESH_DELAY
 from homeassistant.components.hassio.update import (
     SupervisorCoreUpdateEntity,
     SupervisorSupervisorUpdateEntity,
@@ -43,9 +40,10 @@ from homeassistant.const import __version__ as HAVERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+
+from . import supervisor_started
 
 MOCK_ENVIRON = {"SUPERVISOR": "127.0.0.1", "SUPERVISOR_TOKEN": "abcdefgh"}
 
@@ -726,19 +724,6 @@ async def test_update_core(hass: HomeAssistant, supervisor_client: AsyncMock) ->
     )
 
 
-def _supervisor_started(hass: HomeAssistant) -> None:
-    """Send the Supervisor startup event."""
-    async_dispatcher_send(
-        hass,
-        EVENT_SUPERVISOR_EVENT,
-        {
-            "event": "supervisor_update",
-            "update_key": "supervisor",
-            "data": {"startup": "complete"},
-        },
-    )
-
-
 @pytest.mark.usefixtures("setup_core_update")
 async def test_update_core_waits_for_supervisor(
     hass: HomeAssistant, supervisor_client: AsyncMock, supervisor_info: AsyncMock
@@ -767,7 +752,7 @@ async def test_update_core_waits_for_supervisor(
     supervisor_info.return_value = replace(
         supervisor_info.return_value, version="1.0.1dev222", update_available=False
     )
-    _supervisor_started(hass)
+    supervisor_started(hass)
     await install
     supervisor_client.homeassistant.update.assert_awaited_once_with(
         HomeAssistantUpdateOptions(version="1.0.0dev222", backup=False)
@@ -813,7 +798,7 @@ async def test_update_core_supervisor_unchanged(
     hass: HomeAssistant, supervisor_client: AsyncMock
 ) -> None:
     """A restart with the old Supervisor version must not start the Core update."""
-    supervisor_client.supervisor.update.side_effect = lambda: _supervisor_started(hass)
+    supervisor_client.supervisor.update.side_effect = lambda: supervisor_started(hass)
     with pytest.raises(HomeAssistantError, match="Supervisor update did not complete"):
         await hass.services.async_call(
             "update",

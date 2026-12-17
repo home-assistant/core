@@ -44,6 +44,8 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
+from . import supervisor_started
+
 MOCK_ENVIRON = {"SUPERVISOR": "127.0.0.1", "SUPERVISOR_TOKEN": "abcdefgh"}
 STORAGE_KEY = "hassio.auto_update"
 
@@ -532,14 +534,15 @@ def _installed(supervisor_client: AsyncMock) -> list[str | None]:
     ]
 
 
-async def test_installs_patch_in_window(
+@pytest.fixture
+async def pending_supervisor_restart(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     supervisor_info: AsyncMock,
 ) -> None:
-    """Test a patch that waited long enough installs inside the window."""
+    """Start a scheduled Core update that requires a Supervisor update."""
     supervisor_info.return_value = replace(
         supervisor_info.return_value, version_latest="1.0.1", update_available=True
     )
@@ -551,10 +554,36 @@ async def test_installs_patch_in_window(
         first_seen={"2026.10.2": _local(19, 2)},
     )
 
-    supervisor_client.supervisor.update.assert_not_awaited()
-    supervisor_client.homeassistant.update.assert_called_once_with(
+    supervisor_client.supervisor.update.assert_awaited_once_with()
+    supervisor_client.homeassistant.update.assert_not_awaited()
+    supervisor_info.return_value = replace(
+        supervisor_info.return_value, version="1.0.1", update_available=False
+    )
+
+
+@pytest.mark.usefixtures("pending_supervisor_restart")
+async def test_installs_patch_in_window(
+    hass: HomeAssistant, supervisor_client: AsyncMock
+) -> None:
+    """Install the scheduled patch once Supervisor has restarted."""
+    supervisor_started(hass)
+    await hass.async_block_till_done()
+
+    supervisor_client.homeassistant.update.assert_awaited_once_with(
         HomeAssistantUpdateOptions(version="2026.10.2", backup=False)
     )
+
+
+@pytest.mark.usefixtures("pending_supervisor_restart")
+async def test_skipped_during_supervisor_update(
+    hass: HomeAssistant, supervisor_client: AsyncMock
+) -> None:
+    """Do not install a patch skipped while Supervisor was restarting."""
+    await _call_update_service(hass, "skip")
+    supervisor_started(hass)
+    await hass.async_block_till_done()
+
+    supervisor_client.homeassistant.update.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
