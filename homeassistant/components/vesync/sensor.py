@@ -16,6 +16,7 @@ from pyvesync.const import (
     TimeUnits,
 )
 from pyvesync.device_container import DeviceContainer
+from pyvesync.devices.vesyncpurifier import VeSyncAirEleva, VeSyncAirSprout
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -120,6 +121,49 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: device.state.filter_life,
         exists_fn=lambda device: rgetattr(device, "state.filter_life") is not None,
+    ),
+    # Air quality and filter maintenance sensors.
+    VeSyncSensorEntityDescription(
+        key="aqi",
+        device_class=SensorDeviceClass.AQI,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: device.state.aq_percent,
+        exists_fn=lambda device: (
+            isinstance(device, (VeSyncAirEleva, VeSyncAirSprout))
+            and rgetattr(device, "state.aq_percent") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="carbon-filter-life",
+        translation_key="carbon_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.carbon_filter_life,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.carbon_filter_life") is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="pre-filter-life",
+        translation_key="pre_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.pre_filter_life,
+        exists_fn=lambda device: rgetattr(device, "state.pre_filter_life") is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="filter-remaining-days",
+        translation_key="filter_remaining_days",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.filter_remain_day,
+        exists_fn=lambda device: (
+            rgetattr(device, "state.filter_remain_day") is not None
+        ),
     ),
     VeSyncSensorEntityDescription(
         key="hepa_filter_life",
