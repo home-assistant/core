@@ -238,6 +238,16 @@ async def test_bad_trigger_platform(hass: HomeAssistant) -> None:
             [1, "entity_id"],
             id="platform_schema_path",
         ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "device", "domain": "light", "device_id": "abc"},
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [1],
+            id="device_automation",
+        ),
     ],
 )
 async def test_validate_trigger_config_error_path(
@@ -256,24 +266,6 @@ async def test_validate_trigger_config_error_path(
     assert type(exc_info.value) is expected_exception
     assert exc_info.value.error_message == expected_error
     assert exc_info.value.path == expected_path
-
-
-async def test_validate_trigger_config_homeassistant_error(
-    hass: HomeAssistant,
-) -> None:
-    """Test a HomeAssistantError keeps its type and message."""
-    config = cv.TRIGGER_SCHEMA(
-        [
-            {"platform": "event", "event_type": "test_event"},
-            {"platform": "device", "domain": "light", "device_id": "abc"},
-        ]
-    )
-
-    with pytest.raises(HomeAssistantError) as exc_info:
-        await async_validate_trigger_config(hass, config)
-
-    assert type(exc_info.value) is InvalidDeviceAutomationConfig
-    assert str(exc_info.value) == "Unknown device 'abc'"
 
 
 async def test_trigger_subtype(hass: HomeAssistant) -> None:
