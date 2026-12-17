@@ -1,0 +1,62 @@
+{
+  "title": "FEEDER_DATA",
+  "from": "00:00:00:00:00:06",
+  "weight": 12.51565505,
+  "isSpinning": 0,
+  "level": [
+    58,
+    0
+  ],
+  "configuration": [
+    [
+      [
+        480,
+        1080
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    [
+      [],
+      []
+    ],
+    [
+      [
+        480
+      ],
+      [
+        1
+      ]
+    ],
+    [
+      [],
+      []
+    ],
+    [
+      [],
+      []
+    ],
+    [
+      [],
+      []
+    ],
+    [
+      [],
+      []
+    ],
+    [
+      [],
+      []
+    ]
+  ],
+  "overfeeding": 0,
+  "sync": "",
+  "partnerName": "",
+  "sollRegulation": 1,
+  "feedingBreak": 0,
+  "breakDay": 0,
+  "turnTimeFeeding": 0,
+  "to": "USER"
+}
