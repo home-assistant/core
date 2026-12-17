@@ -126,7 +126,10 @@
         }
       },
       "left_loaded_filament_type": {
-        "name": "Left loaded filament type"
+        "name": "Left loaded filament type",
+        "state": {
+          "none": "None"
+        }
       },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
@@ -143,7 +146,10 @@
         }
       },
       "loaded_filament_type": {
-        "name": "Loaded filament type"
+        "name": "Loaded filament type",
+        "state": {
+          "none": "None"
+        }
       },
       "mounted_hotend": {
         "name": "Mounted hotend",
@@ -191,7 +197,10 @@
         }
       },
       "right_loaded_filament_type": {
-        "name": "Right loaded filament type"
+        "name": "Right loaded filament type",
+        "state": {
+          "none": "None"
+        }
       },
       "right_nozzle_temperature": {
         "name": "Right nozzle temperature"

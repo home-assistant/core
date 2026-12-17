@@ -492,7 +492,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_ams_sensors[sensor.x1_carbon_nozzle_temperature-entry]
@@ -1382,7 +1382,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_hotend_rack_sensors[sensor.x1_carbon_nozzle_temperature-entry]
@@ -1938,7 +1938,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_sensors[sensor.x1_carbon_nozzle_temperature-entry]
@@ -2494,7 +2494,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_tool_rack_sensors[sensor.x1_carbon_nozzle_temperature-entry]
@@ -3444,7 +3444,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_left_nozzle_temperature-entry]
@@ -3780,7 +3780,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'unknown',
+    'state': 'none',
   })
 # ---
 # name: test_two_extruders[sensor.x1_carbon_right_nozzle_temperature-entry]

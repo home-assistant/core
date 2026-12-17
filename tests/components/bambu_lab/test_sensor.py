@@ -405,7 +405,7 @@ async def test_loaded_filament(
     assert loaded.state == "none"
     assert loaded.attributes["color"] is None
     assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
-    assert loaded_type.state == STATE_UNKNOWN
+    assert loaded_type.state == "none"
 
     extruder = replace(state.extruders[ExtruderPosition.RIGHT], filament_source=source)
     mock_ams.state = replace(
@@ -430,7 +430,7 @@ async def test_loaded_filament(
     assert (loaded := hass.states.get(LOADED_FILAMENT)) is not None
     assert loaded.state == "none"
     assert (loaded_type := hass.states.get(LOADED_FILAMENT_TYPE)) is not None
-    assert loaded_type.state == STATE_UNKNOWN
+    assert loaded_type.state == "none"
 
 
 async def test_loaded_filament_of_each_extruder(

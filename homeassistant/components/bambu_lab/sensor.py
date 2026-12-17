@@ -300,10 +300,8 @@ class BambuLabPrintFinishSensor(BambuLabEntity, SensorEntity):
         return self._finish(state.remaining_minutes)
 
 
-class BambuLabLoadedFilamentSensor(BambuLabEntity, SensorEntity):
-    """The filament that is loaded in an extruder."""
-
-    _unrecorded_attributes = frozenset({"color"})
+class BambuLabLoadedFilamentBaseSensor(BambuLabEntity, SensorEntity):
+    """A sensor about the filament that is loaded in an extruder."""
 
     def __init__(
         self, client: BambuLabClient, position: ExtruderPosition, key: str
@@ -315,16 +313,27 @@ class BambuLabLoadedFilamentSensor(BambuLabEntity, SensorEntity):
         self._attr_unique_id = f"{client.serial}_{key}"
 
     @property
+    def _loaded(self) -> bool:
+        """Return whether a filament is loaded in the extruder."""
+        extruder = self._client.state.extruders.get(self._position)
+        return extruder is not None and extruder.filament_source is not None
+
+    @property
     def _filament(self) -> Filament | None:
         """Return the filament in the extruder, or None if the printer tells none."""
         return self._client.state.loaded_filament(self._position)
+
+
+class BambuLabLoadedFilamentSensor(BambuLabLoadedFilamentBaseSensor):
+    """The filament that is loaded in an extruder."""
+
+    _unrecorded_attributes = frozenset({"color"})
 
     @override
     @property
     def native_value(self) -> str | None:
         """Return the name of the filament, or that none is loaded."""
-        extruder = self._client.state.extruders.get(self._position)
-        if extruder is None or extruder.filament_source is None:
+        if not self._loaded:
             return NO_FILAMENT_LOADED
         return None if (filament := self._filament) is None else filament.label
 
@@ -336,26 +345,18 @@ class BambuLabLoadedFilamentSensor(BambuLabEntity, SensorEntity):
         return {"color": f"#{filament.color}" if filament and filament.color else None}
 
 
-class BambuLabLoadedFilamentTypeSensor(BambuLabEntity, SensorEntity):
+class BambuLabLoadedFilamentTypeSensor(BambuLabLoadedFilamentBaseSensor):
     """The type of the filament that is loaded in an extruder."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(
-        self, client: BambuLabClient, position: ExtruderPosition, key: str
-    ) -> None:
-        """Initialize the sensor."""
-        super().__init__(client)
-        self._position = position
-        self._attr_translation_key = key
-        self._attr_unique_id = f"{client.serial}_{key}"
-
     @override
     @property
     def native_value(self) -> str | None:
-        """Return the type of the filament, like PLA."""
-        filament = self._client.state.loaded_filament(self._position)
-        return None if filament is None else filament.type
+        """Return the type of the filament, like PLA, or that none is loaded."""
+        if not self._loaded:
+            return NO_FILAMENT_LOADED
+        return None if (filament := self._filament) is None else filament.type
 
 
 class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
