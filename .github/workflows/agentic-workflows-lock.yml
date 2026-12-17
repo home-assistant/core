@@ -38,7 +38,7 @@ jobs:
     permissions:
       contents: read # To check out the repository
     env:
-      GH_AW_VERSION: v1.4.0
+      GH_AW_VERSION: v1.4.8
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
