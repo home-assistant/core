@@ -9,14 +9,17 @@ from aiobambulab import (
     AmsFeature,
     AmsInfo,
     AmsModel,
+    AmsTray,
     Extruder,
     ExtruderPosition,
+    Filament,
     PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
     PrintState,
     SpeedProfile,
+    TrayState,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -150,6 +153,25 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
                 humidity=17,
                 temperature=20.6,
                 drying_remaining_minutes=0,
+                trays={
+                    0: AmsTray(
+                        id=0,
+                        filament=Filament(
+                            type="PLA",
+                            name="PLA Basic",
+                            color="00AE42FF",
+                            remaining=80,
+                        ),
+                        state=TrayState.LOADED,
+                    ),
+                    1: AmsTray(
+                        id=1,
+                        filament=Filament(type="PETG", color="FFFFFFFF"),
+                        state=TrayState.READY,
+                    ),
+                    2: AmsTray(id=2, filament=Filament(), state=TrayState.READY),
+                    3: AmsTray(id=3),
+                },
             ),
             128: Ams(
                 id=128,
@@ -157,6 +179,18 @@ def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
                 humidity=15,
                 temperature=18.5,
                 drying_remaining_minutes=90,
+                trays={
+                    0: AmsTray(
+                        id=0,
+                        filament=Filament(
+                            type="TPU",
+                            name="TPU for AMS",
+                            color="000000FF",
+                            remaining=45,
+                        ),
+                        state=TrayState.READY,
+                    ),
+                },
             ),
         },
     )

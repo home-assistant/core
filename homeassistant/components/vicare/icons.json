@@ -212,10 +212,16 @@
     "get_circulation_schedule": {
       "service": "mdi:calendar-search"
     },
+    "get_hot_water_schedule": {
+      "service": "mdi:calendar-search"
+    },
     "schedule_holiday": {
       "service": "mdi:beach"
     },
     "set_circulation_schedule": {
+      "service": "mdi:calendar-clock"
+    },
+    "set_hot_water_schedule": {
       "service": "mdi:calendar-clock"
     },
     "set_vicare_mode": {
