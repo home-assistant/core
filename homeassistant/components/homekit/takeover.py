@@ -123,8 +123,8 @@ async def async_take_over(
             await manager.async_remove_entry(entry_id)
         except Exception:
             _LOGGER.exception("Could not remove merged HomeKit bridge %s", entry_id)
-            # Its buttons and doorbells are on the bridge they moved to
-            _async_drop_devices(hass, entry_id, plan.device_moves)
+            # Its buttons and doorbells moved, or another bridge has them already
+            _async_drop_devices(hass, entry_id)
             # It still has the name the main bridge took
             if entry_id in names_if_kept:
                 _async_update_bridge(
@@ -259,16 +259,13 @@ def _main_bridge_names(
 
 
 @callback
-def _async_drop_devices(
-    hass: HomeAssistant, entry_id: str, devices: Collection[str]
-) -> None:
-    """Take buttons and doorbells off a bridge."""
+def _async_drop_devices(hass: HomeAssistant, entry_id: str) -> None:
+    """Take every button and doorbell off a bridge."""
     if (entry := hass.config_entries.async_get_entry(entry_id)) is None:
         return
-    current: list[str] = entry_config(entry).get(CONF_DEVICES, [])
-    if (kept := [d for d in current if d not in devices]) != current:
+    if entry_config(entry).get(CONF_DEVICES):
         hass.config_entries.async_update_entry(
-            entry, options={**entry.options, CONF_DEVICES: kept}
+            entry, options={**entry.options, CONF_DEVICES: []}
         )
 
 

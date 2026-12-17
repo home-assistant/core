@@ -343,7 +343,7 @@ async def test_preview_rules(hass: HomeAssistant) -> None:
     )
     assert preview.added == []
     assert preview.no_longer_matching == []
-    # One the current rules already don't share is not lost by the change
+    # An entity the current rules already don't share is not lost by the change
     preview = async_preview_rules(
         hass,
         lights.with_always(["light.porch"]),
