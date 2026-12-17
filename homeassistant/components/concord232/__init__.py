@@ -42,10 +42,10 @@ class YamlImport:
     """The YAML blocks of one server that wait to be imported."""
 
     blocks: list[ConfigType] = field(default_factory=list)
-    # Serializes the import flows of the server, see _async_import_pending
+    # Serializes the import flows of the server
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel_timer: CALLBACK_TYPE | None = None
-    # The IGNORED_YAML_KEYS the blocks of this server have set since startup
+    # The IGNORED_YAML_KEYS seen in the blocks of this server
     ignored_keys: set[str] = field(default_factory=set)
 
 
@@ -81,17 +81,10 @@ def build_url(host: str, port: int) -> str:
 
 @callback
 def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
-    """Queue a platform's YAML configuration for import through the config flow.
+    """Queue a platform's YAML configuration for import.
 
-    The alarm and binary sensor platforms each set up one or more YAML
-    blocks of the same server, at moments that depend on how long the setup
-    of each platform takes. The blocks are collected per server and imported
-    together once no new block arrived for IMPORT_DEBOUNCE seconds. The
-    entry is then created or updated once with the combined configuration,
-    so it does not reload once per block on every start.
-
-    The platform setup does not wait for the import, so the debounce does
-    not delay the startup of Home Assistant.
+    The blocks of a server are imported together, so its entry is written
+    once instead of reloading per block.
     """
     server = (normalize_host(config[CONF_HOST]), config[CONF_PORT])
     imports = hass.data.get(DATA_YAML_IMPORTS)
@@ -124,16 +117,10 @@ def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
 async def _async_import_pending(
     hass: HomeAssistant, server: tuple[str, int], pending: YamlImport
 ) -> None:
-    """Import the collected YAML blocks of a server with one import flow.
-
-    The lock spans the entire flow, including entry registration. Blocks
-    that arrive while a flow is still waiting for a slow server are
-    imported by a second flow, which then sees the entry of the first and
-    merges into it instead of creating a duplicate. The lock is scoped to
-    the server, so a slow server does not hold up the import of another.
-    """
+    """Import the collected YAML blocks of a server with one import flow."""
     if pending.ignored_keys:
         _async_report_ignored_keys(hass, server, sorted(pending.ignored_keys))
+    # Held until the entry exists, so a later flow merges instead of duplicating
     async with pending.lock:
         if not pending.blocks:
             # The flow of an earlier timer already imported these blocks
@@ -148,12 +135,7 @@ async def _async_import_pending(
 def _async_report_ignored_keys(
     hass: HomeAssistant, server: tuple[str, int], keys: list[str]
 ) -> None:
-    """Report YAML platform options that no longer apply to the entities.
-
-    The entities of a config entry are not created in an entity namespace
-    and are polled at the interval of the platform. Without unique IDs the
-    entities cannot be migrated to their old entity IDs.
-    """
+    """Report YAML platform options that no longer apply."""
     host, port = server
     _LOGGER.warning(
         "The YAML configuration of the Concord232 server at %s:%s sets %s, "
@@ -180,15 +162,10 @@ def _async_report_ignored_keys(
 
 
 def _connect(url: str) -> concord232_client.Client:
-    """Connect to the server and load the zones the sensors are built from.
-
-    Both platforms poll this client from their own executor threads. The
-    server sets no cookies and the client never mutates session headers, so
-    sharing one requests.Session is safe.
-    """
+    """Connect to the server and load its zones."""
+    # Both platforms poll this client; it never mutates its requests session
     client = concord232_client.Client(url)
-    # The server returns zones in varying order; unnamed zones would otherwise
-    # map to different entities on every start
+    # The server returns zones in varying order
     client.zones = sorted(client.list_zones(), key=lambda zone: zone["number"])
     client.last_zone_update = dt_util.utcnow()
     return client

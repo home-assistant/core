@@ -43,8 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 DATA_IMPORTED_ALARMS: HassKey[set[tuple[str, int]]] = HassKey(
     f"{DOMAIN}_imported_alarms"
 )
-# Zone options of the binary sensor YAML blocks imported since startup, per
-# server: the zones every block excludes and the merged device classes
+# Per server: the zones every imported block excludes, the merged device classes
 DATA_IMPORTED_ZONES: HassKey[dict[tuple[str, int], tuple[set[int], dict[str, str]]]] = (
     HassKey(f"{DOMAIN}_imported_zones")
 )
@@ -72,32 +71,25 @@ OPTIONS_SCHEMA = probatio.Schema(
 )
 
 
-# The abort reasons of an import that failed, each with its own repair issue
+# The import abort reasons that have a repair issue
 IMPORT_ERRORS = ("cannot_connect", "invalid_host")
 
 
 def _normalize_mode(mode: str) -> str:
-    """Return the arm-home mode for the mode of a YAML alarm panel.
-
-    The YAML schema accepted any string and only an exact "silent" armed
-    silently, so every other value keeps arming audibly. The options flow
-    only offers the known modes.
-    """
+    """Return the arm-home mode for the mode of a YAML alarm panel."""
+    # The YAML schema accepted any string; only an exact "silent" armed silently
     return MODE_SILENT if mode == MODE_SILENT else MODE_AUDIBLE
 
 
 def _try_connect(host: str, port: int) -> str | None:
-    """Return an error key, or None when a Concord232 server answers.
-
-    The endpoints the setup of an entry uses are checked, so an entry is
-    only created when it can be set up.
-    """
+    """Return an error key, or None when a Concord232 server answers."""
     try:
         url = build_url(host, port)
     except ValueError:
         return "invalid_host"
     try:
         client = concord232_client.Client(url)
+        # The endpoints the setup of an entry uses
         client.list_partitions()
         client.list_zones()
     # KeyError, TypeError: the host answered with JSON that is not concord232's
@@ -149,8 +141,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         """Import a config entry from YAML platform configuration."""
         host = normalize_host(import_data[CONF_HOST])
         port: int = import_data[CONF_PORT]
-        # The other YAML blocks of this server that wait to be imported are
-        # imported with this one, so the entry is only written once
+        # Import the queued blocks of this server too: one write of the entry
         blocks = [import_data]
         if pending := self.hass.data.get(DATA_YAML_IMPORTS, {}).get((host, port)):
             blocks += pending.blocks
@@ -252,13 +243,8 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         alarm_options: dict[str, Any],
         zone_options: dict[str, Any] | None,
     ) -> None:
-        """Merge imported YAML configuration into the entry it created earlier.
-
-        Nothing is written, and the entry does not reload, when the YAML
-        did not change since the last start.
-        """
-        # Name, code, mode and title only fill gaps: the UI can change
-        # code and mode, and the name must stay what the panel started with
+        """Merge imported YAML configuration into the entry it created earlier."""
+        # Only fill gaps: the UI owns code and mode, the name sets the entity ID
         options = {**alarm_options, **entry.options}
         if zone_options is not None:
             # Zone options have no UI, so the sensor YAML stays authoritative
@@ -297,13 +283,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_aggregate_zone_options(
         self, host: str, port: int, import_data: dict[str, Any]
     ) -> dict[str, Any]:
-        """Return the zone options of all sensor YAML blocks for a server.
-
-        Each YAML block used to create its own sensors, so a zone stays
-        excluded only when every block excludes it. The blocks imported so
-        far are kept in memory only: after a restart the aggregate is built
-        again from the YAML as it is then.
-        """
+        """Return the zone options of all sensor YAML blocks for a server."""
         exclude: set[int] = set(import_data.get(CONF_EXCLUDE_ZONES, ()))
         # JSON storage requires string keys
         zone_types: dict[str, str] = {
@@ -311,8 +291,10 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             for number, zone_type in import_data.get(CONF_ZONE_TYPES, {}).items()
             if number not in exclude
         }
+        # In memory only: rebuilt from the YAML on every start
         imported = self.hass.data.setdefault(DATA_IMPORTED_ZONES, {})
         if (previous := imported.get((host, port))) is not None:
+            # A zone stays excluded only when every block excludes it
             exclude &= previous[0]
             # The first block to set a zone's device class keeps it
             zone_types |= previous[1]
@@ -331,8 +313,7 @@ class Concord232OptionsFlow(OptionsFlow):
             options = {**user_input}
             # An explicit "" keeps a later YAML import from refilling a cleared code
             options.setdefault(CONF_CODE, "")
-            # The panel name and the zone options come from YAML only; this
-            # form does not expose them
+            # The form does not expose the YAML-only name and zone options
             for key in (CONF_NAME, CONF_EXCLUDE_ZONES, CONF_ZONE_TYPES):
                 if key in self.config_entry.options:
                     options[key] = self.config_entry.options[key]

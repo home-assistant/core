@@ -19,6 +19,7 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.concord232 import (
+    DATA_YAML_IMPORTS,
     IMPORT_DEBOUNCE,
     alarm_control_panel,
     async_import_yaml,
@@ -52,7 +53,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from .conftest import finish_yaml_import, import_yaml, setup_integration
+from .conftest import finish_yaml_import, setup_integration
 
 USER_INPUT = {CONF_HOST: "localhost", CONF_PORT: DEFAULT_PORT}
 ALARM_YAML = {
@@ -62,6 +63,7 @@ ALARM_YAML = {
     CONF_CODE: "1234",
     CONF_MODE: MODE_SILENT,
 }
+ALARM_PLATFORM_YAML = {ALARM_DOMAIN: {CONF_PLATFORM: DOMAIN, **ALARM_YAML}}
 
 
 @pytest.mark.usefixtures("mock_concord232_client")
@@ -280,14 +282,18 @@ async def test_yaml_sensor_platform_creates_entry(
 @pytest.mark.usefixtures("mock_concord232_client")
 async def test_later_sensor_import_adds_zone_options(hass: HomeAssistant) -> None:
     """Test sensor YAML added later adds its zone options to the entry."""
-    await import_yaml(hass, ALARM_YAML)
-    await hass.async_block_till_done()
+    assert await async_setup_component(hass, ALARM_DOMAIN, ALARM_PLATFORM_YAML)
+    await finish_yaml_import(hass)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert hass.states.get("alarm_control_panel.test_alarm") is not None
     assert len(hass.states.async_entity_ids(BINARY_SENSOR_DOMAIN)) == 2
 
-    await import_yaml(hass, {**USER_INPUT, CONF_EXCLUDE_ZONES: [2]})
-    await hass.async_block_till_done()
+    # The entry already set up the binary sensor component
+    await _async_set_up_yaml_blocks(
+        hass,
+        binary_sensor,
+        [{CONF_PLATFORM: DOMAIN, **USER_INPUT, CONF_EXCLUDE_ZONES: [2]}],
+    )
 
     assert entry.data == USER_INPUT
     assert hass.states.get("alarm_control_panel.test_alarm") is not None
@@ -666,17 +672,13 @@ async def test_concurrent_platform_imports_create_one_entry(
     hass: HomeAssistant,
 ) -> None:
     """Test simultaneous platform imports merge into a single entry."""
-    await import_yaml(
+    assert await async_setup_component(hass, ALARM_DOMAIN, ALARM_PLATFORM_YAML)
+    assert await async_setup_component(
         hass,
-        {
-            CONF_HOST: "localhost",
-            CONF_PORT: DEFAULT_PORT,
-            CONF_NAME: "Test Alarm",
-            CONF_CODE: "1234",
-            CONF_MODE: MODE_SILENT,
-        },
-        {CONF_HOST: "localhost", CONF_PORT: DEFAULT_PORT},
+        BINARY_SENSOR_DOMAIN,
+        {BINARY_SENSOR_DOMAIN: {CONF_PLATFORM: DOMAIN, **USER_INPUT}},
     )
+    await finish_yaml_import(hass)
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
@@ -958,8 +960,13 @@ async def test_slow_server_does_not_block_import_of_another_server(
         ),
     )
 
-    async_import_yaml(hass, {CONF_HOST: "slow.local", CONF_PORT: DEFAULT_PORT})
-    async_import_yaml(hass, USER_INPUT)
+    # Queued directly: the entry above already set up the platform components,
+    # and the debounce must pass without waiting for the slow server
+    for host in ("slow.local", "localhost"):
+        async_import_yaml(
+            hass,
+            binary_sensor.PLATFORM_SCHEMA({CONF_PLATFORM: DOMAIN, CONF_HOST: host}),
+        )
     _async_pass_import_debounce(hass)
     try:
         # Waiting for all tasks would wait for the slow server too
@@ -1399,6 +1406,8 @@ async def test_blocks_arriving_during_a_slow_import_are_merged_once(
         hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
     ) as mock_reload:
         try:
+            # Queued directly: platform setup cannot time each block against
+            # the running import flow
             async_import_yaml(hass, binary_sensor.PLATFORM_SCHEMA(TWO_SENSOR_BLOCKS[0]))
             _async_pass_import_debounce(hass)
             async with asyncio.timeout(5):
@@ -1434,7 +1443,13 @@ async def test_stopping_home_assistant_drops_the_pending_import(
     hass: HomeAssistant,
 ) -> None:
     """Test blocks that still wait for the debounce are not imported on stop."""
-    async_import_yaml(hass, USER_INPUT)
+    assert await async_setup_component(
+        hass,
+        BINARY_SENSOR_DOMAIN,
+        {BINARY_SENSOR_DOMAIN: {CONF_PLATFORM: DOMAIN, **USER_INPUT}},
+    )
+    await hass.async_block_till_done()
+    assert hass.data[DATA_YAML_IMPORTS][("localhost", DEFAULT_PORT)].blocks
     hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()
 
@@ -1578,8 +1593,8 @@ async def test_import_normalizes_mode(
 @pytest.mark.usefixtures("mock_concord232_client")
 async def test_options_flow_preserves_panel_name(hass: HomeAssistant) -> None:
     """Test saving code and mode keeps the imported panel name and entity."""
-    await import_yaml(hass, ALARM_YAML)
-    await hass.async_block_till_done()
+    assert await async_setup_component(hass, ALARM_DOMAIN, ALARM_PLATFORM_YAML)
+    await finish_yaml_import(hass)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
 
     result = await hass.config_entries.options.async_init(entry.entry_id)

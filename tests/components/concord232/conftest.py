@@ -2,14 +2,13 @@
 
 from collections.abc import Generator
 from datetime import timedelta
-from typing import Any
 from unittest.mock import MagicMock, create_autospec, patch
 
 from concord232 import client as concord232_client
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.concord232 import IMPORT_DEBOUNCE, async_import_yaml
+from homeassistant.components.concord232 import IMPORT_DEBOUNCE
 from homeassistant.components.concord232.const import DEFAULT_PORT, DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -65,10 +64,3 @@ async def finish_yaml_import(hass: HomeAssistant) -> None:
         hass, dt_util.utcnow() + timedelta(seconds=IMPORT_DEBOUNCE + 1)
     )
     await hass.async_block_till_done()
-
-
-async def import_yaml(hass: HomeAssistant, *blocks: dict[str, Any]) -> None:
-    """Queue YAML blocks the way the platforms do and wait for their import."""
-    for block in blocks:
-        async_import_yaml(hass, block)
-    await finish_yaml_import(hass)
