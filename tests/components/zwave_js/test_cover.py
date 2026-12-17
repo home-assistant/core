@@ -2574,6 +2574,54 @@ async def test_window_covering_position_discovery(
     )
 
 
+async def test_window_covering_position_and_slat_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    window_covering_outbound_bottom_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test the position value is primary on a node with position and slat values."""
+    node_state = copy.deepcopy(window_covering_outbound_bottom_state)
+    position_values = node_state["values"][:5]
+    assert {value["commandClass"] for value in position_values} == {
+        CommandClass.WINDOW_COVERING
+    }
+    node_state["values"].extend(
+        _rekey_window_covering_value(
+            value, WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE
+        )
+        for value in position_values
+    )
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    value_id_prefix = (
+        f"{client.driver.controller.home_id}.{node.node_id}"
+        f"-{CommandClass.WINDOW_COVERING}-0-{CURRENT_VALUE_PROPERTY}"
+    )
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        f"{value_id_prefix}-{WindowCoveringPropertyKey.OUTBOUND_BOTTOM}",
+    )
+    assert entity_id
+    assert (
+        entity_registry.async_get_entity_id(
+            COVER_DOMAIN,
+            DOMAIN,
+            f"{value_id_prefix}-{WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE}",
+        )
+        is None
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    assert supported_features & CoverEntityFeature.SET_POSITION
+    assert supported_features & CoverEntityFeature.SET_TILT_POSITION
+
+
 async def test_window_covering_slat_discovery(
     entity_registry: er.EntityRegistry,
     client: MagicMock,
