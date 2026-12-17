@@ -26,13 +26,7 @@ from simplipy.websocket import (
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_CODE,
-    CONF_CODE,
-    CONF_TOKEN,
-    CONF_USERNAME,
-    Platform,
-)
+from homeassistant.const import CONF_CODE, CONF_TOKEN, CONF_USERNAME, Platform
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import (
@@ -60,13 +54,10 @@ from .typing import SystemType
 
 type SimpliSafeConfigEntry = ConfigEntry[SimpliSafe]
 
-ATTR_CATEGORY = "category"
 ATTR_LAST_EVENT_CHANGED_BY = "last_event_changed_by"
 ATTR_LAST_EVENT_SENSOR_SERIAL = "last_event_sensor_serial"
 ATTR_LAST_EVENT_TYPE = "last_event_type"
 ATTR_LAST_EVENT_TYPE = "last_event_type"
-ATTR_MESSAGE = "message"
-ATTR_TIMESTAMP = "timestamp"
 
 WEBSOCKET_RECONNECT_RETRIES = 3
 WEBSOCKET_RETRY_DELAY = 5
@@ -109,7 +100,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 @callback
 def _async_register_base_station(
-    hass: HomeAssistant, entry: ConfigEntry, system: SystemType
+    hass: HomeAssistant, entry: SimpliSafeConfigEntry, system: SystemType
 ) -> None:
     """Register a new bridge."""
     device_registry = dr.async_get(hass)
@@ -141,7 +132,10 @@ def _async_register_base_station(
 
 @callback
 def _async_register_camera(
-    hass: HomeAssistant, entry: ConfigEntry, system: SystemType, camera: Camera
+    hass: HomeAssistant,
+    entry: SimpliSafeConfigEntry,
+    system: SystemType,
+    camera: Camera,
 ) -> None:
     """Register a camera device."""
     if not isinstance(system, SystemV3):
@@ -168,7 +162,9 @@ def _async_register_camera(
 
 
 @callback
-def _async_standardize_config_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+def _async_standardize_config_entry(
+    hass: HomeAssistant, entry: SimpliSafeConfigEntry
+) -> None:
     """Bring a config entry up to current standards."""
     if CONF_TOKEN not in entry.data:
         raise ConfigEntryAuthFailed(
@@ -220,7 +216,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SimpliSafeConfigEntry) -
 
     current_options = {**entry.options}
 
-    async def async_reload_entry(_: HomeAssistant, updated_entry: ConfigEntry) -> None:
+    async def async_reload_entry(
+        _: HomeAssistant, updated_entry: SimpliSafeConfigEntry
+    ) -> None:
         """Handle an options update.
 
         This method will get called in two scenarios:
@@ -248,7 +246,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: SimpliSafeConfigEntry) 
 class SimpliSafe:
     """Define a SimpliSafe data object."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, api: API) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: SimpliSafeConfigEntry, api: API
+    ) -> None:
         """Initialize."""
         self._api = api
         self._hass = hass
@@ -290,10 +290,10 @@ class SimpliSafe:
             self._hass.bus.async_fire(
                 EVENT_SIMPLISAFE_NOTIFICATION,
                 event_data={
-                    ATTR_CATEGORY: notification.category,
-                    ATTR_CODE: notification.code,
-                    ATTR_MESSAGE: text,
-                    ATTR_TIMESTAMP: notification.timestamp,
+                    "category": notification.category,
+                    "code": notification.code,
+                    "message": text,
+                    "timestamp": notification.timestamp,
                 },
             )
 

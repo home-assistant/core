@@ -6,16 +6,13 @@ from typing import Any, override
 import probatio
 from solaredged import SolarEdge, SolarEdgeConnectionError, SolarEdgeError
 
-from homeassistant.components.modbus import async_get_temporary_unit
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigEntryState,
-    ConfigFlow,
-    ConfigFlowResult,
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
 )
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.data_entry_flow import section
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -37,6 +34,7 @@ from .const import (
     TYPE_SERIAL,
     TYPE_TCP,
 )
+from .coordinator import SolarEdgeModbusConfigEntry
 from .entity import inverter_name
 from .helpers import create_modbus_params
 
@@ -103,7 +101,7 @@ def _flatten(connection_type: str, user_input: dict[str, Any]) -> dict[str, Any]
     return data
 
 
-def _needs_relink(entry: ConfigEntry, data: Mapping[str, Any]) -> bool:
+def _needs_relink(entry: SolarEdgeModbusConfigEntry, data: Mapping[str, Any]) -> bool:
     """Whether probing these settings clashes with the connection in use.
 
     Everything talking to one device shares a single connection, which cannot
@@ -308,8 +306,8 @@ class SolarEdgeModbusFlowHandler(ConfigFlow, domain=DOMAIN):
                 solaredge = await SolarEdge.async_probe(unit)
                 # Identity (serial number, model name) is read on the first refresh.
                 report = await solaredge.async_update()
-        except HomeAssistantError, SolarEdgeConnectionError:
-            # HomeAssistantError: the device is already in use over different
+        except ModbusDeviceInUseError, SolarEdgeConnectionError:
+            # ModbusDeviceInUseError: the device is already in use over different
             # link settings, which one connection cannot honour.
             return {"base": "cannot_connect"}, None
         except SolarEdgeError:

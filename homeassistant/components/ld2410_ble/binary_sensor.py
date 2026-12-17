@@ -59,7 +59,6 @@ class LD2410BLEBinarySensor(
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
-        self._coordinator = coordinator
         self._key = description.key
         self._device = device
         self.entity_description = description
@@ -81,4 +80,4 @@ class LD2410BLEBinarySensor(
     @override
     def available(self) -> bool:
         """Unavailable if coordinator isn't connected."""
-        return self._coordinator.connected and super().available
+        return self.coordinator.connected and super().available

@@ -9,14 +9,16 @@ from uuid import UUID
 
 from panasonic_viera import EncryptionRequired, Keys, RemoteControl, SOAPError
 import probatio
+from probatio.humanize import humanize_error
 
 from homeassistant.components.media_player import MediaPlayerState, MediaType
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_MAC, CONF_NAME, CONF_PORT, Platform
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import format_mac
-from homeassistant.helpers.script import Script
+from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -99,8 +101,21 @@ async def async_setup_entry(
     host = config[CONF_HOST]
     port = config[CONF_PORT]
 
-    if (on_action := config[CONF_ON_ACTION]) is not None:
-        on_action = Script(hass, on_action, config[CONF_NAME], DOMAIN)
+    on_action: Script | None = None
+    if (actions := config[CONF_ON_ACTION]) is not None:
+        try:
+            validated_actions = await async_validate_actions_config(hass, actions)
+        except (probatio.Invalid, HomeAssistantError) as err:
+            _LOGGER.error(
+                "Invalid %s for %s: %s",
+                CONF_ON_ACTION,
+                config[CONF_HOST],
+                humanize_error(actions, err)
+                if isinstance(err, probatio.Invalid)
+                else err,
+            )
+        else:
+            on_action = Script(hass, validated_actions, config[CONF_NAME], DOMAIN)
 
     params = {}
     if CONF_APP_ID in config and CONF_ENCRYPTION_KEY in config:
@@ -295,6 +310,26 @@ class Remote:
         device_info = await self._handle_errors(self._control.get_device_info)
         _LOGGER.debug("Fetched device info: %s", str(device_info))
         return device_info
+
+    async def async_fetch_device_info(self) -> dict[str, Any] | None:
+        """Return the description the TV serves now, None when it is unreachable.
+
+        Unlike async_get_device_info, this leaves the state the entities report
+        alone, so a failed fetch cannot mark the TV off.
+        """
+        if self._control is None:
+            await self.async_create_remote_control()
+            if self._control is None:
+                return None
+        try:
+            device_info = await self._hass.async_add_executor_job(
+                self._control.get_device_info
+            )
+        except OSError as err:
+            _LOGGER.error("Could not fetch the device description: %s", err)
+            return None
+        else:
+            return device_info
 
     async def _handle_errors[_R, *_Ts](
         self, func: Callable[[*_Ts], _R], *args: *_Ts

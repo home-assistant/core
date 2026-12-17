@@ -48,7 +48,6 @@ from .const import (
     DOMAIN,
 )
 from .data import ProtectData, ProtectDeviceType
-from .migrate import async_is_new_private_only_entity
 from .utils import _async_unifi_mac_from_hass
 
 _LOGGER = logging.getLogger(__name__)
@@ -223,11 +222,6 @@ def _async_device_entities(
                 continue
 
             if not _async_capability_supported(public, device, description):
-                continue
-
-            if async_is_new_private_only_entity(
-                data.hass, device.model, device.mac, description.key
-            ):
                 continue
 
             entities.append(
@@ -513,6 +507,7 @@ class ProtectIsOnEntity(BaseProtectEntity):
     _attr_is_on: bool | None
     entity_description: ProtectEntityDescription
 
+    @callback
     @override
     def _async_update_device_from_protect(self, device: ProtectDeviceType) -> None:
         super()._async_update_device_from_protect(device)
@@ -557,8 +552,8 @@ class ProtectDeviceEntity(BaseProtectEntity):
 class ProtectPublicChannelEntity[ChannelT, ChannelIdT = int](ProtectDeviceEntity):
     """Base for an entity tracking one channel of a public device.
 
-    Alarm hub zones, relay inputs and outputs and chime ring settings are
-    channels of their device. The entity goes unavailable while its channel
+    Relay inputs and outputs and chime ring settings are channels of their
+    device. The entity goes unavailable while its channel
     cannot be read, on top of the device's availability. In hybrid the device
     can be the private one; the channel is read from its public mirror.
     """
@@ -637,27 +632,6 @@ class EventEntityMixin(ProtectDeviceEntity):
     )
     _event: Event | None = None
     _event_end: datetime | None = None
-
-    @callback
-    def _set_event_done(self) -> None:
-        """Clear the event and state."""
-
-    @callback
-    def _set_event_attrs(self, event: Event) -> None:
-        """Set event attrs."""
-        self._attr_extra_state_attributes = {
-            ATTR_EVENT_ID: event.id,
-            ATTR_EVENT_SCORE: event.score,
-        }
-
-    @callback
-    def _async_event_with_immediate_end(self) -> None:
-        # If the event is so short that the detection is received
-        # in the same message as the end of the event we need to write
-        # state and than clear the event and write state again.
-        self.async_write_ha_state()
-        self._set_event_done()
-        self.async_write_ha_state()
 
     @callback
     def _event_already_ended(
