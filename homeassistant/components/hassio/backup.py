@@ -871,18 +871,18 @@ async def backup_addon_before_update(
             raise HomeAssistantError(f"Error deleting old backups: {err}") from err
 
 
-async def backup_core_before_update(hass: HomeAssistant) -> None:
-    """Prepare for updating core."""
+async def backup_core_before_update(hass: HomeAssistant) -> str:
+    """Back up Core and return the Supervisor job ID."""
     backup_manager = async_get_backup_manager(hass)
     client = get_supervisor_client(hass)
 
     try:
         if backup_manager.config.data.create_backup.agent_ids:
             # Create a backup with automatic settings
-            await backup_manager.async_create_automatic_backup()
+            backup = await backup_manager.async_create_automatic_backup()
         else:
             # Create a manual backup
-            await backup_manager.async_create_backup(
+            backup = await backup_manager.async_create_backup(
                 agent_ids=[await _default_agent(client)],
                 include_addons=None,
                 include_all_addons=False,
@@ -894,3 +894,4 @@ async def backup_core_before_update(hass: HomeAssistant) -> None:
             )
     except BackupManagerError as err:
         raise HomeAssistantError(f"Error creating backup: {err}") from err
+    return backup.backup_job_id

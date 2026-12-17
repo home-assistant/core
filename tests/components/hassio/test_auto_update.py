@@ -545,23 +545,35 @@ def supervisor_update_available(supervisor_info: AsyncMock) -> AsyncMock:
     return supervisor_info
 
 
-@pytest.fixture
+@pytest.fixture(
+    params=[
+        pytest.param(False, id="without-backup"),
+        pytest.param(True, id="with-backup"),
+    ]
+)
 async def pending_supervisor_restart(
     hass: HomeAssistant,
+    request: pytest.FixtureRequest,
     hass_storage: dict[str, Any],
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     supervisor_update_available: AsyncMock,
 ) -> None:
     """Start a scheduled Core update that requires a Supervisor update."""
-    await _setup_scheduled(
-        hass,
-        hass_storage,
-        freezer,
-        _local(22, 3, 30),
-        first_seen={"2026.10.2": _local(19, 2)},
-    )
+    with patch(
+        "homeassistant.components.hassio.backup.backup_core_before_update",
+        return_value=uuid4().hex,
+    ) as backup:
+        await _setup_scheduled(
+            hass,
+            hass_storage,
+            freezer,
+            _local(22, 3, 30),
+            first_seen={"2026.10.2": _local(19, 2)},
+            options={**ENABLED, "core_backup_before_update": request.param},
+        )
 
+    assert backup.await_count == int(request.param)
     supervisor_client.supervisor.update.assert_awaited_once_with()
     supervisor_client.homeassistant.update.assert_not_awaited()
     supervisor_update_available.return_value = replace(
@@ -592,12 +604,23 @@ async def test_installs_patch_in_window(
 
 
 @pytest.mark.usefixtures("pending_supervisor_restart")
-async def test_other_update_after_supervisor_restart(
-    hass: HomeAssistant, supervisor_client: AsyncMock, jobs_info: AsyncMock
+@pytest.mark.parametrize(
+    "job_name",
+    [
+        pytest.param("home_assistant_core_update", id="core-update"),
+        pytest.param("backup_manager_partial_backup", id="backup"),
+    ],
+)
+async def test_other_job_after_supervisor_restart(
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    jobs_info: AsyncMock,
+    job_name: str,
 ) -> None:
-    """Do not start a second Core update if Supervisor reports one on restart."""
+    """Do not install Core if Supervisor reports another update or backup on restart."""
     jobs_info.return_value = replace(
-        jobs_info.return_value, jobs=[_core_update_job(done=False)]
+        jobs_info.return_value,
+        jobs=[replace(_core_update_job(done=False), name=job_name)],
     )
     supervisor_started(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -1185,18 +1208,16 @@ async def test_own_backup_job_after_backup(
 ) -> None:
     """Test our own backup still showing as running does not stop the update."""
 
-    async def backup_still_listed(hass: HomeAssistant) -> None:
+    async def backup_still_listed(hass: HomeAssistant) -> str:
+        job = replace(
+            _core_update_job(done=False), name="backup_manager_partial_backup"
+        )
         async_dispatcher_send(
             hass,
             EVENT_SUPERVISOR_EVENT,
-            {
-                "event": "job",
-                "data": {
-                    **_core_update_job(done=False).to_dict(),
-                    "name": "backup_manager_partial_backup",
-                },
-            },
+            {"event": "job", "data": job.to_dict()},
         )
+        return job.uuid.hex
 
     with patch(
         "homeassistant.components.hassio.backup.backup_core_before_update",

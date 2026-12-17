@@ -400,12 +400,13 @@ class AutoUpdateManager:
         return not isinstance(backup_manager.last_event, IdleEvent)
 
     @callback
-    def _async_backup_job_running(self) -> bool:
-        """Return if Supervisor runs a backup job."""
+    def _async_backup_job_running(self, own_job_id: str | None = None) -> bool:
+        """Return if Supervisor runs a backup job other than our completed backup."""
         return any(
             job.done is False
             and job.name is not None
             and job.name.startswith(_BUSY_JOB_PREFIX)
+            and job.uuid.hex != own_job_id
             for job in self._hass.data[JOBS_COORDINATOR].current_jobs
         )
 
@@ -432,7 +433,7 @@ class AutoUpdateManager:
         return self._async_eligible_version(now)
 
     @callback
-    def _async_can_install(self, version: str, backup: bool) -> bool:
+    def _async_can_install(self, version: str, backup_job_id: str | None) -> bool:
         """Recheck the release and running jobs before each install."""
         # The window only bounds the start. Supervisor may still list our
         # backup job after the backup manager has returned to idle.
@@ -440,7 +441,7 @@ class AutoUpdateManager:
             self._async_eligible_version(dt_util.now()) != version
             or self._async_is_unsafe()
             or self._async_backup_manager_busy()
-            or (not backup and self._async_backup_job_running())
+            or self._async_backup_job_running(backup_job_id)
         ):
             _LOGGER.info(
                 "Not installing Home Assistant %s automatically, "
@@ -479,24 +480,21 @@ class AutoUpdateManager:
         self._attempted_window = window
         await self._store.async_save(self._data_to_save())
 
-        backup = bool(
-            async_get_update_options(self._hass, self._entry)[
-                OPTION_CORE_BACKUP_BEFORE_UPDATE
-            ]
-        )
-
+        backup_job_id = None
         try:
-            if backup:
+            if async_get_update_options(self._hass, self._entry)[
+                OPTION_CORE_BACKUP_BEFORE_UPDATE
+            ]:
                 from .backup import backup_core_before_update  # noqa: PLC0415
 
-                await backup_core_before_update(self._hass)
+                backup_job_id = await backup_core_before_update(self._hass)
 
-            if not self._async_can_install(version, backup):
+            if not self._async_can_install(version, backup_job_id):
                 return
 
             await async_update_supervisor_if_needed(self._hass)
 
-            if not self._async_can_install(version, backup):
+            if not self._async_can_install(version, backup_job_id):
                 return
 
             _LOGGER.info("Installing Home Assistant %s automatically", version)
