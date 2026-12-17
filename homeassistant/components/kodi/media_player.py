@@ -143,6 +143,8 @@ class KodiEntity(MediaPlayerEntity):
         self._app_properties = {}
         self._media_position_updated_at = None
         self._media_position = None
+        # Asks a running refresh to read Kodi once more
+        self._refresh_requested = False
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uid)},
@@ -171,23 +173,17 @@ class KodiEntity(MediaPlayerEntity):
     def async_on_speed_event(self, sender, data):
         """Handle player changes between playing and paused."""
         self._properties["speed"] = data["player"]["speed"]
-
-        if not hasattr(data["item"], "id"):
-            # If no item id is given, perform a full update
-            force_refresh = True
-        else:
-            # If a new item is playing, force a complete refresh
-            force_refresh = data["item"]["id"] != self._item.get("id")
-
-        self.async_schedule_update_ha_state(force_refresh)
+        self._async_request_refresh()
 
     @callback
     def async_on_stop(self, sender, data):
         """Handle the stop of the player playback."""
         # Prevent stop notifications which are sent after quit notification
-        if self._kodi_is_off:
+        if self._manager.version is None and self._kodi_is_off:
             return
 
+        # A refresh asked for before the stop could undo what Kodi reports after it
+        self._refresh_requested = False
         self._reset_state([])
         self.async_write_ha_state()
 
@@ -229,49 +225,73 @@ class KodiEntity(MediaPlayerEntity):
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Subscribe to the notifications of Kodi."""
-        if not self._connection.can_subscribe:
-            return
+        """Subscribe to the notifications of Kodi and read the first state."""
+        if self._connection.can_subscribe:
+            for notification, handler in (
+                ("Player.OnPause", self.async_on_speed_event),
+                ("Player.OnPlay", self.async_on_speed_event),
+                ("Player.OnAVStart", self.async_on_speed_event),
+                ("Player.OnAVChange", self.async_on_speed_event),
+                ("Player.OnResume", self.async_on_speed_event),
+                ("Player.OnSpeedChanged", self.async_on_speed_event),
+                ("Player.OnSeek", self.async_on_speed_event),
+                ("Player.OnStop", self.async_on_stop),
+                ("Application.OnVolumeChanged", self.async_on_volume_changed),
+                ("Other.OnKeyPress", self.async_on_key_press),
+            ):
+                self.async_on_remove(self._connection.subscribe(notification, handler))
+            self.async_on_remove(
+                self._manager.async_add_listener(self._async_connection_changed)
+            )
+            if self._manager.version is None:
+                return
+            self._async_update_device()
 
-        for notification, handler in (
-            ("Player.OnPause", self.async_on_speed_event),
-            ("Player.OnPlay", self.async_on_speed_event),
-            ("Player.OnAVStart", self.async_on_speed_event),
-            ("Player.OnAVChange", self.async_on_speed_event),
-            ("Player.OnResume", self.async_on_speed_event),
-            ("Player.OnSpeedChanged", self.async_on_speed_event),
-            ("Player.OnSeek", self.async_on_speed_event),
-            ("Player.OnStop", self.async_on_stop),
-            ("Application.OnVolumeChanged", self.async_on_volume_changed),
-            ("Other.OnKeyPress", self.async_on_key_press),
-        ):
-            self.async_on_remove(self._connection.subscribe(notification, handler))
-        self.async_on_remove(
-            self._manager.async_add_listener(self._async_connection_changed)
-        )
-
-        if self._manager.version is not None:
-            self._async_connection_changed()
+        # The first state is written when this returns, so it waits for Kodi
+        await self.async_device_update(warning=False)
 
     @callback
     def _async_connection_changed(self) -> None:
         """Refresh the state after a connect, reset it when Kodi is gone."""
-        if (sw_version := self._manager.version) is None:
+        if self._manager.version is None:
             self._reset_state()
             self.async_write_ha_state()
             return
 
+        self._async_update_device()
+        self._async_request_refresh()
+
+    @callback
+    def _async_request_refresh(self) -> None:
+        """Refresh the state, or once more when a refresh runs now."""
+        self._refresh_requested = True
+        self.async_schedule_update_ha_state(True)
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Drop a refresh requested before the notifications were removed."""
+        self._refresh_requested = False
+
+    @callback
+    def _async_update_device(self) -> None:
+        """Store the Kodi version on the device."""
         if self.device_entry:
             dr.async_get(self.hass).async_update_device(
-                self.device_entry.id, sw_version=sw_version
+                self.device_entry.id, sw_version=self._manager.version
             )
             self._device_id = self.device_entry.id
 
-        self.async_schedule_update_ha_state(True)
-
-    @cmd
     async def async_update(self) -> None:
         """Retrieve latest state."""
+        # Home Assistant drops an update requested while this one runs
+        self._refresh_requested = True
+        while self._refresh_requested:
+            self._refresh_requested = False
+            await self._async_update_state()
+
+    @cmd
+    async def _async_update_state(self) -> None:
+        """Retrieve the state of Kodi and of the playing item."""
         if not self._connection.connected:
             self._reset_state()
             return
