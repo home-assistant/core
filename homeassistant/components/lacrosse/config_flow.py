@@ -173,11 +173,6 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the supported sensor subentry flow."""
         return {"sensor": LaCrosseSensorSubentryFlow}
 
-    def __init__(self) -> None:
-        """Initialize the config flow."""
-        self._data: dict[str, Any] = {}
-        self._sensors: dict[str, dict[str, Any]] = {}
-
     async def async_step_import(self, import_config: ConfigType) -> ConfigFlowResult:
         """Import a config entry from configuration.yaml (sensor platform)."""
         resolved_device = await self.hass.async_add_executor_job(
@@ -225,10 +220,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
             if error := await _async_test_connection(self.hass, data):
                 errors["base"] = error
             else:
-                self._data = data
-                return self.async_create_entry(
-                    title=self._data[CONF_DEVICE], data=self._data
-                )
+                return self.async_create_entry(title=data[CONF_DEVICE], data=data)
 
         return self.async_show_form(
             step_id="user",
