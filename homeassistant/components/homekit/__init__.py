@@ -54,14 +54,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.entityfilter import (
-    BASE_FILTER_SCHEMA,
-    CONF_EXCLUDE_DOMAINS,
-    CONF_EXCLUDE_ENTITIES,
-    CONF_INCLUDE_DOMAINS,
-    CONF_INCLUDE_ENTITIES,
-    FILTER_SCHEMA,
-)
+from homeassistant.helpers.entityfilter import BASE_FILTER_SCHEMA
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import IntegrationNotFound, async_get_integration
@@ -124,14 +117,18 @@ from .const import (
 )
 from .iidmanager import AccessoryIIDStorage
 from .linked_sensors import DeviceLookup, async_device_lookup, linked_sensors
-from .manager import AppleHomeManager, accessory_entity_id
+from .manager import (
+    AppleHomeManager,
+    accessory_entity_id,
+    accessory_is_pinned,
+    async_pin_legacy_accessory,
+)
 from .models import (
     HomeKitConfigEntry,
     HomeKitEntryData,
     entry_config,
     entry_is_accessory,
 )
-from .rules import legacy_filter_shares
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
 from .util import (
@@ -360,8 +357,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
 
     async def _async_start_homekit(hass: HomeAssistant) -> None:
         if entry_is_accessory(entry):
-            if not _accessory_is_pinned(entry):
-                _async_pin_legacy_accessory(hass, entry)
+            if not accessory_is_pinned(entry):
+                async_pin_legacy_accessory(hass, entry)
         # A legacy bridge would otherwise start without its accessories
         elif not await hass.data[DATA_MANAGER].async_wait_ready(entry.entry_id):
             return
@@ -376,57 +373,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
             await homekit.async_start()
 
     entry.async_on_unload(async_at_started(hass, _async_start_homekit))
-
-
-def _accessory_is_pinned(entry: HomeKitConfigEntry) -> bool:
-    """Return if an accessory's filter names just the one entity it pairs."""
-    entity_filter = entry_config(entry).get(CONF_FILTER, {})
-    # Excluding a domain or pattern makes it take entities it does not name
-    return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not any(
-        values for key, values in entity_filter.items() if key != CONF_INCLUDE_ENTITIES
-    )
-
-
-@callback
-def _async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
-    """Store the entity a YAML accessory pairs, picked as it was at every start.
-
-    That is the first state its filter takes, not the first entity it names.
-    """
-    config = entry_config(entry)
-    entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
-    ent_reg = er.async_get(hass)
-    entity_id = next(
-        (
-            state.entity_id
-            for state in hass.states.async_all()
-            if legacy_filter_shares(
-                entity_filter, state.entity_id, ent_reg.async_get(state.entity_id)
-            )
-        ),
-        None,
-    )
-    if entity_id is None:
-        _LOGGER.warning(
-            "HomeKit accessory %s pairs no entity, nothing matches its filter: %s",
-            entry.title,
-            config.get(CONF_FILTER, {}),
-        )
-        return
-    options = {
-        **entry.options,
-        CONF_FILTER: {
-            CONF_INCLUDE_DOMAINS: [],
-            CONF_INCLUDE_ENTITIES: [entity_id],
-            CONF_EXCLUDE_DOMAINS: [],
-            CONF_EXCLUDE_ENTITIES: [],
-        },
-    }
-    # The accessory starts with it right away, so saved first to keep the
-    # update listener from reloading it
-    entry.runtime_data.saved_config = deepcopy({**entry.data, **options})
-    hass.config_entries.async_update_entry(entry, options=options)
-    hass.data[DATA_MANAGER].async_schedule_reconcile()
 
 
 def _accessory_entity_ids(entry: HomeKitConfigEntry) -> list[str]:
