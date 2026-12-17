@@ -1,18 +1,29 @@
 """The tests for the Logger component."""
 
 from collections import defaultdict
+import datetime as dt
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from pytest_homeassistant.common import async_call_logger_set_level
+from pytest_homeassistant.common import (
+    MockUser,
+    async_call_logger_set_level,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
+)
 
 from homeassistant.components import logger
 from homeassistant.components.logger import DOMAIN, LOGSEVERITY
 from homeassistant.components.logger.const import LoggerService, LoggerServiceArgument
-from homeassistant.core import HomeAssistant
+from homeassistant.components.logger.helpers import SAVE_DELAY_LONG
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 HASS_NS = "unused.homeassistant"
 COMPONENTS_NS = f"{HASS_NS}.components"
@@ -454,3 +465,195 @@ async def test_can_set_integration_level_from_store(
 
     assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.DEBUG) is False
     assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.WARNING) is True
+
+    _reset_logging()
+
+
+async def test_chattier_log_level_wins_1(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test chattier log level in store takes precedence."""
+    hass_storage["core.logger"] = {
+        "data": {
+            "logs": {
+                INTEGRATION_NS: {
+                    "level": "DEBUG",
+                    "persistence": "once",
+                    "type": "module",
+                },
+            }
+        },
+        "key": "core.logger",
+        "version": 1,
+    }
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            "logger": {
+                "logs": {
+                    INTEGRATION_NS: "warning",
+                }
+            }
+        },
+    )
+
+    assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.DEBUG) is True
+    assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.WARNING) is True
+
+    _reset_logging()
+
+
+async def test_chattier_log_level_wins_2(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test chattier log level in yaml takes precedence."""
+    hass_storage["core.logger"] = {
+        "data": {
+            "logs": {
+                INTEGRATION_NS: {
+                    "level": "WARNING",
+                    "persistence": "once",
+                    "type": "module",
+                },
+            }
+        },
+        "key": "core.logger",
+        "version": 1,
+    }
+    assert await async_setup_component(
+        hass, DOMAIN, {"logger": {"logs": {INTEGRATION_NS: "debug"}}}
+    )
+
+    assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.DEBUG) is True
+    assert logging.getLogger(INTEGRATION_NS).isEnabledFor(logging.WARNING) is True
+
+    _reset_logging()
+
+
+async def test_log_once_removed_from_store(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Test logs with persistence "once" are removed from the store at startup."""
+    store_contents = {
+        "data": {
+            "logs": {
+                ZONE_NS: {"type": "module", "level": "DEBUG", "persistence": "once"}
+            }
+        },
+        "key": "core.logger",
+        "version": 1,
+    }
+    hass_storage["core.logger"] = store_contents
+
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    assert hass_storage["core.logger"]["data"] == store_contents["data"]
+
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + dt.timedelta(seconds=SAVE_DELAY_LONG)
+    )
+    await hass.async_block_till_done()
+
+    assert hass_storage["core.logger"]["data"] == {"logs": {}}
+
+
+@pytest.mark.parametrize("service", ["set_level", "set_default_level"])
+async def test_services_require_admin(
+    hass: HomeAssistant, hass_read_only_user: MockUser, service: str
+) -> None:
+    """Test logger services require admin."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            logger.DOMAIN,
+            service,
+            {"level": "debug"} if service == "set_default_level" else {"test": "debug"},
+            context=Context(user_id=hass_read_only_user.id),
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize(
+    ("logger_config", "expected_loggers"),
+    [
+        pytest.param(
+            {"logs": {"httpx": "debug"}},
+            "- `httpx` → `httpx2`",
+            id="logs",
+        ),
+        pytest.param(
+            {"filters": {"httpcore.http11": ["ignore me"]}},
+            "- `httpcore.http11` → `httpcore2.http11`",
+            id="filters_submodule",
+        ),
+        pytest.param(
+            {
+                "logs": {"httpx": "debug", "httpcore": "info", "other": "info"},
+                "filters": {"httpx": ["ignore me"]},
+            },
+            "- `httpcore` → `httpcore2`\n- `httpx` → `httpx2`",
+            id="logs_and_filters",
+        ),
+    ],
+)
+async def test_renamed_loggers_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    logger_config: dict[str, Any],
+    expected_loggers: str,
+) -> None:
+    """Test a repair issue is created for renamed httpx logger names."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: logger_config})
+
+    issue = issue_registry.async_get_issue(DOMAIN, "renamed_loggers")
+    assert issue is not None
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert issue.translation_placeholders == {"loggers": expected_loggers}
+
+
+@pytest.mark.parametrize(
+    "logger_config",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param(
+            {
+                "logs": {"httpx2": "debug", "httpxyz": "info"},
+                "filters": {"httpcore2.http11": ["ignore me"]},
+            },
+            id="new_names",
+        ),
+    ],
+)
+async def test_no_renamed_loggers_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    logger_config: dict[str, Any],
+) -> None:
+    """Test no repair issue is created without renamed logger names."""
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: logger_config})
+
+    assert issue_registry.async_get_issue(DOMAIN, "renamed_loggers") is None
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(logger, id="logger"),
+        pytest.param(logger.const, id="logger.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [pytest.param(LoggerService.SET_LEVEL, id="SERVICE_SET_LEVEL")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: LoggerService,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "SERVICE_", "2028.2.0"
+    )
