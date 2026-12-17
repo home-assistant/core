@@ -94,36 +94,7 @@ async def async_get_service(
 
     entry: ConfigEntry = discovery_info["entry"]
 
-    # Currently only one groupchat supported in legacy action,
-    # additional groupchat subentries are ignored
-    room = (
-        rooms[0].unique_id
-        if (rooms := entry.get_subentries_of_type(XMPPSubentryType.GROUPCHAT))
-        and rooms[0].unique_id is not None
-        else None
-    )
-
-    # Recipients are ignored in legacy action when a groupchat is configured
-    recipients = (
-        [
-            subentry.unique_id
-            for subentry in entry.get_subentries_of_type(XMPPSubentryType.CHAT)
-            if subentry.unique_id is not None
-        ]
-        if room is None
-        else [entry.data[CONF_SENDER]]
-    )
-
-    service = XmppNotificationService(
-        entry.data[CONF_SENDER],
-        entry.options[CONF_RESOURCE],
-        entry.data[CONF_PASSWORD],
-        recipients,
-        entry.data.get(CONF_TLS, True),
-        entry.data.get(CONF_VERIFY, True),
-        room,
-        hass,
-    )
+    service = XmppNotificationService(entry, hass)
     entry.async_on_unload(service.async_unregister_services)
     return service
 
@@ -131,43 +102,48 @@ async def async_get_service(
 class XmppNotificationService(BaseNotificationService):
     """Implement the notification service for XMPP."""
 
-    def __init__(
-        self,
-        sender: str,
-        resource: str,
-        password: str,
-        recipient: list[str],
-        tls: bool,
-        verify: bool,
-        room: str | None,
-        hass: HomeAssistant,
-    ) -> None:
+    def __init__(self, entry: ConfigEntry, hass: HomeAssistant) -> None:
         """Initialize the service."""
+        self._entry = entry
         self._hass = hass
-        self._sender = sender
-        self._resource = resource
-        self._password = password
-        self._recipients = recipient
-        self._tls = tls
-        self._verify = verify
-        self._room = room
 
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
         title = kwargs.get(NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT)
         text = f"{title}: {message}" if title else message
-        targets = kwargs.get(NotifyServiceArgument.TARGET, self._recipients)
+        # Currently only one groupchat supported in legacy action,
+        # additional groupchat subentries are ignored
+        room = (
+            rooms[0].unique_id
+            if (rooms := self._entry.get_subentries_of_type(XMPPSubentryType.GROUPCHAT))
+            and rooms[0].unique_id is not None
+            else None
+        )
+
+        # Recipients are ignored in legacy action when a groupchat is configured
+        recipients = (
+            [
+                subentry.unique_id
+                for subentry in self._entry.get_subentries_of_type(
+                    XMPPSubentryType.CHAT
+                )
+                if subentry.unique_id is not None
+            ]
+            if room is None
+            else [self._entry.data[CONF_SENDER]]
+        )
+        targets = kwargs.get(NotifyServiceArgument.TARGET, recipients)
         data = kwargs.get(NotifyServiceArgument.DATA)
         timeout = data.get(ATTR_TIMEOUT, XEP_0363_TIMEOUT) if data else None
 
         await async_send_message(
-            f"{self._sender}/{self._resource}",
-            self._password,
+            f"{self._entry.data[CONF_SENDER]}/{self._entry.options[CONF_RESOURCE]}",
+            self._entry.data[CONF_PASSWORD],
             targets,
-            self._tls,
-            self._verify,
-            self._room,
+            self._entry.data.get(CONF_TLS, True),
+            self._entry.data.get(CONF_VERIFY, True),
+            room,
             self._hass,
             text,
             timeout,
@@ -186,6 +162,8 @@ async def async_send_message(  # noqa: C901
     message: str,
     timeout: float | None = None,
     data: dict[str, Any] | None = None,
+    host: str | None = None,
+    port: int | None = None,
 ):
     """Send a message over XMPP."""
 
@@ -220,7 +198,7 @@ async def async_send_message(  # noqa: C901
                 self.register_plugin("xep_0128")  # Service Discovery
                 self.register_plugin("xep_0363")  # HTTP upload
 
-            self.connect()
+            self.connect(host, port)
 
         async def start(self, event):
             """Start the communication and sends the message."""
