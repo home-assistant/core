@@ -47,20 +47,6 @@ async def async_backflush_and_update(coordinator: LaMarzoccoUpdateCoordinator) -
     await coordinator.async_request_refresh()
 
 
-async def async_connect_bluetooth(
-    coordinator: LaMarzoccoBluetoothUpdateCoordinator,
-) -> None:
-    """Keep the Bluetooth shot timer connected until disconnected."""
-    coordinator.async_keep_shot_timer_connected()
-
-
-async def async_disconnect_bluetooth(
-    coordinator: LaMarzoccoBluetoothUpdateCoordinator,
-) -> None:
-    """Disconnect the Bluetooth shot timer until the machine is turned on."""
-    coordinator.async_release_shot_timer()
-
-
 ENTITIES: tuple[LaMarzoccoButtonEntityDescription, ...] = (
     LaMarzoccoButtonEntityDescription(
         key="start_backflush",
@@ -75,12 +61,12 @@ BLUETOOTH_ENTITIES: tuple[
     LaMarzoccoButtonEntityDescription(
         key="connect_bluetooth",
         translation_key="connect_bluetooth",
-        press_fn=async_connect_bluetooth,
+        press_fn=lambda coordinator: coordinator.async_keep_shot_timer_connected(),
     ),
     LaMarzoccoButtonEntityDescription(
         key="disconnect_bluetooth",
         translation_key="disconnect_bluetooth",
-        press_fn=async_disconnect_bluetooth,
+        press_fn=lambda coordinator: coordinator.async_release_shot_timer(),
     ),
 )
 

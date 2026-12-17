@@ -322,16 +322,14 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             self._machine_can_brew and not self._shot_timer_released
         )
 
-    @callback
-    def async_keep_shot_timer_connected(self) -> None:
+    async def async_keep_shot_timer_connected(self) -> None:
         """Connect the shot timer and keep it connected, also in standby."""
         self._shot_timer_kept = True
         self._shot_timer_released = False
         self._shot_timer_connect_now = True
         self._async_update_shot_timer()
 
-    @callback
-    def async_release_shot_timer(self) -> None:
+    async def async_release_shot_timer(self) -> None:
         """Disconnect the shot timer until the machine is turned on again."""
         self._shot_timer_kept = False
         self._shot_timer_released = True
