@@ -10,7 +10,9 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MAC
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
+from . import EarnEP1ConfigEntry
 from .const import CONF_SERIAL, DOMAIN, EARN_E_P1_DATA
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,6 +61,18 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
             return await listener.validate(host, timeout=VALIDATION_TIMEOUT)
         return await validate(host, timeout=VALIDATION_TIMEOUT)
 
+    def _async_update_host_and_abort(
+        self, entry: EarnEP1ConfigEntry, data_updates: dict[str, str]
+    ) -> ConfigFlowResult:
+        """Update the host and title of an existing entry and abort."""
+        return self.async_update_reload_and_abort(
+            entry,
+            title=f"EARN-E P1 ({data_updates[CONF_HOST]})",
+            data_updates=data_updates,
+            reason="already_configured",
+            reload_even_if_entry_is_unchanged=False,
+        )
+
     @override
     async def async_step_dhcp(
         self, discovery_info: DhcpServiceInfo
@@ -71,12 +85,8 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
         for entry in self._async_current_entries(include_ignore=False):
             entry_mac = entry.data.get(CONF_MAC)
             if entry_mac and format_mac(entry_mac) == formatted_mac:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    title=f"EARN-E P1 ({ip})",
-                    data_updates={CONF_HOST: ip, CONF_MAC: raw_mac},
-                    reason="already_configured",
-                    reload_even_if_entry_is_unchanged=False,
+                return self._async_update_host_and_abort(
+                    entry, {CONF_HOST: ip, CONF_MAC: raw_mac}
                 )
 
         try:
@@ -93,18 +103,35 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(device.serial)
         for entry in self._async_current_entries(include_ignore=False):
             if entry.unique_id == device.serial:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    title=f"EARN-E P1 ({ip})",
-                    data_updates={CONF_HOST: ip, CONF_MAC: raw_mac},
-                    reason="already_configured",
-                    reload_even_if_entry_is_unchanged=False,
+                return self._async_update_host_and_abort(
+                    entry, {CONF_HOST: ip, CONF_MAC: raw_mac}
                 )
         self._abort_if_unique_id_configured()
 
         self._discovered_device = device
         self._discovered_mac = raw_mac
         self.context["title_placeholders"] = {"host": ip}
+        return await self.async_step_discovery_confirm()
+
+    @override
+    async def async_step_zeroconf(
+        self, discovery_info: ZeroconfServiceInfo
+    ) -> ConfigFlowResult:
+        """Handle zeroconf discovery of an EARN-E P1 meter."""
+        # The UDP listener only receives IPv4 broadcasts
+        if discovery_info.ip_address.version != 4:
+            return self.async_abort(reason="not_ipv4_address")
+
+        host = discovery_info.host
+        serial = discovery_info.properties["serial"]
+        await self.async_set_unique_id(serial)
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.unique_id == serial:
+                return self._async_update_host_and_abort(entry, {CONF_HOST: host})
+        self._abort_if_unique_id_configured()
+
+        self._discovered_device = EarnEP1Device(host=host, serial=serial)
+        self.context["title_placeholders"] = {"host": host}
         return await self.async_step_discovery_confirm()
 
     @override

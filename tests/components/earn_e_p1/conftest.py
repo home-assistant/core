@@ -1,6 +1,7 @@
 """Shared fixtures for EARN-E P1 Meter tests."""
 
 from collections.abc import Generator
+from ipaddress import ip_address
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,7 @@ from homeassistant.components.earn_e_p1.const import CONF_SERIAL, DOMAIN
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 MOCK_HOST = "192.168.1.100"
 MOCK_HOST_2 = "192.168.1.101"
@@ -43,6 +45,20 @@ DHCP_DISCOVERY = DhcpServiceInfo(
     ip=MOCK_HOST,
     hostname=MOCK_HOSTNAME,
     macaddress=MOCK_MAC,
+)
+
+ZEROCONF_DISCOVERY = ZeroconfServiceInfo(
+    ip_address=ip_address(MOCK_HOST),
+    ip_addresses=[ip_address(MOCK_HOST)],
+    hostname="p1dongle-d674.local.",
+    name="P1Dongle-D674._p1dongle._udp.local.",
+    port=None,
+    type="_p1dongle._udp.local.",
+    properties={
+        "serial": MOCK_SERIAL,
+        "product": "P1Dongle",
+        "manufacturer": "EARN-E",
+    },
 )
 
 

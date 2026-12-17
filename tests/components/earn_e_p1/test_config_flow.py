@@ -1,5 +1,7 @@
 """Tests for the EARN-E P1 Meter config flow."""
 
+from dataclasses import replace
+from ipaddress import ip_address
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,6 +24,7 @@ from .conftest import (
     MOCK_MAC,
     MOCK_NEW_HOST,
     MOCK_SERIAL,
+    ZEROCONF_DISCOVERY,
 )
 
 DISCOVER_PATH = "homeassistant.components.earn_e_p1.config_flow.discover"
@@ -478,3 +481,55 @@ async def test_dhcp_discovery_aborts_for_ignored_entry(hass: HomeAssistant) -> N
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_zeroconf_discovery_new_device(hass: HomeAssistant) -> None:
+    """Test zeroconf creates an entry from the TXT serial without validating."""
+    with patch(VALIDATE_PATH) as mock_validate:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZEROCONF_DISCOVERY,
+        )
+
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "discovery_confirm"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={}
+        )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == f"EARN-E P1 ({MOCK_HOST})"
+    assert result["data"] == {CONF_HOST: MOCK_HOST, CONF_SERIAL: MOCK_SERIAL}
+    assert result["result"].unique_id == MOCK_SERIAL
+    mock_validate.assert_not_called()
+
+
+async def test_zeroconf_discovery_updates_host(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test zeroconf updates host and title of the entry matched by serial."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=replace(ZEROCONF_DISCOVERY, ip_address=ip_address(MOCK_NEW_HOST)),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert mock_config_entry.data[CONF_HOST] == MOCK_NEW_HOST
+    assert mock_config_entry.title == f"EARN-E P1 ({MOCK_NEW_HOST})"
+
+
+async def test_zeroconf_discovery_ipv6(hass: HomeAssistant) -> None:
+    """Test zeroconf aborts for an IPv6 address."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_ZEROCONF},
+        data=replace(ZEROCONF_DISCOVERY, ip_address=ip_address("2001:db8::1")),
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_ipv4_address"
