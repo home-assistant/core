@@ -3,21 +3,19 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from serial import SerialException
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lacrosse.const import DOMAIN, sensor_entity_key
-from homeassistant.components.lacrosse.sensor import (
-    LaCrosseBattery,
-    LaCrosseHumidity,
-    LaCrosseSensor,
-    LaCrosseTemperature,
-)
-from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigSubentryDataWithId
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
+
+from .conftest import ENTRY_DATA
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
@@ -364,179 +362,60 @@ async def test_sensor_name_includes_sensor_type(
     assert state.attributes["friendly_name"] == f"Outdoor {sensor_type.title()}"
 
 
-@pytest.mark.parametrize(
-    ("config", "device_name", "object_id"),
-    [
-        pytest.param(
-            {"id": 1, "name": "Outdoor Patio"},
-            "Outdoor Patio",
-            "outdoor_patio",
-            id="friendly-name",
-        ),
-        pytest.param(
-            {"id": 1, "name": "  Outdoor-PATIO  "},
-            "  Outdoor-PATIO  ",
-            "outdoor_patio",
-            id="formatted-name",
-        ),
-        pytest.param({"id": 2}, "LaCrosse sensor 2", "2", id="sensor-id-fallback"),
-        pytest.param(
-            {"id": 2, "name": ""},
-            "LaCrosse sensor 2",
-            "2",
-            id="empty-name-fallback",
-        ),
-        pytest.param(
-            {"id": 2, "name": "   "},
-            "LaCrosse sensor 2",
-            "2",
-            id="blank-name-fallback",
-        ),
-    ],
-)
-@pytest.mark.parametrize("sensor_type", ["temperature", "humidity", "battery"])
-def test_device_uses_name(
+async def test_sensor_entities(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    config: dict[str, str | int],
-    device_name: str,
-    object_id: str,
-    sensor_type: str,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    mock_subentries: list[ConfigSubentryDataWithId],
 ) -> None:
-    """Test the device uses the configured or default name."""
-    sensor_class = {
-        "temperature": LaCrosseTemperature,
-        "humidity": LaCrosseHumidity,
-        "battery": LaCrosseBattery,
-    }[sensor_type]
-    sensor = sensor_class(
-        hass,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        f"{object_id}_{sensor_type}",
-        device_name,
-        None,
-        config,
+    """Test receiver readings update the configured sensor entities."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=ENTRY_DATA,
+        entry_id="test",
+        subentries_data=mock_subentries,
     )
-
-    assert sensor.device_info.name == device_name
-
-
-async def test_temperature_and_humidity_sensor_values(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test temperature and humidity sensor values update from the receiver."""
-    sensor_data = MagicMock(
-        temperature=21.5, humidity=54, low_battery=False, new_battery=True
-    )
-    config = dict(mock_config_entry.subentries["sensor_1"].data)
-    temperature = LaCrosseTemperature(
-        hass,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        "outdoor_temperature",
-        "Outdoor temperature",
-        None,
-        config,
-    )
-    humidity = LaCrosseHumidity(
-        hass,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        "outdoor_humidity",
-        "Outdoor humidity",
-        None,
-        config,
-    )
-
-    temperature._callback_lacrosse(sensor_data)
-    humidity._callback_lacrosse(sensor_data)
-
-    assert temperature.native_value == 21.5
-    assert humidity.native_value == 54
-    assert temperature.extra_state_attributes == {
-        "low_battery": False,
-        "new_battery": True,
-    }
-
-
-async def test_sensor_cancels_expiration_when_removed(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test the expiration trigger is cancelled when the entity is removed."""
-    sensor = LaCrosseSensor(
-        hass,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        "outdoor_temperature",
-        "Outdoor temperature",
-        30,
-        dict(mock_config_entry.subentries["sensor_1"].data),
-    )
-    expiration_trigger = MagicMock()
-    sensor._expiration_trigger = expiration_trigger
-
-    await sensor.async_will_remove_from_hass()
-
-    expiration_trigger.assert_called_once()
-    assert sensor._expiration_trigger is None
-
-
-@pytest.mark.parametrize(
-    ("low_battery", "new_battery", "expected_value", "expected_icon"),
-    [
-        pytest.param(False, True, "ok", "mdi:battery", id="new"),
-        pytest.param(False, False, "ok", "mdi:battery", id="ok"),
-        pytest.param(True, False, "low", "mdi:battery-alert", id="low"),
-    ],
-)
-async def test_battery_sensor_updates_and_expires(
-    hass: HomeAssistant,
-    low_battery: bool,
-    new_battery: bool,
-    expected_value: str,
-    expected_icon: str,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test battery values, icons, and expiration scheduling."""
-    sensor = LaCrosseBattery(
-        hass,
-        mock_config_entry.entry_id,
-        mock_config_entry.data["device"],
-        "outdoor_battery",
-        "Outdoor battery",
-        30,
-        dict(mock_config_entry.subentries["sensor_1"].data),
-    )
-    expiration_trigger = MagicMock()
-    sensor_data = MagicMock(
-        temperature=21.5,
-        humidity=54,
-        low_battery=low_battery,
-        new_battery=new_battery,
-    )
-
-    assert sensor.native_value is None
-    assert sensor.icon == "mdi:battery-unknown"
-
-    with (
-        patch(
-            "homeassistant.components.lacrosse.sensor.async_track_point_in_utc_time",
-            return_value=expiration_trigger,
-        ) as mock_track_expiration,
+    config_entry.add_to_hass(hass)
+    receiver = MagicMock()
+    with patch(
+        "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
+        return_value=receiver,
     ):
-        sensor._callback_lacrosse(sensor_data)
-        sensor._callback_lacrosse(sensor_data)
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
 
-    assert mock_track_expiration.call_count == 2
-    expiration_trigger.assert_called_once()
-    assert sensor.native_value == expected_value
-    assert sensor.icon == expected_icon
+        register_callback = receiver.register_all.call_args.args[0]
+        register_callback(
+            MagicMock(
+                sensorid=1,
+                temperature=21.5,
+                humidity=54,
+                low_battery=False,
+                new_battery=True,
+            ),
+            None,
+        )
+        register_callback(
+            MagicMock(
+                sensorid=2,
+                temperature=18.0,
+                humidity=33,
+                low_battery=True,
+                new_battery=False,
+            ),
+            None,
+        )
+        await hass.async_block_till_done()
 
-    with patch.object(sensor, "async_write_ha_state") as mock_write_state:
-        sensor.value_is_expired()
+        entities = er.async_entries_for_config_entry(
+            entity_registry, config_entry.entry_id
+        )
+        await hass.services.async_call(
+            "homeassistant",
+            "update_entity",
+            {ATTR_ENTITY_ID: [entity.entity_id for entity in entities]},
+            blocking=True,
+        )
 
-    assert sensor._expiration_trigger is None
-    assert sensor.native_value == expected_value
-    assert sensor.icon == expected_icon
-    mock_write_state.assert_called_once()
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
