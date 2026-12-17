@@ -896,9 +896,20 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         )
 
     @callback
+    def _discard_temperature_outside_range(self) -> None:
+        """Discard a color temperature outside the range."""
+        min_kelvin, max_kelvin = self._color_temp_range
+        if (
+            self._attr_color_temp_kelvin is not None
+            and not min_kelvin <= self._attr_color_temp_kelvin <= max_kelvin
+        ):
+            self._attr_color_temp_kelvin = None
+
+    @callback
     def _revalidate_temperature(self) -> None:
-        """Revalidate the rendered temperature after the range changed."""
+        """Revalidate the temperature after the range changed."""
         if self._rendered_temperature is Undefined:
+            self._discard_temperature_outside_range()
             return
 
         self._attr_color_temp_kelvin = self._temperature_validator(
@@ -1120,12 +1131,7 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         ):
             if self.option_restorable(option):
                 setattr(self, attribute, value)
-        min_kelvin, max_kelvin = self._color_temp_range
-        if (
-            self._attr_color_temp_kelvin is not None
-            and not min_kelvin <= self._attr_color_temp_kelvin <= max_kelvin
-        ):
-            self._attr_color_temp_kelvin = None
+        self._discard_temperature_outside_range()
 
 
 class StateLightEntity(TemplateEntity, AbstractTemplateLight):

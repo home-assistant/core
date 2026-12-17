@@ -3075,6 +3075,48 @@ async def test_restore_temperature_outside_range(
 @pytest.mark.parametrize(
     "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
 )
+async def test_optimistic_temperature_outside_rendered_range(
+    hass: HomeAssistant, style: ConfigurationStyle
+) -> None:
+    """Test an optimistic temperature is discarded when the range excludes it."""
+    await setup_entity(
+        hass,
+        TEST_LIGHT,
+        style,
+        1,
+        {
+            "turn_on": [],
+            "turn_off": [],
+            "set_temperature": [],
+            "min_kelvin": f"{{{{ states('{TEST_SENSOR_STATE_ENTITY_ID}') | int(2000) }}}}",
+        },
+    )
+    await async_trigger(hass, TEST_SENSOR_STATE_ENTITY_ID, "2000")
+
+    await hass.services.async_call(
+        light.DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: TEST_LIGHT.entity_id,
+            LightServiceArgument.COLOR_TEMP_KELVIN: 3000,
+        },
+        blocking=True,
+    )
+    assert_state_and_attributes(hass, TEST_LIGHT, STATE_ON, {"color_temp_kelvin": 3000})
+
+    await async_trigger(hass, TEST_SENSOR_STATE_ENTITY_ID, "4000")
+
+    assert_state_and_attributes(
+        hass,
+        TEST_LIGHT,
+        STATE_ON,
+        {"color_temp_kelvin": None, "min_color_temp_kelvin": 4000},
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 async def test_saving_state(
     hass: HomeAssistant,
     style: ConfigurationStyle,

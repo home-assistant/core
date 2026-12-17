@@ -522,6 +522,38 @@ async def test_sensor_incompatible_restored_value(
     "apply_config",
     [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
 )
+async def test_optimistic_temperature_outside_changed_range(
+    hass: HomeAssistant,
+    apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
+) -> None:
+    """Test an optimistic temperature outside a changed templated range is dropped."""
+    assert await async_setup_component(
+        hass,
+        DOMAIN,
+        _config("light", set_temperature=[], min_kelvin="{{ 2000 }}"),
+    )
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": "light.test", "color_temp_kelvin": 3000},
+        blocking=True,
+    )
+    assert hass.states.get("light.test").attributes["color_temp_kelvin"] == 3000
+
+    await apply_config(
+        hass, _config("light", set_temperature=[], min_kelvin="{{ 4000 }}")
+    )
+
+    state = hass.states.get("light.test")
+    assert state.attributes["min_color_temp_kelvin"] == 4000
+    assert state.attributes["color_temp_kelvin"] is None
+
+
+@pytest.mark.parametrize(
+    "apply_config",
+    [pytest.param(_reload, id="reload"), pytest.param(_restart, id="restart")],
+)
 async def test_cover_motion_not_restored_without_state_template(
     hass: HomeAssistant,
     apply_config: Callable[[HomeAssistant, dict], Awaitable[None]],
