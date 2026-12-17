@@ -41,6 +41,7 @@ engine:
     queue: max
 # gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
 # rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+# Restore the daily guardrail once https://github.com/github/gh-aw/issues/89502 is fixed.
 max-daily-ai-credits: -1
 max-ai-credits: 1500
 # The custom steps check out the PR head with agent configuration from dev. gh-aw's own
