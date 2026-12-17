@@ -314,6 +314,16 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
         """Return whether the machine supports the Bluetooth shot timer."""
         return self._shot_timer_supported
 
+    @property
+    def _shot_timer_wanted(self) -> bool:
+        """Return whether the shot timer should be connected."""
+        # started once turned on, then kept in standby until disconnected
+        return not self._shot_timer_released and (
+            self._machine_can_brew
+            or self._shot_timer_started
+            or self._shot_timer_connect_now
+        )
+
     async def async_keep_shot_timer_connected(self) -> None:
         """Connect the shot timer right away."""
         self._shot_timer_released = False
@@ -327,7 +337,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
 
     @callback
     def _async_update_shot_timer(self) -> None:
-        """Keep the shot timer connected unless released by the disconnect button."""
+        """Start the shot timer when turned on, stop it only when disconnected."""
         if not self._shot_timer_supported:
             return
         can_brew = self._machine_can_brew
@@ -339,7 +349,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             self._machine_could_brew = can_brew
         if self._shot_timer_task is not None and not self._shot_timer_task.done():
             return
-        connect = not self._shot_timer_released
+        connect = self._shot_timer_wanted
         connect_now, self._shot_timer_connect_now = self._shot_timer_connect_now, False
         if connect == self._shot_timer_started or (
             connect
@@ -370,7 +380,7 @@ class LaMarzoccoBluetoothUpdateCoordinator(LaMarzoccoUpdateCoordinator):
             return
         if (err := task.exception()) is not None:
             _LOGGER.error("Error in the Bluetooth shot timer", exc_info=err)
-        if self._shot_timer_connect_now or self._shot_timer_released == connect:
+        if self._shot_timer_connect_now or self._shot_timer_wanted != connect:
             self._async_update_shot_timer()
 
     @callback

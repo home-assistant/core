@@ -683,20 +683,54 @@ async def test_shot_timer_kept_in_standby(
     mock_lamarzocco: MagicMock,
     mock_config_entry_bluetooth: MockConfigEntry,
 ) -> None:
-    """Test the shot timer stays connected when the machine changes mode."""
+    """Test the shot timer starts when turned on and is kept in standby."""
     machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
     machine_status.mode = MachineMode.STANDBY
     await async_init_integration(hass, mock_config_entry_bluetooth)
     config_coordinator = mock_config_entry_bluetooth.runtime_data.config_coordinator
+    mock_lamarzocco.connect_bluetooth_shot_counter.assert_not_called()
+
+    # machine turned on, reported by the cloud
+    machine_status.mode = MachineMode.BREWING_MODE
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done()
     mock_lamarzocco.connect_bluetooth_shot_counter.assert_awaited_once()
 
-    for mode in (MachineMode.BREWING_MODE, MachineMode.STANDBY):
-        machine_status.mode = mode
-        config_coordinator.async_set_updated_data(None)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
+    # back to standby
+    machine_status.mode = MachineMode.STANDBY
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done()
     mock_lamarzocco.connect_bluetooth_shot_counter.assert_awaited_once()
     mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_shot_timer_not_retried_in_standby(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed connection is not retried while the machine is in standby."""
+    mock_connect = mock_lamarzocco.connect_bluetooth_shot_counter
+    mock_connect.side_effect = BluetoothConnectionFailed("")
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    config_coordinator = mock_config_entry_bluetooth.runtime_data.config_coordinator
+    machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
+    assert mock_connect.await_count == 1
+
+    machine_status.mode = MachineMode.STANDBY
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # past the retry backoff
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_connect.await_count == 1
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
@@ -721,10 +755,13 @@ async def test_connect_button_after_disconnect(
     mock_config_entry_bluetooth: MockConfigEntry,
 ) -> None:
     """Test the connect button connects again in standby after a disconnect."""
-    machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
-    machine_status.mode = MachineMode.STANDBY
     await async_init_integration(hass, mock_config_entry_bluetooth)
+    config_coordinator = mock_config_entry_bluetooth.runtime_data.config_coordinator
+    machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
     serial_number = mock_lamarzocco.serial_number
+    machine_status.mode = MachineMode.STANDBY
+    config_coordinator.async_set_updated_data(None)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     await press_button(hass, serial_number, "disconnect_bluetooth")
     mock_lamarzocco.disconnect_bluetooth_shot_counter.assert_awaited_once()
@@ -926,20 +963,19 @@ async def test_shot_timer_follows_bluetooth_mode_offline(
     mock_config_entry_bluetooth: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a Bluetooth poll reporting the machine on connects after a disconnect."""
+    """Test the shot timer starts once a Bluetooth poll reports the machine on."""
     machine_status = mock_lamarzocco.dashboard.config[WidgetType.CM_MACHINE_STATUS]
     machine_status.mode = MachineMode.STANDBY
     mock_lamarzocco.websocket.connected = False
     await async_init_integration(hass, mock_config_entry_bluetooth)
-    await press_button(hass, mock_lamarzocco.serial_number, "disconnect_bluetooth")
-    mock_lamarzocco.connect_bluetooth_shot_counter.assert_awaited_once()
+    mock_lamarzocco.connect_bluetooth_shot_counter.assert_not_called()
 
     machine_status.mode = MachineMode.ECO_MODE
     freezer.tick(timedelta(seconds=61))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert mock_lamarzocco.connect_bluetooth_shot_counter.await_count == 2
+    mock_lamarzocco.connect_bluetooth_shot_counter.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")
