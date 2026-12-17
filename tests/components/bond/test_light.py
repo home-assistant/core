@@ -811,6 +811,37 @@ async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("brightness", "bond_brightness"), [(1, 1), (2, 1), (255, 100)]
+)
+async def test_turn_on_light_with_brightness_in_bond_range(
+    hass: HomeAssistant, brightness: int, bond_brightness: int
+) -> None:
+    """Tests a nonzero brightness is sent within Bond's 1-100 range."""
+    await setup_platform(
+        hass,
+        LIGHT_DOMAIN,
+        dimmable_ceiling_fan("name-1"),
+        bond_device_id="test-device-id",
+    )
+
+    with patch_bond_action() as mock_set_brightness, patch_bond_device_state():
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.BRIGHTNESS: brightness,
+            },
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    mock_set_brightness.assert_called_once_with(
+        "test-device-id", Action(Action.SET_BRIGHTNESS, bond_brightness)
+    )
+
+
 async def test_color_temp_support(hass: HomeAssistant) -> None:
     """Tests that a dimmable CCT light should support the color temperature feature."""
     await setup_platform(
