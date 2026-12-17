@@ -787,12 +787,13 @@ async def test_update_core_waits_for_supervisor(
     jobs_info.side_effect = refresh_jobs
     supervisor_started(hass)
     await refreshing_jobs.wait()
+    supervisor_client.resolution.info.assert_not_awaited()
     supervisor_client.homeassistant.update.assert_not_awaited()
     release_jobs.set()
     await install
-    supervisor_client.resolution.info.assert_awaited_once_with()
     release_issues.set()
     await hass.async_block_till_done()
+    supervisor_client.resolution.info.assert_awaited_once_with()
     assert supervisor_info.await_count == supervisor_info_calls
     jobs_info.assert_awaited_once_with()
     supervisor_client.reload_updates.assert_not_awaited()
