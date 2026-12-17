@@ -423,15 +423,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def _async_refresh_after_supervisor_restart(hass: HomeAssistant) -> None:
-    """Refresh version and job data before resuming pending Core updates."""
-    await asyncio.gather(
-        hass.data[MAIN_COORDINATOR].async_refresh_after_supervisor_restart(),
-        hass.data[JOBS_COORDINATOR].async_refresh(),
-    )
-    async_dispatcher_send(hass, SIGNAL_SUPERVISOR_RESTARTED)
-
-
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up a config entry."""
     # Deprecated in 2026.8: remove this legacy store migration path after the
@@ -564,8 +555,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
     entry.async_on_unload(network_reload_debouncer.async_shutdown)
 
-    @callback
-    def _async_handle_supervisor_event(event: dict[str, Any]) -> None:
+    async def _async_handle_supervisor_event(event: dict[str, Any]) -> None:
         """Handle Supervisor network and startup events."""
         if event.get(ATTR_WS_EVENT) != EVENT_SUPERVISOR_UPDATE:
             return
@@ -576,7 +566,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
             and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
         ):
-            entry.async_create_task(hass, _async_refresh_after_supervisor_restart(hass))
+            await asyncio.gather(
+                coordinator.async_refresh_after_supervisor_restart(),
+                jobs_coordinator.async_refresh(),
+            )
+            async_dispatcher_send(hass, SIGNAL_SUPERVISOR_RESTARTED)
 
     entry.async_on_unload(
         async_dispatcher_connect(

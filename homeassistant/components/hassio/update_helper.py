@@ -1,7 +1,6 @@
 """Update helpers for Supervisor."""
 
 import asyncio
-from collections.abc import Callable
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import (
@@ -46,14 +45,9 @@ async def update_addon(
         ) from err
 
 
-async def _async_update_supervisor(
-    hass: HomeAssistant, can_install: Callable[[], bool] | None
-) -> None:
+async def _async_update_supervisor(hass: HomeAssistant, current_version: str) -> None:
     """Wait for Supervisor to restart and refresh its data after an update."""
     client = get_supervisor_client(hass)
-    info = await client.supervisor.info()
-    if not info.update_available or (can_install is not None and not can_install()):
-        return
 
     # The update request returns before Supervisor restarts.
     started = asyncio.Event()
@@ -78,26 +72,18 @@ async def _async_update_supervisor(
         if coordinator.last_update_success
         else await client.supervisor.info()
     )
-    if updated.version == info.version or updated.update_available:
+    if updated.version == current_version or updated.update_available:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="supervisor_update_incomplete"
         )
 
 
-async def async_prepare_core_update(
-    hass: HomeAssistant,
-    backup: bool,
-    *,
-    can_install: Callable[[], bool] | None = None,
-) -> None:
-    """Create the requested backup and install any pending Supervisor update."""
-    if backup:
-        from .backup import backup_core_before_update  # noqa: PLC0415
-
-        await backup_core_before_update(hass)
-
+async def async_update_supervisor_if_needed(hass: HomeAssistant) -> None:
+    """Install any Supervisor update required before Core can update."""
     try:
-        await _async_update_supervisor(hass, can_install)
+        info = await get_supervisor_client(hass).supervisor.info()
+        if info.update_available:
+            await _async_update_supervisor(hass, info.version)
     except (SupervisorError, TimeoutError) as err:
         raise HomeAssistantError(
             translation_domain=DOMAIN,
@@ -118,7 +104,12 @@ async def async_install_core_update(hass: HomeAssistant, version: str | None) ->
 
 async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
     """Install a user-requested Core update."""
-    await async_prepare_core_update(hass, backup)
+    if backup:
+        from .backup import backup_core_before_update  # noqa: PLC0415
+
+        await backup_core_before_update(hass)
+
+    await async_update_supervisor_if_needed(hass)
     await async_install_core_update(hass, version)
 
 
