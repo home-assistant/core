@@ -214,6 +214,34 @@
       "right_nozzle_temperature": {
         "name": "Right nozzle temperature"
       },
+      "single_slot": {
+        "name": "Slot",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::slot::state_attributes::color::name%]"
+          }
+        }
+      },
+      "single_slot_remaining": {
+        "name": "Slot remaining"
+      },
+      "slot": {
+        "name": "Slot {slot}",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "slot_remaining": {
+        "name": "Slot {slot} remaining"
+      },
       "tool": {
         "name": "Tool {number}",
         "state": {

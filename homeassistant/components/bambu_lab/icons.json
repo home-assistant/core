@@ -79,6 +79,24 @@
       "right_loaded_filament_type": {
         "default": "mdi:palette-swatch-outline"
       },
+      "single_slot": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "single_slot_remaining": {
+        "default": "mdi:percent-circle-outline"
+      },
+      "slot": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "slot_remaining": {
+        "default": "mdi:percent-circle-outline"
+      },
       "tool": {
         "default": "mdi:printer-3d-nozzle-outline",
         "state": {
