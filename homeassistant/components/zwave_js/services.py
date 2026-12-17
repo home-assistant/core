@@ -27,7 +27,7 @@ from zwave_js_server.util.node import (
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import ATTR_AREA_ID, CommonServiceArgument
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
@@ -60,7 +60,9 @@ type _NodeOrEndpointType = ZwaveNode | Endpoint
 UNIT16_SCHEMA = probatio.All(probatio.Coerce(int), probatio.Range(min=0, max=65535))
 
 TARGET_VALIDATORS: VolDictType = {
-    probatio.Optional(ATTR_AREA_ID): probatio.All(probatio.EnsureList(), [cv.string]),
+    probatio.Optional(ZWaveJSServiceArgument.AREA_ID): probatio.All(
+        probatio.EnsureList(), [cv.string]
+    ),
     probatio.Optional(CommonServiceArgument.DEVICE_ID): probatio.All(
         probatio.EnsureList(), [cv.string]
     ),
@@ -184,7 +186,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
                 probatio.AtMostOne(
                     ZWaveJSServiceArgument.BITMASK, ZWaveJSServiceArgument.VALUE_SIZE
@@ -222,7 +224,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -259,7 +261,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -297,7 +299,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     probatio.AtLeastOne(
                         CommonServiceArgument.DEVICE_ID,
                         CommonServiceArgument.ENTITY_ID,
-                        ATTR_AREA_ID,
+                        ZWaveJSServiceArgument.AREA_ID,
                     ),
                     broadcast_command,
                 ),
@@ -315,7 +317,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -343,7 +345,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -372,7 +374,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.AtLeastOne(
                     CommonServiceArgument.DEVICE_ID,
                     CommonServiceArgument.ENTITY_ID,
-                    ATTR_AREA_ID,
+                    ZWaveJSServiceArgument.AREA_ID,
                 ),
             ),
         ),
@@ -991,7 +993,7 @@ async def _async_invoke_cc_api(call: ServiceCall) -> None:
     # specified.
     ent_reg = er.async_get(call.hass)
     endpoints: set[Endpoint] = set()
-    for area_id in call.data.get(ATTR_AREA_ID, []):
+    for area_id in call.data.get(ZWaveJSServiceArgument.AREA_ID, []):
         for node in async_get_nodes_from_area_id(call.hass, area_id, ent_reg):
             endpoints.add(node.endpoints[0])
 
