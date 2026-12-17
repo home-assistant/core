@@ -107,6 +107,9 @@ class TouchlineSLZone(TouchlineSLZoneEntity, ClimateEntity):
         elif self.zone.mode == "globalSchedule":
             schedule = self.zone.schedule
             self._attr_preset_mode = schedule.name
+        else:
+            # Local schedules and time limited overrides have no matching preset
+            self._attr_preset_mode = None
 
         if self.zone.algorithm == "heating":
             self._attr_hvac_action = (
