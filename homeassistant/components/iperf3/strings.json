@@ -22,9 +22,13 @@
     }
   },
   "issues": {
+    "deprecated_yaml": {
+      "description": "Configuring {integration_title} using YAML is being removed.\n\nYour existing YAML configuration has been imported into the UI automatically.\n\nRemove the `{domain}` configuration from your configuration.yaml file and restart Home Assistant to fix this issue.\n\nThe `scan_interval` and `manual` parameters are no longer supported and were therefore not imported.\n\nThe integration now updates every 60 minutes by default. To use a custom update interval, go to the integration's system options and disable polling. You can then trigger updates manually by calling the `{action}` action from an automation.\n\nThe `monitored_conditions` parameter is also no longer supported. All entities are now created by default and can be individually disabled in their entity settings.",
+      "title": "The {integration_title} YAML configuration is being removed"
+    },
     "deprecated_yaml_import_issue_error": {
-      "description": "Configuring Iperf3 using YAML is being removed, but an error occurred while importing your existing configuration.\n\nVerify that the YAML configuration is valid, then restart Home Assistant to try again. Alternatively, remove the `{domain}` YAML configuration from your `configuration.yaml` file and continue to [set up the integration]({url}) manually.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
-      "title": "Failed to import Iperf3 YAML configuration"
+      "description": "Configuring {integration_title} using YAML is being removed, but an error occurred while importing your existing configuration.\n\nVerify that the YAML configuration is valid, then restart Home Assistant to try again. Alternatively, remove the `{domain}` YAML configuration from your `configuration.yaml` file and continue to [set up the integration]({url}) manually.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
+      "title": "Failed to import {integration_title} YAML configuration"
     }
   },
   "options": {

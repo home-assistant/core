@@ -12,6 +12,7 @@
   
     ''',
     'domain': 'iperf3',
+    'integration_title': 'Iperf3',
     'url': '/config/integrations/dashboard/add?domain=iperf3',
   })
 # ---

@@ -15,7 +15,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_PROTOCOL,
 )
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
@@ -80,8 +80,7 @@ async def test_import(
     }
 
     assert issue_registry.async_get_issue(
-        domain=HOMEASSISTANT_DOMAIN,
-        issue_id=f"deprecated_yaml_{DOMAIN}",
+        domain=DOMAIN, issue_id=f"deprecated_yaml_{DOMAIN}"
     )
 
 
@@ -120,8 +119,7 @@ async def test_import_error(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 0
 
     assert not issue_registry.async_get_issue(
-        domain=HOMEASSISTANT_DOMAIN,
-        issue_id=f"deprecated_yaml_{DOMAIN}",
+        domain=DOMAIN, issue_id=f"deprecated_yaml_{DOMAIN}"
     )
 
     issue = issue_registry.async_get_issue(
