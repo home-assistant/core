@@ -15,8 +15,9 @@ from homeassistant.components.xmpp.const import (
     DOMAIN,
     XMPPSubentryType,
 )
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
+    CONF_NAME,
     CONF_PASSWORD,
     CONF_RECIPIENT,
     CONF_RESOURCE,
@@ -233,3 +234,74 @@ async def test_form_subentry(
     assert result["handler"] == (config_entry.entry_id, subentry_type)
 
     assert len(config_entry.subentries) == 1
+
+
+@pytest.mark.usefixtures("mock_slixmpp")
+async def test_import(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
+    """Test import flow."""
+    result = await hass.config_entries.flow.async_init(
+        "xmpp",
+        context={"source": SOURCE_IMPORT},
+        data={
+            CONF_SENDER: "jabber@example.com",
+            CONF_NAME: "jabber",
+            CONF_PASSWORD: "test-password",
+            CONF_RECIPIENT: ["jabber@example.com"],
+            CONF_RESOURCE: f"{DEFAULT_RESOURCE}-12345",
+            CONF_TLS: True,
+            CONF_VERIFY: True,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "jabber"
+    assert result["data"] == {
+        CONF_NAME: "jabber",
+        CONF_SENDER: "jabber@example.com",
+        CONF_PASSWORD: "test-password",
+        CONF_TLS: True,
+        CONF_VERIFY: True,
+    }
+    assert result["options"] == {CONF_RESOURCE: f"{DEFAULT_RESOURCE}-12345"}
+    assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("exception", "error_msg"),
+    [
+        (InvalidAuth, "invalid_auth"),
+        (NotConnectedError, "cannot_connect"),
+        (ConnectionError, "cannot_connect"),
+        (OSError, "cannot_connect"),
+        (TimeoutError, "timeout_connect"),
+        (ValueError, "unknown"),
+    ],
+)
+async def test_import_errors(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    mock_slixmpp: AsyncMock,
+    exception: Exception,
+    error_msg: str,
+) -> None:
+    """Test import flow."""
+
+    mock_slixmpp.connect.side_effect = exception
+
+    result = await hass.config_entries.flow.async_init(
+        "xmpp",
+        context={"source": SOURCE_IMPORT},
+        data={
+            CONF_SENDER: "jabber@example.com",
+            CONF_NAME: "jabber",
+            CONF_PASSWORD: "test-password",
+            CONF_RECIPIENT: ["jabber@example.com"],
+            CONF_RESOURCE: f"{DEFAULT_RESOURCE}-12345",
+            CONF_TLS: True,
+            CONF_VERIFY: True,
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == error_msg
+    assert len(mock_setup_entry.mock_calls) == 0
