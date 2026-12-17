@@ -1,5 +1,6 @@
 """Tests for streaming a camera to the Cast receiver over WebRTC."""
 
+from functools import partial
 import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,8 +17,7 @@ from homeassistant.components.camera import (
     WebRTCError,
     WebRTCSendMessage,
 )
-from homeassistant.components.cast.const import WEBRTC_NAMESPACE
-from homeassistant.components.cast.webrtc import CastWebRTCController
+from homeassistant.components.cast.webrtc import WEBRTC_NAMESPACE, CastWebRTCController
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -233,13 +233,64 @@ async def test_receiver_failed_while_playing(hass: HomeAssistant) -> None:
 async def test_unregistered(hass: HomeAssistant) -> None:
     """Test a replaced stream ends the camera session, and is not a failure."""
     camera = _camera()
-    controller, _, session_id = await _start(hass, camera)
+    on_update = MagicMock()
+    controller, _, session_id = await _start(hass, camera, on_update)
 
     controller.unregistered()
     await hass.async_block_till_done()
 
     camera.close_webrtc_session.assert_called_once_with(session_id)
+    on_update.assert_not_called()
     await controller.async_wait_playing()
+
+
+async def test_pychromecast_thread(hass: HomeAssistant) -> None:
+    """Test the handlers that pychromecast calls on its own thread."""
+    camera = _camera()
+    on_update = MagicMock(side_effect=lambda: hass.verify_event_loop_thread("update"))
+    camera.close_webrtc_session.side_effect = lambda _: hass.verify_event_loop_thread(
+        "close"
+    )
+    controller = CastWebRTCController(hass, camera, on_update)
+    socket_client = MagicMock()
+    controller.registered(socket_client)
+
+    await hass.async_add_executor_job(controller.channel_connected)
+    await hass.async_block_till_done()
+    send = socket_client.send_app_message
+    session_id = _sent(send)[0]["session_id"]
+
+    await hass.async_add_executor_job(
+        partial(_receive, controller, session_id, type="offer", sdp="offer-sdp")
+    )
+    await hass.async_block_till_done()
+    assert [msg["type"] for msg in _sent(send)] == ["start", "answer", "candidate"]
+
+    await hass.async_add_executor_job(
+        partial(_receive, controller, session_id, type="playing")
+    )
+    await controller.async_wait_playing()
+    assert controller.is_streaming
+
+    await hass.async_add_executor_job(controller.channel_disconnected)
+    await hass.async_block_till_done()
+    assert not controller.is_streaming
+    camera.close_webrtc_session.assert_called_once_with(session_id)
+    on_update.assert_called()
+
+
+async def test_unregistered_thread(hass: HomeAssistant) -> None:
+    """Test a controller unregistered from another thread ends its session."""
+    camera = _camera()
+    camera.close_webrtc_session.side_effect = lambda _: hass.verify_event_loop_thread(
+        "close"
+    )
+    controller, _, session_id = await _start(hass, camera)
+
+    await hass.async_add_executor_job(controller.unregistered)
+    await hass.async_block_till_done()
+
+    camera.close_webrtc_session.assert_called_once_with(session_id)
 
 
 async def test_send_after_unregistered(hass: HomeAssistant) -> None:

@@ -28,7 +28,7 @@ The receiver sends:
 import asyncio
 from collections.abc import Callable
 import logging
-from typing import Any, override
+from typing import Any, Final, override
 
 from mashumaro.exceptions import MissingField
 from pychromecast.controllers import BaseController
@@ -42,9 +42,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.ulid import secure_ulid_now
 
-from .const import DOMAIN, WEBRTC_NAMESPACE
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+# Cast namespace of the Home Assistant receiver for WebRTC camera streams.
+WEBRTC_NAMESPACE: Final = "urn:x-cast:io.home-assistant.webrtc"
 
 # Seconds from launching the receiver until it shows the first video frame.
 START_TIMEOUT = 15
@@ -99,9 +102,10 @@ class CastWebRTCController(BaseController):
 
     @override
     def unregistered(self) -> None:
-        """Stop when the controller is replaced (pychromecast thread).
+        """Stop when the controller is replaced (any thread).
 
-        A newer stream took over, so a caller still waiting is not a failure.
+        A newer stream took over, so a caller still waiting is not a failure,
+        and the entity is left to the newer stream to update.
         """
         super().unregistered()
         self._hass.loop.call_soon_threadsafe(self._close, None)
@@ -159,8 +163,8 @@ class CastWebRTCController(BaseController):
         self._camera.close_webrtc_session(self._session_id)
         if reason is None:
             self._finished.set()
-        else:
-            self._fail(reason)
+            return
+        self._fail(reason)
         self._on_update()
 
     @callback
