@@ -12,6 +12,7 @@ from tuya_device_handlers.definition.sensor import (
     SensorDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import (
     DPCodeEnumWrapper,
     DPCodeTypeInformationWrapper,
@@ -39,7 +40,7 @@ from tuya_device_handlers.device_wrapper.sensor import (
     RemainingTimeTimestampWrapper,
     WindDirectionEnumWrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS as SENSOR_DEVICE_CLASS_UNITS,
@@ -158,7 +159,7 @@ def _electricity_data(dpcode: DPCode) -> tuple[TuyaSensorEntityDescription, ...]
     )
 
 
-def _has_multiple_phase_channels(device: CustomerDevice) -> bool:
+def _has_multiple_phase_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one indexed phase channel."""
     return (
         DPCode.PHASE_S2 in device.status_range or DPCode.PHASE_2 in device.status_range
@@ -250,7 +251,22 @@ def _indexed_electricity_data(
     )
 
 
-def _has_multiple_meter_channels(device: CustomerDevice) -> bool:
+def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
+    """Build imported and exported energy sensors for a meter channel."""
+    return tuple(
+        TuyaSensorEntityDescription(
+            key=DPCode(f"{direction}_energy_{index}"),
+            translation_key=f"{direction}_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=index,
+        )
+        for direction in ("forward", "reverse")
+    )
+
+
+def _has_multiple_meter_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one meter channel."""
     return DPCode.CUR_POWER2 in device.status_range
 
@@ -1990,6 +2006,11 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
                 index,
             )
         ),
+        *(
+            description
+            for index in range(1, 21)
+            for description in _indexed_energy_data(index)
+        ),
     ),
     DeviceCategory.ZNJDQ: (
         TuyaSensorEntityDescription(
@@ -2156,7 +2177,7 @@ class TuyaSensorEntity(TuyaEntity, SensorEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaSensorEntityDescription,
         definition: SensorDefinition,

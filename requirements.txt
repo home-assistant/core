@@ -65,4 +65,4 @@ urllib3>=2.0
 uv==0.13.13
 webrtc-models==0.3.0
 yarl==1.25.1
-zeroconf==0.154.0
+zeroconf==0.154.1

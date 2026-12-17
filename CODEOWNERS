@@ -94,8 +94,8 @@ AGENTS.md @home-assistant/core
 /tests/components/airq/ @Sibgatulin @dl2080
 /homeassistant/components/airthings/ @danielhiversen @LaStrada
 /tests/components/airthings/ @danielhiversen @LaStrada
-/homeassistant/components/airthings_ble/ @vincegio @LaStrada
-/tests/components/airthings_ble/ @vincegio @LaStrada
+/homeassistant/components/airthings_ble/ @LaStrada
+/tests/components/airthings_ble/ @LaStrada
 /homeassistant/components/airtouch4/ @samsinnamon
 /tests/components/airtouch4/ @samsinnamon
 /homeassistant/components/airtouch5/ @danzel

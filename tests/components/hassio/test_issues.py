@@ -376,9 +376,9 @@ async def test_reset_issues_supervisor_restart(
         unhealthy=[UnhealthyReason.DOCKER],
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference=None,
+                reference="/dev/sda1",
                 uuid=(uuid := uuid4()),
                 reference_extra=None,
             )
@@ -386,9 +386,9 @@ async def test_reset_issues_supervisor_restart(
         suggestions_by_issue={
             uuid: [
                 Suggestion(
-                    SuggestionType.EXECUTE_REBOOT,
+                    SuggestionType.RENAME_DATA_DISK,
                     context=ContextType.SYSTEM,
-                    reference=None,
+                    reference="/dev/sda1",
                     uuid=uuid4(),
                     auto=False,
                     reference_extra=None,
@@ -412,9 +412,9 @@ async def test_reset_issues_supervisor_restart(
         msg["result"]["issues"],
         uuid=uuid.hex,
         context="system",
-        type_="reboot_required",
+        type_="multiple_data_disks",
         fixable=True,
-        reference=None,
+        reference="/dev/sda1",
     )
 
     mock_resolution_info(supervisor_client)
@@ -703,9 +703,9 @@ async def test_supervisor_issues_initial_failure(
         unhealthy=[],
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference=None,
+                reference="/dev/sda1",
                 uuid=(uuid := uuid4()),
                 reference_extra=None,
             )
@@ -713,9 +713,9 @@ async def test_supervisor_issues_initial_failure(
         suggestions_by_issue={
             uuid: [
                 Suggestion(
-                    SuggestionType.EXECUTE_REBOOT,
+                    SuggestionType.RENAME_DATA_DISK,
                     context=ContextType.SYSTEM,
-                    reference=None,
+                    reference="/dev/sda1",
                     uuid=uuid4(),
                     auto=False,
                     reference_extra=None,
@@ -760,16 +760,16 @@ async def test_supervisor_issues_add_remove(
                 "event": "issue_changed",
                 "data": {
                     "uuid": (issue_uuid := uuid4().hex),
-                    "type": "reboot_required",
+                    "type": "multiple_data_disks",
                     "context": "system",
-                    "reference": None,
+                    "reference": "/dev/sda1",
                     "reference_extra": None,
                     "suggestions": [
                         {
                             "uuid": uuid4().hex,
-                            "type": "execute_reboot",
+                            "type": "rename_data_disk",
                             "context": "system",
-                            "reference": None,
+                            "reference": "/dev/sda1",
                             "reference_extra": None,
                         }
                     ],
@@ -789,9 +789,9 @@ async def test_supervisor_issues_add_remove(
         msg["result"]["issues"],
         uuid=issue_uuid,
         context="system",
-        type_="reboot_required",
+        type_="multiple_data_disks",
         fixable=True,
-        reference=None,
+        reference="/dev/sda1",
     )
 
     await client.send_json(
@@ -802,9 +802,9 @@ async def test_supervisor_issues_add_remove(
                 "event": "issue_removed",
                 "data": {
                     "uuid": issue_uuid,
-                    "type": "reboot_required",
+                    "type": "multiple_data_disks",
                     "context": "system",
-                    "reference": None,
+                    "reference": "/dev/sda1",
                     "reference_extra": None,
                 },
             },
@@ -832,9 +832,9 @@ async def test_supervisor_issues_suggestions_fail(
         supervisor_client,
         issues=[
             Issue(
-                type=IssueType.REBOOT_REQUIRED,
+                type=IssueType.MULTIPLE_DATA_DISKS,
                 context=ContextType.SYSTEM,
-                reference=None,
+                reference="/dev/sda1",
                 uuid=uuid4(),
                 reference_extra=None,
             )
@@ -1787,6 +1787,7 @@ async def test_host_reboot_required(
     hass: HomeAssistant,
     supervisor_client: AsyncMock,
     hass_supervisor_ws_client: WebSocketGenerator,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test the host reboot flag mirrors the Supervisor reboot issues."""
     mock_resolution_info(supervisor_client)
@@ -1809,13 +1810,16 @@ async def test_host_reboot_required(
         await hass.async_block_till_done()
 
         assert system_state.async_get(hass).host_reboot_required is expected
+        assert not issue_registry.async_get_issue(DOMAIN, issue_uuid)
 
 
 @pytest.mark.usefixtures("all_setup_requests")
 async def test_host_reboot_required_on_startup(
-    hass: HomeAssistant, supervisor_client: AsyncMock
+    hass: HomeAssistant,
+    supervisor_client: AsyncMock,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a reboot issue already known to Supervisor sets the host reboot flag."""
+    """Test a reboot issue sets the host reboot flag instead of a repair."""
     mock_resolution_info(
         supervisor_client,
         issues=[
@@ -1845,6 +1849,7 @@ async def test_host_reboot_required_on_startup(
     await hass.async_block_till_done()
 
     assert system_state.async_get(hass).host_reboot_required
+    assert not issue_registry.async_get_issue(DOMAIN, issue_uuid.hex)
 
 
 async def _poll_reasons(
