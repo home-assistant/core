@@ -1,9 +1,14 @@
 """Common fixtures for the Bambu Lab tests."""
 
 from collections.abc import Generator
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiobambulab import (
+    Ams,
+    AmsFeature,
+    AmsInfo,
+    AmsModel,
     Extruder,
     ExtruderPosition,
     PrinterFeature,
@@ -23,7 +28,7 @@ from homeassistant.components.bambu_lab.const import (
 )
 from homeassistant.const import CONF_HOST
 
-from .const import ACCESS_CODE, HOST, SERIAL_NUMBER
+from .const import ACCESS_CODE, AMS_HT_SERIAL, AMS_SERIAL, HOST, SERIAL_NUMBER
 
 
 @pytest.fixture
@@ -93,14 +98,14 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         remaining_minutes=73,
         current_layer=96,
         total_layers=240,
-        extruders=(
-            Extruder(
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
                 position=ExtruderPosition.RIGHT,
                 temperature=220,
                 target_temperature=220,
                 active=True,
             ),
-        ),
+        },
         bed_temperature=60,
         bed_target_temperature=60,
         chamber_temperature=38,
@@ -109,3 +114,50 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
         wifi_signal=-58,
     )
     return client
+
+
+@pytest.fixture
+def mock_ams(mock_bambu_lab_client: MagicMock) -> MagicMock:
+    """Return the client of a printer with an AMS 2 Pro, and an AMS HT that dries."""
+    mock_bambu_lab_client.info = replace(
+        mock_bambu_lab_client.info,
+        ams={
+            0: AmsInfo(
+                id=0,
+                model=AmsModel.AMS_2_PRO,
+                serial=AMS_SERIAL,
+                firmware_version="04.00.22.04",
+                hardware_version="N3F05",
+            ),
+            128: AmsInfo(
+                id=128,
+                model=AmsModel.AMS_HT,
+                serial=AMS_HT_SERIAL,
+                firmware_version="04.00.21.94",
+                hardware_version="N3S05",
+            ),
+        },
+    )
+    mock_bambu_lab_client.ams_features.return_value = (
+        AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE | AmsFeature.DRYING
+    )
+    mock_bambu_lab_client.state = replace(
+        mock_bambu_lab_client.state,
+        ams={
+            0: Ams(
+                id=0,
+                model=AmsModel.AMS_2_PRO,
+                humidity=17,
+                temperature=20.6,
+                drying_remaining_minutes=0,
+            ),
+            128: Ams(
+                id=128,
+                model=AmsModel.AMS_HT,
+                humidity=15,
+                temperature=18.5,
+                drying_remaining_minutes=90,
+            ),
+        },
+    )
+    return mock_bambu_lab_client

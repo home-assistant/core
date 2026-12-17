@@ -84,7 +84,7 @@
     "issue_addon_boot_fail": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not apply the fix. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_app_port_conflict::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "fix_menu": {
@@ -114,7 +114,7 @@
     "issue_addon_deprecated_arch_addon": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not uninstall the app. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_deprecated_addon::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "addon_execute_remove": {
@@ -131,7 +131,7 @@
     "issue_addon_detached_addon_removed": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not uninstall the app. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_deprecated_addon::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "addon_execute_remove": {
@@ -152,7 +152,7 @@
     "issue_mount_mount_failed": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not apply the fix. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_app_port_conflict::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "fix_menu": {

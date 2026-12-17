@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 import logging
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from homeassistant.components import (
     binary_sensor,
@@ -55,6 +55,7 @@ from homeassistant.components.fan import (
     FanServiceArgument,
 )
 from homeassistant.components.group import DOMAIN as GROUP_DOMAIN
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.humidifier import (
     DOMAIN as HUMIDIFIER_DOMAIN,
     HumidifierEntityCapabilityAttribute,
@@ -63,7 +64,10 @@ from homeassistant.components.humidifier import (
     HumidifierService,
     HumidifierServiceArgument,
 )
-from homeassistant.components.input_boolean import DOMAIN as INPUT_BOOLEAN_DOMAIN
+from homeassistant.components.input_boolean import (
+    DOMAIN as INPUT_BOOLEAN_DOMAIN,
+    InputBooleanService,
+)
 from homeassistant.components.input_button import (
     DOMAIN as INPUT_BUTTON_DOMAIN,
     InputButtonService,
@@ -96,8 +100,8 @@ from homeassistant.components.media_player import (
     MediaPlayerServiceArgument,
     MediaType,
 )
-from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN
-from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN, ScriptService
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectEntityCapabilityAttribute,
@@ -105,7 +109,7 @@ from homeassistant.components.select import (
     SelectServiceArgument,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
     VacuumEntityFeature,
@@ -128,8 +132,6 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import (
     CAST_APP_ID_HOMEASSISTANT_MEDIA,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
@@ -587,28 +589,36 @@ class OnOffTrait(_Trait):
 
     name = TRAIT_ON_OFF
     commands = [COMMAND_ON_OFF]
+    # Groups are switched through the homeassistant domain
+    _services: ClassVar[dict[str, tuple[str, str]]] = {
+        CLIMATE_DOMAIN: (ClimateService.TURN_ON, ClimateService.TURN_OFF),
+        FAN_DOMAIN: (FanService.TURN_ON, FanService.TURN_OFF),
+        GROUP_DOMAIN: (HomeAssistantService.TURN_ON, HomeAssistantService.TURN_OFF),
+        HUMIDIFIER_DOMAIN: (HumidifierService.TURN_ON, HumidifierService.TURN_OFF),
+        INPUT_BOOLEAN_DOMAIN: (
+            InputBooleanService.TURN_ON,
+            InputBooleanService.TURN_OFF,
+        ),
+        LIGHT_DOMAIN: (LightService.TURN_ON, LightService.TURN_OFF),
+        MEDIA_PLAYER_DOMAIN: (MediaPlayerService.TURN_ON, MediaPlayerService.TURN_OFF),
+        SWITCH_DOMAIN: (SwitchService.TURN_ON, SwitchService.TURN_OFF),
+        WATER_HEATER_DOMAIN: (WaterHeaterService.TURN_ON, WaterHeaterService.TURN_OFF),
+    }
 
-    @staticmethod
+    @classmethod
     @override
-    def supported(domain, features, device_class, _):
+    def supported(cls, domain, features, device_class, _):
         """Test if state is supported."""
-        if domain == WATER_HEATER_DOMAIN and features & WaterHeaterEntityFeature.ON_OFF:
-            return True
+        if domain == WATER_HEATER_DOMAIN:
+            return bool(features & WaterHeaterEntityFeature.ON_OFF)
 
-        if domain == CLIMATE_DOMAIN and features & (
-            ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON
-        ):
-            return True
+        if domain == CLIMATE_DOMAIN:
+            return bool(
+                features
+                & (ClimateEntityFeature.TURN_OFF | ClimateEntityFeature.TURN_ON)
+            )
 
-        return domain in (
-            GROUP_DOMAIN,
-            INPUT_BOOLEAN_DOMAIN,
-            SWITCH_DOMAIN,
-            FAN_DOMAIN,
-            LIGHT_DOMAIN,
-            MEDIA_PLAYER_DOMAIN,
-            HUMIDIFIER_DOMAIN,
-        )
+        return domain in cls._services
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
@@ -625,17 +635,11 @@ class OnOffTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute an OnOff command."""
-        if (domain := self.state.domain) == GROUP_DOMAIN:
-            service_domain = HOMEASSISTANT_DOMAIN
-            service = SERVICE_TURN_ON if params["on"] else SERVICE_TURN_OFF
-
-        else:
-            service_domain = domain
-            service = SERVICE_TURN_ON if params["on"] else SERVICE_TURN_OFF
-
+        domain = self.state.domain
+        turn_on, turn_off = self._services[domain]
         await self.hass.services.async_call(
-            service_domain,
-            service,
+            HOMEASSISTANT_DOMAIN if domain == GROUP_DOMAIN else domain,
+            turn_on if params["on"] else turn_off,
             {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=not self.config.should_report_state,
             context=data.context,
@@ -802,17 +806,18 @@ class SceneTrait(_Trait):
 
     name = TRAIT_SCENE
     commands = [COMMAND_ACTIVATE_SCENE]
+    _services: ClassVar[dict[str, str]] = {
+        BUTTON_DOMAIN: ButtonService.PRESS,
+        INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+        SCENE_DOMAIN: SceneService.TURN_ON,
+        SCRIPT_DOMAIN: ScriptService.TURN_ON,
+    }
 
-    @staticmethod
+    @classmethod
     @override
-    def supported(domain, features, device_class, _):
+    def supported(cls, domain, features, device_class, _):
         """Test if state is supported."""
-        return domain in (
-            BUTTON_DOMAIN,
-            INPUT_BUTTON_DOMAIN,
-            SCENE_DOMAIN,
-            SCRIPT_DOMAIN,
-        )
+        return domain in cls._services
 
     @override
     def sync_attributes(self) -> dict[str, Any]:
@@ -828,16 +833,10 @@ class SceneTrait(_Trait):
     @override
     async def execute(self, command, data, params, challenge):
         """Execute a scene command."""
-        service = SERVICE_TURN_ON
-        if self.state.domain == BUTTON_DOMAIN:
-            service = ButtonService.PRESS
-        elif self.state.domain == INPUT_BUTTON_DOMAIN:
-            service = InputButtonService.PRESS
-
         # Don't block for scripts or buttons, as they can be slow.
         await self.hass.services.async_call(
             self.state.domain,
-            service,
+            self._services[self.state.domain],
             {TargetKey.ENTITY_ID: self.state.entity_id},
             blocking=(not self.config.should_report_state)
             and self.state.domain
