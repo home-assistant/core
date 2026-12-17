@@ -60,9 +60,6 @@
       "voltage_alert": {
         "name": "Voltage alert"
       }
-  "exceptions": {
-    "invalid_auth": {
-      "message": "Authentication with the PAJ GPS account failed. Please reauthenticate."
     }
   },
   "exceptions": {
