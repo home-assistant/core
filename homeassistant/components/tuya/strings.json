@@ -794,9 +794,6 @@
       }
     },
     "sensor": {
-      "active_energy_total": {
-        "name": "Combined active energy"
-      },
       "air_pressure": {
         "name": "Air pressure"
       },
@@ -873,6 +870,9 @@
       },
       "coil_temperature": {
         "name": "Coil temperature"
+      },
+      "combined_active_energy": {
+        "name": "Combined active energy"
       },
       "compressor_strength": {
         "name": "Compressor strength"

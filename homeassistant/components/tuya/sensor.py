@@ -1930,7 +1930,7 @@ SENSORS: dict[DeviceCategory, tuple[TuyaSensorEntityDescription, ...]] = {
         ),
         TuyaSensorEntityDescription(
             key=DPCode.ACTIVE_ENERGY_TOTAL,
-            translation_key="active_energy_total",
+            translation_key="combined_active_energy",
             device_class=SensorDeviceClass.ENERGY,
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
