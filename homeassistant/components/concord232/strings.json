@@ -39,9 +39,6 @@
     }
   },
   "options": {
-    "abort": {
-      "no_alarm_panel": "This entry was imported from YAML without an alarm control panel, so it has no options to configure."
-    },
     "step": {
       "init": {
         "data": {
@@ -49,7 +46,7 @@
           "mode": "Arm home mode"
         },
         "data_description": {
-          "code": "Code stored for the panel: it is sent when disarming, filled in automatically when a command does not provide one, and commands that do provide a code must match it. Leave empty to arm without a code and send no code on disarm.",
+          "code": "Code stored for the panel: it is sent when disarming, filled in automatically when a command does not provide one, and commands that do provide a code must match it. Leave empty to store no code and send no code on disarm.",
           "mode": "Whether arming in home mode sounds the exit chime."
         }
       }

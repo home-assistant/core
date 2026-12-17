@@ -1,6 +1,5 @@
 """Config flow for the Concord232 integration."""
 
-from collections.abc import Collection
 import logging
 from typing import Any, override
 
@@ -14,15 +13,8 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.const import (
-    CONF_CODE,
-    CONF_HOST,
-    CONF_MODE,
-    CONF_NAME,
-    CONF_PORT,
-    Platform,
-)
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
+from homeassistant.const import CONF_CODE, CONF_HOST, CONF_MODE, CONF_NAME, CONF_PORT
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.selector import (
@@ -35,18 +27,9 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.util.hass_dict import HassKey
 
-from . import (
-    DATA_YAML_IMPORTS,
-    PLATFORMS,
-    Concord232ConfigEntry,
-    async_run_connect_job,
-    build_url,
-    entry_platforms,
-    normalize_host,
-)
+from . import DATA_YAML_IMPORTS, Concord232ConfigEntry, build_url, normalize_host
 from .const import (
     CONF_EXCLUDE_ZONES,
-    CONF_PLATFORMS,
     CONF_ZONE_TYPES,
     DEFAULT_MODE,
     DEFAULT_PORT,
@@ -103,11 +86,11 @@ def _normalize_mode(mode: str) -> str:
     return MODE_SILENT if mode == MODE_SILENT else MODE_AUDIBLE
 
 
-def _try_connect(host: str, port: int, platforms: Collection[Platform]) -> str | None:
+def _try_connect(host: str, port: int) -> str | None:
     """Return an error key, or None when a Concord232 server answers.
 
-    The endpoints the setup of an entry with these platforms uses are
-    checked, so an entry is only created when it can be set up.
+    The endpoints the setup of an entry uses are checked, so an entry is
+    only created when it can be set up.
     """
     try:
         url = build_url(host, port)
@@ -116,24 +99,11 @@ def _try_connect(host: str, port: int, platforms: Collection[Platform]) -> str |
     try:
         client = concord232_client.Client(url)
         client.list_partitions()
-        if Platform.BINARY_SENSOR in platforms:
-            client.list_zones()
+        client.list_zones()
     # KeyError, TypeError: the host answered with JSON that is not concord232's
     except requests.exceptions.RequestException, KeyError, TypeError:
         return "cannot_connect"
     return None
-
-
-async def _async_try_connect(
-    hass: HomeAssistant, host: str, port: int, platforms: Collection[Platform]
-) -> str | None:
-    """Return an error key, or None when a Concord232 server answers in time."""
-    try:
-        return await async_run_connect_job(
-            hass, (host, port), _try_connect, host, port, platforms
-        )
-    except TimeoutError:
-        return "cannot_connect"
 
 
 class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -147,12 +117,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(
         config_entry: Concord232ConfigEntry,
     ) -> Concord232OptionsFlow:
-        """Create the options flow.
-
-        Every entry advertises options, because the config entry caches the
-        answer and a later YAML import can add the alarm control panel the
-        options configure. The flow aborts for an entry without a panel.
-        """
+        """Create the options flow."""
         return Concord232OptionsFlow()
 
     @override
@@ -167,9 +132,8 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PORT: user_input[CONF_PORT],
             }
             self._async_abort_entries_match(data)
-            # An entry created here sets up all platforms
-            error = await _async_try_connect(
-                self.hass, data[CONF_HOST], data[CONF_PORT], PLATFORMS
+            error = await self.hass.async_add_executor_job(
+                _try_connect, data[CONF_HOST], data[CONF_PORT]
             )
             if error is None:
                 return self.async_create_entry(title=data[CONF_HOST], data=data)
@@ -239,27 +203,26 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         self, host: str, port: int, blocks: list[dict[str, Any]]
     ) -> ConfigFlowResult:
         """Create or update the config entry for imported YAML configuration."""
-        platforms: set[Platform] = set()
+        has_alarm = False
         alarm_options: dict[str, Any] = {}
         zone_options: dict[str, Any] | None = None
         for block in blocks:
             # Only the alarm platform's YAML carries a name
             if CONF_NAME not in block:
-                platforms.add(Platform.BINARY_SENSOR)
                 zone_options = self._async_aggregate_zone_options(host, port, block)
-            elif Platform.ALARM_CONTROL_PANEL in platforms or (
-                host,
-                port,
-            ) in self.hass.data.get(DATA_IMPORTED_ALARMS, ()):
+            elif has_alarm or (host, port) in self.hass.data.get(
+                DATA_IMPORTED_ALARMS, ()
+            ):
                 self._async_report_ignored_alarm(host, port, block[CONF_NAME])
             else:
-                platforms.add(Platform.ALARM_CONTROL_PANEL)
+                has_alarm = True
                 alarm_options = {
                     key: block[key] for key in (CONF_NAME, CONF_CODE) if key in block
                 }
                 if CONF_MODE in block:
                     alarm_options[CONF_MODE] = _normalize_mode(block[CONF_MODE])
-        if not platforms:
+        if not has_alarm and zone_options is None:
+            # Every block is an alarm panel that is not imported
             return self.async_abort(reason="already_configured")
 
         for entry in self._async_current_entries(include_ignore=False):
@@ -267,12 +230,10 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
                 continue
             # YAML never changes an entry created in the UI
             if entry.source == SOURCE_IMPORT:
-                self._async_update_imported_entry(
-                    entry, platforms, alarm_options, zone_options
-                )
+                self._async_update_imported_entry(entry, alarm_options, zone_options)
             return self.async_abort(reason="already_configured")
 
-        if error := await _async_try_connect(self.hass, host, port, platforms):
+        if error := await self.hass.async_add_executor_job(_try_connect, host, port):
             return self.async_abort(reason=error)
 
         options = dict(alarm_options)
@@ -280,12 +241,7 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
             options.update({key: value for key, value in zone_options.items() if value})
         return self.async_create_entry(
             title=alarm_options.get(CONF_NAME, host),
-            data={
-                CONF_HOST: host,
-                CONF_PORT: port,
-                # The entry only sets up the platforms the YAML configured
-                CONF_PLATFORMS: sorted(platform.value for platform in platforms),
-            },
+            data={CONF_HOST: host, CONF_PORT: port},
             options=options,
         )
 
@@ -293,7 +249,6 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_update_imported_entry(
         self,
         entry: Concord232ConfigEntry,
-        platforms: set[Platform],
         alarm_options: dict[str, Any],
         zone_options: dict[str, Any] | None,
     ) -> None:
@@ -302,41 +257,19 @@ class Concord232ConfigFlow(ConfigFlow, domain=DOMAIN):
         Nothing is written, and the entry does not reload, when the YAML
         did not change since the last start.
         """
-        current_platforms = set(entry_platforms(entry))
-        if (
-            Platform.ALARM_CONTROL_PANEL in platforms
-            and Platform.ALARM_CONTROL_PANEL not in current_platforms
-        ):
-            # The YAML adds the alarm panel to an entry that only had zone
-            # sensors: the new panel gets the name, code and mode of its YAML.
-            # A code or mode the entry stored without a panel is dropped, so
-            # it cannot gate a panel whose YAML sets no code
-            options = {
-                key: value
-                for key, value in entry.options.items()
-                if key not in (CONF_CODE, CONF_MODE)
-            } | alarm_options
-        else:
-            # Name, code, mode and title only fill gaps: the UI can change
-            # code and mode, and the name must stay what the panel started with
-            options = {**alarm_options, **entry.options}
+        # Name, code, mode and title only fill gaps: the UI can change
+        # code and mode, and the name must stay what the panel started with
+        options = {**alarm_options, **entry.options}
         if zone_options is not None:
             # Zone options have no UI, so the sensor YAML stays authoritative
             for key, value in zone_options.items():
                 options.pop(key, None)
                 if value:
                     options[key] = value
-        data = dict(entry.data)
-        if not platforms <= current_platforms:
-            data[CONF_PLATFORMS] = sorted(
-                platform.value for platform in platforms | current_platforms
-            )
         title = entry.title
         if CONF_NAME in alarm_options and title == entry.data[CONF_HOST]:
             title = alarm_options[CONF_NAME]
-        self.hass.config_entries.async_update_entry(
-            entry, data=data, options=options, title=title
-        )
+        self.hass.config_entries.async_update_entry(entry, options=options, title=title)
 
     @callback
     def _async_report_ignored_alarm(self, host: str, port: int, name: str) -> None:
@@ -394,8 +327,6 @@ class Concord232OptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
-        if Platform.ALARM_CONTROL_PANEL not in entry_platforms(self.config_entry):
-            return self.async_abort(reason="no_alarm_panel")
         if user_input is not None:
             options = {**user_input}
             # An explicit "" keeps a later YAML import from refilling a cleared code

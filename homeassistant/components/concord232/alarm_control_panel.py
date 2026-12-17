@@ -95,9 +95,6 @@ class Concord232Alarm(AlarmControlPanelEntity):
         self._attr_name = name
         self._code = code
         self._alarm_control_panel_option_default_code = code
-        # The panel protocol arms without a code; only require one when the
-        # user configured a code to gate arming locally.
-        self._attr_code_arm_required = code is not None
         self._mode = mode
         self._alarm = client
 

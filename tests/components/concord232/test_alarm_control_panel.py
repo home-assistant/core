@@ -10,7 +10,6 @@ import requests
 
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_DOMAIN,
-    AlarmControlPanelEntityStateAttribute,
     AlarmControlPanelService,
     AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
@@ -111,13 +110,13 @@ async def test_arm_services(
     service: str,
     expected_args: tuple[str, ...],
 ) -> None:
-    """Test arming without a configured code."""
+    """Test arming without a configured code accepts any code."""
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
         ALARM_DOMAIN,
         service,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: "1234"},
         blocking=True,
     )
     mock_concord232_client.arm.assert_called_once_with(*expected_args)
@@ -139,7 +138,7 @@ async def test_arm_home_silent_mode(
     await hass.services.async_call(
         ALARM_DOMAIN,
         AlarmControlPanelService.ARM_HOME,
-        {TargetKey.ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID, AlarmControlPanelServiceArgument.CODE: "1234"},
         blocking=True,
     )
     mock_concord232_client.arm.assert_called_once_with("stay", "silent")
@@ -215,35 +214,6 @@ async def test_no_partitions_reports_unknown(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNKNOWN
-
-
-@pytest.mark.usefixtures("mock_concord232_client")
-@pytest.mark.parametrize(
-    ("options", "code_arm_required"),
-    [
-        ({}, False),
-        ({CONF_CODE: ""}, False),
-        ({CONF_CODE: "1234"}, True),
-    ],
-)
-async def test_code_arm_required_follows_options(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    options: dict[str, str],
-    code_arm_required: bool,
-) -> None:
-    """Test the panel asks for a code to arm only when one is configured."""
-    mock_config_entry.add_to_hass(hass)
-    hass.config_entries.async_update_entry(mock_config_entry, options=options)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    state = hass.states.get(ENTITY_ID)
-    assert state is not None
-    assert (
-        state.attributes[AlarmControlPanelEntityStateAttribute.CODE_ARM_REQUIRED]
-        is code_arm_required
-    )
 
 
 @pytest.mark.usefixtures("mock_concord232_client")

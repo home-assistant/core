@@ -1,11 +1,9 @@
 """The Concord232 integration."""
 
 import asyncio
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 import logging
-from typing import Any
 
 from concord232 import client as concord232_client
 import requests
@@ -28,7 +26,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .const import CONF_PLATFORMS, CONNECT_TIMEOUT, DOMAIN
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,11 +53,6 @@ DATA_YAML_IMPORTS: HassKey[dict[tuple[str, int], YamlImport]] = HassKey(
     f"{DOMAIN}_yaml_imports"
 )
 
-# The executor job that currently connects to a server, per server
-DATA_CONNECT_JOBS: HassKey[dict[tuple[str, int], asyncio.Future[Any]]] = HassKey(
-    f"{DOMAIN}_connect_jobs"
-)
-
 PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
 
 
@@ -68,23 +61,9 @@ class Concord232Data:
     """Runtime data of a Concord232 config entry."""
 
     client: concord232_client.Client
-    # The platforms this setup forwarded, which are the ones to unload
-    platforms: list[Platform]
 
 
 type Concord232ConfigEntry = ConfigEntry[Concord232Data]
-
-
-def entry_platforms(entry: Concord232ConfigEntry) -> list[Platform]:
-    """Return the platforms a config entry sets up.
-
-    An entry imported from YAML only gets the platforms the YAML configured.
-    A setup that only had the zone sensors in YAML must not gain an alarm
-    control panel, which could arm and disarm without a code. Entries
-    created in the UI do not store the platforms and get all of them.
-    """
-    configured = entry.data.get(CONF_PLATFORMS, PLATFORMS)
-    return [platform for platform in PLATFORMS if platform in configured]
 
 
 def normalize_host(host: str) -> str:
@@ -98,34 +77,6 @@ def build_url(host: str, port: int) -> str:
     """Return the server url for the stored connection settings."""
     # URL.build brackets IPv6 hosts correctly
     return str(URL.build(scheme="http", host=host, port=port))
-
-
-async def async_run_connect_job[*_Ts, _T](
-    hass: HomeAssistant,
-    server: tuple[str, int],
-    target: Callable[[*_Ts], _T],
-    *args: *_Ts,
-) -> _T:
-    """Run a job that connects to a server in the executor, one at a time.
-
-    The client library sets no timeout on its requests, so the job of a
-    server that accepts a request and never answers keeps its executor
-    thread after the wait for it timed out. At most one job per server runs
-    at a time: the setup retries, the import and the forms that follow wait
-    for the job that is still running instead of each blocking one more
-    thread. The wait for the earlier job and for the own job together are
-    limited to CONNECT_TIMEOUT seconds, after which TimeoutError is raised.
-    """
-    jobs = hass.data.setdefault(DATA_CONNECT_JOBS, {})
-    async with asyncio.timeout(CONNECT_TIMEOUT):
-        while (running := jobs.get(server)) is not None:
-            # asyncio.wait does not cancel the job when this wait times out
-            await asyncio.wait([running])
-        job = jobs[server] = hass.async_add_executor_job(target, *args)
-        # Runs before the waiters above resume, so they see the server free
-        job.add_done_callback(lambda _job: jobs.pop(server))
-        # The thread cannot be interrupted: the job stays in flight on timeout
-        return await asyncio.shield(job)
 
 
 @callback
@@ -228,7 +179,7 @@ def _async_report_ignored_keys(
     )
 
 
-def _connect(url: str, load_zones: bool) -> concord232_client.Client:
+def _connect(url: str) -> concord232_client.Client:
     """Connect to the server and load the zones the sensors are built from.
 
     Both platforms poll this client from their own executor threads. The
@@ -236,10 +187,6 @@ def _connect(url: str, load_zones: bool) -> concord232_client.Client:
     sharing one requests.Session is safe.
     """
     client = concord232_client.Client(url)
-    if not load_zones:
-        # Only the alarm panel is set up: check the endpoint it polls
-        client.list_partitions()
-        return client
     # The server returns zones in varying order; unnamed zones would otherwise
     # map to different entities on every start
     client.zones = sorted(client.list_zones(), key=lambda zone: zone["number"])
@@ -250,38 +197,24 @@ def _connect(url: str, load_zones: bool) -> concord232_client.Client:
 async def async_setup_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -> None:
     """Set up Concord232 from a config entry."""
     url = build_url(entry.data[CONF_HOST], entry.data[CONF_PORT])
-    platforms = entry_platforms(entry)
     try:
-        client = await async_run_connect_job(
-            hass,
-            (entry.data[CONF_HOST], entry.data[CONF_PORT]),
-            _connect,
-            url,
-            Platform.BINARY_SENSOR in platforms,
-        )
+        client = await hass.async_add_executor_job(_connect, url)
     # KeyError, TypeError: the host answered with JSON that is not concord232's
-    except (
-        TimeoutError,
-        requests.exceptions.RequestException,
-        KeyError,
-        TypeError,
-    ) as ex:
+    except (requests.exceptions.RequestException, KeyError, TypeError) as ex:
         raise ConfigEntryNotReady(f"Unable to connect to Concord232 at {url}") from ex
 
-    entry.runtime_data = Concord232Data(client, platforms)
+    entry.runtime_data = Concord232Data(client)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    await hass.config_entries.async_forward_entry_setups(entry, platforms)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
 async def _async_update_listener(
     hass: HomeAssistant, entry: Concord232ConfigEntry
 ) -> None:
-    """Reload the entry when its options or platforms change."""
+    """Reload the entry when it changes."""
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -> None:
     """Unload a config entry."""
-    await hass.config_entries.async_unload_platforms_or_raise(
-        entry, entry.runtime_data.platforms
-    )
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
