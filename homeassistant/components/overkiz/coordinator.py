@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any, NoReturn, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientConnectorError, ClientError, ServerDisconnectedError
 from pyoverkiz.client import OverkizClient
@@ -129,7 +129,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         try:
             events = await self.client.fetch_events()
         except (BadCredentialsError, NotAuthenticatedError) as exception:
-            await self._async_retry_or_reauth(exception)
+            return await self._async_retry_or_reauth(exception)
         except OAuth2TokenRequestReauthError as exception:
             raise ConfigEntryAuthFailed("Invalid authentication.") from exception
         except OAuth2TokenRequestError as exception:
@@ -195,7 +195,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         return self.devices
 
-    async def _async_retry_or_reauth(self, exception: Exception) -> NoReturn:
+    async def _async_retry_or_reauth(self, exception: Exception) -> dict[str, Device]:
         """Retry a rejected login for a while before asking for new credentials.
 
         The cloud sometimes answers "bad credentials" for valid ones, so log in
@@ -217,6 +217,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         retry_after = RATE_LIMIT_RETRY_AFTER
         try:
             await self.client.login()
+            devices = await self._get_devices()
         except OAuth2TokenRequestReauthError as err:
             raise ConfigEntryAuthFailed("Invalid authentication.") from err
         except TooManyRequestsError:
@@ -232,6 +233,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             ClientError,
         ):
             LOGGER.debug("Login still failing, retrying", exc_info=True)
+        else:
+            # Events were missed while logged out: start again from the current
+            # device states and drop the executions whose end was never seen.
+            self.devices = devices
+            self.executions = {}
+            self.update_interval = self._default_update_interval
+            self._auth_failed_since = None
+            return self.devices
         raise UpdateFailed(
             "Invalid authentication, retrying.",
             retry_after=retry_after.total_seconds(),

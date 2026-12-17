@@ -177,6 +177,7 @@ async def test_rejected_credentials_are_retried_before_reauth(
     mock_client.login.reset_mock()
 
     mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = BadCredentialsError("Bad credentials")
     freezer.tick(UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -189,6 +190,7 @@ async def test_rejected_credentials_are_retried_before_reauth(
 
     mock_client.fetch_events.side_effect = None
     mock_client.fetch_events.return_value = []
+    mock_client.login.side_effect = None
     freezer.tick(RATE_LIMIT_RETRY_AFTER)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -253,6 +255,47 @@ async def test_failed_relogin_keeps_the_retry_delay(
     assert mock_client.fetch_events.await_count == 2
 
 
+async def test_successful_relogin_refreshes_devices_and_executions(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """After a relogin, missed events don't leave executions pending forever."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+    assert hass.states.get(SHUTTER.entity_id).state == CoverState.OPENING
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The relogin worked: the devices are fetched again and the execution whose
+    # end was missed is dropped, so polling is back to the default interval.
+    assert mock_client.get_devices.await_count == 1
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.fetch_events.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 0
+
+    freezer.tick(UPDATE_INTERVAL - UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 1
+
+
 async def test_relogin_reauth_error_starts_reauth(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
@@ -285,10 +328,12 @@ async def test_rejected_credentials_retry_independently_of_slow_polling(
     await setup_overkiz_integration(fixture=RTS_SHUTTER.fixture)
 
     mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = BadCredentialsError("Bad credentials")
     freezer.tick(UPDATE_INTERVAL_ALL_ASSUMED_STATE)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    mock_client.login.side_effect = None
     mock_client.fetch_events.side_effect = None
     mock_client.fetch_events.return_value = []
     mock_client.fetch_events.reset_mock()
