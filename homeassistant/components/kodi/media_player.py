@@ -77,7 +77,7 @@ async def async_setup_entry(
         uid = config_entry.entry_id
 
     entity = KodiEntity(config_entry.runtime_data, name, uid)
-    async_add_entities([entity])
+    async_add_entities([entity], update_before_add=True)
 
 
 def cmd[_KodiEntityT: KodiEntity, **_P](
@@ -143,6 +143,8 @@ class KodiEntity(MediaPlayerEntity):
         self._app_properties = {}
         self._media_position_updated_at = None
         self._media_position = None
+        # Asks a running refresh to read Kodi once more
+        self._refresh_requested = False
 
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uid)},
@@ -171,23 +173,17 @@ class KodiEntity(MediaPlayerEntity):
     def async_on_speed_event(self, sender, data):
         """Handle player changes between playing and paused."""
         self._properties["speed"] = data["player"]["speed"]
-
-        if not hasattr(data["item"], "id"):
-            # If no item id is given, perform a full update
-            force_refresh = True
-        else:
-            # If a new item is playing, force a complete refresh
-            force_refresh = data["item"]["id"] != self._item.get("id")
-
-        self.async_schedule_update_ha_state(force_refresh)
+        self._async_request_refresh()
 
     @callback
     def async_on_stop(self, sender, data):
         """Handle the stop of the player playback."""
         # Prevent stop notifications which are sent after quit notification
-        if self._kodi_is_off:
+        if self._manager.version is None and self._kodi_is_off:
             return
 
+        # A refresh asked for before the stop could undo what Kodi reports after it
+        self._refresh_requested = False
         self._reset_state([])
         self.async_write_ha_state()
 
@@ -250,8 +246,8 @@ class KodiEntity(MediaPlayerEntity):
             self._manager.async_add_listener(self._async_connection_changed)
         )
 
-        if self._manager.version is not None:
-            self._async_connection_changed()
+        # Kodi can change between the first update and the subscriptions
+        self._async_connection_changed()
 
     @callback
     def _async_connection_changed(self) -> None:
@@ -267,11 +263,30 @@ class KodiEntity(MediaPlayerEntity):
             )
             self._device_id = self.device_entry.id
 
+        self._async_request_refresh()
+
+    @callback
+    def _async_request_refresh(self) -> None:
+        """Refresh the state, or once more when a refresh runs now."""
+        self._refresh_requested = True
         self.async_schedule_update_ha_state(True)
 
-    @cmd
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Drop a refresh requested before the notifications were removed."""
+        self._refresh_requested = False
+
     async def async_update(self) -> None:
         """Retrieve latest state."""
+        # Home Assistant drops an update requested while this one runs
+        self._refresh_requested = True
+        while self._refresh_requested:
+            self._refresh_requested = False
+            await self._async_update_state()
+
+    @cmd
+    async def _async_update_state(self) -> None:
+        """Retrieve the state of Kodi and of the playing item."""
         if not self._connection.connected:
             self._reset_state()
             return
