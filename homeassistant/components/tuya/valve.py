@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.valve import (
     ValveDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.valve import (
     ValveDeviceClass,
@@ -118,7 +119,7 @@ class TuyaValveEntity(TuyaEntity, ValveEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaValveEntityDescription,
         definition: ValveDefinition,
