@@ -3682,13 +3682,17 @@ async def test_subscribe_condition_config_error(
             },
             "not a valid option at 'condition.password'. Got '**REDACTED**'",
         ),
+        (
+            "{{ states(",
+            "Expected a dictionary at 'condition'. Got '{{ states('",
+        ),
     ],
-    ids=["incomplete_entity_id", "redacted_invalid_value"],
+    ids=["incomplete_entity_id", "redacted_invalid_value", "incomplete_template"],
 )
 async def test_subscribe_condition_schema_error_logging(
     websocket_client: MockHAClientWebSocket,
     caplog: pytest.LogCaptureFixture,
-    config: dict[str, str],
+    config: dict[str, str] | str,
     error: str,
 ) -> None:
     """Report invalid conditions with details while logging only at debug."""
@@ -3710,11 +3714,29 @@ async def test_subscribe_condition_schema_error_logging(
     assert "Error handling message" not in caplog.text
 
 
+async def test_subscribe_condition_shorthand_template(
+    websocket_client: MockHAClientWebSocket,
+) -> None:
+    """Test subscribing to a shorthand template condition."""
+    await websocket_client.send_json_auto_id(
+        {"type": "subscribe_condition", "condition": "{{ true }}"}
+    )
+
+    msg = await websocket_client.receive_json()
+    assert msg["type"] == const.TYPE_RESULT
+    assert msg["success"]
+
+    msg = await websocket_client.receive_json()
+    assert msg["event"] == {"result": True}
+
+
 @pytest.mark.parametrize(
     ("message", "error"),
     [
         pytest.param({}, "required key not provided", id="missing"),
-        pytest.param({"condition": 5}, "expected dict at 'condition'", id="not_a_dict"),
+        pytest.param(
+            {"condition": 5}, "expected dict or str at 'condition'", id="invalid_type"
+        ),
     ],
 )
 async def test_subscribe_condition_invalid_envelope(

@@ -1250,7 +1250,7 @@ async def handle_test_condition(
 @decorators.websocket_command(
     {
         probatio.Required("type"): "subscribe_condition",
-        probatio.Required("condition"): dict,
+        probatio.Required("condition"): probatio.Any(dict, str),
     }
 )
 @decorators.async_response
