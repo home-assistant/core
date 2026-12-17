@@ -7137,6 +7137,76 @@
     'state': '0.0',
   })
 # ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_charging_state-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'not_plugged_in',
+        'plugged_in_no_demand',
+        'plugged_in_demand',
+        'plugged_in_charging',
+        'plugged_in_discharging',
+        'session_ending',
+        'fault',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'mc5vnqmc5j9cwxptzdccq')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_charging_state',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Charging state',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Charging state',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'ev_charging_state',
+    'unique_id': 'tuya.mc5vnqmc5j9cwxptzdccqevse_state',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_charging_state-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '电价测试版 Charging state',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'not_plugged_in',
+        'plugged_in_no_demand',
+        'plugged_in_demand',
+        'plugged_in_charging',
+        'plugged_in_discharging',
+        'session_ending',
+        'fault',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_charging_state',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'plugged_in_charging',
+  })
+# ---
 # name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_current-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -7196,6 +7266,64 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '13.0',
+  })
+# ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_power-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'mc5vnqmc5j9cwxptzdccq')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_power',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Power',
+    'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
+    }),
+    'original_device_class': <SensorDeviceClass.POWER: 'power'>,
+    'original_icon': None,
+    'original_name': 'Power',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'power',
+    'unique_id': 'tuya.mc5vnqmc5j9cwxptzdccqcharge_power',
+    'unit_of_measurement': 'kW',
+  })
+# ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_power-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'power',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '电价测试版 Power',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'kW',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_power',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '3.0',
   })
 # ---
 # name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_session_energy-entry]
@@ -7312,6 +7440,76 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '31.0',
+  })
+# ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_vehicle_connection-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'controlpi_12v',
+        'controlpi_12v_pwm',
+        'controlpi_9v',
+        'controlpi_9v_pwm',
+        'controlpi_6v',
+        'controlpi_6v_pwm',
+        'controlpi_error',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'mc5vnqmc5j9cwxptzdccq')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_vehicle_connection',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Vehicle connection',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Vehicle connection',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'vehicle_connection',
+    'unique_id': 'tuya.mc5vnqmc5j9cwxptzdccqconnection_state',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_vehicle_connection-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '电价测试版 Vehicle connection',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'controlpi_12v',
+        'controlpi_12v_pwm',
+        'controlpi_9v',
+        'controlpi_9v_pwm',
+        'controlpi_6v',
+        'controlpi_6v_pwm',
+        'controlpi_error',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.dian_jie_ce_shi_ban_vehicle_connection',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'controlpi_6v_pwm',
   })
 # ---
 # name: test_platform_setup_and_discovery[sensor.dian_jie_ce_shi_ban_voltage-entry]

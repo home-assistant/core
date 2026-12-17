@@ -497,3 +497,46 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+async def test_charger_state_updates(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Keep reported charging state separate from requests."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    prefix = "sensor.dian_jie_ce_shi_ban_"
+    assert hass.states.is_state(prefix + "charging_state", "plugged_in_charging")
+    await notification_helper.async_send_device_update(
+        mock_device, {"charge_discharge": "disabled"}
+    )
+    assert hass.states.is_state(prefix + "charging_state", "plugged_in_charging")
+    assert hass.states.is_state(prefix + "power", "3.0")
+    await notification_helper.async_send_device_update(
+        mock_device,
+        {
+            "cur_voltage": 230,
+            "cur_current": 0,
+            "charge_power": 0,
+            "connection_state": "controlpi_9v",
+            "evse_state": "plugged_in_no_demand",
+        },
+    )
+    assert hass.states.is_state(prefix + "power", "0.0")
+    assert hass.states.is_state(prefix + "voltage", "230.0")
+    assert hass.states.is_state(prefix + "current", "0.0")
+    assert hass.states.is_state(prefix + "charging_state", "plugged_in_no_demand")
+    assert hass.states.is_state(prefix + "vehicle_connection", "controlpi_9v")
+    await notification_helper.async_send_device_update(
+        mock_device, {"evse_state": "fault", "connection_state": "controlpi_error"}
+    )
+    assert hass.states.is_state(prefix + "charging_state", "fault")
+    assert hass.states.is_state(prefix + "vehicle_connection", "controlpi_error")
+    await notification_helper.async_mock_offline(mock_device)
+    assert hass.states.is_state(prefix + "charging_state", "unavailable")
+    await notification_helper.async_mock_online(mock_device)
+    assert hass.states.is_state(prefix + "charging_state", "fault")

@@ -1,5 +1,6 @@
 """Test Tuya switch platform."""
 
+import json
 import re
 from typing import Any
 from unittest.mock import patch
@@ -14,7 +15,7 @@ from tuya_sharing.exceptions import ApiRequestException, TuyaSDKException
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.tuya.const import DOMAIN
-from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
@@ -435,3 +436,147 @@ async def test_ggq_deprecated_switch_not_created(
 
     assert not entity_registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, unique_id)
     assert not issue_registry.async_get_issue(DOMAIN, f"deprecated_entity_{unique_id}")
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+@pytest.mark.parametrize("product_id", ["tpxwc9j5cmqnv5cm", "another_product"])
+@pytest.mark.parametrize(
+    ("initial", "before", "service", "command", "state"),
+    [
+        ("disabled", "off", SwitchService.TURN_ON, "charge", "on"),
+        ("charge", "on", SwitchService.TURN_OFF, "disabled", "off"),
+    ],
+)
+async def test_charging_request(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    product_id: str,
+    initial: str,
+    before: str,
+    service: str,
+    command: str,
+    state: str,
+) -> None:
+    """Request charging without operating the cloud recording switch."""
+    entity_id = "switch.dian_jie_ce_shi_ban_charging_request"
+    mock_device.product_id = product_id
+    mock_device.status["charge_discharge"] = initial
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
+    assert hass.states.is_state(entity_id, before)
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id, [{"code": "charge_discharge", "value": command}]
+    )
+    assert hass.states.is_state(entity_id, before)
+    await notification_helper.async_send_device_update(
+        mock_device, {"charge_discharge": command}
+    )
+    assert hass.states.is_state(entity_id, state)
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
+    await notification_helper.async_send_device_update(mock_device, {"switch": True})
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "on")
+    assert hass.states.is_state(entity_id, state)
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+async def test_charging_request_during_discharge(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Charging controls must not override a discharge request."""
+    entity_id = "switch.dian_jie_ce_shi_ban_charging_request"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    await notification_helper.async_send_device_update(
+        mock_device, {"charge_discharge": "discharge"}
+    )
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
+    for service in (
+        SwitchService.TURN_ON,
+        SwitchService.TURN_OFF,
+        SwitchService.TOGGLE,
+    ):
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: entity_id}, blocking=True
+        )
+    mock_manager.send_commands.assert_not_called()
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"charge_discharge": "disabled"}
+    )
+    assert hass.states.is_state(entity_id, "off")
+    await notification_helper.async_mock_offline(mock_device)
+    assert hass.states.is_state(entity_id, STATE_UNAVAILABLE)
+    await notification_helper.async_mock_online(mock_device)
+    assert hass.states.is_state(entity_id, "off")
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TOGGLE,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    mock_manager.send_commands.assert_called_once_with(
+        mock_device.id, [{"code": "charge_discharge", "value": "charge"}]
+    )
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+@pytest.mark.parametrize("missing", ["function", "status_range"])
+async def test_charger_incomplete_request(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    missing: str,
+) -> None:
+    """Charging requests require both a command and a reported state."""
+    del getattr(mock_device, missing)["charge_discharge"]
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("switch.dian_jie_ce_shi_ban_charging_request") is None
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+@pytest.mark.parametrize("definition", ["function", "status_range"])
+async def test_charger_mismatched_request_type(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    definition: str,
+) -> None:
+    """A charging request requires enum support in both directions."""
+    dp = getattr(mock_device, definition)["charge_discharge"]
+    dp.type = "Boolean"
+    dp.values = "{}"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("switch.dian_jie_ce_shi_ban_charging_request") is None
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
+
+
+@pytest.mark.parametrize("mock_device_code", ["qccdz_tpxwc9j5cmqnv5cm"])
+@pytest.mark.parametrize("missing", ["charge", "disabled"])
+async def test_charger_incomplete_commands(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    missing: str,
+) -> None:
+    """Both charging commands must be supported."""
+    command = mock_device.function["charge_discharge"]
+    options = json.loads(command.values)
+    options["range"].remove(missing)
+    command.values = json.dumps(options)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("switch.dian_jie_ce_shi_ban_charging_request") is None
+    assert hass.states.is_state("switch.dian_jie_ce_shi_ban_switch", "off")
