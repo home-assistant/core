@@ -19,11 +19,22 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ASR_OFFSET,
     CONF_CALC_METHOD,
+    CONF_DHUHR_OFFSET,
+    CONF_FAJR_ANGLE,
+    CONF_FAJR_OFFSET,
+    CONF_ISHA_ANGLE,
     CONF_ISHA_CALENDAR_END,
+    CONF_ISHA_OFFSET,
     CONF_LAT_ADJ_METHOD,
+    CONF_MAGHRIB_ANGLE,
+    CONF_MAGHRIB_OFFSET,
     CONF_MIDNIGHT_MODE,
+    CONF_MIDNIGHT_OFFSET,
+    CONF_OFFSETS,
     CONF_SCHOOL,
+    CONF_SUNRISE_OFFSET,
     DEFAULT_CALC_METHOD,
     DEFAULT_ISHA_CALENDAR_END,
     DEFAULT_LAT_ADJ_METHOD,
@@ -218,6 +229,31 @@ class IslamicPrayerDataUpdateCoordinator(DataUpdateCoordinator[dict[str, datetim
 
     def get_new_prayer_times(self, for_date: date) -> dict[str, Any]:
         """Fetch prayer times for the specified date."""
+        options = self.config_entry.options
+        offsets: dict[str, float] = options.get(CONF_OFFSETS, {})
+        kwargs: dict[str, Any] = {}
+        if self.calc_method == "custom":
+            if (fajr_angle := options.get(CONF_FAJR_ANGLE)) is not None:
+                kwargs["fajr_angle"] = fajr_angle
+            if (maghrib_angle := options.get(CONF_MAGHRIB_ANGLE)) is not None:
+                kwargs["maghrib_angle"] = maghrib_angle
+            if (isha_angle := options.get(CONF_ISHA_ANGLE)) is not None:
+                kwargs["isha_angle"] = isha_angle
+        if any(offsets.values()):
+            maghrib_offset = offsets.get(CONF_MAGHRIB_OFFSET, 0)
+            kwargs.update(
+                {
+                    "tune": True,
+                    "fajr_tune": offsets.get(CONF_FAJR_OFFSET, 0),
+                    "sunrise_tune": offsets.get(CONF_SUNRISE_OFFSET, 0),
+                    "dhuhr_tune": offsets.get(CONF_DHUHR_OFFSET, 0),
+                    "asr_tune": offsets.get(CONF_ASR_OFFSET, 0),
+                    "maghrib_tune": maghrib_offset,
+                    "sunset_tune": maghrib_offset,
+                    "isha_tune": offsets.get(CONF_ISHA_OFFSET, 0),
+                    "midnight_tune": offsets.get(CONF_MIDNIGHT_OFFSET, 0),
+                }
+            )
         calc = PrayerTimesCalculator(
             latitude=self.latitude,
             longitude=self.longitude,
@@ -227,6 +263,7 @@ class IslamicPrayerDataUpdateCoordinator(DataUpdateCoordinator[dict[str, datetim
             school=self.school,
             date=str(for_date),
             iso8601=True,
+            **kwargs,
         )
         return cast(dict[str, Any], calc.fetch_prayer_times())
 

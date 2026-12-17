@@ -6,10 +6,16 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant import config_entries
 from homeassistant.components.islamic_prayer_times.const import (
     CONF_CALC_METHOD,
+    CONF_DHUHR_OFFSET,
+    CONF_FAJR_ANGLE,
+    CONF_ISHA_ANGLE,
     CONF_ISHA_CALENDAR_END,
     CONF_LAT_ADJ_METHOD,
+    CONF_MAGHRIB_OFFSET,
     CONF_MIDNIGHT_MODE,
+    CONF_OFFSETS,
     CONF_SCHOOL,
+    CONF_SUNRISE_OFFSET,
     DOMAIN,
     NAME,
 )
@@ -97,3 +103,49 @@ async def test_integration_already_configured(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_options_custom_angles_and_offsets(hass: HomeAssistant) -> None:
+    """Test custom calculation method angles step and minute offsets."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Islamic Prayer Times",
+        data=MOCK_CONFIG,
+        options={CONF_CALC_METHOD: "turkey"},
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_CALC_METHOD: "custom",
+            CONF_OFFSETS: {
+                CONF_SUNRISE_OFFSET: -7,
+                CONF_DHUHR_OFFSET: 5,
+                CONF_MAGHRIB_OFFSET: 7,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "custom"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_FAJR_ANGLE: 18.0,
+            CONF_ISHA_ANGLE: 16.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_CALC_METHOD] == "custom"
+    assert result["data"][CONF_FAJR_ANGLE] == 18.0
+    assert result["data"][CONF_ISHA_ANGLE] == 16.0
+    assert result["data"][CONF_OFFSETS][CONF_SUNRISE_OFFSET] == -7
+    assert result["data"][CONF_OFFSETS][CONF_DHUHR_OFFSET] == 5
+    assert result["data"][CONF_OFFSETS][CONF_MAGHRIB_OFFSET] == 7
