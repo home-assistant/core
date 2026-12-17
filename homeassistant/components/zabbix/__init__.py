@@ -222,7 +222,10 @@ class ZabbixThread(threading.Thread):
         self._connected = False
         self.event_to_metrics = event_to_metrics
         self.write_errors = 0
+        self.discovery_errors = 0
         self.stopping = threading.Event()
+        self._drained = False
+        self._shutdown_deadline = math.inf
         self.float_keys: set[str] = set()
         self.string_keys: set[str] = set()
         self.publish_states_host = publish_states_host
@@ -245,19 +248,18 @@ class ZabbixThread(threading.Thread):
 
     def _shutdown(self, event: Event) -> None:
         """Shut down the thread."""
+        self._shutdown_deadline = time.monotonic() + TIMEOUT
         self.stopping.set()
-        self.queue.put(None)
+        self.queue.shutdown()
         self.join(timeout=TIMEOUT)
         if self.is_alive():
-            _LOGGER.warning("Zabbix sender still waiting for network I/O at shutdown")
+            _LOGGER.warning("Zabbix sender timed out while flushing pending events")
 
     @callback
     def _event_listener(self, event: Event[EventStateChangedData]) -> None:
         """Listen for new messages on the bus and queue them for Zabbix."""
-        if self.stopping.is_set():
-            return
-        item = (time.monotonic(), event)
-        self.queue.put(item)
+        with suppress(queue.ShutDown):
+            self.queue.put((time.monotonic(), event))
 
     def get_metrics(self) -> tuple[int, list[ItemValue]]:
         """Return a batch of events formatted for writing."""
@@ -268,57 +270,65 @@ class ZabbixThread(threading.Thread):
 
         dropped = 0
 
-        with suppress(queue.Empty):
-            while len(metrics) < BATCH_BUFFER_SIZE:
-                timeout = None if count == 0 else BATCH_TIMEOUT
-                item = self.queue.get(timeout=timeout)
-                count += 1
+        while len(metrics) < BATCH_BUFFER_SIZE:
+            timeout = None if count == 0 else BATCH_TIMEOUT
+            try:
+                timestamp, event = self.queue.get(timeout=timeout)
+            except queue.Empty:
+                break
+            except queue.ShutDown:
+                self._drained = True
+                break
 
-                if item is None:
-                    self.stopping.set()
-                    break
-
-                timestamp, event = item
-                if time.monotonic() - timestamp >= queue_seconds:
-                    dropped += 1
-                    continue
-                if event_metrics := self.event_to_metrics(
-                    event, self.float_keys, self.string_keys
-                ):
-                    metrics.extend(event_metrics)
+            count += 1
+            if time.monotonic() - timestamp >= queue_seconds:
+                dropped += 1
+                continue
+            if event_metrics := self.event_to_metrics(
+                event, self.float_keys, self.string_keys
+            ):
+                metrics.extend(event_metrics)
 
         if dropped:
             _LOGGER.warning("Catching up, dropped %d old events", dropped)
 
         return count, metrics
 
-    def _send(self, items: list[ItemValue], *, retries: int = 0) -> bool:
+    def _send(self, items: list[ItemValue], *, discovery: bool = False) -> bool:
         """Retry only before the first connection, never after possible delivery."""
+        failures = self.discovery_errors if discovery else self.write_errors
+        kind = "discovery items" if discovery else "measurements"
+        warn = _LOGGER.debug if failures else _LOGGER.warning
+        error = _LOGGER.debug if failures else _LOGGER.error
+        retries = 0 if discovery or self.stopping.is_set() else self.MAX_TRIES
         self._connected = False
         for attempt in range(retries + 1):
-            if attempt and self.stopping.is_set():
+            if time.monotonic() >= self._shutdown_deadline or (
+                attempt and self.stopping.is_set()
+            ):
                 return False
             try:
                 response = self.zabbix_sender.send(items)
             except (OSError, ProcessingError) as err:
                 if self._connected:
-                    _LOGGER.warning(
-                        "Zabbix delivery uncertain (%s)", type(err).__name__
+                    warn(
+                        "Zabbix delivery of %s uncertain (%s)", kind, type(err).__name__
                     )
                     return False
-                if attempt == retries:
-                    _LOGGER.error("Zabbix send failed: %s", err)
-                    return False
-                if self.stopping.wait(RETRY_DELAY):
+                if attempt == retries or self.stopping.wait(RETRY_DELAY):
+                    error("Failed to send Zabbix %s: %s", kind, err)
                     return False
             except (ValueError, TypeError, AttributeError, KeyError) as err:
                 # The client can raise decoder or parser errors after delivery.
-                _LOGGER.error("Invalid Zabbix response (%s)", type(err).__name__)
+                error("Invalid Zabbix response for %s (%s)", kind, type(err).__name__)
                 return False
             else:
                 if response.failed or response.processed != len(items):
-                    _LOGGER.warning(
-                        "Zabbix accepted %d of %d items", response.processed, len(items)
+                    warn(
+                        "Zabbix accepted %d of %d %s",
+                        response.processed,
+                        len(items),
+                        kind,
                     )
                     return False
                 return True
@@ -326,10 +336,6 @@ class ZabbixThread(threading.Thread):
 
     def write_to_zabbix(self, metrics: list[ItemValue]) -> None:
         """Confirm discovery separately from the measurements it enables."""
-        if self.stopping.is_set():
-            self._send(metrics)
-            return
-
         now = time.monotonic()
         key_count = len(self.float_keys) + len(self.string_keys)
         if (
@@ -352,14 +358,21 @@ class ZabbixThread(threading.Thread):
                 )
                 if keys
             ]
-            if self._send(discovery):
+            if self._send(discovery, discovery=True):
+                if self.discovery_errors:
+                    _LOGGER.info(
+                        "Zabbix discovery resumed after %d failed attempts",
+                        self.discovery_errors,
+                    )
+                    self.discovery_errors = 0
                 self.discovered = key_count
                 self.rediscover = False
                 self.refresh_at = now + DISCOVERY_REFRESH
             else:
+                self.discovery_errors += 1
                 self.retry_discovery_at = now + DISCOVERY_RETRY
 
-        if not self._send(metrics, retries=self.MAX_TRIES):
+        if not self._send(metrics):
             self.rediscover = True
             self.write_errors += 1
         elif self.write_errors:
@@ -369,11 +382,9 @@ class ZabbixThread(threading.Thread):
     @override
     def run(self) -> None:
         """Process incoming events."""
-        while True:
+        while not self._drained and time.monotonic() < self._shutdown_deadline:
             count, metrics = self.get_metrics()
             if metrics:
                 self.write_to_zabbix(metrics)
             for _ in range(count):
                 self.queue.task_done()
-            if self.stopping.is_set():
-                break
