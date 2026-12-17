@@ -1178,7 +1178,7 @@
         "name": "Phase C temperature"
       },
       "temperature_zone_4": {
-        "name": "Phase N temperature"
+        "name": "Neutral temperature"
       },
       "total_absorption_particles": {
         "name": "Total absorption of particles"
