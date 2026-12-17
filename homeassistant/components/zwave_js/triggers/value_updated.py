@@ -222,7 +222,7 @@ async def async_attach_trigger(
         """Create Z-Wave JS listeners."""
         async_remove()
         # When the trigger explicitly targets an endpoint child device, report that
-        # child device in the payload. Node-, entity- and area-based targets keep
+        # child device in the payload. Node- and entity-based targets keep
         # reporting the node (parent) device, so automations that targeted a value
         # before it moved to a child device are not broken. Child targets whose node
         # can't currently be resolved are skipped (like async_get_nodes_from_targets)
