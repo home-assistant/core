@@ -2,7 +2,7 @@
 
 from unittest.mock import ANY, MagicMock
 
-from pyemby import EmbyAuthError, EmbyConnectionError
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -61,6 +61,9 @@ async def test_stop_on_shutdown(
         ),
         pytest.param(
             EmbyAuthError("rejected"), ConfigEntryState.SETUP_ERROR, id="invalid_auth"
+        ),
+        pytest.param(
+            EmbyError("error"), ConfigEntryState.SETUP_RETRY, id="server_error"
         ),
     ],
 )

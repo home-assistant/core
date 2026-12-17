@@ -1,6 +1,6 @@
 """The Emby integration."""
 
-from pyemby import EmbyAuthError, EmbyConnectionError, EmbyServer
+from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
@@ -32,6 +32,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
     except EmbyConnectionError as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="cannot_connect"
+        ) from err
+    except EmbyError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN, translation_key="server_error"
         ) from err
 
     entry.runtime_data = emby

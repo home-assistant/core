@@ -34,6 +34,9 @@
     },
     "invalid_auth": {
       "message": "The Emby server rejected the API key."
+    },
+    "server_error": {
+      "message": "The Emby server reported an error."
     }
   },
   "issues": {
