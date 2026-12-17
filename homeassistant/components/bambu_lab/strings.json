@@ -162,9 +162,6 @@
         "state_attributes": {
           "color": {
             "name": "[%key:component::bambu_lab::entity::sensor::slot::state_attributes::color::name%]"
-          },
-          "type": {
-            "name": "[%key:component::bambu_lab::entity::sensor::slot::state_attributes::type::name%]"
           }
         }
       },
@@ -179,9 +176,6 @@
         "state_attributes": {
           "color": {
             "name": "Color"
-          },
-          "type": {
-            "name": "Type"
           }
         }
       },

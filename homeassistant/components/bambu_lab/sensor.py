@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, override
+from typing import override
 
 from aiobambulab import (
     Ams,
@@ -11,7 +11,6 @@ from aiobambulab import (
     BambuLabClient,
     Extruder,
     ExtruderPosition,
-    Filament,
     NozzleModel,
     PrinterState,
     PrintState,
@@ -326,6 +325,8 @@ class BambuLabAmsSensor(BambuLabAmsEntity, SensorEntity):
 class BambuLabAmsSlotSensor(BambuLabAmsSlotEntity, SensorEntity):
     """The filament in a slot of an AMS."""
 
+    _unrecorded_attributes = frozenset({"color"})
+
     def __init__(
         self, client: BambuLabClient, printer_device_id: str, ams: Ams, tray_id: int
     ) -> None:
@@ -341,9 +342,10 @@ class BambuLabAmsSlotSensor(BambuLabAmsSlotEntity, SensorEntity):
 
     @override
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the type and the color of the filament."""
-        return _filament_attributes(self._filament)
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the color of the filament."""
+        filament = self._filament
+        return {"color": f"#{filament.color}" if filament and filament.color else None}
 
 
 class BambuLabAmsSlotRemainingSensor(BambuLabAmsSlotEntity, SensorEntity):
@@ -365,14 +367,6 @@ class BambuLabAmsSlotRemainingSensor(BambuLabAmsSlotEntity, SensorEntity):
     def native_value(self) -> int | None:
         """Return what remains of the filament, as a percentage."""
         return None if (filament := self._filament) is None else filament.remaining
-
-
-def _filament_attributes(filament: Filament | None) -> dict[str, Any]:
-    """Return the type and the color of a filament."""
-    return {
-        "type": filament.type if filament else None,
-        "color": f"#{filament.color}" if filament and filament.color else None,
-    }
 
 
 class BambuLabRackActiveSensor(BambuLabRackEntity, SensorEntity):

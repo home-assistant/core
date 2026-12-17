@@ -96,7 +96,6 @@
     'attributes': ReadOnlyDict({
       'color': '#00AE42FF',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AMS-A Slot 1',
-      'type': 'PLA',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.ams_a_slot_1',
@@ -202,7 +201,6 @@
     'attributes': ReadOnlyDict({
       'color': '#FFFFFFFF',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AMS-A Slot 2',
-      'type': 'PETG',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.ams_a_slot_2',
@@ -308,7 +306,6 @@
     'attributes': ReadOnlyDict({
       'color': None,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AMS-A Slot 3',
-      'type': None,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.ams_a_slot_3',
@@ -414,7 +411,6 @@
     'attributes': ReadOnlyDict({
       'color': None,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AMS-A Slot 4',
-      'type': None,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.ams_a_slot_4',
@@ -633,7 +629,6 @@
     'attributes': ReadOnlyDict({
       'color': '#000000FF',
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'HT-A Slot',
-      'type': 'TPU',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.ht_a_slot',

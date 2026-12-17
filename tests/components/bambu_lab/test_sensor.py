@@ -364,16 +364,14 @@ async def test_ams_unknown_model(
     (
         "filament",
         "expected_state",
-        "expected_type",
         "expected_color",
         "expected_remaining",
     ),
     [
-        pytest.param(None, "empty", None, None, STATE_UNKNOWN, id="empty"),
+        pytest.param(None, "empty", None, STATE_UNKNOWN, id="empty"),
         pytest.param(
             Filament(type="ABS", name="ABS-GF", color="161616FF", remaining=12),
             "ABS-GF",
-            "ABS",
             "#161616FF",
             "12",
             id="other_filament",
@@ -386,7 +384,6 @@ async def test_ams_slot_update(
     mock_config_entry: MockConfigEntry,
     filament: Filament | None,
     expected_state: str,
-    expected_type: str | None,
     expected_color: str | None,
     expected_remaining: str,
 ) -> None:
@@ -406,7 +403,6 @@ async def test_ams_slot_update(
 
     assert (state := hass.states.get(AMS_SLOT_1)) is not None
     assert state.state == expected_state
-    assert state.attributes["type"] == expected_type
     assert state.attributes["color"] == expected_color
     assert (state := hass.states.get(AMS_SLOT_1_REMAINING)) is not None
     assert state.state == expected_remaining
