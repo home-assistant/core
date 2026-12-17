@@ -235,7 +235,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
                 resolved = True
         finally:
             if not resolved and future is not None and not future.done():
-                future.cancel()  # pragma: no cover - task cancel is non-deterministic
+                future.cancel()
 
     async def _write_pending(self, pending: _T) -> Mapping[str, Any] | None:
         """Perform the device write for the settled value.
@@ -246,7 +246,7 @@ class NeoPoolDebouncedWriteEntity[_T](NeoPoolEntity):
         this value. Communication failures must raise (NeoPoolError, OSError,
         TimeoutError); the mixin handles them.
         """
-        raise NotImplementedError  # pragma: no cover - every platform overrides
+        raise NotImplementedError
 
     @callback
     def _abort_if_removing(

@@ -116,7 +116,7 @@ def _cell_boost_options(data: dict[str, Any]) -> list[str]:
 def _decode_cell_boost(data: dict[str, Any]) -> str | None:
     """Surface the current cell boost mode via the lib decoder."""
     reg_val = data.get("MBF_CELL_BOOST")
-    if reg_val is None:  # pragma: no cover - register always present once polled
+    if reg_val is None:
         return None
     return decode_cell_boost(reg_val) or CELL_BOOST_MODE_LABELS[0]
 
@@ -735,9 +735,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
             value = data.get(f"{timer_name}_enable")
             if value == 0 and "disabled" not in options:
                 options = ["disabled", *options]
-            if (
-                value == 2 and "auto_linked" not in options
-            ):  # pragma: no cover - auto_linked out of scope
+            if value == 2 and "auto_linked" not in options:
                 options = ["auto_linked", *options]
             return options
 
@@ -745,9 +743,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
         if desc.select_type == "mapped_register":
             options = list(desc.options_map.values())
             value = data.get(self._key)
-            if (
-                isinstance(value, int) and value not in desc.options_map
-            ):  # pragma: no cover - device values stay within the mapped set
+            if isinstance(value, int) and value not in desc.options_map:
                 suffix = desc.fallback_suffix
                 return [f"{value}{suffix}", *options]
             return options
@@ -785,7 +781,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         if desc.select_type == "timer_period":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - timer block present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
@@ -795,18 +791,16 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
         if desc.select_type == "relay_mode":
             timer_name = self._key.rsplit("_", 1)[0]
             value = data.get(f"{timer_name}_enable")
-            if value is None:  # pragma: no cover - enable key present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
                 return "disabled"
-            if int_value == 2:  # pragma: no cover - auto_linked out of scope
+            if int_value == 2:
                 return "auto_linked"
             if int_value in (TimerRelayMode.ALWAYS_ON, TimerRelayMode.ALWAYS_OFF):
                 return "manual"
-            return desc.options_map.get(
-                int_value
-            )  # pragma: no cover - value is 0/2/manual
+            return desc.options_map.get(int_value)
 
         if desc.select_type == "filtvalve_mode":
             value = data.get(self._key)
@@ -821,7 +815,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         if desc.select_type == "mapped_register":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - register present once polled
+            if value is None:
                 return None
             suffix = desc.fallback_suffix
             return desc.options_map.get(int(value), f"{value}{suffix}")
