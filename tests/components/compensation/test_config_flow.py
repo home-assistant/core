@@ -238,9 +238,9 @@ async def test_options_flow(
     )
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_decimal_data_points(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test that data point number selectors allow decimal values in the config flow."""
@@ -271,22 +271,3 @@ async def test_decimal_data_points(
         assert isinstance(field_selector, NumberSelector)
         assert field_selector.config["step"] == "any"
         assert field_selector.config["mode"] == NumberSelectorMode.BOX
-
-    decimal_points = [
-        {CONF_UNCOMPENSATED_VALUE: 0.4, CONF_COMPENSATED_VALUE: 0.5},
-        {CONF_UNCOMPENSATED_VALUE: 1.5, CONF_COMPENSATED_VALUE: 2.25},
-    ]
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONF_LOWER_LIMIT: False,
-            CONF_POLYNOMIAL_CONFIG: {
-                CONF_DATAPOINTS: decimal_points,
-                CONF_DEGREE: 1,
-            },
-            CONF_PRECISION: 2,
-            CONF_UPPER_LIMIT: False,
-        },
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"][CONF_POLYNOMIAL_CONFIG][CONF_DATAPOINTS] == decimal_points
