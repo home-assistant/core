@@ -291,14 +291,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> 
         hass.config_entries.async_update_entry(entry, minor_version=9)
 
     if entry.version == 2 and entry.minor_version == 9:
-        for subentry in entry.subentries.values():
-            if subentry.subentry_type != "tts":
-                continue
-            data = dict(subentry.data)
-            data.pop(CONF_CHAT_MODEL, None)
-            if CONF_TTS_SPEED in data:
-                data[CONF_TTS_SPEED] = min(data[CONF_TTS_SPEED], 1.5)
-            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+        _migrate_tts_subentries(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=10)
 
     LOGGER.debug(
@@ -343,3 +336,15 @@ def _add_tts_subentry(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
             unique_id=None,
         ),
     )
+
+
+def _migrate_tts_subentries(hass: HomeAssistant, entry: OpenAIConfigEntry) -> None:
+    """Migrate TTS subentries to the Realtime API."""
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type != "tts":
+            continue
+        data = dict(subentry.data)
+        data.pop(CONF_CHAT_MODEL, None)
+        if CONF_TTS_SPEED in data:
+            data[CONF_TTS_SPEED] = min(data[CONF_TTS_SPEED], 1.5)
+        hass.config_entries.async_update_subentry(entry, subentry, data=data)
