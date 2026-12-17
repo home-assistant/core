@@ -1125,6 +1125,74 @@ async def test_sensor_calculated_properties_device_class_without_unit_table(
     ) in caplog.text
 
 
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param(
+            {
+                "device_class": SensorDeviceClass.MONETARY,
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "EUR",
+            },
+            id="monetary",
+        ),
+        pytest.param(
+            {
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "custom",
+            },
+            id="no_device_class",
+        ),
+    ],
+)
+async def test_sensor_convertible_device_class_changes_to_not_convertible(
+    hass: HomeAssistant, attributes: dict[str, str]
+) -> None:
+    """Test members changing from a convertible device class to a unit without converter."""
+    config = {
+        SENSOR_DOMAIN: {
+            "platform": DOMAIN,
+            "name": "test_sum",
+            "type": "sum",
+            "ignore_non_numeric": True,
+            "entities": ["sensor.test_1", "sensor.test_2"],
+            "unique_id": "very_unique_id_sum_sensor",
+        }
+    }
+
+    entity_ids = config["sensor"]["entities"]
+
+    for entity_id, value in zip(entity_ids, VALUES, strict=False):
+        hass.states.async_set(
+            entity_id,
+            str(value),
+            {
+                "device_class": SensorDeviceClass.ENERGY,
+                "state_class": SensorStateClass.TOTAL,
+                "unit_of_measurement": "kWh",
+            },
+        )
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_sum")
+    assert state.state == str(float(sum(VALUES[:2])))
+    assert state.attributes.get("unit_of_measurement") == "kWh"
+
+    for entity_id, value in zip(entity_ids, VALUES, strict=False):
+        hass.states.async_set(entity_id, str(value), attributes)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_sum")
+    assert state.state == str(float(sum(VALUES[:2])))
+    assert (
+        state.attributes.get("unit_of_measurement")
+        == (attributes["unit_of_measurement"])
+    )
+
+
 async def test_last_sensor(hass: HomeAssistant) -> None:
     """Test the last sensor."""
     config = {

@@ -761,6 +761,7 @@ class SensorGroup(GroupEntity, SensorEntity):
             return valid_units
 
         native_uom = self.native_unit_of_measurement
+        self._can_convert = False
         if (device_class := self.device_class) in UNIT_CONVERTERS and native_uom:
             self._can_convert = True
             return UNIT_CONVERTERS[device_class].VALID_UNITS
