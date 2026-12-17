@@ -2949,6 +2949,40 @@ async def test_stale_gateway_repairs_deleted_on_setup(
         assert issue_registry.async_get_issue(DOMAIN, issue_id)
 
 
+async def test_stale_remote_services_repairs_deleted_on_setup(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Remote Services repairs of sites the entry no longer sets up are deleted."""
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+    # Site 98765 is in the products but without access, 111 is gone
+    issue_ids = {
+        site_id: f"remote_services_disabled_{entry.entry_id}_{site_id}"
+        for site_id in (SITE_ID, 98765, 111)
+    }
+    for issue_id in issue_ids.values():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="remote_services_disabled",
+            translation_placeholders={"site": "Energy Site"},
+        )
+
+    with patch("homeassistant.components.teslemetry.PLATFORMS", []):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[SITE_ID])
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[98765]) is None
+    assert issue_registry.async_get_issue(DOMAIN, issue_ids[111]) is None
+
+
 async def test_gateway_repairs_refresh_cancelled_on_setup_failure(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry, mock_live_status: AsyncMock
 ) -> None:

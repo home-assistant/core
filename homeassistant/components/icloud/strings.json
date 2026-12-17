@@ -226,7 +226,7 @@
     "step": {
       "init": {
         "data": {
-          "include_completed": "Include completed reminders"
+          "include_completed": "[%key:component::icloud::config::step::user::data::include_completed%]"
         }
       }
     }
