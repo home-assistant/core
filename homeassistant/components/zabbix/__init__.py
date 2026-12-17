@@ -2,14 +2,16 @@
 
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import datetime
 import json
 import logging
 import math
+import os
 import queue
+from socket import socket
 import threading
 import time
 from typing import override
-from urllib.error import HTTPError
 from urllib.parse import urljoin
 
 import probatio
@@ -52,10 +54,12 @@ DEFAULT_SENDER_PORT = 10051
 
 TIMEOUT = 5
 RETRY_DELAY = 20
-QUEUE_BACKLOG_SECONDS = 30
+QUEUE_BACKLOG_SECONDS = 300
 RETRY_INTERVAL = 60  # seconds
 RETRY_MESSAGE = f"%s Retrying in {RETRY_INTERVAL} seconds."
 
+DISCOVERY_RETRY = 300
+DISCOVERY_REFRESH = 3600
 BATCH_TIMEOUT = 1
 BATCH_BUFFER_SIZE = 100
 
@@ -94,24 +98,37 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     entities_filter = convert_include_exclude_filter(conf)
 
-    try:
-        zapi = ZabbixAPI(url=url, user=username, password=password)
+    def retry_api(_now: datetime) -> None:
+        if not hass.is_stopping and not connect_api():
+            hass.data[DOMAIN] = None
+
+    def connect_api() -> bool:
+        try:
+            zapi = ZabbixAPI(url=url, user=username, password=password)
+        except APIRequestError as err:
+            _LOGGER.error("Unable to login to the Zabbix API: %s", err)
+            return False
+        except (OSError, ProcessingError) as err:
+            _LOGGER.error(RETRY_MESSAGE, err)
+            event_helper.call_later(hass, RETRY_INTERVAL, retry_api)
+            return True
+
         _LOGGER.debug("Connected to Zabbix API Version %s", zapi.api_version())
-    except APIRequestError as login_exception:
-        _LOGGER.error("Unable to login to the Zabbix API: %s", login_exception)
-        return False
-    except HTTPError as http_error:
-        _LOGGER.error("HTTPError when connecting to Zabbix API: %s", http_error)
-        zapi = None
-        _LOGGER.error(RETRY_MESSAGE, http_error)
-        event_helper.call_later(
-            hass,
-            RETRY_INTERVAL,
-            lambda _: setup(hass, config),  # type: ignore[arg-type,return-value]
-        )
+        hass.data[DOMAIN] = zapi
         return True
 
-    hass.data[DOMAIN] = zapi
+    # zabbix-utils also accepts API credentials from the environment.
+    has_user = bool(username or os.getenv("ZABBIX_USER"))
+    has_password = bool(password or os.getenv("ZABBIX_PASSWORD"))
+    if publish_states_host and not (
+        has_user or has_password or os.getenv("ZABBIX_TOKEN")
+    ):
+        hass.data[DOMAIN] = None
+    elif has_user != has_password:
+        _LOGGER.error("Both username and password are required for Zabbix API login")
+        return False
+    elif not connect_api():
+        return False
 
     def update_metrics(
         metrics: list[ItemValue],
@@ -119,16 +136,7 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
         keys: set[str],
         key_values: dict[str, float | str],
     ):
-        keys_count = len(keys)
         keys.update(key_values)
-        if len(keys) > keys_count:
-            discovery = [{"{#KEY}": key} for key in keys]
-            metric = ItemValue(
-                publish_states_host,
-                f"homeassistant.{item_type}s_discovery",
-                json.dumps(discovery),
-            )
-            metrics.append(metric)
         for key, value in key_values.items():
             metric = ItemValue(
                 publish_states_host, f"homeassistant.{item_type}[{key}]", value
@@ -185,8 +193,10 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return metrics
 
     if publish_states_host:
-        zabbix_sender = Sender(server=conf[CONF_HOST], port=DEFAULT_SENDER_PORT)
-        instance = ZabbixThread(zabbix_sender, event_to_metrics)
+        zabbix_sender = Sender(
+            server=conf[CONF_HOST], port=DEFAULT_SENDER_PORT, timeout=TIMEOUT
+        )
+        instance = ZabbixThread(zabbix_sender, event_to_metrics, publish_states_host)
         instance.setup(hass)
 
     return True
@@ -201,16 +211,30 @@ class ZabbixThread(threading.Thread):
         self,
         zabbix_sender: Sender,
         event_to_metrics: Callable[[Event, set[str], set[str]], list[ItemValue] | None],
+        publish_states_host: str,
     ) -> None:
         """Initialize the listener."""
-        threading.Thread.__init__(self, name="Zabbix")
+        threading.Thread.__init__(self, name="Zabbix", daemon=True)
         self.queue: queue.Queue = queue.Queue()
         self.zabbix_sender = zabbix_sender
+        self._wrap_socket = zabbix_sender.socket_wrapper
+        zabbix_sender.socket_wrapper = self._mark_connected
+        self._connected = False
         self.event_to_metrics = event_to_metrics
         self.write_errors = 0
-        self.shutdown = False
+        self.stopping = threading.Event()
         self.float_keys: set[str] = set()
         self.string_keys: set[str] = set()
+        self.publish_states_host = publish_states_host
+        self.discovered = 0
+        self.retry_discovery_at = 0.0
+        self.refresh_at = 0.0
+        self.rediscover = False
+
+    def _mark_connected(self, conn: socket, tls: dict) -> socket:
+        """Remember the first connection across all chunks of a send."""
+        self._connected = True
+        return self._wrap_socket(conn, tls) if self._wrap_socket else conn
 
     def setup(self, hass: HomeAssistant) -> None:
         """Set up the thread and start it."""
@@ -221,12 +245,17 @@ class ZabbixThread(threading.Thread):
 
     def _shutdown(self, event: Event) -> None:
         """Shut down the thread."""
+        self.stopping.set()
         self.queue.put(None)
-        self.join()
+        self.join(timeout=TIMEOUT)
+        if self.is_alive():
+            _LOGGER.warning("Zabbix sender still waiting for network I/O at shutdown")
 
     @callback
     def _event_listener(self, event: Event[EventStateChangedData]) -> None:
         """Listen for new messages on the bus and queue them for Zabbix."""
+        if self.stopping.is_set():
+            return
         item = (time.monotonic(), event)
         self.queue.put(item)
 
@@ -240,60 +269,111 @@ class ZabbixThread(threading.Thread):
         dropped = 0
 
         with suppress(queue.Empty):
-            while len(metrics) < BATCH_BUFFER_SIZE and not self.shutdown:
+            while len(metrics) < BATCH_BUFFER_SIZE:
                 timeout = None if count == 0 else BATCH_TIMEOUT
                 item = self.queue.get(timeout=timeout)
                 count += 1
 
                 if item is None:
-                    self.shutdown = True
-                else:
-                    timestamp, event = item
-                    age = time.monotonic() - timestamp
+                    self.stopping.set()
+                    break
 
-                    if age < queue_seconds:
-                        event_metrics = self.event_to_metrics(
-                            event, self.float_keys, self.string_keys
-                        )
-                        if event_metrics:
-                            metrics += event_metrics
-                    else:
-                        dropped += 1
+                timestamp, event = item
+                if time.monotonic() - timestamp >= queue_seconds:
+                    dropped += 1
+                    continue
+                if event_metrics := self.event_to_metrics(
+                    event, self.float_keys, self.string_keys
+                ):
+                    metrics.extend(event_metrics)
 
         if dropped:
             _LOGGER.warning("Catching up, dropped %d old events", dropped)
 
         return count, metrics
 
-    def write_to_zabbix(self, metrics: list[ItemValue]) -> None:
-        """Write preprocessed events to zabbix, with retry."""
-
-        for retry in range(self.MAX_TRIES + 1):
+    def _send(self, items: list[ItemValue], *, retries: int = 0) -> bool:
+        """Retry only before the first connection, never after possible delivery."""
+        self._connected = False
+        for attempt in range(retries + 1):
+            if attempt and self.stopping.is_set():
+                return False
             try:
-                self.zabbix_sender.send(metrics)
+                response = self.zabbix_sender.send(items)
+            except (OSError, ProcessingError) as err:
+                if self._connected:
+                    _LOGGER.warning(
+                        "Zabbix delivery uncertain (%s)", type(err).__name__
+                    )
+                    return False
+                if attempt == retries:
+                    _LOGGER.error("Zabbix send failed: %s", err)
+                    return False
+                if self.stopping.wait(RETRY_DELAY):
+                    return False
+            except (ValueError, TypeError, AttributeError, KeyError) as err:
+                # The client can raise decoder or parser errors after delivery.
+                _LOGGER.error("Invalid Zabbix response (%s)", type(err).__name__)
+                return False
+            else:
+                if response.failed or response.processed != len(items):
+                    _LOGGER.warning(
+                        "Zabbix accepted %d of %d items", response.processed, len(items)
+                    )
+                    return False
+                return True
+        return False
 
-                if self.write_errors:
-                    _LOGGER.error("Resumed, lost %d events", self.write_errors)
-                    self.write_errors = 0
+    def write_to_zabbix(self, metrics: list[ItemValue]) -> None:
+        """Confirm discovery separately from the measurements it enables."""
+        if self.stopping.is_set():
+            self._send(metrics)
+            return
 
-                _LOGGER.debug("Wrote %d metrics", len(metrics))
-                break
-            except OSError as err:
-                if retry < self.MAX_TRIES:
-                    time.sleep(RETRY_DELAY)
-                else:
-                    if not self.write_errors:
-                        _LOGGER.error("Write error: %s", err)
-                    self.write_errors += len(metrics)
-            except ProcessingError as prerr:
-                _LOGGER.error("Error writing to Zabbix: %s", prerr)
+        now = time.monotonic()
+        key_count = len(self.float_keys) + len(self.string_keys)
+        if (
+            key_count
+            and now >= self.retry_discovery_at
+            and (
+                key_count > self.discovered
+                or (self.rediscover and now >= self.refresh_at)
+            )
+        ):
+            discovery = [
+                ItemValue(
+                    self.publish_states_host,
+                    f"homeassistant.{kind}s_discovery",
+                    json.dumps([{"{#KEY}": key} for key in sorted(keys)]),
+                )
+                for kind, keys in (
+                    ("float", self.float_keys),
+                    ("string", self.string_keys),
+                )
+                if keys
+            ]
+            if self._send(discovery):
+                self.discovered = key_count
+                self.rediscover = False
+                self.refresh_at = now + DISCOVERY_REFRESH
+            else:
+                self.retry_discovery_at = now + DISCOVERY_RETRY
+
+        if not self._send(metrics, retries=self.MAX_TRIES):
+            self.rediscover = True
+            self.write_errors += 1
+        elif self.write_errors:
+            _LOGGER.info("Zabbix resumed after %d failed batches", self.write_errors)
+            self.write_errors = 0
 
     @override
     def run(self) -> None:
         """Process incoming events."""
-        while not self.shutdown:
+        while True:
             count, metrics = self.get_metrics()
             if metrics:
                 self.write_to_zabbix(metrics)
             for _ in range(count):
                 self.queue.task_done()
+            if self.stopping.is_set():
+                break
