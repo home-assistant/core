@@ -803,7 +803,7 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         if desc.select_type == "filtvalve_mode":
             value = data.get(self._key)
-            if value is None:  # pragma: no cover - register present once polled
+            if value is None:
                 return None
             int_value = int(value)
             if int_value == 0:
@@ -820,6 +820,6 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
             return desc.options_map.get(int(value), f"{value}{suffix}")
 
         value = data.get(self._key)
-        if value is None:  # pragma: no cover - register present once polled
+        if value is None:
             return None
         return desc.options_map.get(value)
