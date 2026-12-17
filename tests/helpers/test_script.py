@@ -1495,6 +1495,20 @@ async def test_wait_trigger_matches_with_zero_timeout(
     assert_action_trace(expected_trace)
 
 
+_WAIT_TRIGGER_SWITCH_OFF = {
+    "alias": None,
+    "attribute": None,
+    "description": "state of switch.test",
+    "entity_id": "switch.test",
+    "for": None,
+    "from_state": ANY,
+    "id": "0",
+    "idx": "0",
+    "platform": "state",
+    "to_state": ANY,
+}
+
+
 def _wait_for_trigger_branches_action(timeout: int) -> dict[str, Any]:
     """Return a wait_for_trigger action with on_complete and on_timeout."""
     return {
@@ -1504,7 +1518,14 @@ def _wait_for_trigger_branches_action(timeout: int) -> dict[str, Any]:
             "to": "off",
         },
         "timeout": timeout,
-        "on_complete": {"event": "test_event", "event_data": {"branch": "complete"}},
+        "on_complete": {
+            "event": "test_event",
+            "event_data": {
+                "branch": "complete",
+                "remaining": "{{ wait.remaining }}",
+                "to_state": "{{ wait.trigger.to_state.state }}",
+            },
+        },
         "on_timeout": {"event": "test_event", "event_data": {"branch": "timeout"}},
     }
 
@@ -1535,7 +1556,34 @@ async def test_wait_for_trigger_on_complete(hass: HomeAssistant) -> None:
 
     assert not script_obj.is_running
     assert [event.data["branch"] for event in events] == ["complete", "after"]
-    assert list(trace.trace_get(clear=False)) == ["0", "0/on_complete/0", "1"]
+    remaining = events[0].data["remaining"]
+    assert 0.0 < remaining < 5
+    assert events[0].data["to_state"] == "off"
+    variable_wait = {
+        "wait": {
+            "completed": True,
+            "remaining": remaining,
+            "trigger": _WAIT_TRIGGER_SWITCH_OFF,
+        }
+    }
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {
+                        "branch": "complete",
+                        "remaining": remaining,
+                        "to_state": "off",
+                    },
+                },
+                "variables": variable_wait,
+            }
+        ],
+        "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
 
 
 async def test_wait_for_trigger_on_timeout(hass: HomeAssistant) -> None:
@@ -1574,6 +1622,58 @@ async def test_wait_for_trigger_on_timeout(hass: HomeAssistant) -> None:
             }
         ],
         "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_for_trigger_on_complete_when_timeout_fires_too(
+    hass: HomeAssistant,
+) -> None:
+    """Test on_complete runs when the trigger and timeout fire before the step resumes."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(5)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        # No await in between, so both fire before the wait step resumes.
+        hass.states.async_set("switch.test", "off")
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["complete"]
+    # remaining 0.0 shows the timeout was handled as well.
+    variable_wait = {
+        "wait": {
+            "completed": True,
+            "remaining": 0.0,
+            "trigger": _WAIT_TRIGGER_SWITCH_OFF,
+        }
+    }
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {
+                        "branch": "complete",
+                        "remaining": 0.0,
+                        "to_state": "off",
+                    },
+                },
+                "variables": variable_wait,
+            }
+        ],
     }
     assert_action_trace(expected_trace)
 
