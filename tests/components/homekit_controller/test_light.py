@@ -164,8 +164,17 @@ async def test_switch_change_light_state_color_temp(
     )
 
 
+@pytest.mark.parametrize(
+    ("percent", "expected"),
+    [
+        pytest.param(20, 51, id="whole"),
+        pytest.param(45, 115, id="fractional"),
+        pytest.param(50, 128, id="half"),
+        pytest.param(100, 255, id="full"),
+    ],
+)
 async def test_switch_read_light_state_dimmer(
-    hass: HomeAssistant, get_next_aid: Callable[[], int]
+    hass: HomeAssistant, get_next_aid: Callable[[], int], percent: int, expected: int
 ) -> None:
     """Test that we can read the state of a HomeKit light accessory."""
     helper = await setup_test_component(hass, get_next_aid(), create_lightbulb_service)
@@ -182,11 +191,13 @@ async def test_switch_read_light_state_dimmer(
         ServicesTypes.LIGHTBULB,
         {
             CharacteristicsTypes.ON: True,
-            CharacteristicsTypes.BRIGHTNESS: 100,
+            CharacteristicsTypes.BRIGHTNESS: percent,
         },
     )
     assert state.state == "on"
-    assert state.attributes["brightness"] == 255
+    brightness = state.attributes["brightness"]
+    assert isinstance(brightness, int)
+    assert brightness == expected
     assert state.attributes[ATTR_COLOR_MODE] == ColorMode.BRIGHTNESS
     assert state.attributes[ATTR_SUPPORTED_COLOR_MODES] == [ColorMode.BRIGHTNESS]
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
