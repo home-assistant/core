@@ -2130,15 +2130,10 @@ async def test_renamed_entity_keeps_its_accessory(
     hass.states.async_set("light.terrace", "on")
     await async_reconcile(hass, freezer)
 
-    renamed = {
-        "light.terrace" if entity_id == "light.porch" else entity_id: aid
-        for entity_id, aid in aids.items()
-    }
+    rename = {"light.porch": "light.terrace"}
+    renamed = {rename.get(entity_id, entity_id): aid for entity_id, aid in aids.items()}
     assert _aids(hass, bridge.entry_id) == renamed
-    assert set(renamed) == {
-        "light.terrace" if entity_id == "light.porch" else entity_id
-        for entity_id in expected
-    }
+    assert set(renamed) == {rename.get(entity_id, entity_id) for entity_id in expected}
 
 
 async def test_disabled_and_ignored_entries_stay_as_they_are(
