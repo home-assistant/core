@@ -30,9 +30,9 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
-        - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f'
+        - 'github/gh-aw-actions@77d9990c6365a3aec005be071518ac236abafce5'
     '.github/workflows/ci.yaml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/cache@v6.1.0'
@@ -49,7 +49,7 @@ workflows:
         - 'j178/prek-action@v3.1.2'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
     '.github/workflows/detect-duplicate-issues.yml':
         - 'actions/ai-inference@v2.1.1'
         - 'actions/github-script@v9.0.0'
@@ -68,18 +68,18 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
-        - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f'
+        - 'github/gh-aw-actions@77d9990c6365a3aec005be071518ac236abafce5'
     '.github/workflows/quality-scale-reviewer-trigger.yml': []
     '.github/workflows/quality-scale-reviewer.lock.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
-        - 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1'
+        - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f'
+        - 'github/gh-aw-actions@77d9990c6365a3aec005be071518ac236abafce5'
     '.github/workflows/restrict-task-creation.yml':
         - 'actions/github-script@v9.0.0'
     '.github/workflows/stale.yml':
@@ -100,7 +100,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
         - 'dorny/paths-filter@v4.0.3'
-        - 'github/codeql-action@v4.39.5'
+        - 'github/codeql-action@v4.39.6'
         - 'j178/prek-action@v3.1.2'
 dependencies:
     'actions/ai-inference@v2.1.1':
@@ -173,9 +173,9 @@ dependencies:
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
         owner_id: 44036562
         repo_id: 205262760
-    'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1':
-        ref: 'v7.1.0'
-        commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
+    'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
     'actions/setup-node@v7.2.0':
@@ -301,14 +301,14 @@ dependencies:
         commit: 'sha1-ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
         owner_id: 1588572
         repo_id: 265601040
-    'github/codeql-action@v4.39.5':
-        ref: 'v4.39.5'
-        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@v4.39.6':
+        ref: 'v4.39.6'
+        commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
         owner_id: 9919
         repo_id: 259445878
-    'github/gh-aw-actions@b907753c079ddd7d6829a0d8c24e02e818b4b45f':
-        ref: 'v1.4.0'
-        commit: 'sha1-b907753c079ddd7d6829a0d8c24e02e818b4b45f'
+    'github/gh-aw-actions@77d9990c6365a3aec005be071518ac236abafce5':
+        ref: 'v1.4.8'
+        commit: 'sha1-77d9990c6365a3aec005be071518ac236abafce5'
         owner_id: 9919
         repo_id: 1156386970
     'hadolint/hadolint-action@v3.5.0':
