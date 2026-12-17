@@ -21,6 +21,7 @@ from homeassistant.config_entries import (
     SIGNAL_CONFIG_ENTRY_CHANGED,
     ConfigEntry,
     ConfigEntryChange,
+    ConfigEntryState,
 )
 from homeassistant.const import CONF_DEVICES, CONF_NAME, MATCH_ALL, STATE_UNAVAILABLE
 from homeassistant.core import (
@@ -45,7 +46,13 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
-from homeassistant.helpers.entityfilter import CONF_INCLUDE_ENTITIES, FILTER_SCHEMA
+from homeassistant.helpers.entityfilter import (
+    CONF_EXCLUDE_DOMAINS,
+    CONF_EXCLUDE_ENTITIES,
+    CONF_INCLUDE_DOMAINS,
+    CONF_INCLUDE_ENTITIES,
+    FILTER_SCHEMA,
+)
 from homeassistant.helpers.event import (
     async_track_state_added_domain,
     async_track_state_removed_domain,
@@ -58,6 +65,7 @@ from .const import (
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
     CONF_RULES,
+    DATA_MANAGER,
     DEFAULT_HOMEKIT_MODE,
     DOMAIN,
     EXTRA_BRIDGE_NAMES,
@@ -138,6 +146,57 @@ def accessory_entity_id(entry: HomeKitConfigEntry) -> str | None:
     """Return the entity an accessory entry pairs."""
     entity_ids = entry_config(entry).get(CONF_FILTER, {}).get(CONF_INCLUDE_ENTITIES)
     return entity_ids[0] if entity_ids else None
+
+
+def accessory_is_pinned(entry: HomeKitConfigEntry) -> bool:
+    """Return if an accessory's filter names just the one entity it pairs."""
+    entity_filter = entry_config(entry).get(CONF_FILTER, {})
+    # Excluding a domain or pattern makes it take entities it does not name
+    return len(entity_filter.get(CONF_INCLUDE_ENTITIES, [])) == 1 and not any(
+        values for key, values in entity_filter.items() if key != CONF_INCLUDE_ENTITIES
+    )
+
+
+@callback
+def async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -> None:
+    """Store the entity a YAML accessory pairs, picked as it was at every start.
+
+    That is the first state its filter takes, not the first entity it names.
+    """
+    config = entry_config(entry)
+    entity_filter = FILTER_SCHEMA(config.get(CONF_FILTER, {}))
+    ent_reg = er.async_get(hass)
+    entity_id = next(
+        (
+            state.entity_id
+            for state in hass.states.async_all()
+            if legacy_filter_shares(
+                entity_filter, state.entity_id, ent_reg.async_get(state.entity_id)
+            )
+        ),
+        None,
+    )
+    if entity_id is None:
+        _LOGGER.warning(
+            "HomeKit accessory %s pairs no entity, nothing matches its filter: %s",
+            entry.title,
+            config.get(CONF_FILTER, {}),
+        )
+        return
+    options = {
+        **entry.options,
+        CONF_FILTER: {
+            CONF_INCLUDE_DOMAINS: [],
+            CONF_INCLUDE_ENTITIES: [entity_id],
+            CONF_EXCLUDE_DOMAINS: [],
+            CONF_EXCLUDE_ENTITIES: [],
+        },
+    }
+    # The accessory starts with it right away, so saved first to keep the
+    # update listener from reloading it
+    entry.runtime_data.saved_config = deepcopy({**entry.data, **options})
+    hass.config_entries.async_update_entry(entry, options=options)
+    hass.data[DATA_MANAGER].async_schedule_reconcile()
 
 
 def _same_options(entity_id: str, first: Any, second: Any) -> bool:
@@ -672,6 +731,16 @@ class AppleHomeManager:
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
         try:
+            # Before the first reconcile, so no bridge takes what one pairs too
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False
+            ):
+                if (
+                    entry_is_accessory(entry)
+                    and entry.state is ConfigEntryState.LOADED
+                    and not accessory_is_pinned(entry)
+                ):
+                    async_pin_legacy_accessory(self.hass, entry)
             if self._lost:
                 await self._async_recover()
             for entry in self._bridge_entries():
