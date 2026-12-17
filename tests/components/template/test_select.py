@@ -112,6 +112,10 @@ async def test_setup_config_entry(
             "state": "{{ 'a' }}",
             "options": "{{ ['a', 'b'] }}",
         },
+        {
+            "state": "{{ 'a' }}",
+            "options": ["a", "b"],
+        },
     ],
 )
 @pytest.mark.parametrize(
@@ -173,6 +177,26 @@ async def test_multiple_configs(hass: HomeAssistant) -> None:
 async def test_missing_required_keys(hass: HomeAssistant) -> None:
     """Test: missing required fields will fail."""
     assert hass.states.async_all("select") == []
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_options_with_template_item(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a static options list with an item that is a template is rejected."""
+    await setup_entity(
+        hass,
+        TEST_SELECT,
+        style,
+        0,
+        {"state": "{{ 'a' }}", "options": ["{{ 'a' }}", "b"], "select_option": []},
+    )
+    assert hass.states.async_all("select") == []
+    assert "List items can't be templates" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -687,6 +711,25 @@ async def test_restore_state(
             "options": ["something", "anything", "something_new"],
         },
     )
+
+
+async def test_restore_state_static_options(hass: HomeAssistant) -> None:
+    """Test static options from the config replace the restored options."""
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SELECT,
+        "a",
+        saved_extra_data={"current_option": "a", "options": ["old", "a"]},
+    )
+
+    await setup_restore_template_entity(
+        hass,
+        TEST_SELECT,
+        ConfigurationStyle.TRIGGER,
+        {"state": "{{ 'a' }}", "options": ["a", "b"], "select_option": []},
+    )
+
+    assert_state_and_attributes(hass, TEST_SELECT, "a", {"options": ["a", "b"]})
 
 
 @pytest.mark.parametrize(

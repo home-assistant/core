@@ -1,5 +1,6 @@
 """Config flow for the Template integration."""
 
+from ast import literal_eval
 from collections.abc import Callable, Coroutine, Mapping
 from functools import partial
 from typing import Any, cast, override
@@ -7,6 +8,7 @@ from typing import Any, cast, override
 import probatio
 
 from homeassistant.components import websocket_api
+from homeassistant.components.climate import HVACMode
 from homeassistant.components.number import (
     DEFAULT_MAX_VALUE,
     DEFAULT_MIN_VALUE,
@@ -48,6 +50,7 @@ from homeassistant.helpers.schema_config_entry_flow import (
     SchemaFlowFormStep,
     SchemaFlowMenuStep,
 )
+from homeassistant.helpers.template import is_template_string
 
 from . import validators as tcv
 from .alarm_control_panel import (
@@ -221,6 +224,106 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
+# Options that take a list of items or a template rendering one
+_LIST_OR_TEMPLATE_OPTIONS: dict[str, tuple[str, ...]] = {
+    Platform.CLIMATE: (CONF_HVAC_MODES,),
+    Platform.EVENT: (CONF_EVENT_TYPES,),
+    Platform.MEDIA_PLAYER: (CONF_SOURCE_LIST,),
+    Platform.SELECT: (CONF_OPTIONS,),
+    Platform.VACUUM: (CONF_FAN_SPEED_LIST,),
+    Platform.WATER_HEATER: (CONF_OPERATION_LIST,),
+}
+
+# Optional list options are unset when the frontend sends an empty list
+_OPTIONAL_LIST_OPTIONS: dict[str, tuple[str, ...]] = {
+    Platform.MEDIA_PLAYER: (CONF_SOURCE_LIST,),
+    Platform.VACUUM: (CONF_FAN_SPEED_LIST,),
+}
+
+
+def _list_or_template_selector(
+    list_selector: selector.Selector | None = None,
+) -> selector.ChooseSelector:
+    """Return a selector for a list of items or a template rendering one."""
+    if list_selector is None:
+        list_selector = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[],
+                multiple=True,
+                custom_value=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+    # ChooseSelector only validates choices given as selector configs
+    return selector.ChooseSelector(
+        selector.ChooseSelectorConfig(
+            choices={
+                "list": {"selector": list_selector.serialize()["selector"]},
+                "template": {"selector": {"template": {}}},
+            },
+            translation_key="list_or_template",
+        )
+    )
+
+
+def _drop_empty_lists(domain: str, user_input: dict[str, Any]) -> dict[str, Any]:
+    """Return the user input without optional list options that are empty."""
+    empty = {
+        option
+        for option in _OPTIONAL_LIST_OPTIONS.get(domain, ())
+        if user_input.get(option) == []
+    }
+    return {key: value for key, value in user_input.items() if key not in empty}
+
+
+_LITERAL_LIST_ITEMS: dict[tuple[str, str], set[str]] = {
+    (Platform.CLIMATE, CONF_HVAC_MODES): {mode.value for mode in HVACMode},
+}
+
+
+def _literal_list(value: str) -> list[str] | None:
+    """Return the items of a list written without a template, like "['a', 'b']"."""
+    try:
+        items = literal_eval(value)
+    except ValueError, TypeError, SyntaxError, MemoryError:
+        return None
+    if isinstance(items, list) and all(
+        isinstance(item, str | int | float) for item in items
+    ):
+        return [str(item) for item in items]
+    return None
+
+
+def _convert_literal_lists(domain: str, user_input: dict[str, Any]) -> list[str]:
+    """Turn list options written as a list literal into a list.
+
+    Return the list options set to any other string that is not a template.
+    """
+    invalid = []
+    for option in _LIST_OR_TEMPLATE_OPTIONS.get(domain, ()):
+        if not isinstance(value := user_input.get(option), str) or (
+            is_template_string(value)
+        ):
+            continue
+        items = _literal_list(value)
+        allowed = _LITERAL_LIST_ITEMS.get((domain, option))
+        if items is None or (allowed is not None and not allowed.issuperset(items)):
+            invalid.append(option)
+        else:
+            user_input[option] = items
+    return invalid
+
+
+def _lists_with_template_items(domain: str, user_input: dict[str, Any]) -> list[str]:
+    """Return the list options with an item that is a template."""
+    return [
+        option
+        for option in _LIST_OR_TEMPLATE_OPTIONS.get(domain, ())
+        if isinstance(items := user_input.get(option), list)
+        and any(isinstance(item, str) and is_template_string(item) for item in items)
+    ]
+
+
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
     Platform.BUTTON,
@@ -287,7 +390,15 @@ def generate_schema(
 
     if domain == Platform.CLIMATE:
         schema |= {
-            probatio.Required(CONF_HVAC_MODES): selector.TemplateSelector(),
+            probatio.Required(CONF_HVAC_MODES): _list_or_template_selector(
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[mode.value for mode in HVACMode],
+                        multiple=True,
+                        translation_key=CONF_HVAC_MODES,
+                    )
+                )
+            ),
             probatio.Optional(CONF_HVAC_MODE): selector.TemplateSelector(),
             probatio.Required(SET_HVAC_MODE_ACTION): selector.ActionSelector(),
             probatio.Optional(CONF_HVAC_ACTION): selector.TemplateSelector(),
@@ -346,7 +457,7 @@ def generate_schema(
     if domain == Platform.EVENT:
         schema |= {
             probatio.Required(CONF_EVENT_TYPE): selector.TemplateSelector(),
-            probatio.Required(CONF_EVENT_TYPES): selector.TemplateSelector(),
+            probatio.Required(CONF_EVENT_TYPES): _list_or_template_selector(),
         }
 
     if domain == Platform.FAN:
@@ -421,7 +532,7 @@ def generate_schema(
                 CONF_MEDIA_PREVIOUS_TRACK_ACTION
             ): selector.ActionSelector(),
             probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
+            probatio.Optional(CONF_SOURCE_LIST): _list_or_template_selector(),
             probatio.Optional(CONF_SELECT_SOURCE_ACTION): selector.ActionSelector(),
         }
 
@@ -460,7 +571,7 @@ def generate_schema(
     if domain == Platform.SELECT:
         schema |= {
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
-            probatio.Required(CONF_OPTIONS): selector.TemplateSelector(),
+            probatio.Required(CONF_OPTIONS): _list_or_template_selector(),
             probatio.Optional(CONF_SELECT_OPTION): selector.ActionSelector(),
         }
 
@@ -511,14 +622,7 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_START_ACTION): selector.ActionSelector(),
             probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
-            probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[],
-                    multiple=True,
-                    custom_value=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
+            probatio.Optional(CONF_FAN_SPEED_LIST): _list_or_template_selector(),
             probatio.Optional(CONF_SET_FAN_SPEED_ACTION): selector.ActionSelector(),
             probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
             probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
@@ -529,7 +633,7 @@ def generate_schema(
 
     if domain == Platform.WATER_HEATER:
         schema |= {
-            probatio.Required(CONF_OPERATION_LIST): selector.TemplateSelector(),
+            probatio.Required(CONF_OPERATION_LIST): _list_or_template_selector(),
             probatio.Optional(CONF_OPERATION_MODE): selector.TemplateSelector(),
             probatio.Required(SET_OPERATION_MODE_ACTION): selector.ActionSelector(),
             probatio.Optional(
@@ -726,10 +830,13 @@ def validate_user_input(
             # with temperature_kelvin or by removing the color temperature action
             handler.options.pop(CONF_TEMPERATURE, None)
             user_input.pop(CONF_TEMPERATURE, None)
-        if template_type == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
-            # The frontend sends an empty list when all fan speeds are removed
-            handler.options.pop(CONF_FAN_SPEED_LIST, None)
-            user_input.pop(CONF_FAN_SPEED_LIST, None)
+        if _convert_literal_lists(template_type, user_input):
+            raise SchemaFlowError("list_template_required")
+        if _lists_with_template_items(template_type, user_input):
+            raise SchemaFlowError("list_item_template")
+        for option in user_input.keys() - _drop_empty_lists(template_type, user_input):
+            handler.options.pop(option, None)
+            user_input.pop(option)
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
@@ -1055,9 +1162,15 @@ def ws_start_preview(
             if key.schema not in user_input:
                 continue
             try:
-                validator(user_input[key.schema])
+                # Choose selectors unwrap the active choice from the input
+                user_input[key.schema] = validator(user_input[key.schema])
             except probatio.Invalid as ex:
                 errors[key.schema] = str(ex.msg)
+
+        for option in _convert_literal_lists(domain, user_input):
+            errors[option] = "Expected a list or a template"
+        for option in _lists_with_template_items(domain, user_input):
+            errors[option] = "List items can't be templates"
 
         if domain == Platform.SENSOR:
             try:
@@ -1069,13 +1182,7 @@ def ws_start_preview(
             except probatio.Invalid as ex:
                 errors[CONF_STATE_CLASS] = str(ex.msg)
 
-        required_input = user_input
-        if domain == Platform.VACUUM and not user_input.get(CONF_FAN_SPEED_LIST):
-            required_input = {
-                key: value
-                for key, value in user_input.items()
-                if key != CONF_FAN_SPEED_LIST
-            }
+        required_input = _drop_empty_lists(domain, user_input)
         for option, required_option, _ in _REQUIRED_OPTIONS.get(domain, ()):
             try:
                 tcv.requires_option(option, required_option)(required_input)
