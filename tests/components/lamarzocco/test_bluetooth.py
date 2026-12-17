@@ -24,6 +24,7 @@ from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonServi
 from homeassistant.components.lamarzocco.const import CONF_OFFLINE_MODE, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    CONF_MAC,
     EVENT_HOMEASSISTANT_STOP,
     STATE_OFF,
     STATE_ON,
@@ -843,6 +844,34 @@ async def test_bluetooth_buttons_unavailable_when_bluetooth_fails(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("mock_ble_device_from_address")
+async def test_bluetooth_buttons_unavailable_out_of_range(
+    hass: HomeAssistant,
+    mock_lamarzocco: MagicMock,
+    mock_config_entry_bluetooth: MockConfigEntry,
+    mock_address_present: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the connection buttons are unavailable while the machine is out of range."""
+    await async_init_integration(hass, mock_config_entry_bluetooth)
+    entity_id = f"button.{mock_lamarzocco.serial_number}_connect_bluetooth"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state != STATE_UNAVAILABLE
+
+    mock_address_present.return_value = False
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    mock_address_present.assert_called_with(
+        hass, mock_config_entry_bluetooth.data[CONF_MAC], connectable=True
+    )
 
 
 @pytest.mark.usefixtures("mock_ble_device_from_address")

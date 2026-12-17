@@ -7,7 +7,9 @@ from typing import Any, override
 
 from pylamarzocco.exceptions import LaMarzoccoError
 
+from homeassistant.components.bluetooth import async_address_present
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
+from homeassistant.const import CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -123,5 +125,13 @@ class LaMarzoccoBluetoothButtonEntity(
     @property
     @override
     def available(self) -> bool:
-        """Return True if the machine supports the Bluetooth shot timer."""
-        return super().available and self.coordinator.shot_timer_supported
+        """Return True if the machine supports the shot timer and is in range."""
+        return (
+            super().available
+            and self.coordinator.shot_timer_supported
+            and async_address_present(
+                self.hass,
+                self.coordinator.config_entry.data[CONF_MAC],
+                connectable=True,
+            )
+        )

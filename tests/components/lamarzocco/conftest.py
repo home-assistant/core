@@ -145,8 +145,19 @@ def mock_bluetooth_client() -> Generator[MagicMock]:
 
 
 @pytest.fixture
+def mock_address_present() -> Generator[MagicMock]:
+    """Return a mocked async_address_present."""
+    with patch(
+        "homeassistant.components.lamarzocco.button.async_address_present",
+        return_value=True,
+    ) as mock_address_present:
+        yield mock_address_present
+
+
+@pytest.fixture
 def mock_ble_device_from_address(
     mock_ble_device: BLEDevice,
+    mock_address_present: MagicMock,
 ) -> Generator[MagicMock]:
     """Return a mocked async_ble_device_from_address."""
     with patch(
