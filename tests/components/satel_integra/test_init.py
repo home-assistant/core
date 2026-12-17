@@ -254,8 +254,8 @@ async def test_unload_unsubscribes_connection_status_callbacks(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test connection status callbacks are unsubscribed on unload."""
-    # 5 coordinators + 1 client = 6 callbacks to unsubscribe
-    unsubscribe_callbacks = [MagicMock(return_value=None) for _ in range(6)]
+    # 6 coordinators + 1 client = 7 callbacks to unsubscribe
+    unsubscribe_callbacks = [MagicMock(return_value=None) for _ in range(7)]
     mock_satel.add_connection_status_callback.side_effect = unsubscribe_callbacks
 
     await setup_integration(hass, mock_config_entry)

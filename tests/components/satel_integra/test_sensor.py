@@ -1,7 +1,7 @@
-"""Test Satel Integra temperature sensors."""
+"""Test Satel Integra sensors."""
 
 from collections.abc import AsyncGenerator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -11,10 +11,12 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from satel_integra import SatelIntegraError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.satel_integra.const import DOMAIN
 from homeassistant.components.satel_integra.coordinator import (
+    CLOCK_OFFSET_UPDATE_INTERVAL,
     TEMPERATURE_SENSOR_UPDATE_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
@@ -54,6 +56,7 @@ async def test_sensor_not_created_by_default(
     mock_satel.read_temperatures.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_sensors(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -131,3 +134,67 @@ async def test_availability(
     await trigger_connection_status_update(hass, mock_satel, True)
 
     assert hass.states.get(entity_id).state == "21.5"
+
+
+CLOCK_OFFSET_ENTITY_ID = "sensor.192_168_0_2_clock_offset"
+
+
+async def test_clock_offset_disabled_by_default(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: EntityRegistry,
+) -> None:
+    """Test the clock offset sensor is disabled and does not read the clock."""
+    await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get(CLOCK_OFFSET_ENTITY_ID)
+    assert entry is not None
+    assert entry.disabled_by is not None
+    mock_satel.read_panel_time.assert_not_awaited()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_clock_offset(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the clock offset compares the panel clock with local time."""
+    await hass.config.async_set_time_zone("Europe/Warsaw")
+    freezer.move_to("2026-12-16T10:00:00+00:00")
+    # 11:00 local time in Warsaw; the panel is 2 min 30 s ahead.
+    mock_satel.read_panel_time.return_value = datetime(2026, 12, 16, 11, 2, 30)
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(CLOCK_OFFSET_ENTITY_ID).state == "150"
+
+    # An hour later the panel is 5 s behind.
+    mock_satel.read_panel_time.return_value = datetime(2026, 12, 16, 11, 59, 55)
+    freezer.tick(CLOCK_OFFSET_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(CLOCK_OFFSET_ENTITY_ID).state == "-5"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_clock_offset_unknown_and_failed_read(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the clock offset without a valid clock and after a failed read."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(CLOCK_OFFSET_ENTITY_ID).state == STATE_UNKNOWN
+
+    mock_satel.read_panel_time.side_effect = SatelIntegraError("no response")
+    freezer.tick(CLOCK_OFFSET_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(CLOCK_OFFSET_ENTITY_ID).state == STATE_UNAVAILABLE
