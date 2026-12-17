@@ -41,6 +41,8 @@ class MatterService(StrEnum):
     SET_LOCK_CREDENTIAL = "set_lock_credential"
     SET_LOCK_USER = "set_lock_user"
     WATER_HEATER_BOOST = "water_heater_boost"
+    ADD_THERMOSTAT_SUGGESTION = "add_thermostat_suggestion"
+    REMOVE_THERMOSTAT_SUGGESTION = "remove_thermostat_suggestion"
 
 
 class MatterServiceArgument(StrEnum):
@@ -57,6 +59,9 @@ class MatterServiceArgument(StrEnum):
     DURATION = "duration"
     EMERGENCY_BOOST = "emergency_boost"
     TEMPORARY_SETPOINT = "temporary_setpoint"
+    PRESET_HANDLE = "preset_handle"
+    EXPIRATION_IN_MINUTES = "expiration_in_minutes"
+    UNIQUE_ID = "unique_id"
 
 
 # --- Lock domain constants ---
