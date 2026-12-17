@@ -17,7 +17,7 @@ from homeassistant.components.zwave_js.const import (
     ZWaveJSServiceArgument,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id, get_unique_id
-from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, CommonServiceArgument
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
@@ -2263,7 +2263,9 @@ async def test_refresh_notifications(
     assert len(client.async_send_command_no_wait.call_args_list) == 0
 
 
-@pytest.mark.parametrize("target", [ATTR_ENTITY_ID, ATTR_DEVICE_ID])
+@pytest.mark.parametrize(
+    "target", [CommonServiceArgument.ENTITY_ID, CommonServiceArgument.DEVICE_ID]
+)
 @pytest.mark.parametrize(
     ("service", "service_data"),
     [
