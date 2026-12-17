@@ -1083,6 +1083,8 @@ AGENTS.md @home-assistant/core
 /tests/components/kulersky/ @emlove
 /homeassistant/components/labs/ @home-assistant/core
 /tests/components/labs/ @home-assistant/core
+/homeassistant/components/lacrosse/ @vipwolf
+/tests/components/lacrosse/ @vipwolf
 /homeassistant/components/lacrosse_view/ @IceBotYT
 /tests/components/lacrosse_view/ @IceBotYT
 /homeassistant/components/lamarzocco/ @zweckj
