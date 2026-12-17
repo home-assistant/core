@@ -1100,6 +1100,9 @@ class MQTT:
         self._pending_subscriptions = {}
 
         for topic, qos in pending_wildcard_subscriptions.items():
+            # Skip topics that were unsubscribed while waiting for a SUBACK
+            if not self.is_active_subscription(topic):
+                continue
             if self._supports_subscription_identifiers:
                 properties = mqtt.Properties(packetType=mqtt.PacketTypes.SUBSCRIBE)  # type: ignore[no-untyped-call]
                 properties.SubscriptionIdentifier = (

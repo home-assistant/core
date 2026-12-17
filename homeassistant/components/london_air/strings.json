@@ -8,6 +8,14 @@
       "required": "Please select at least one location."
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "locations": "Locations"
+        },
+        "data_description": {
+          "locations": "Select the London boroughs to track."
+        }
+      },
       "user": {
         "data": {
           "locations": "Locations"
@@ -15,6 +23,13 @@
         "data_description": {
           "locations": "Select the London boroughs to track."
         }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "air_quality": {
+        "name": "Air Quality"
       }
     }
   },

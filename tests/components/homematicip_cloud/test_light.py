@@ -8,8 +8,8 @@ from homematicip.device import BaseDevice, Dimmer
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.homematicip_cloud.light import ATTR_COLOR_NAME
 from homeassistant.components.light import (
-    ATTR_COLOR_NAME,
     ColorMode,
     LightEntityCapabilityAttribute,
     LightEntityFeature,
