@@ -65,11 +65,12 @@ def async_setup_services(
     hass: HomeAssistant,
 ):
     """Set up the Nintendo Parental services."""
-    hass.services.async_register(
-        domain=DOMAIN,
-        service=NintendoParentalService.ADD_BONUS_TIME,
-        service_func=async_add_bonus_time,
-        schema=probatio.Schema(
+    service.async_register_admin_service(
+        hass,
+        DOMAIN,
+        NintendoParentalService.ADD_BONUS_TIME,
+        async_add_bonus_time,
+        probatio.Schema(
             {
                 probatio.Required(CommonServiceArgument.DEVICE_ID): cv.string,
                 probatio.Required(
