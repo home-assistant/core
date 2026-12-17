@@ -262,16 +262,20 @@ async def test_lock_requires_pin(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize(
-    ("door_state", "expected_error"),
+    ("door_state", "expected_exception", "expected_error", "expected_translation_key"),
     [
         pytest.param(
             clusters.DoorLock.Enums.DoorStateEnum.kDoorOpen,
+            ServiceValidationError,
             "Close the door completely",
+            "lock_failed_door_open",
             id="door_open",
         ),
         pytest.param(
             clusters.DoorLock.Enums.DoorStateEnum.kDoorClosed,
+            HomeAssistantError,
             "Device communication failed",
+            None,
             id="door_closed",
         ),
     ],
@@ -281,7 +285,9 @@ async def test_lock_failure_with_door_state(
     matter_client: MagicMock,
     matter_node: MatterNode,
     door_state: int,
+    expected_exception: type[HomeAssistantError],
     expected_error: str,
+    expected_translation_key: str | None,
 ) -> None:
     """Test a failed lock command reports the door state and does not stay locking."""
     # set LockState to unlocked and the door position sensor state
@@ -292,7 +298,7 @@ async def test_lock_failure_with_door_state(
     matter_client.send_device_command = AsyncMock(
         side_effect=MatterError("Device communication failed")
     )
-    with pytest.raises(HomeAssistantError, match=expected_error):
+    with pytest.raises(expected_exception, match=expected_error) as exc_info:
         await hass.services.async_call(
             "lock",
             "lock",
@@ -300,6 +306,7 @@ async def test_lock_failure_with_door_state(
             blocking=True,
         )
 
+    assert exc_info.value.translation_key == expected_translation_key
     assert hass.states.get("lock.mock_door_lock").state == LockState.UNLOCKED
 
 
