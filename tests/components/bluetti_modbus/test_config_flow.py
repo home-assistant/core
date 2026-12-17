@@ -640,6 +640,29 @@ async def test_reconfigure_flow(
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
 
+async def test_reconfigure_flow_with_a_pending_discovery(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """A pending discovery of the same device does not block a reconfigure."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_bluetti_info(NEW_HOST)
+    )
+    assert result["step_id"] == "zeroconf_confirm"
+    await setup_integration(hass, mock_config_entry)
+
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _user_input(host=NEW_HOST)
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {**bluetti_data(), CONF_HOST: NEW_HOST}
+
+
 @contextmanager
 def _failing_requests(unit: MockModbusUnit, error: Exception) -> Iterator[None]:
     """Make every request to the unit raise until the context exits."""

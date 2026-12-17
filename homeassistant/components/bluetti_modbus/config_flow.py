@@ -9,6 +9,7 @@ import probatio
 from homeassistant.components.modbus import async_get_temporary_unit
 from homeassistant.config_entries import SOURCE_IGNORE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -47,7 +48,7 @@ STEP_USER = probatio.Schema(
 )
 
 
-def _reaches_device_directly(entry: BluettiModbusConfigEntry) -> bool:
+def _can_follow_discovery(entry: BluettiModbusConfigEntry) -> bool:
     """Return True if a discovered host can replace the entry's host."""
     # Only the host is updated, so only an entry on the default port and
     # device ID reaches the power station directly and can follow it.
@@ -110,13 +111,15 @@ class BluettiModbusFlowHandler(ConfigFlow, domain=DOMAIN):
         # Newer firmware announces two services, which must not both probe it.
         self._host = host
         if self.hass.config_entries.flow.async_has_matching_flow(self):
-            return self.async_abort(reason="already_in_progress")
+            return self.async_abort(
+                reason="already_in_progress", translation_domain=HOMEASSISTANT_DOMAIN
+            )
         # An announced serial skips the probe when the entry cannot follow this
         # address anyway; a moved power station must still answer here first.
         if (
             (announced_serial := discovery_info.properties.get("sn"))
             and (entry := await self.async_set_unique_id(announced_serial))
-            and not _reaches_device_directly(entry)
+            and not _can_follow_discovery(entry)
         ):
             return self.async_abort(reason="already_configured")
 
@@ -132,7 +135,7 @@ class BluettiModbusFlowHandler(ConfigFlow, domain=DOMAIN):
             assert serial is not None
 
         if entry := await self.async_set_unique_id(serial):
-            if not _reaches_device_directly(entry):
+            if not _can_follow_discovery(entry):
                 return self.async_abort(reason="already_configured")
             # Same power station at a new address.
             return self.async_update_reload_and_abort(
@@ -175,7 +178,8 @@ class BluettiModbusFlowHandler(ConfigFlow, domain=DOMAIN):
             if not errors:
                 if TYPE_CHECKING:
                     assert serial is not None
-                await self.async_set_unique_id(serial)
+                # A pending discovery of it must not block this.
+                await self.async_set_unique_id(serial, raise_on_progress=False)
                 # Another serial is a different power station, not a moved one.
                 self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(
