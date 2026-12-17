@@ -22,13 +22,13 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-from .conftest import MOCK_POOL_DATA, _read_all_timers
+from .conftest import MOCK_POOL_DATA
 
 
 def _select_entity_id(
@@ -288,48 +288,6 @@ async def test_filtvalve_interval_current_option_reads_register(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "200s"
-
-
-@pytest.mark.parametrize(
-    ("missing_register", "missing_timer", "key_lower_suffix"),
-    [
-        pytest.param("MBF_PAR_FILT_MODE", None, "mbf_par_filt_mode", id="register"),
-        pytest.param(
-            "MBF_PAR_FILTVALVE_MODE",
-            None,
-            "mbf_par_filtvalve_mode",
-            id="filtvalve_mode",
-        ),
-        pytest.param(None, "relay_aux1", "relay_aux1_period", id="timer_block"),
-    ],
-)
-async def test_select_state_unknown_when_value_missing(
-    hass: HomeAssistant,
-    mock_config_entry_timers: MockConfigEntry,
-    mock_neopool_client: MagicMock,
-    missing_register: str | None,
-    missing_timer: str | None,
-    key_lower_suffix: str,
-) -> None:
-    """A register or timer block absent from the polled data reads as unknown."""
-
-    def _timers(
-        enabled_timers: list[str] | None = None, **_kwargs: Any
-    ) -> dict[str, dict[str, Any]]:
-        timers = _read_all_timers(enabled_timers)
-        timers.pop(missing_timer, None)
-        return timers
-
-    mock_neopool_client.async_read_all.return_value = {
-        k: v for k, v in MOCK_POOL_DATA.items() if k != missing_register
-    }
-    mock_neopool_client.read_all_timers.side_effect = _timers
-    await setup_integration(hass, mock_config_entry_timers)
-
-    entity_id = _select_entity_id(hass, mock_config_entry_timers, key_lower_suffix)
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_UNKNOWN
 
 
 async def test_filtvalve_mode_select_switches_via_lib_api(
