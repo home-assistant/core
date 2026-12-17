@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from neopool_modbus import NeoPoolModbusClient
 from neopool_modbus.capabilities import (
@@ -130,18 +130,15 @@ def _make_filtration_speed_decoder(slot: int) -> _CurrentOptionFn:
     return _decode
 
 
-def _resolve_config_value(
-    desc: NeoPoolSelectEntityDescription, option: str
-) -> int | None:
-    """Reverse-lookup the option label to its register value, or None if unmapped."""
+def _resolve_config_value(desc: NeoPoolSelectEntityDescription, option: str) -> int:
+    """Reverse-lookup the option label to its register value.
+
+    An off-map device value is offered as its raw value plus the unit suffix.
+    """
     reverse_map = {v: k for k, v in desc.options_map.items()}
-    value = reverse_map.get(option)
-    if value is None:
-        try:  # pragma: no cover - mapped_register options cover every value
-            value = int(option.rstrip("ms"))
-        except ValueError:  # pragma: no cover - option list is numeric
-            return None
-    return value
+    if (value := reverse_map.get(option)) is not None:
+        return value
+    return int(option.removesuffix(desc.fallback_suffix))
 
 
 def _commit_config_value(entity: NeoPoolSelect, value: int) -> None:
@@ -156,11 +153,9 @@ async def _write_config_option(
 ) -> None:
     """Reverse-lookup the option label and write it through async_set_config_option."""
     desc = entity.entity_description
-    if desc.config_kind is None:  # pragma: no cover - description validated upstream
-        return
+    if TYPE_CHECKING:
+        assert desc.config_kind is not None
     value = _resolve_config_value(desc, option)
-    if value is None:  # pragma: no cover - mapped_register options cover every value
-        return
     await client.async_set_config_option(desc.config_kind, value)
     _commit_config_value(entity, value)
 
@@ -170,8 +165,6 @@ async def _write_relay_activation_delay(
 ) -> None:
     """Write the relay activation delay via the lib, which owns the +10 s offset."""
     value = _resolve_config_value(entity.entity_description, option)
-    if value is None:  # pragma: no cover - mapped_register options cover every value
-        return
     await client.async_set_relay_activation_delay(value)
     _commit_config_value(entity, value)
 
@@ -297,10 +290,7 @@ async def _write_filt_mode(
         # backwash is display-only, so reselecting it is a no-op.
         return
     await client.async_set_filtration_mode(option)
-    value = next(
-        (k for k, v in entity.entity_description.options_map.items() if v == option),
-        None,
-    )
+    value = {v: k for k, v in entity.entity_description.options_map.items()}[option]
     overrides = entity.apply_optimistic_update(value)
     entity.coordinator.async_set_updated_data({**entity.coordinator.data, **overrides})
     entity.coordinator.request_refresh_with_followup()
@@ -757,16 +747,9 @@ class NeoPoolSelect(NeoPoolEntity, SelectEntity):
 
         return list(desc.options_map.values())
 
-    def apply_optimistic_update(self, value: int | None) -> dict[str, Any]:
+    def apply_optimistic_update(self, value: int) -> dict[str, Any]:
         """Return the coordinator-data overrides for an optimistic state update."""
-        if value is None:  # pragma: no cover - callers pass a resolved value
-            return {}
-        desc = self.entity_description
-        if self._key == "MBF_PAR_FILT_MODE":
-            return {self._key: value}
-        if desc.select_type == "mapped_register":
-            return {self._key: value}
-        return {}  # pragma: no cover - selects without optimistic update
+        return {self._key: value}
 
     @property
     @override
