@@ -223,6 +223,8 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
 
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_VACUUM_COMMAND_ACTIONS_SECTION = "command_actions"
+_VACUUM_FAN_SPEED_SECTION = "fan_speed_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -525,21 +527,35 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_START_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
-            probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[],
-                    multiple=True,
-                    custom_value=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
+            probatio.Optional(_VACUUM_FAN_SPEED_SECTION): _section(
+                {
+                    probatio.Optional(CONF_FAN_SPEED): selector.TemplateSelector(),
+                    probatio.Optional(CONF_FAN_SPEED_LIST): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[],
+                            multiple=True,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_SET_FAN_SPEED_ACTION
+                    ): selector.ActionSelector(),
+                }
             ),
-            probatio.Optional(CONF_SET_FAN_SPEED_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_RETURN_TO_BASE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_CLEAN_SPOT_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_LOCATE_ACTION): selector.ActionSelector(),
+            probatio.Optional(_VACUUM_COMMAND_ACTIONS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_STOP_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_PAUSE_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_RETURN_TO_BASE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_CLEAN_SPOT_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_LOCATE_ACTION): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.WATER_HEATER:

@@ -629,31 +629,15 @@
       },
       "vacuum": {
         "data": {
-          "clean_spot": "Actions on clean spot",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "fan_speed": "Fan speed",
-          "fan_speeds": "Fan speeds",
-          "locate": "Actions on locate",
           "name": "[%key:common::config_flow::data::name%]",
-          "pause": "Actions on pause",
-          "return_to_base": "Actions on return to dock",
-          "set_fan_speed": "Actions on set fan speed",
           "start": "Actions on start",
-          "state": "[%key:component::template::common::state%]",
-          "stop": "Actions on stop"
+          "state": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "clean_spot": "Defines actions to run when the vacuum is given a 'Clean spot' command.",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "fan_speed": "Defines a template to get the fan speed of the vacuum.",
-          "fan_speeds": "List of fan speeds supported by the vacuum.",
-          "locate": "Defines actions to run when the vacuum is given a 'Locate' command.",
-          "pause": "Defines actions to run when the vacuum is paused.",
-          "return_to_base": "Defines actions to run when the vacuum is given a 'Return to dock' command.",
-          "set_fan_speed": "Defines actions to run when the vacuum is given a command to set the fan speed. Receives variable `fan_speed`.",
           "start": "Defines actions to run when the vacuum is started.",
-          "state": "Defines a template to get the state of the vacuum. Valid values are `cleaning`, `docked`, `idle`, `paused`, `returning`, and `error`.",
-          "stop": "Defines actions to run when the vacuum is stopped."
+          "state": "Defines a template to get the state of the vacuum. Valid values are `cleaning`, `docked`, `idle`, `paused`, `returning`, and `error`."
         },
         "sections": {
           "additional_options": {
@@ -664,6 +648,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "command_actions": {
+            "data": {
+              "clean_spot": "Actions on clean spot",
+              "locate": "Actions on locate",
+              "pause": "Actions on pause",
+              "return_to_base": "Actions on return to dock",
+              "stop": "Actions on stop"
+            },
+            "data_description": {
+              "clean_spot": "Defines actions to run when the vacuum is given a 'Clean spot' command.",
+              "locate": "Defines actions to run when the vacuum is given a 'Locate' command.",
+              "pause": "Defines actions to run when the vacuum is paused.",
+              "return_to_base": "Defines actions to run when the vacuum is given a 'Return to dock' command.",
+              "stop": "Defines actions to run when the vacuum is stopped."
+            },
+            "name": "Command actions"
+          },
+          "fan_speed_options": {
+            "data": {
+              "fan_speed": "Fan speed",
+              "fan_speeds": "Fan speeds",
+              "set_fan_speed": "Actions on set fan speed"
+            },
+            "data_description": {
+              "fan_speed": "Defines a template to get the fan speed of the vacuum.",
+              "fan_speeds": "List of fan speeds supported by the vacuum.",
+              "set_fan_speed": "Defines actions to run when the vacuum is given a command to set the fan speed. Receives variable `fan_speed`."
+            },
+            "name": "Fan speed"
           }
         },
         "title": "Template vacuum"
@@ -1448,31 +1462,15 @@
       },
       "vacuum": {
         "data": {
-          "clean_spot": "[%key:component::template::config::step::vacuum::data::clean_spot%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "fan_speed": "[%key:component::template::config::step::vacuum::data::fan_speed%]",
-          "fan_speeds": "[%key:component::template::config::step::vacuum::data::fan_speeds%]",
-          "locate": "[%key:component::template::config::step::vacuum::data::locate%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "pause": "[%key:component::template::config::step::vacuum::data::pause%]",
-          "return_to_base": "[%key:component::template::config::step::vacuum::data::return_to_base%]",
-          "set_fan_speed": "[%key:component::template::config::step::vacuum::data::set_fan_speed%]",
           "start": "[%key:component::template::config::step::vacuum::data::start%]",
-          "state": "[%key:component::template::common::state%]",
-          "stop": "[%key:component::template::config::step::vacuum::data::stop%]"
+          "state": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "clean_spot": "[%key:component::template::config::step::vacuum::data_description::clean_spot%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "fan_speed": "[%key:component::template::config::step::vacuum::data_description::fan_speed%]",
-          "fan_speeds": "[%key:component::template::config::step::vacuum::data_description::fan_speeds%]",
-          "locate": "[%key:component::template::config::step::vacuum::data_description::locate%]",
-          "pause": "[%key:component::template::config::step::vacuum::data_description::pause%]",
-          "return_to_base": "[%key:component::template::config::step::vacuum::data_description::return_to_base%]",
-          "set_fan_speed": "[%key:component::template::config::step::vacuum::data_description::set_fan_speed%]",
           "start": "[%key:component::template::config::step::vacuum::data_description::start%]",
-          "state": "[%key:component::template::config::step::vacuum::data_description::state%]",
-          "stop": "[%key:component::template::config::step::vacuum::data_description::stop%]"
+          "state": "[%key:component::template::config::step::vacuum::data_description::state%]"
         },
         "sections": {
           "additional_options": {
@@ -1483,6 +1481,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "command_actions": {
+            "data": {
+              "clean_spot": "[%key:component::template::config::step::vacuum::sections::command_actions::data::clean_spot%]",
+              "locate": "[%key:component::template::config::step::vacuum::sections::command_actions::data::locate%]",
+              "pause": "[%key:component::template::config::step::vacuum::sections::command_actions::data::pause%]",
+              "return_to_base": "[%key:component::template::config::step::vacuum::sections::command_actions::data::return_to_base%]",
+              "stop": "[%key:component::template::config::step::vacuum::sections::command_actions::data::stop%]"
+            },
+            "data_description": {
+              "clean_spot": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::clean_spot%]",
+              "locate": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::locate%]",
+              "pause": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::pause%]",
+              "return_to_base": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::return_to_base%]",
+              "stop": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::stop%]"
+            },
+            "name": "[%key:component::template::config::step::vacuum::sections::command_actions::name%]"
+          },
+          "fan_speed_options": {
+            "data": {
+              "fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::fan_speed%]",
+              "fan_speeds": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::fan_speeds%]",
+              "set_fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::set_fan_speed%]"
+            },
+            "data_description": {
+              "fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::fan_speed%]",
+              "fan_speeds": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::fan_speeds%]",
+              "set_fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::set_fan_speed%]"
+            },
+            "name": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::vacuum::title%]"
