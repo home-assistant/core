@@ -732,8 +732,6 @@ select = [
   "TID",    # Tidy imports
   "TRY",    # tryceratops
   "UP",     # pyupgrade
-  "UP031",  # Use format specifiers instead of percent format
-  "UP032",  # Use f-string instead of `format` call
   "W",      # pycodestyle
 ]
 
