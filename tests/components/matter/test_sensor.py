@@ -1936,6 +1936,188 @@ def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
         ),
         pytest.param(
             [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:20:05",
+                    {"0": 3100, "1": _matter_epoch(14, 5), "2": _matter_epoch(14, 20)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:25:05",
+                    {"0": 3200, "1": _matter_epoch(14, 10), "2": _matter_epoch(14, 25)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {"0": 2900, "1": _matter_epoch(14, 15), "2": _matter_epoch(14, 30)},
+                    "0.0029",
+                    "14:15:00",
+                ),
+            ],
+            id="overlapping-periods-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:10:05",
+                    {"0": 1000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 10)},
+                    "0.001",
+                    "14:00:00",
+                ),
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:27:05",
+                    {"0": 500, "1": _matter_epoch(14, 12), "2": _matter_epoch(14, 27)},
+                    "0.003",
+                    "14:00:00",
+                ),
+            ],
+            id="overlap-with-latest-end-of-counted-period",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:20:05",
+                    {"0": 1000, "1": _matter_epoch(14, 5)},
+                    "0.001",
+                    "14:05:00",
+                ),
+            ],
+            id="overlap-needs-both-timestamps",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {
+                        "0": 3000,
+                        "1": _matter_epoch(14, 0),
+                        "2": _matter_epoch(14, 15, 1),
+                    },
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {
+                        "0": 2900,
+                        "1": _matter_epoch(14, 15),
+                        "2": _matter_epoch(14, 30, 1),
+                    },
+                    "0.0029",
+                    "14:15:00",
+                ),
+                (
+                    "14:45:05",
+                    {
+                        "0": 3100,
+                        "1": _matter_epoch(14, 30),
+                        "2": _matter_epoch(14, 45, 1),
+                    },
+                    "0.0031",
+                    "14:30:00",
+                ),
+            ],
+            id="end-stamped-late-is-not-an-overlap",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(23, 0)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {"0": 2900, "1": _matter_epoch(14, 15), "2": _matter_epoch(14, 30)},
+                    "0.0029",
+                    "14:15:00",
+                ),
+            ],
+            id="future-end-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:10:05",
+                    {"0": 1000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 10)},
+                    "0.001",
+                    "14:00:00",
+                ),
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(23, 0)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:25:05",
+                    {"0": 500, "1": _matter_epoch(14, 10), "2": _matter_epoch(14, 25)},
+                    "0.0005",
+                    "14:10:00",
+                ),
+            ],
+            id="future-end-of-same-period-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:29:05",
+                    {"0": 2900, "1": _matter_epoch(14, 14), "2": _matter_epoch(14, 29)},
+                    "0.0029",
+                    "14:14:00",
+                ),
+            ],
+            id="overlap-within-tolerance-counted",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:29:05",
+                    {
+                        "0": 2900,
+                        "1": _matter_epoch(14, 13, 59),
+                        "2": _matter_epoch(14, 28, 59),
+                    },
+                    "0.003",
+                    "14:00:00",
+                ),
+            ],
+            id="overlap-beyond-tolerance-ignored",
+        ),
+        pytest.param(
+            [
                 ("14:16", None, STATE_UNKNOWN, "13:45:00.345"),
                 ("14:16", {"0": 1000, "4": 901000}, STATE_UNKNOWN, "13:45:00.345"),
             ],
@@ -2018,6 +2200,16 @@ async def test_periodic_energy_not_discovered_with_cumulative(
             {
                 "native_value": 6767,
                 "native_unit_of_measurement": "mWh",
+                "period_start": [None, "508013602"],
+                "last_reset": "2025-01-01T13:45:00.345000+00:00",
+            },
+            "2025-01-01T13:55:00.345000+00:00",
+            id="malformed-period-start",
+        ),
+        pytest.param(
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
                 "period_start": None,
                 "last_reset": None,
             },
@@ -2063,6 +2255,86 @@ async def test_periodic_energy_restore(
 
 
 @pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
+async def test_periodic_energy_restore_rejects_invalid_end(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    matter_client: MagicMock,
+) -> None:
+    """Test that a stored period end that is not an integer is not restored."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(PERIODIC_ENERGY_ENTITY_ID, "0.006767"),
+                {
+                    "native_value": 6767,
+                    "native_unit_of_measurement": "mWh",
+                    "period_start": [None, 508013602],
+                    "period_end": True,
+                    "last_reset": "2025-01-01T13:45:00.345000+00:00",
+                },
+            )
+        ],
+    )
+    await setup_integration_with_node_fixture(
+        hass, "mock_periodic_energy_meter", matter_client
+    )
+    await async_mock_restore_state_shutdown_restart(hass)
+
+    (saved,) = [
+        stored
+        for stored in hass_storage[RESTORE_STATE_KEY]["data"]
+        if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
+    ]
+    assert saved["extra_data"]["period_start"] == [None, 508013602]
+    assert saved["extra_data"]["period_end"] is None
+
+
+@pytest.mark.freeze_time("2025-01-01T14:20:05+00:00")
+async def test_periodic_energy_overlap_after_restore(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a period overlapping the restored counted period is ignored."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(PERIODIC_ENERGY_ENTITY_ID, "0.003"),
+                {
+                    "native_value": 3000,
+                    "native_unit_of_measurement": "mWh",
+                    "period_start": [_matter_epoch(14, 0), None],
+                    "period_end": _matter_epoch(14, 15),
+                    "last_reset": "2025-01-01T14:00:00+00:00",
+                },
+            )
+        ],
+    )
+    await setup_integration_with_node_fixture(
+        hass,
+        "mock_periodic_energy_meter",
+        matter_client,
+        {
+            "1/145/3": {
+                "0": 3100,
+                "1": _matter_epoch(14, 5),
+                "2": _matter_epoch(14, 20),
+            }
+        },
+    )
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.state == "0.003"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2025-01-01T14:00:00+00:00"
+    )
+    assert "its period overlaps the one counted last" in caplog.text
+
+
+@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
 @pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
 @pytest.mark.parametrize(
     ("attributes", "expected"),
@@ -2073,9 +2345,27 @@ async def test_periodic_energy_restore(
                 "native_value": 6767,
                 "native_unit_of_measurement": "mWh",
                 "period_start": [None, 508013602],
+                "period_end": None,
                 "last_reset": "2025-01-01T13:45:00.345000+00:00",
             },
             id="counted-period",
+        ),
+        pytest.param(
+            {
+                "1/145/3": {
+                    "0": 3000,
+                    "1": _matter_epoch(13, 45),
+                    "2": _matter_epoch(14, 0),
+                }
+            },
+            {
+                "native_value": 3000,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [_matter_epoch(13, 45), None],
+                "period_end": _matter_epoch(14, 0),
+                "last_reset": "2025-01-01T13:45:00+00:00",
+            },
+            id="counted-utc-period",
         ),
         pytest.param(
             {"1/145/3": None},
@@ -2083,6 +2373,7 @@ async def test_periodic_energy_restore(
                 "native_value": None,
                 "native_unit_of_measurement": "mWh",
                 "period_start": None,
+                "period_end": None,
                 "last_reset": None,
             },
             id="no-period-yet",

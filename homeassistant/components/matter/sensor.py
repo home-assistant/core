@@ -54,11 +54,18 @@ from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
     CONCENTRATION_BECQUERELS_PER_CUBIC_METER,
+    LOGGER,
     MATTER_2000_TO_UNIX_EPOCH_OFFSET,
 )
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
+
+# Seconds by which a new periodic energy period may overlap the counted one and
+# still count as a new period. A heuristic for devices that stamp a period's end
+# when they report it; it matches the longest report delay the spec allows
+# (Matter 1.5.1, 2.12.6.4).
+PERIODIC_ENERGY_OVERLAP_TOLERANCE = 60
 
 AIR_QUALITY_MAP = {
     clusters.AirQuality.Enums.AirQualityEnum.kExtremelyPoor: "extremely_poor",
@@ -572,6 +579,8 @@ class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
     """Extra stored data of a periodic energy sensor."""
 
     period_start: PeriodStart | None
+    # UTC end (Matter epoch seconds) of the counted period, the latest reported
+    period_end: int | None
     last_reset: datetime | None
 
     @override
@@ -580,6 +589,7 @@ class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
         return {
             **super().as_dict(),
             "period_start": list(self.period_start) if self.period_start else None,
+            "period_end": self.period_end,
             "last_reset": self.last_reset.isoformat() if self.last_reset else None,
         }
 
@@ -590,24 +600,36 @@ class MatterPeriodicEnergyExtraStoredData(SensorExtraStoredData):
         if (extra := SensorExtraStoredData.from_dict(restored)) is None:
             return None
         start = restored.get("period_start")
+        end = restored.get("period_end")
         last_reset = restored.get("last_reset")
         return cls(
             extra.native_value,
             extra.native_unit_of_measurement,
             PeriodStart(*start)
-            if isinstance(start, list) and len(start) == 2
+            if isinstance(start, list)
+            and len(start) == 2
+            and all(item is None or _is_int(item) for item in start)
             else None,
+            end if _is_int(end) else None,
             dt_util.parse_datetime(last_reset) if isinstance(last_reset, str) else None,
         )
+
+
+def _is_int(value: Any) -> bool:
+    """Return if a stored value is an integer (and not a bool)."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
     """Representation of a Matter periodic energy sensor.
 
     Each period starts a new cycle, with last_reset at the start of the period.
+    A period that overlaps the counted one (Matter 1.5.1, 2.12.4.4) is ignored,
+    so its energy is not counted again.
     """
 
     _period_start: PeriodStart | None = None
+    _period_end: int | None = None
 
     @callback
     @override
@@ -626,6 +648,7 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
         if start_timestamp is None and value.startSystime is None:
             self._attr_native_value = None
             return
+        end_timestamp = _plausible_end_timestamp(value.endTimestamp)
         period_start = PeriodStart(start_timestamp, value.startSystime)
         if self._period_start is not None and period_start.same_period(
             self._period_start
@@ -639,8 +662,18 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
                 if period_start.systime is None
                 else period_start.systime,
             )
+            if end_timestamp is not None:
+                self._period_end = max(end_timestamp, self._period_end or 0)
+        elif self._overlaps_counted_period(start_timestamp, end_timestamp):
+            LOGGER.debug(
+                "Ignoring periodic energy of %s: its period overlaps the one "
+                "counted last",
+                self.entity_id,
+            )
+            return
         else:
             self._attr_last_reset = _period_start_utc(value)
+            self._period_end = end_timestamp
         self._period_start = period_start
         self._attr_native_value = value.energy
 
@@ -661,7 +694,10 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
         ):
             return
         self._period_start = data.period_start
+        self._period_end = data.period_end
         self._attr_last_reset = data.last_reset
+        # Kept if the device's current report overlaps the restored period
+        self._attr_native_value = data.native_value
         self._update_from_device()
 
     @property
@@ -672,8 +708,39 @@ class MatterPeriodicEnergySensor(MatterSensor, RestoreSensor):
             self.native_value,
             self.native_unit_of_measurement,
             self._period_start,
+            self._period_end,
             self.last_reset,
         )
+
+    def _overlaps_counted_period(self, start: int | None, end: int | None) -> bool:
+        """Return if a new period overlaps the counted one.
+
+        Only UTC timestamps are compared, as system times can look like an
+        overlap after a reboot. A period that starts where the counted one
+        ended, give or take the tolerance, doesn't overlap it.
+        """
+        return (
+            start is not None
+            and end is not None
+            and self._period_start is not None
+            and self._period_start.timestamp is not None
+            and self._period_end is not None
+            and start < self._period_end - PERIODIC_ENERGY_OVERLAP_TOLERANCE
+            and end > self._period_start.timestamp + PERIODIC_ENERGY_OVERLAP_TOLERANCE
+        )
+
+
+def _plausible_end_timestamp(end: int | None) -> int | None:
+    """Return a period's EndTimestamp, or None if it is missing or in the future.
+
+    A future end would make every later period look like an overlap.
+    """
+    if (end_utc := matter_epoch_seconds_to_utc(end)) is None or (
+        end_utc
+        > dt_util.utcnow() + timedelta(seconds=PERIODIC_ENERGY_OVERLAP_TOLERANCE)
+    ):
+        return None
+    return end
 
 
 def _period_start_utc(
@@ -686,7 +753,10 @@ def _period_start_utc(
     """
     if (start := matter_epoch_seconds_to_utc(value.startTimestamp)) is not None:
         return start
-    end = matter_epoch_seconds_to_utc(value.endTimestamp) or dt_util.utcnow()
+    end = (
+        matter_epoch_seconds_to_utc(_plausible_end_timestamp(value.endTimestamp))
+        or dt_util.utcnow()
+    )
     if value.startSystime is not None and value.endSystime is not None:
         end -= timedelta(milliseconds=value.endSystime - value.startSystime)
     return end
