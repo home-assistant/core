@@ -279,16 +279,21 @@ async def test_write_during_poll_keeps_local_countdown(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """A write during an in-flight status poll must not be overwritten by stale data."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
     entity_id = entity_registry.async_get_entity_id(
         NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
     )
     assert entity_id is not None
-    coordinator = mock_config_entry.runtime_data
-    device = coordinator.devices_by_key["d1"]
+    device = mock_config_entry.runtime_data.devices_by_key["d1"]
 
     async def write_then_return_stale(devices: list[ImouHaDevice]) -> set[str]:
-        # Poll already captured write revisions; a set_value bumps the revision.
-        coordinator.countdown.start_minutes(hass, coordinator, "d1", 30)
+        # Poll already captured write revisions; set_value bumps the revision.
+        await hass.services.async_call(
+            NUMBER_DOMAIN,
+            NumberService.SET_VALUE,
+            {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 30},
+            blocking=True,
+        )
         device.texts[PARAM_COUNT_DOWN_SWITCH][PARAM_STATE] = "0"
         return set()
 
