@@ -469,8 +469,9 @@ class MatterLight(MatterEntity, LightEntity):
             # Remember the brightness so the next plain turn_on can restore it
             # instead of coming back at the minimum level we faded down to.
             # A brightness of 0 is the minimum level, which would leave the
-            # light off on the next turn_on, so don't cache it.
-            if self._attr_brightness:
+            # light off on the next turn_on, so don't cache it. Keep an existing
+            # value, as the light reports intermediate levels while it fades.
+            if self._off_brightness is None and self._attr_brightness:
                 self._off_brightness = self._attr_brightness
             await self.send_device_command(
                 clusters.LevelControl.Commands.MoveToLevelWithOnOff(
@@ -574,7 +575,17 @@ class MatterLight(MatterEntity, LightEntity):
             self._off_brightness = None
 
         if self._supports_brightness:
+            previous_brightness = self._attr_brightness
             self._attr_brightness = self._get_brightness()
+            if (
+                self._off_brightness is not None
+                and previous_brightness is not None
+                and self._attr_brightness is not None
+                and self._attr_brightness > previous_brightness
+            ):
+                # Our fade only lowers the level, so another controller changed
+                # it and the cached brightness is no longer valid.
+                self._off_brightness = None
 
         if self._supports_color_temperature:
             # a device without a usable value has no color temperature to
