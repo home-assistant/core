@@ -11,7 +11,7 @@ from typing import Any, override
 
 import aiohttp
 from awesomeversion import AwesomeVersion
-from hatasmota.const import CONF_FULLTOPIC, CONF_TOPIC
+from hatasmota.const import COMMAND_OTA_URL, COMMAND_UPGRADE, CONF_FULLTOPIC, CONF_TOPIC
 from hatasmota.update import (
     TasmotaFirmware,
     TasmotaUpdate,
@@ -76,6 +76,19 @@ def _error(
         translation_domain=DOMAIN,
         translation_key=translation_key,
         translation_placeholders=placeholders,
+    )
+
+
+def _receives_commands(other_topic: str, command_topic: str) -> bool:
+    """Return True if OtaUrl and Upgrade sent to command_topic reach other_topic.
+
+    Tasmota subscribes to <command topic>#, and takes the last level of a topic as
+    the command. As # also matches the level before it, a device subscribed to
+    cmnd/plug/Upgrade/# receives the Upgrade command sent to cmnd/plug/.
+    """
+    return command_topic.startswith(other_topic) or other_topic in (
+        f"{command_topic}{COMMAND_OTA_URL}/",
+        f"{command_topic}{COMMAND_UPGRADE}/",
     )
 
 
@@ -539,23 +552,22 @@ class TasmotaUpdateEntity(
                 translation_key="topic_duplicated",
                 translation_placeholders=placeholders,
             )
-        # Tasmota subscribes to <command topic>#, also for the default group
-        # topic, so a device whose command topic or group command topic is a
-        # prefix of this command topic receives these commands as well. There
-        # are no group topics if FullTopic doesn't contain %topic%.
+        # Devices also subscribe to the command topic of the default group topic.
+        # There are no group topics if FullTopic doesn't contain %topic%.
         for mac, other_payload in discovery_data.items():
             if not other_payload:
                 continue
-            if "%topic%" in other_payload[CONF_FULLTOPIC] and command_topic.startswith(
-                get_topic_command({**other_payload, CONF_TOPIC: DEFAULT_GROUP_TOPIC})
+            if "%topic%" in other_payload[CONF_FULLTOPIC] and _receives_commands(
+                get_topic_command({**other_payload, CONF_TOPIC: DEFAULT_GROUP_TOPIC}),
+                command_topic,
             ):
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="topic_group",
                     translation_placeholders=placeholders,
                 )
-            if mac != tasmota_update.mac and command_topic.startswith(
-                other_topic := get_topic_command(other_payload)
+            if mac != tasmota_update.mac and _receives_commands(
+                other_topic := get_topic_command(other_payload), command_topic
             ):
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,

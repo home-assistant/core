@@ -2062,10 +2062,21 @@ async def test_install_continues_when_caller_cancelled(
         assert "firmware install failed" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("topic", "other_topic"),
+    [
+        ("plug/kitchen", "plug"),
+        # cmnd/plug/Upgrade/# also matches cmnd/plug/Upgrade
+        ("plug", "plug/Upgrade"),
+        ("plug", "plug/OtaUrl"),
+    ],
+)
 async def test_install_topic_overlap(
     hass: HomeAssistant,
     mqtt_mock: MqttMockHAClient,
     entity_registry: er.EntityRegistry,
+    topic: str,
+    other_topic: str,
 ) -> None:
     """Test no commands are sent when another device subscribes to them too."""
     layout = {"ft": "%prefix%/%topic%/"}
@@ -2073,10 +2084,10 @@ async def test_install_topic_overlap(
         hass,
         mqtt_mock,
         entity_registry,
-        config_update={**layout, "t": "plug/kitchen"},
+        config_update={**layout, "t": topic},
     )
     other = copy.deepcopy(config)
-    other.update({"mac": "00000049A3BD", "t": "plug"})
+    other.update({"mac": "00000049A3BD", "t": other_topic})
     _discover(hass, other)
     await hass.async_block_till_done()
     await _restart(hass, fake)
@@ -2086,8 +2097,8 @@ async def test_install_topic_overlap(
         await _install(hass, entity_id)
     assert exc_info.value.translation_key == "topic_overlap"
     assert exc_info.value.translation_placeholders == {
-        "topic": "cmnd/plug/kitchen/",
-        "other": "cmnd/plug/",
+        "topic": f"cmnd/{topic}/",
+        "other": f"cmnd/{other_topic}/",
     }
     assert not [p for p in fake.published if "OtaUrl" in p[0] or "Upgrade" in p[0]]
 
