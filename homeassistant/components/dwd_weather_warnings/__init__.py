@@ -3,6 +3,7 @@
 from dwdwfsapi import DwdWeatherWarningsAPI
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
@@ -38,13 +39,23 @@ async def async_migrate_entry(
                     and existing_entry.unique_id == unique_id
                     for existing_entry in hass.config_entries.async_entries(DOMAIN)
                 ):
-                    return
+                    raise ConfigEntryError(
+                        translation_domain=DOMAIN,
+                        translation_key="migration_duplicate",
+                        translation_placeholders={"entry_title": entry.title},
+                    )
                 hass.config_entries.async_update_entry(
                     entry,
                     unique_id=unique_id,
                     title=api.warncell_name,
                     version=2,
                 )
+            else:
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN,
+                    translation_key="migration_connection_error",
+                )
+
         elif entry.data.get(CONF_REGION_DEVICE_TRACKER):
             hass.config_entries.async_update_entry(entry, version=2)
 

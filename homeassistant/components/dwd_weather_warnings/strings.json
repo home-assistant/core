@@ -70,6 +70,12 @@
     "invalid_config": {
       "message": "The configuration is invalid. Either a region identifier or a device tracker is required."
     },
+    "migration_connection_error": {
+      "message": "An error occurred while fetching data from DWD servers during migration."
+    },
+    "migration_duplicate": {
+      "message": "During migration of {entry_title}, a duplicate entry was found. Please remove the duplicate entry and restart Home Assistant."
+    },
     "position_error": {
       "message": "An error occurred while fetching the position of {entity_id}"
     }

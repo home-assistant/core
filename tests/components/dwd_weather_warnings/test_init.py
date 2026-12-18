@@ -113,9 +113,10 @@ async def test_migrate_region_identifier_entry_api_unavailable(
             return_value=None,
         ),
     ):
-        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
         await hass.async_block_till_done()
 
+    assert mock_identifier_entry.state is ConfigEntryState.SETUP_RETRY
     assert mock_identifier_entry.version == 1
     assert mock_identifier_entry.unique_id == "Stadt Koblenz"
     assert mock_identifier_entry.title == "Stadt Koblenz"
@@ -152,9 +153,10 @@ async def test_migrate_region_identifier_entry_existing_unique_id(
             return_value=None,
         ),
     ):
-        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
         await hass.async_block_till_done()
 
+    assert mock_identifier_entry.state is ConfigEntryState.MIGRATION_ERROR
     assert mock_identifier_entry.version == 1
     assert mock_identifier_entry.unique_id == "Stadt Koblenz"
     assert mock_identifier_entry.title == "Stadt Koblenz"
