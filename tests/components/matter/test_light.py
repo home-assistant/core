@@ -10,7 +10,7 @@ from matter_server.common import custom_clusters
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.light import ColorMode
+from homeassistant.components.light import EFFECT_OFF, ColorMode
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -653,7 +653,7 @@ async def test_aqara_led_strip_t2_effects(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes["effect"] is None
+    assert state.attributes["effect"] == EFFECT_OFF
     assert "sunset" in state.attributes["effect_list"]
 
     # Activate a built-in effect
@@ -755,13 +755,44 @@ async def test_aqara_led_strip_t2_effects(
     ]
     matter_client.send_device_command.reset_mock()
 
-    # Clearing effect (e.g. after setting color) reports None
+    # Clearing effect (e.g. after setting color) reports EFFECT_OFF
     set_node_attribute(matter_node, 1, 291503119, 6, None)
     await trigger_subscription_callback(hass, matter_client)
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes["effect"] is None
+    assert state.attributes["effect"] == EFFECT_OFF
+
+    # Passing EFFECT_OFF falls through to the color path (e.g. scene restoration)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "effect": EFFECT_OFF,
+            "color_temp_kelvin": 4000,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_args_list == [
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.ColorControl.Commands.MoveToColorTemperature(
+                colorTemperatureMireds=250,
+                transitionTime=0,
+                optionsMask=1,
+                optionsOverride=1,
+            ),
+        ),
+        call(
+            node_id=matter_node.node_id,
+            endpoint_id=1,
+            command=clusters.OnOff.Commands.On(),
+        ),
+    ]
+    matter_client.send_device_command.reset_mock()
 
     # Unknown effect raises ServiceValidationError
     with pytest.raises(ServiceValidationError, match="Invalid effect"):

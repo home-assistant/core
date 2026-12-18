@@ -11,6 +11,7 @@ from matter_server.common import custom_clusters
 from homeassistant.components.light import (
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
+    EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityDescription,
@@ -418,7 +419,7 @@ class MatterLight(MatterEntity, LightEntity):
         if self._transitions_disabled:
             transition = 0
 
-        if effect is not None and self._supports_aqara_effects:
+        if effect not in (None, EFFECT_OFF) and self._supports_aqara_effects:
             await self._set_aqara_effect(effect)
         elif self.supported_color_modes is not None:
             if hs_color is not None and ColorMode.HS in self.supported_color_modes:
@@ -573,7 +574,7 @@ class MatterLight(MatterEntity, LightEntity):
             if effect_id in effects_by_id:
                 return
             exposed_name = name
-            if exposed_name in effect_name_to_id:
+            if exposed_name in effect_name_to_id or exposed_name == EFFECT_OFF:
                 exposed_name = f"{name} ({effect_id})"
                 suffix = 2
                 while exposed_name in effect_name_to_id:
@@ -618,7 +619,7 @@ class MatterLight(MatterEntity, LightEntity):
             custom_clusters.AqaraLightingCluster.Attributes.CurrentEffectID
         )
         self._attr_effect = (
-            effects_by_id.get(effect_id) if effect_id is not None else None
+            effects_by_id.get(effect_id) if effect_id is not None else EFFECT_OFF
         )
 
     def _check_transition_blocklist(self) -> None:

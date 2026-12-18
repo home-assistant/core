@@ -100,7 +100,7 @@
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: 255,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: <ColorMode.XY: 'xy'>,
       <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
-      <LightEntityStateAttribute.EFFECT: 'effect'>: None,
+      <LightEntityStateAttribute.EFFECT: 'effect'>: 'off',
       <LightEntityCapabilityAttribute.EFFECT_LIST: 'effect_list'>: list([
         'relax_white',
         'read',
