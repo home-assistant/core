@@ -16,6 +16,7 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WEBHOOK_ID,
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -24,13 +25,13 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.network import NoURLAvailableError
 
-from .const import CONF_SW_VERSION, CONF_WEBHOOK_ID, DOMAIN
+from .const import CONF_SW_VERSION, DOMAIN
 from .coordinator import (
     GrandstreamConfigEntry,
     GrandstreamCoordinator,
     GrandstreamRuntimeData,
 )
-from .receiver import async_setup_receiver, async_unload_receiver
+from .receiver import async_setup_receiver
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,12 +140,21 @@ async def _async_set_device_push_urls(
         result = await hass.async_add_executor_job(
             api.register_ha_urls, status_url, status_url, ha_instance_id
         )
-    except (OSError, RuntimeError, ValueError) as err:
+    except RuntimeError as err:
+        # the library only raises when it knows the device cannot be reached
         if log_failure:
             _LOGGER.warning("Failed to update the device push URLs: %s", err)
         return PushUrlRegistration.FAILED
 
     if result.get("response") != "success":
+        # the library swallows transport errors and reports them as an error reply,
+        # so only its online flag separates an unreachable device from a rejection
+        if not api.is_online:
+            if log_failure:
+                _LOGGER.warning(
+                    "Device unreachable while updating the push URLs: %s", result
+                )
+            return PushUrlRegistration.FAILED
         if log_failure:
             _LOGGER.warning("Device rejected the push URL update: %s", result)
         return PushUrlRegistration.UNSUPPORTED
@@ -210,19 +220,17 @@ def _async_register_push_url_retry(
     return _async_stop_retry
 
 
-async def _async_get_webhook_id(
-    hass: HomeAssistant, entry: GrandstreamConfigEntry
-) -> str:
-    """Return the webhook id of the entry and generate one for older entries."""
-    if webhook_id := entry.data.get(CONF_WEBHOOK_ID):
-        return webhook_id
-
-    webhook_id = webhook.async_generate_id()
-    hass.config_entries.async_update_entry(
-        entry, data={**entry.data, CONF_WEBHOOK_ID: webhook_id}
-    )
-    _LOGGER.debug("Generated a webhook id for entry %s", entry.entry_id)
-    return webhook_id
+async def async_migrate_entry(
+    hass: HomeAssistant, config_entry: GrandstreamConfigEntry
+) -> None:
+    """Migrate a config entry to the current version."""
+    if config_entry.minor_version < 2:
+        # entries added before the webhook receiver have no notification webhook
+        hass.config_entries.async_update_entry(
+            config_entry,
+            data={**config_entry.data, CONF_WEBHOOK_ID: webhook.async_generate_id()},
+            minor_version=2,
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) -> None:
@@ -263,9 +271,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
 
     await coordinator.async_config_entry_first_refresh()
 
-    webhook_id = await _async_get_webhook_id(hass, entry)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
 
-    entry.async_on_unload(await async_setup_receiver(hass, entry.entry_id, webhook_id))
+    entry.async_on_unload(async_setup_receiver(hass, entry.entry_id, webhook_id))
 
     # The event entities must listen for the notifications before the device
     # starts pushing them, otherwise the first notifications are lost
@@ -308,4 +316,3 @@ async def async_unload_entry(
         await runtime_data.push_url_retry()
 
     await _async_set_device_push_urls(hass, runtime_data.api, "", None)
-    async_unload_receiver(hass, entry.data[CONF_WEBHOOK_ID])

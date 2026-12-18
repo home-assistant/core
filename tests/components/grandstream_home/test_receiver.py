@@ -1,19 +1,33 @@
 """Test the Grandstream Home webhook receiver."""
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.grandstream_home.const import (
-    ALARM_EVENT_NAME,
-    BIZ_EVENT_NAME,
-)
+from homeassistant.components.grandstream_home.const import SIGNAL_NOTIFICATION
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 WEBHOOK_ID = "test-webhook-id"
+
+
+@pytest.fixture
+def notifications(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+    """Capture the notifications the receiver hands to the event entities."""
+    received: list[tuple[str, dict[str, Any]]] = []
+    unsubscribe = async_dispatcher_connect(
+        hass,
+        f"{SIGNAL_NOTIFICATION}_{init_integration.entry_id}",
+        lambda kind, data: received.append((kind, data)),
+    )
+    yield received
+    unsubscribe()
 
 
 async def async_post_webhook(client: Any, payload: Any, **kwargs: Any) -> Any:
@@ -21,14 +35,12 @@ async def async_post_webhook(client: Any, payload: Any, **kwargs: Any) -> Any:
     return await client.post(f"/api/webhook/{WEBHOOK_ID}", json=payload, **kwargs)
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_biz_event(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Test a biz notification is dispatched as an event."""
-    events = async_capture_events(hass, BIZ_EVENT_NAME)
+    """Test a biz notification is dispatched to the entities."""
     client = await hass_client_no_auth()
 
     response = await async_post_webhook(
@@ -44,20 +56,17 @@ async def test_biz_event(
 
     assert response.status == 200
     assert await response.json() == {"success": True, "processed": 1}
-    assert len(events) == 1
-    assert events[0].data["bizType"] == "3"
-    assert events[0].data["quickKeyId"] == "2"
-    assert events[0].data["config_entry_id"] == init_integration.entry_id
+    assert [kind for kind, _ in notifications] == ["biz"]
+    assert notifications[0][1]["bizType"] == "3"
+    assert notifications[0][1]["quickKeyId"] == "2"
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_di_doorbell_adds_call_event(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     """Test a DI wired as doorbell call also reports a plain doorbell event."""
-    events = async_capture_events(hass, BIZ_EVENT_NAME)
     client = await hass_client_no_auth()
 
     response = await async_post_webhook(
@@ -72,21 +81,17 @@ async def test_di_doorbell_adds_call_event(
 
     assert response.status == 200
     assert await response.json() == {"success": True, "processed": 2}
-    assert [event.data["bizType"] for event in events] == ["4", "1"]
-    assert events[0].data["diMode"] == 5
-    assert all(
-        event.data["config_entry_id"] == init_integration.entry_id for event in events
-    )
+    assert [kind for kind, _ in notifications] == ["biz", "biz"]
+    assert [data["bizType"] for _, data in notifications] == ["4", "1"]
+    assert notifications[0][1]["diMode"] == 5
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_access_event(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     """Test an access notification is dispatched with parsed details."""
-    events = async_capture_events(hass, ALARM_EVENT_NAME)
     client = await hass_client_no_auth()
 
     response = await async_post_webhook(
@@ -107,23 +112,21 @@ async def test_access_event(
 
     assert response.status == 200
     assert await response.json() == {"success": True, "processed": 1}
-    assert len(events) == 1
-    data = events[0].data
+    assert len(notifications) == 1
+    kind, data = notifications[0]
+    assert kind == "alarm"
     assert data["type"] == "access"
     assert data["accessType"] == "0"
     assert data["accessUserName"] == "John"
     assert data["info"] == "open"
-    assert data["config_entry_id"] == init_integration.entry_id
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_alert_event(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     """Test an alert notification carries the mapped description."""
-    events = async_capture_events(hass, ALARM_EVENT_NAME)
     client = await hass_client_no_auth()
 
     response = await async_post_webhook(
@@ -136,19 +139,19 @@ async def test_alert_event(
     await hass.async_block_till_done()
 
     assert response.status == 200
-    assert len(events) == 1
-    assert events[0].data["alertType"] == "2"
-    assert events[0].data["event_description"] == "Tamper alarm"
+    assert len(notifications) == 1
+    kind, data = notifications[0]
+    assert kind == "alarm"
+    assert data["alertType"] == "2"
+    assert data["event_description"] == "Tamper alarm"
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_form_encoded_event(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     """Test a form encoded biz notification is processed."""
-    events = async_capture_events(hass, BIZ_EVENT_NAME)
     client = await hass_client_no_auth()
 
     response = await client.post(
@@ -158,8 +161,8 @@ async def test_form_encoded_event(
     await hass.async_block_till_done()
 
     assert response.status == 200
-    assert len(events) == 1
-    assert events[0].data["bizType"] == "1"
+    assert len(notifications) == 1
+    assert notifications[0][1]["bizType"] == "1"
 
 
 @pytest.mark.parametrize(
@@ -181,17 +184,14 @@ async def test_form_encoded_event(
         ),
     ],
 )
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_bad_payloads(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
     payload: dict[str, Any],
     expected: dict[str, Any],
 ) -> None:
-    """Test malformed notifications are rejected without firing events."""
-    alarm_events = async_capture_events(hass, ALARM_EVENT_NAME)
-    biz_events = async_capture_events(hass, BIZ_EVENT_NAME)
+    """Test malformed notifications are rejected without dispatching anything."""
     client = await hass_client_no_auth()
 
     response = await async_post_webhook(client, payload)
@@ -199,11 +199,9 @@ async def test_bad_payloads(
 
     assert response.status == 400
     assert await response.json() == expected
-    assert not biz_events
-    assert not alarm_events
+    assert not notifications
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_empty_json_body(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
@@ -223,14 +221,12 @@ async def test_empty_json_body(
     assert await response.json() == {"success": False, "error": "No data provided"}
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_invalid_json_body(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
     """Test a malformed JSON body is rejected without raising."""
-    events = async_capture_events(hass, BIZ_EVENT_NAME)
     client = await hass_client_no_auth()
 
     response = await client.post(
@@ -242,17 +238,16 @@ async def test_invalid_json_body(
 
     assert response.status == 400
     assert await response.json() == {"success": False, "error": "No data provided"}
-    assert not events
+    assert not notifications
 
 
-@pytest.mark.usefixtures("mock_gds_api")
 async def test_webhook_unregistered_on_unload(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
+    notifications: list[tuple[str, dict[str, Any]]],
     hass_client_no_auth: ClientSessionGenerator,
 ) -> None:
-    """Test no events are fired once the entry is unloaded."""
-    events = async_capture_events(hass, BIZ_EVENT_NAME)
+    """Test no notification is handed to the entities once the entry is unloaded."""
     assert await hass.config_entries.async_unload(init_integration.entry_id)
     assert init_integration.state is ConfigEntryState.NOT_LOADED
 
@@ -262,4 +257,4 @@ async def test_webhook_unregistered_on_unload(
     await hass.async_block_till_done()
 
     assert response.status == 200
-    assert not events
+    assert not notifications

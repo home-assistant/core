@@ -7,11 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.grandstream_home.const import (
-    CONF_SW_VERSION,
-    CONF_WEBHOOK_ID,
-    DOMAIN,
-)
+from homeassistant.components.grandstream_home.const import CONF_SW_VERSION, DOMAIN
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF, ConfigFlowResult
 from homeassistant.const import (
     CONF_HOST,
@@ -21,6 +17,7 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WEBHOOK_ID,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType

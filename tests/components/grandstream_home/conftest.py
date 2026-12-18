@@ -17,6 +17,7 @@ def mock_config_entry() -> MockConfigEntry:
         domain=DOMAIN,
         title="GDS3710 EC74D79753C5",
         unique_id="ec:74:d7:97:53:c5",
+        minor_version=2,
         data={
             "host": "192.168.1.100",
             "username": "gdsha",
@@ -36,6 +37,7 @@ async def mock_config_entry_with_product_model(hass: HomeAssistant) -> MockConfi
         domain=DOMAIN,
         title="GDS3710 EC74D79753C5",
         unique_id="ec:74:d7:97:53:c5",
+        minor_version=2,
         data={
             "host": "192.168.1.100",
             "username": "gdsha",
@@ -57,6 +59,7 @@ def mock_gds_api() -> Generator[MagicMock]:
     api_instance.version = "1.0.0"
     api_instance.host = "192.168.1.100"
     api_instance.product_model = "GDS3710"
+    api_instance.is_online = True
     api_instance.register_ha_urls.return_value = {"response": "success"}
 
     with (

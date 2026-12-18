@@ -281,6 +281,7 @@ async def test_push_url_registered_for_gsc(
         domain=DOMAIN,
         title="GSC3560",
         unique_id="aa:bb:cc:dd:ee:ff",
+        minor_version=2,
         data={
             "host": "192.168.1.100",
             "username": "gdsha",
@@ -308,7 +309,7 @@ async def test_push_url_failure_does_not_block_setup(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an unreachable device does not block setup, triggers stay manual."""
-    mock_gds_api.register_ha_urls.side_effect = OSError("Connection refused")
+    mock_gds_api.register_ha_urls.side_effect = RuntimeError("Device is offline")
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -325,7 +326,10 @@ async def test_push_url_rejected_by_device(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test a firmware without push support only warns."""
-    mock_gds_api.register_ha_urls.return_value = {"response": "error"}
+    mock_gds_api.register_ha_urls.return_value = {
+        "response": "error",
+        "body": "HTTP 404",
+    }
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -333,6 +337,37 @@ async def test_push_url_rejected_by_device(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert "Device rejected the push URL update" in caplog.text
+
+
+async def test_push_url_registration_is_retried_when_the_device_goes_offline(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_gds_api: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a connection failure is retried, not reported as a device rejection."""
+    # the library swallows transport errors and only flags the device as offline
+    mock_gds_api.is_online = False
+    mock_gds_api.register_ha_urls.return_value = {
+        "response": "error",
+        "body": "Connection failed: [Errno 111] Connection refused",
+    }
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert "Device unreachable while updating the push URLs" in caplog.text
+
+    mock_gds_api.is_online = True
+
+    freezer.tick(COORDINATOR_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_gds_api.register_ha_urls.call_count == 2
 
 
 async def test_push_urls_cleared_on_unload(
@@ -345,10 +380,10 @@ async def test_push_urls_cleared_on_unload(
     assert mock_gds_api.register_ha_urls.call_args_list[-1] == call("", "", None)
 
 
-async def test_setup_generates_a_missing_webhook_id(
+async def test_migrate_entry_adds_the_webhook_id(
     hass: HomeAssistant, mock_gds_api: MagicMock
 ) -> None:
-    """Test an entry without a webhook id gets one generated and stored."""
+    """Test an entry from before the webhook receiver is migrated and set up."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="GDS3710 EC74D79753C5",
@@ -368,6 +403,7 @@ async def test_setup_generates_a_missing_webhook_id(
     await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
+    assert entry.minor_version == 2
     webhook_id = entry.data["webhook_id"]
     assert webhook_id
     assert mock_gds_api.register_ha_urls.call_args.args[0].endswith(webhook_id)
@@ -415,7 +451,7 @@ async def test_push_url_registration_is_retried(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the push URL registration is retried when the device is reachable again."""
-    mock_gds_api.register_ha_urls.side_effect = OSError("Connection refused")
+    mock_gds_api.register_ha_urls.side_effect = RuntimeError("Device is offline")
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -446,7 +482,10 @@ async def test_push_url_registration_is_not_retried_when_the_device_rejects_it(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a firmware without push support is not asked again on every poll."""
-    mock_gds_api.register_ha_urls.return_value = {"response": "error"}
+    mock_gds_api.register_ha_urls.return_value = {
+        "response": "error",
+        "body": "HTTP 404",
+    }
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -466,7 +505,7 @@ async def test_push_url_registration_is_not_retried_after_unload(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the push URL registration is not retried once the entry is unloaded."""
-    mock_gds_api.register_ha_urls.side_effect = OSError("Connection refused")
+    mock_gds_api.register_ha_urls.side_effect = RuntimeError("Device is offline")
     mock_config_entry.add_to_hass(hass)
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -526,7 +565,7 @@ async def test_unload_waits_for_a_push_url_registration_that_is_still_running(
     def _register_ha_urls(*args: Any, **kwargs: Any) -> dict[str, str]:
         urls.append(args[0])
         if len(urls) == 1:
-            raise OSError("Connection refused")
+            raise RuntimeError("Device is offline")
         if len(urls) == 2:
             in_flight.set()
             assert finish.wait(10)
@@ -579,7 +618,7 @@ async def test_push_url_retry_stops_polling_the_device_once_it_settled(
         disabled_by=er.RegistryEntryDisabler.INTEGRATION,
     )
     mock_gds_api.register_ha_urls.side_effect = chain(
-        [OSError("Connection refused")], repeat({"response": "success"})
+        [RuntimeError("Device is offline")], repeat({"response": "success"})
     )
     mock_config_entry.add_to_hass(hass)
 

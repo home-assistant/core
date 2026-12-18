@@ -23,17 +23,20 @@ from grandstream_home_api import (
     FIELD_DI_INPUT_ID,
     FIELD_DI_MODE,
     FIELD_QUICK_KEY_ID,
+    NOTIFICATION_ALARM,
+    NOTIFICATION_BIZ,
     QUICK_KEY_IDS,
     as_int,
     parse_di_level,
 )
 
 from homeassistant.components.event import EventEntity
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import ALARM_EVENT_NAME, BIZ_EVENT_NAME
+from .const import SIGNAL_NOTIFICATION
 from .coordinator import GrandstreamConfigEntry
 
 EVENT_DOOR_ACCESS = "door_access"
@@ -177,29 +180,30 @@ class GrandstreamEventEntity(EventEntity):
         unique_id: str,
         translation_key: str,
         event_types: list[str],
-        bus_event: str,
+        notification_kind: str,
     ) -> None:
         """Initialize the event entity."""
         self._attr_device_info = device_info
         self._attr_unique_id = f"{unique_id}_{translation_key}"
         self._attr_translation_key = translation_key
         self._attr_event_types = event_types
-        self._bus_event = bus_event
-        self._entry_id = entry_id
+        self._notification_kind = notification_kind
+        self._signal = f"{SIGNAL_NOTIFICATION}_{entry_id}"
 
     @override
     async def async_added_to_hass(self) -> None:
         """Subscribe to the device notifications."""
         await super().async_added_to_hass()
         self.async_on_remove(
-            self.hass.bus.async_listen(self._bus_event, self._async_handle_notification)
+            async_dispatcher_connect(
+                self.hass, self._signal, self._async_handle_notification
+            )
         )
 
     @callback
-    def _async_handle_notification(self, event: Event) -> None:
+    def _async_handle_notification(self, kind: str, data: dict[str, Any]) -> None:
         """Turn a device notification into an event entity state."""
-        data = dict(event.data)
-        if data.get("config_entry_id") != self._entry_id:
+        if kind != self._notification_kind:
             return
 
         notification = self._parse_notification(data)
@@ -242,7 +246,7 @@ class GrandstreamDoorAccessEvent(GrandstreamEventEntity):
             unique_id,
             EVENT_DOOR_ACCESS,
             event_types,
-            ALARM_EVENT_NAME,
+            NOTIFICATION_ALARM,
         )
 
     @override
@@ -287,7 +291,7 @@ class GrandstreamAlarmEvent(GrandstreamEventEntity):
             unique_id,
             EVENT_ALARM,
             event_types,
-            ALARM_EVENT_NAME,
+            NOTIFICATION_ALARM,
         )
 
     @override
@@ -343,7 +347,7 @@ class GrandstreamKeyPressEvent(GrandstreamEventEntity):
             unique_id,
             EVENT_KEY_PRESS,
             event_types,
-            BIZ_EVENT_NAME,
+            NOTIFICATION_BIZ,
         )
 
     @override
@@ -396,7 +400,7 @@ class GrandstreamDigitalInputEvent(GrandstreamEventEntity):
             unique_id,
             EVENT_DIGITAL_INPUT,
             event_types,
-            BIZ_EVENT_NAME,
+            NOTIFICATION_BIZ,
         )
 
     @override

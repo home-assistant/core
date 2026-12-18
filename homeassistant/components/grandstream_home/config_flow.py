@@ -26,12 +26,13 @@ from homeassistant.const import (
     CONF_TYPE,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONF_WEBHOOK_ID,
 )
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
-from .const import CONF_SW_VERSION, CONF_WEBHOOK_ID, DOMAIN
+from .const import CONF_SW_VERSION, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class GrandstreamConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Grandstream Home."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""

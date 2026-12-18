@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+from grandstream_home_api import NOTIFICATION_ALARM, NOTIFICATION_BIZ
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -13,13 +14,13 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.grandstream_home.const import (
-    ALARM_EVENT_NAME,
-    BIZ_EVENT_NAME,
     COORDINATOR_UPDATE_INTERVAL,
+    SIGNAL_NOTIFICATION,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from . import setup_with_selected_platforms
 
@@ -35,14 +36,15 @@ def _fire_access(
     access_type: str = "0",
     **extra: Any,
 ) -> None:
-    """Fire an access notification for a config entry."""
-    hass.bus.async_fire(
-        ALARM_EVENT_NAME,
+    """Send an access notification for a config entry."""
+    async_dispatcher_send(
+        hass,
+        f"{SIGNAL_NOTIFICATION}_{entry_id}",
+        NOTIFICATION_ALARM,
         {
             "type": "access",
             "mac": "00:0B:82:12:34:56",
             "accessType": access_type,
-            "config_entry_id": entry_id,
             **extra,
         },
     )
@@ -51,28 +53,30 @@ def _fire_access(
 def _fire_alert(
     hass: HomeAssistant, entry_id: str, alert_type: str = "2", **extra: Any
 ) -> None:
-    """Fire an alarm notification for a config entry."""
-    hass.bus.async_fire(
-        ALARM_EVENT_NAME,
+    """Send an alarm notification for a config entry."""
+    async_dispatcher_send(
+        hass,
+        f"{SIGNAL_NOTIFICATION}_{entry_id}",
+        NOTIFICATION_ALARM,
         {
             "type": "alert",
             "alertType": alert_type,
             "mac": "00:0B:82:12:34:56",
-            "config_entry_id": entry_id,
             **extra,
         },
     )
 
 
 def _fire_biz(hass: HomeAssistant, entry_id: str, biz_type: str, **extra: Any) -> None:
-    """Fire a business notification for a config entry."""
-    hass.bus.async_fire(
-        BIZ_EVENT_NAME,
+    """Send a business notification for a config entry."""
+    async_dispatcher_send(
+        hass,
+        f"{SIGNAL_NOTIFICATION}_{entry_id}",
+        NOTIFICATION_BIZ,
         {
             "type": "biz",
             "bizType": biz_type,
             "mac": "00:0B:82:12:34:56",
-            "config_entry_id": entry_id,
             **extra,
         },
     )
@@ -304,6 +308,7 @@ async def test_event_types_follow_the_device_capabilities(
         domain="grandstream_home",
         title=product_model,
         unique_id="aa:bb:cc:dd:ee:ff",
+        minor_version=2,
         data={
             "host": "192.168.1.100",
             "username": "gdsha",

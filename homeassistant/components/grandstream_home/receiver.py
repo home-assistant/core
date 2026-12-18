@@ -1,16 +1,17 @@
-"""Webhook receiver turning GDS/GSC notifications into Home Assistant events."""
+"""Webhook receiver turning GDS/GSC notifications into dispatcher signals."""
 
 from collections.abc import Callable
 import logging
 from typing import Any
 
 from aiohttp import web
-from grandstream_home_api import NOTIFICATION_BIZ, parse_notification
+from grandstream_home_api import parse_notification
 
 from homeassistant.components import webhook
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
-from .const import ALARM_EVENT_NAME, BIZ_EVENT_NAME, DOMAIN
+from .const import DOMAIN, SIGNAL_NOTIFICATION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,15 +31,17 @@ async def _parse_request(request: web.Request) -> dict[str, Any]:
     return {key: str(value) for key, value in post_data.items()}
 
 
-async def async_setup_receiver(
+@callback
+def async_setup_receiver(
     hass: HomeAssistant, entry_id: str, webhook_id: str
 ) -> Callable[[], None]:
     """Register the event webhook for a config entry."""
+    signal = f"{SIGNAL_NOTIFICATION}_{entry_id}"
 
     async def _handle_webhook(
         _hass: HomeAssistant, _webhook_id: str, request: web.Request
     ) -> web.Response:
-        """Parse a notification via the API library and dispatch it as events."""
+        """Parse a notification via the API library and hand it to the entities."""
         data = await _parse_request(request) or dict(request.query)
         _LOGGER.debug("Received notification for entry %s: %s", entry_id, data)
         if not data:
@@ -53,10 +56,7 @@ async def async_setup_receiver(
             )
 
         for kind, event in events:
-            event["config_entry_id"] = entry_id
-            hass.bus.async_fire(
-                BIZ_EVENT_NAME if kind == NOTIFICATION_BIZ else ALARM_EVENT_NAME, event
-            )
+            async_dispatcher_send(hass, signal, kind, event)
 
         return web.json_response({"success": True, "processed": len(events)})
 
@@ -70,8 +70,3 @@ async def async_setup_receiver(
     )
     _LOGGER.debug("Registered event webhook for entry %s", entry_id)
     return lambda: webhook.async_unregister(hass, webhook_id)
-
-
-def async_unload_receiver(hass: HomeAssistant, webhook_id: str) -> None:
-    """Unregister the event webhook for a config entry."""
-    webhook.async_unregister(hass, webhook_id)
