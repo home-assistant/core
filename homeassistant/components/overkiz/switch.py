@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OverkizDataConfigEntry
+from .const import IGNORED_OVERKIZ_DEVICES
 from .entity import OverkizExecutableEntity
 
 
@@ -123,6 +124,38 @@ SUPPORTED_DEVICES = {
     description.key: description for description in SWITCH_DESCRIPTIONS
 }
 
+STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
+    # AtlanticPassAPCHeatingAndCoolingZone
+    OverkizSwitchDescription(
+        key=OverkizState.CORE_HEATING_ON_OFF,
+        name="Heating",
+        turn_on=OverkizCommand.SET_HEATING_ON_OFF,
+        turn_on_args=OverkizCommandParam.ON,
+        turn_off=OverkizCommand.SET_HEATING_ON_OFF,
+        turn_off_args=OverkizCommandParam.OFF,
+        is_on=lambda select_state: (
+            select_state(OverkizState.CORE_HEATING_ON_OFF) == OverkizCommandParam.ON
+        ),
+        entity_category=EntityCategory.CONFIG,
+    ),
+    OverkizSwitchDescription(
+        key=OverkizState.CORE_COOLING_ON_OFF,
+        name="Cooling",
+        turn_on=OverkizCommand.SET_COOLING_ON_OFF,
+        turn_on_args=OverkizCommandParam.ON,
+        turn_off=OverkizCommand.SET_COOLING_ON_OFF,
+        turn_off_args=OverkizCommandParam.OFF,
+        is_on=lambda select_state: (
+            select_state(OverkizState.CORE_COOLING_ON_OFF) == OverkizCommandParam.ON
+        ),
+        entity_category=EntityCategory.CONFIG,
+    ),
+]
+
+SUPPORTED_STATES = {
+    description.key: description for description in STATE_SWITCH_DESCRIPTIONS
+}
+
 
 PARALLEL_UPDATES = 0
 
@@ -135,7 +168,7 @@ async def async_setup_entry(
     """Set up the Overkiz switch from a config entry."""
     data = entry.runtime_data
 
-    async_add_entities(
+    entities = [
         OverkizSwitch(
             device.device_url,
             data.coordinator,
@@ -146,7 +179,26 @@ async def async_setup_entry(
             description := SUPPORTED_DEVICES.get(device.widget)
             or SUPPORTED_DEVICES.get(device.ui_class)
         )
-    )
+    ]
+
+    for device in data.coordinator.data.values():
+        if (
+            device.widget in IGNORED_OVERKIZ_DEVICES
+            or device.ui_class in IGNORED_OVERKIZ_DEVICES
+        ):
+            continue
+
+        entities.extend(
+            OverkizSwitch(
+                device.device_url,
+                data.coordinator,
+                description,
+            )
+            for state in device.definition.states
+            if (description := SUPPORTED_STATES.get(state))
+        )
+
+    async_add_entities(entities)
 
 
 class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):

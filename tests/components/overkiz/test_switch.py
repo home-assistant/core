@@ -65,11 +65,24 @@ OVEN = FixtureDevice(
     "switch.oven",
 )
 
+# io:AtlanticPassAPCZoneControlZoneComponent
+ZONE_HEATING = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "switch.somfy_tahoma_switch_living_room_heating",
+)
+ZONE_COOLING = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "switch.somfy_tahoma_switch_living_room_cooling",
+)
+
 
 SNAPSHOT_FIXTURES = [
     ON_OFF,
     MYFOX_CAMERA,
     OVEN,
+    ZONE_HEATING,
 ]
 
 
@@ -151,6 +164,20 @@ async def test_switch_entities_snapshot(
             "setForceHeating",
             ["off"],
             id="domestic_hot_water_tank_turn_off",
+        ),
+        pytest.param(
+            ZONE_HEATING,
+            SwitchService.TURN_OFF,
+            "setHeatingOnOffState",
+            ["off"],
+            id="zone_heating_turn_off",
+        ),
+        pytest.param(
+            ZONE_COOLING,
+            SwitchService.TURN_ON,
+            "setCoolingOnOffState",
+            ["on"],
+            id="zone_cooling_turn_on",
         ),
         pytest.param(OVEN, SwitchService.TURN_ON, "start", None, id="oven_turn_on"),
         pytest.param(OVEN, SwitchService.TURN_OFF, "stop", None, id="oven_turn_off"),
