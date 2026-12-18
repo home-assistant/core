@@ -916,10 +916,6 @@ async def test_dynamic_network_interface_recovery(
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
-    # The recovered entities read their data on the next update
-    freezer.tick(timedelta(minutes=1))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(ppp0_in.entity_id).state == "100.0"
     assert hass.states.get(ppp0_ip.entity_id).state == "192.0.2.10"

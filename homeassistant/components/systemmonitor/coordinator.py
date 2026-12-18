@@ -247,11 +247,6 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 memory.total, memory.available, memory.percent, memory.used, memory.free
             )
 
-        io_counters: dict[str, snetio] = {}
-        if self.update_subscribers[("io_counters", "")] or self._initial_update:
-            io_counters = self._psutil.net_io_counters(pernic=True) or {}
-            _LOGGER.debug("io_counters: %s", io_counters)
-
         # Always read, to find network interfaces that come and go
         addresses: dict[str, list[snicaddr]] | None = self._psutil.net_if_addrs()
         _LOGGER.debug("ip_addresses: %s", addresses)
@@ -261,6 +256,16 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             for interface in addresses or {}
             if not interface.startswith("veth")
         }
+
+        io_counters: dict[str, snetio] = {}
+        # Entities of a new network interface are created from this update
+        if (
+            self.update_subscribers[("io_counters", "")]
+            or self._initial_update
+            or network_interfaces - self.data.network_interfaces
+        ):
+            io_counters = self._psutil.net_io_counters(pernic=True) or {}
+            _LOGGER.debug("io_counters: %s", io_counters)
 
         if self._initial_update:
             # Boot time only needs to refresh on first pass
