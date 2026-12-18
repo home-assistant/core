@@ -127,7 +127,6 @@ class Data:
         Raises InvalidAuth if auth invalid.
         """
         username = self.normalize_username(username)
-        dummy = b"$2b$12$CiuFGszHx9eNHxPuQcwBWez4CwDTOcLTX5CbOpV6gef2nYuXkY7BO"
         found = None
 
         # Compare all users to avoid timing attacks.
@@ -135,12 +134,21 @@ class Data:
             if self.normalize_username(user["username"]) == username:
                 found = user
 
-        if found is None:
+        self.validate_password(found, password)
+
+    def validate_password(self, login: dict[str, str] | None, password: str) -> None:
+        """Validate a password against a stored login.
+
+        Raises InvalidAuth if auth invalid.
+        """
+        dummy = b"$2b$12$CiuFGszHx9eNHxPuQcwBWez4CwDTOcLTX5CbOpV6gef2nYuXkY7BO"
+
+        if login is None:
             # check a hash to make timing the same as if user was found
             bcrypt.checkpw(b"foo", dummy)
             raise InvalidAuth
 
-        user_hash = base64.b64decode(found["password"])
+        user_hash = base64.b64decode(login["password"])
 
         # bcrypt.checkpw is timing-safe
         # With bcrypt 5.0 passing a password longer than 72 bytes raises a ValueError.
@@ -317,7 +325,7 @@ class HassAuthProvider(AuthProvider):
         stored = None if login is None else dict(login)
 
         await self.hass.async_add_executor_job(
-            self.data.validate_login, username, password
+            self.data.validate_password, stored, password
         )
 
         # The password was checked against the stored entry as it was before the

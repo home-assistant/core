@@ -157,40 +157,74 @@ async def test_login_changed_while_checked(
     assert result["errors"] == {"base": "invalid_auth"}
 
 
-async def test_login_added_and_removed_while_checked(
-    hass: HomeAssistant, local_auth: hass_auth.HassAuthProvider
-) -> None:
-    """Test a login only present while its password is checked is refused."""
-    started = threading.Event()
-    added = threading.Event()
-    checked = threading.Event()
-    removed = threading.Event()
-    validate_login = hass_auth.Data.validate_login
+def _swap_usernames(data: hass_auth.Data) -> None:
+    """Give test-user the login of other-user, and the other way around."""
+    data.change_username("test-user", "swapped-user")
+    data.change_username("other-user", "test-user")
+    data.change_username("swapped-user", "other-user")
 
-    def validate_login_while_added(
-        data: hass_auth.Data, username: str, password: str
-    ) -> None:
-        started.set()
-        added.wait(5)
-        try:
-            validate_login(data, username, password)
-        finally:
-            checked.set()
-            removed.wait(5)
+
+@pytest.mark.parametrize(
+    ("username", "password", "change_login", "restore_login"),
+    [
+        pytest.param(
+            "new-user",
+            "new-pass",
+            lambda data: data.add_auth("new-user", "new-pass"),
+            lambda data: data.async_remove_auth("new-user"),
+            id="added_and_removed",
+        ),
+        pytest.param(
+            "test-user",
+            "other-pass",
+            _swap_usernames,
+            _swap_usernames,
+            id="swapped_and_restored",
+        ),
+    ],
+)
+async def test_login_changed_and_restored_while_checked(
+    hass: HomeAssistant,
+    local_auth: hass_auth.HassAuthProvider,
+    username: str,
+    password: str,
+    change_login: Callable[[hass_auth.Data], None],
+    restore_login: Callable[[hass_auth.Data], None],
+) -> None:
+    """Test a login changed only while its password is checked is refused."""
+    await local_auth.async_add_auth("test-user", "test-pass")
+    await local_auth.async_add_auth("other-user", "other-pass")
+    started = threading.Event()
+    changed = threading.Event()
+    checked = threading.Event()
+    restored = threading.Event()
+    add_executor_job = hass.async_add_executor_job
+
+    def add_paused_executor_job(target: Callable[..., Any], *args: Any) -> Any:
+        def run() -> Any:
+            started.set()
+            changed.wait(5)
+            try:
+                return target(*args)
+            finally:
+                checked.set()
+                restored.wait(5)
+
+        return add_executor_job(run)
 
     flow = await hass.auth.login_flow.async_init((local_auth.type, local_auth.id))
-    with patch.object(hass_auth.Data, "validate_login", validate_login_while_added):
+    with patch.object(hass, "async_add_executor_job", add_paused_executor_job):
         configure = hass.async_create_task(
             hass.auth.login_flow.async_configure(
-                flow["flow_id"], {"username": "test-user", "password": "test-pass"}
+                flow["flow_id"], {"username": username, "password": password}
             )
         )
-        await hass.async_add_executor_job(started.wait, 5)
-        await local_auth.async_add_auth("test-user", "test-pass")
-        added.set()
-        await hass.async_add_executor_job(checked.wait, 5)
-        await local_auth.async_remove_auth("test-user")
-        removed.set()
+        await hass.loop.run_in_executor(None, started.wait, 5)
+        change_login(local_auth.data)
+        changed.set()
+        await hass.loop.run_in_executor(None, checked.wait, 5)
+        restore_login(local_auth.data)
+        restored.set()
         result = await configure
 
     assert result["type"] is data_entry_flow.FlowResultType.FORM
