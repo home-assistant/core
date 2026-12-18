@@ -3855,7 +3855,7 @@ async def test_async_get_all_descriptions_with_yaml_error(
 
 
 @pytest.mark.parametrize(
-    ("sun_service_descriptions", "expected_error"),
+    ("sun_condition_descriptions", "expected_error"),
     [
         pytest.param(
             """
@@ -3888,7 +3888,7 @@ async def test_async_get_all_descriptions_with_yaml_error(
 async def test_async_get_all_descriptions_with_bad_description(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
-    sun_service_descriptions: str,
+    sun_condition_descriptions: str,
     expected_error: str,
 ) -> None:
     """Test async_get_all_descriptions."""
@@ -3896,7 +3896,7 @@ async def test_async_get_all_descriptions_with_bad_description(
     await hass.async_block_till_done()
 
     def _load_yaml(fname, secrets=None):
-        with io.StringIO(sun_service_descriptions) as file:
+        with io.StringIO(sun_condition_descriptions) as file:
             return parse_yaml(file)
 
     with (
