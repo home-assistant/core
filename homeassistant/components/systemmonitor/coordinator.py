@@ -250,11 +250,11 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         # Always read, to find network interfaces that come and go
         addresses: dict[str, list[snicaddr]] | None = self._psutil.net_if_addrs()
         _LOGGER.debug("ip_addresses: %s", addresses)
-        # Don't load docker virtual network interfaces
+        # Don't load docker virtual network interfaces and bridges
         network_interfaces = {
             interface
             for interface in addresses or {}
-            if not interface.startswith("veth")
+            if not interface.startswith(("veth", "br-"))
         }
 
         io_counters: dict[str, snetio] = {}

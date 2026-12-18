@@ -14,7 +14,7 @@ from .const import CPU_SENSOR_PREFIXES
 
 _LOGGER = logging.getLogger(__name__)
 
-SKIP_DISK_TYPES = {"proc", "tmpfs", "devtmpfs"}
+SKIP_DISK_TYPES = {"proc", "tmpfs", "devtmpfs", "squashfs"}
 
 
 def is_disk_mount(psutil: Any, part: sdiskpart) -> bool:
