@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import logging
@@ -201,6 +202,61 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+@dataclass(slots=True)
+class _SendStats:
+    """Track failed sends separately from valid replies that reject items."""
+
+    kind: str
+    failures: int = 0
+    rejections: int = 0
+    reported_failures: set[str] = field(default_factory=set)
+
+    def record_failure(self, err: Exception) -> None:
+        """Log each distinct cause once until the next valid reply."""
+        reason = type(err).__name__
+        if isinstance(err, OSError) and err.errno is not None:
+            reason = f"{reason} (errno={err.errno})"
+        elif isinstance(err, ProcessingError) and str(err).startswith(
+            ("Couldn't connect to all of cluster nodes:", "Error creating socket for ")
+        ):
+            # The same exception also carries arbitrary server responses.
+            reason = "connection failed"
+
+        log = _LOGGER.debug if reason in self.reported_failures else _LOGGER.error
+        self.reported_failures.add(reason)
+        self.failures += 1
+        if isinstance(err, (OSError, ProcessingError)):
+            log("Failed to send Zabbix %s: %s", self.kind, reason)
+        else:
+            log("Invalid Zabbix response for %s (%s)", self.kind, reason)
+
+    def record_response(self, processed: int, failed: int, total: int) -> bool:
+        """A valid reply ends an outage even when Zabbix rejects some items."""
+        if self.failures:
+            _LOGGER.info(
+                "Zabbix is responding again for %s (failed sends=%d)",
+                self.kind,
+                self.failures,
+            )
+            self.failures = 0
+            self.reported_failures.clear()
+
+        if failed or processed != total:
+            warn = _LOGGER.debug if self.rejections else _LOGGER.warning
+            self.rejections += 1
+            warn("Zabbix accepted %d of %d %s", processed, total, self.kind)
+            return False
+
+        if self.rejections:
+            _LOGGER.info(
+                "Zabbix accepted all %s in this batch (batches with rejections=%d)",
+                self.kind,
+                self.rejections,
+            )
+            self.rejections = 0
+        return True
+
+
 class ZabbixThread(threading.Thread):
     """A threaded event handler class."""
 
@@ -217,8 +273,8 @@ class ZabbixThread(threading.Thread):
         self.queue: queue.Queue = queue.Queue()
         self.zabbix_sender = zabbix_sender
         self.event_to_metrics = event_to_metrics
-        self.write_errors = 0
-        self.discovery_errors = 0
+        self.measurements = _SendStats("measurements")
+        self.discovery = _SendStats("discovery items")
         self.stopping = threading.Event()
         self._drained = False
         self._shutdown_deadline = math.inf
@@ -287,10 +343,7 @@ class ZabbixThread(threading.Thread):
 
     def _send(self, items: list[ItemValue], *, discovery: bool = False) -> bool:
         """Retry failed measurement sends, even if some values may have arrived."""
-        failures = self.discovery_errors if discovery else self.write_errors
-        kind = "discovery items" if discovery else "measurements"
-        warn = _LOGGER.debug if failures else _LOGGER.warning
-        error = _LOGGER.debug if failures else _LOGGER.error
+        stats = self.discovery if discovery else self.measurements
         retries = 0 if discovery or self.stopping.is_set() else self.MAX_TRIES
         for attempt in range(retries + 1):
             if time.monotonic() >= self._shutdown_deadline or (
@@ -299,24 +352,17 @@ class ZabbixThread(threading.Thread):
                 return False
             try:
                 response = self.zabbix_sender.send(items)
+                processed, failed = response.processed, response.failed
             except (OSError, ProcessingError) as err:
                 if attempt == retries or self.stopping.wait(RETRY_DELAY):
-                    error("Failed to send Zabbix %s: %s", kind, err)
+                    stats.record_failure(err)
                     return False
             except (ValueError, TypeError, AttributeError, KeyError) as err:
                 # The client can raise decoder or parser errors after delivery.
-                error("Invalid Zabbix response for %s (%s)", kind, type(err).__name__)
+                stats.record_failure(err)
                 return False
             else:
-                if response.failed or response.processed != len(items):
-                    warn(
-                        "Zabbix accepted %d of %d %s",
-                        response.processed,
-                        len(items),
-                        kind,
-                    )
-                    return False
-                return True
+                return stats.record_response(processed, failed, len(items))
         return False
 
     def write_to_zabbix(self, metrics: list[ItemValue]) -> None:
@@ -344,25 +390,14 @@ class ZabbixThread(threading.Thread):
                 if keys
             ]
             if self._send(discovery, discovery=True):
-                if self.discovery_errors:
-                    _LOGGER.info(
-                        "Zabbix discovery resumed after %d failed attempts",
-                        self.discovery_errors,
-                    )
-                    self.discovery_errors = 0
                 self.discovered = key_count
                 self.rediscover = False
                 self.refresh_at = now + DISCOVERY_REFRESH
             else:
-                self.discovery_errors += 1
                 self.retry_discovery_at = now + DISCOVERY_RETRY
 
         if not self._send(metrics):
             self.rediscover = True
-            self.write_errors += 1
-        elif self.write_errors:
-            _LOGGER.info("Zabbix resumed after %d failed batches", self.write_errors)
-            self.write_errors = 0
 
     @override
     def run(self) -> None:

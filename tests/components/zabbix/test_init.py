@@ -203,31 +203,52 @@ async def test_discovery_retry(
 
     assert caplog.messages.count("Zabbix accepted 1 of 2 discovery items") == 1
     assert caplog.messages.count("Zabbix accepted 1 of 2 measurements") == 1
-    assert "Zabbix discovery resumed after 2 failed attempts" in caplog.messages
-    assert "Zabbix resumed after 2 failed batches" in caplog.messages
+    assert (
+        "Zabbix accepted all discovery items in this batch (batches with rejections=2)"
+        in caplog.messages
+    )
+    assert (
+        "Zabbix accepted all measurements in this batch (batches with rejections=2)"
+        in caplog.messages
+    )
 
 
 @pytest.mark.parametrize("error", [ProcessingError("offline"), TimeoutError()])
 async def test_repeated_outages(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
-    """Retry offline measurements, logging once per outage and once on recovery."""
+    """Retry the entire batch and log changes in the cause of an outage."""
     caplog.set_level(logging.INFO, logger=zabbix.__name__)
-    attempts: asyncio.Queue[ItemValue] = asyncio.Queue()
-    accepted = Mock(processed=1, failed=0)
-    # Two exhausted batches, a successful retry and a second outage.
+    attempts: asyncio.Queue[list[tuple[str, str, str]]] = asyncio.Queue()
+    accepted = Mock(processed=2, failed=0)
+    partial = Mock(processed=1, failed=1)
+    # Each group contains the sender replies for one state change.
+    connection_error = ProcessingError("Couldn't connect to all of cluster nodes: []")
+    replies = (
+        [ValueError()],
+        [ValueError()],
+        [ProcessingError("Received unexpected response: id=1")] * 4,
+        [ProcessingError("Received unexpected response: id=2")] * 4,
+        [connection_error] * 4,
+        [OSError(5, "offline")] * 4,
+        [TimeoutError()] * 4,
+        [OSError(5, "still offline")] * 4,
+        [OSError(6, "offline")] * 4,
+        [error, partial],
+        [OSError(5, "offline")] * 4,
+        [accepted],
+    )
     reply = Mock(
         side_effect=[
-            accepted,
-            *[OSError("offline")] * 8,
-            error,
-            accepted,
-            *[OSError("offline")] * 4,
+            Mock(processed=1, failed=0),
+            partial,
+            *(result for group in replies for result in group),
         ]
     )
 
     def send(items: list[ItemValue]) -> Mock:
-        hass.loop.call_soon_threadsafe(attempts.put_nowait, items[0])
+        batch = [(item.host, item.key, item.value) for item in items]
+        hass.loop.call_soon_threadsafe(attempts.put_nowait, batch)
         return reply()
 
     with (
@@ -237,24 +258,51 @@ async def test_repeated_outages(
     ):
         sender.return_value.send.side_effect = send
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: PUBLISHER})
-        for value, count in ((0, 4), (1, 4), (2, 2), (3, 4)):
-            hass.states.async_set(ROOM, str(value))
-            async with asyncio.timeout(5):
-                if value == 0:
-                    assert (await attempts.get()).key == DISCOVERY
-                for _ in range(count):
-                    item = await attempts.get()
-                    assert (item.key, item.value) == (VALUE, str(float(value)))
+        hass.states.async_set(ROOM, "0", {"temperature": 21})
+        async with asyncio.timeout(5):
+            [(host, key, payload)] = await attempts.get()
+            assert (host, key) == ("test", DISCOVERY)
+            assert json.loads(payload) == [
+                {"{#KEY}": ROOM},
+                {"{#KEY}": "sensor.room/temperature"},
+            ]
+            assert await attempts.get() == [
+                ("test", VALUE, "0.0"),
+                ("test", "homeassistant.float[sensor.room/temperature]", "21.0"),
+            ]
+            for value, group in enumerate(replies, start=1):
+                hass.states.async_set(ROOM, str(value), {"temperature": 21 + value})
+                expected = [
+                    ("test", VALUE, str(float(value))),
+                    (
+                        "test",
+                        "homeassistant.float[sensor.room/temperature]",
+                        str(21.0 + value),
+                    ),
+                ]
+                for _ in group:
+                    assert await attempts.get() == expected
         await hass.async_stop()
         assert attempts.empty()
     assert [
-        record.getMessage()
+        (record.levelno, record.getMessage())
         for record in caplog.records
         if record.name == zabbix.__name__ and record.levelno >= logging.INFO
     ] == [
-        "Failed to send Zabbix measurements: offline",
-        "Zabbix resumed after 2 failed batches",
-        "Failed to send Zabbix measurements: offline",
+        (logging.WARNING, "Zabbix accepted 1 of 2 measurements"),
+        (logging.ERROR, "Invalid Zabbix response for measurements (ValueError)"),
+        (logging.ERROR, "Failed to send Zabbix measurements: ProcessingError"),
+        (logging.ERROR, "Failed to send Zabbix measurements: connection failed"),
+        (logging.ERROR, "Failed to send Zabbix measurements: OSError (errno=5)"),
+        (logging.ERROR, "Failed to send Zabbix measurements: TimeoutError"),
+        (logging.ERROR, "Failed to send Zabbix measurements: OSError (errno=6)"),
+        (logging.INFO, "Zabbix is responding again for measurements (failed sends=9)"),
+        (logging.ERROR, "Failed to send Zabbix measurements: OSError (errno=5)"),
+        (logging.INFO, "Zabbix is responding again for measurements (failed sends=1)"),
+        (
+            logging.INFO,
+            "Zabbix accepted all measurements in this batch (batches with rejections=2)",
+        ),
     ]
 
 
