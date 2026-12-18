@@ -6,7 +6,7 @@ from aioanylist import AnyListClient, AuthTokens
 
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_CLIENT_ID, CONF_EMAIL, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import CONF_REFRESH_TOKEN, CONF_USER_LOCALE, DOMAIN
@@ -53,6 +53,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AnyListConfigEntry) -> N
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
+    # The account and its settings link exist even without any lists.
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=coordinator.device_info
+    )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

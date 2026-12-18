@@ -37,22 +37,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # To check out the repository
+    env:
+      GH_AW_VERSION: v1.4.8
     steps:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install the gh-aw version the lock files were compiled with
+      - name: Install gh-aw
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          versions=$(grep -ho '"compiler_version":"v[0-9.]*"' .github/workflows/*.lock.yml | cut -d'"' -f4 | sort -u)
-          if [ "$(echo "${versions}" | wc -l)" -ne 1 ]; then
-            echo "::error::Lock files were compiled with different gh-aw versions: ${versions}"
-            exit 1
-          fi
-          gh extension install github/gh-aw --pin "${versions}"
+        run: gh extension install github/gh-aw --pin "${GH_AW_VERSION}"
 
       - name: Compile agentic workflows
         env:
@@ -64,6 +60,6 @@ jobs:
           if [ -n "$(git status --porcelain)" ]; then
             git status --short
             git diff
-            echo "::error::Agentic workflow lock files are out of date. Run 'gh aw compile' and commit the result."
+            echo "::error::Agentic workflow lock files are out of date. Run 'gh aw compile' with gh-aw ${GH_AW_VERSION} and commit the result."
             exit 1
           fi

@@ -45,6 +45,7 @@ CONF_SOCKET_PATH = "socket_path"
 CONF_USB_PATH = "usb_path"
 CONF_USE_ADDON = "use_addon"
 CONF_DATA_COLLECTION_OPTED_IN = "data_collection_opted_in"
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 DOMAIN = "zwave_js"
 
 
@@ -258,6 +259,7 @@ class ZWaveJSServiceArgument(StrEnum):
     PARAMETERS = "parameters"
     NOTIFICATION_TYPE = "notification_type"
     NOTIFICATION_EVENT = "notification_event"
+    AREA_ID = "area_id"
 
 
 # Discovery value schemas used by more than one platform
@@ -284,4 +286,22 @@ SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_MULTILEVEL},
     property={CURRENT_VALUE_PROPERTY},
     type={ValueType.NUMBER},
+)
+
+SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.SWITCH_MULTILEVEL},
+    property={TARGET_VALUE_PROPERTY},
+    type={ValueType.NUMBER},
+)
+
+WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.WINDOW_COVERING},
+    property={CURRENT_VALUE_PROPERTY},
+    property_key=COVER_POSITION_PROPERTY_KEYS,
+)
+
+WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.WINDOW_COVERING},
+    property={CURRENT_VALUE_PROPERTY},
+    property_key=COVER_TILT_PROPERTY_KEYS,
 )

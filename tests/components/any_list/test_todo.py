@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.any_list.const import DOMAIN
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
     TodoService,
@@ -20,13 +21,11 @@ from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_registry as er, intent
+from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
-from .conftest import ITEM_ID, LIST_ID
-
-ENTITY_ID = "todo.groceries"
+from .conftest import ENTITY_ID, ITEM_ID, LIST_ID
 
 
 async def test_todo_entity(
@@ -42,12 +41,108 @@ async def test_todo_entity(
     state = hass.states.get(ENTITY_ID)
     assert state is not None
     assert state.state == "1"
-    assert state.name == "Groceries"
+    assert state.name == "AnyList Groceries"
 
     entry = entity_registry.async_get(ENTITY_ID)
     assert entry is not None
     assert entry.unique_id == f"{mock_config_entry.unique_id}_{LIST_ID}"
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+async def test_existing_list_keeps_identity_and_custom_alias(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_anylist_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Link an existing list without changing its ID or custom alias."""
+    mock_config_entry.add_to_hass(hass)
+    existing = entity_registry.async_get_or_create(
+        TODO_DOMAIN,
+        DOMAIN,
+        f"{mock_config_entry.unique_id}_{LIST_ID}",
+        config_entry=mock_config_entry,
+        has_entity_name=True,
+        original_name="Groceries",
+        suggested_object_id="shopping",
+    )
+    entity_registry.async_update_entity(
+        existing.entity_id, aliases=[er.COMPUTED_NAME, "Market list"]
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+    assert device.identifiers == {(DOMAIN, mock_config_entry.unique_id)}
+    assert (entry := entity_registry.async_get(existing.entity_id)) is not None
+    assert entry.id == existing.id
+    assert entry.unique_id == existing.unique_id
+    assert entry.device_id == device.id
+    assert hass.states.get(existing.entity_id) is not None
+    assert er.async_get_entity_aliases(hass, entry) == [
+        "AnyList Groceries",
+        "Market list",
+    ]
+
+    assert await async_setup_component(hass, "homeassistant", {})
+    await todo_intent.async_setup_intents(hass)
+    response = await intent.async_handle(
+        hass,
+        "test",
+        todo_intent.INTENT_LIST_ADD_ITEM,
+        {"item": {"value": "Apples"}, "name": {"value": "Market list"}},
+        assistant="conversation",
+    )
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    mock_anylist_client.lists.add_item.assert_awaited_once_with(
+        LIST_ID, "Apples", details=None
+    )
+
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (entry := entity_registry.async_get(existing.entity_id)) is not None
+    assert entry.id == existing.id
+    assert entry.device_id == device.id
+    assert entry.aliases == [er.COMPUTED_NAME, "Market list"]
+    assert hass.states.get(existing.entity_id) is not None
+
+
+async def test_lists_are_grouped_by_account(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_anylist_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep lists with the same remote ID on separate account devices."""
+    second_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="user-456", data=dict(mock_config_entry.data)
+    )
+    await setup_integration(hass, mock_config_entry)
+    await setup_integration(hass, second_entry)
+
+    (first_device,) = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    (second_device,) = dr.async_entries_for_config_entry(
+        device_registry, second_entry.entry_id
+    )
+    assert first_device.id != second_device.id
+    assert (first_list := entity_registry.async_get(ENTITY_ID)) is not None
+    assert first_list.device_id == first_device.id
+    assert (
+        second_list_id := entity_registry.async_get_entity_id(
+            TODO_DOMAIN, DOMAIN, f"{second_entry.unique_id}_{LIST_ID}"
+        )
+    ) is not None
+    assert (second_list := entity_registry.async_get(second_list_id)) is not None
+    assert second_list.device_id == second_device.id
 
 
 async def test_add_item(
@@ -216,7 +311,7 @@ async def test_assist_waits_for_service_write(
                 hass,
                 "test",
                 intent_type,
-                {"item": {"value": item}, "name": {"value": "Groceries"}},
+                {"item": {"value": item}, "name": {"value": "AnyList Groceries"}},
                 assistant="conversation",
             ),
             eager_start=True,
@@ -388,6 +483,7 @@ async def test_dynamic_lists(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_anylist_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test shopping lists added and removed remotely update entities dynamically."""
     await setup_integration(hass, mock_config_entry)
@@ -396,12 +492,16 @@ async def test_dynamic_lists(
     mock_anylist_client.state.shopping_lists["list-2"] = second_list
     await mock_anylist_client.sync_listener({Domain.SHOPPING_LISTS})
     await hass.async_block_till_done()
-    assert hass.states.get("todo.hardware") is not None
+    assert hass.states.get("todo.anylist_hardware") is not None
+    assert (first := entity_registry.async_get(ENTITY_ID)) is not None
+    assert (second := entity_registry.async_get("todo.anylist_hardware")) is not None
+    assert first.device_id is not None
+    assert second.device_id == first.device_id
 
     del mock_anylist_client.state.shopping_lists["list-2"]
     await mock_anylist_client.sync_listener({Domain.SHOPPING_LISTS})
     await hass.async_block_till_done()
-    assert hass.states.get("todo.hardware") is None
+    assert hass.states.get("todo.anylist_hardware") is None
 
 
 async def test_list_rename(
@@ -412,14 +512,14 @@ async def test_list_rename(
     """Test a remotely renamed shopping list updates the entity name."""
     await setup_integration(hass, mock_config_entry)
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.name == "Groceries"
+    assert state.name == "AnyList Groceries"
 
     mock_anylist_client.state.shopping_lists[LIST_ID].name = "Weekly shop"
     await mock_anylist_client.sync_listener({Domain.SHOPPING_LISTS})
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(ENTITY_ID)) is not None
-    assert state.name == "Weekly shop"
+    assert state.name == "AnyList Weekly shop"
 
 
 async def test_inflight_write_preserves_outage(

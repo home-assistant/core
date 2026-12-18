@@ -5,10 +5,11 @@ from collections.abc import Callable
 import logging
 
 from keba_kecontact.connection import KebaKeContact
+from keba_kecontact.keba_protocol import KebaProtocol
 import probatio
 
-from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, discovery
 from homeassistant.helpers.typing import ConfigType
 
@@ -77,6 +78,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     except ConnectionError:
         found = False
     if not found:
+        keba.close()
         _LOGGER.error("Could not find a charging station at %s", host)
         return False
 
@@ -98,6 +100,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             discovery.async_load_platform(hass, platform, DOMAIN, {}, config)
         )
 
+    @callback
+    def _async_close(event: Event) -> None:
+        """Stop polling and release the UDP port when Home Assistant stops."""
+        keba.close()
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
+
     # Start periodic polling of charging station data
     keba.start_periodic_request()
 
@@ -116,6 +125,7 @@ class KebaHandler(KebaKeContact):
         self._update_listeners: list[Callable[[], None]] = []
         self._hass = hass
         self.rfid = rfid
+        self.serial: str | None = None  # set in setup()
         self.device_name = "keba"  # correct device name will be set in setup()
         self.device_id = "keba_wallbox_"  # correct device id will be set in setup()
 
@@ -123,10 +133,26 @@ class KebaHandler(KebaKeContact):
         self._refresh_interval = max(MAX_POLLING_INTERVAL, refresh_interval)
         self._fast_polling_count = MAX_FAST_POLLING_COUNT
         self._polling_task: asyncio.Task[None] | None = None
+        self._closed = False
 
     def start_periodic_request(self):
         """Start periodic data polling."""
         self._polling_task = self._hass.loop.create_task(self._periodic_request())
+
+    @callback
+    def close(self) -> None:
+        """Stop polling and close the connection to the charging station."""
+        self._closed = True
+        if self._polling_task is not None:
+            self._polling_task.cancel()
+            self._polling_task = None
+        # keba-kecontact 1.3.0 cannot close its UDP endpoint itself, and port
+        # 7090 stays bound until it is closed.
+        if (
+            self.keba_protocol is not None
+            and (transport := self.keba_protocol._transport) is not None  # noqa: SLF001
+        ):
+            transport.close()
 
     async def _periodic_request(self):
         """Send  periodic update requests."""
@@ -148,6 +174,11 @@ class KebaHandler(KebaKeContact):
 
     async def setup(self, loop=None):
         """Initialize KebaHandler object."""
+        # keba-kecontact 1.3.0 keeps the reports in a class attribute, and its
+        # setup() takes a product name left there by an earlier connection for
+        # a reply from this station.
+        KebaProtocol.data.clear()
+
         await super().setup(loop)
 
         # Request initial values and extract serial number
@@ -156,7 +187,8 @@ class KebaHandler(KebaKeContact):
             self.get_value("Serial") is not None
             and self.get_value("Product") is not None
         ):
-            self.device_id = f"keba_wallbox_{self.get_value('Serial')}"
+            self.serial = str(self.get_value("Serial"))
+            self.device_id = f"keba_wallbox_{self.serial}"
             self.device_name = self.get_value("Product")
             return True
 
@@ -172,6 +204,9 @@ class KebaHandler(KebaKeContact):
         _LOGGER.debug("Notifying %d listeners", len(self._update_listeners))
 
     def _set_fast_polling(self):
+        if self._closed:
+            # A command that was still running while Home Assistant stopped.
+            return
         _LOGGER.debug("Fast polling enabled")
         self._fast_polling_count = 0
         self._polling_task.cancel()
