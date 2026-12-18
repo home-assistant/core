@@ -35,8 +35,7 @@
   "config_subentries": {
     "location": {
       "abort": {
-        "already_configured": "[%key:common::config_flow::abort::already_configured_location%]",
-        "entry_disabled": "Cannot add things while the configuration is disabled."
+        "already_configured": "[%key:common::config_flow::abort::already_configured_location%]"
       },
       "entry_type": "Location",
       "error": {

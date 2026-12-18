@@ -246,9 +246,6 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
     ) -> SubentryFlowResult:
         """Handle the location step."""
         entry = self._get_entry()
-        if entry.disabled_by:
-            return self.async_abort(reason="entry_disabled")
-
         errors: dict[str, str] = {}
         description_placeholders: dict[str, str] = {}
         if user_input is not None:
