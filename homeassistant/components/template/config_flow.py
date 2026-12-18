@@ -223,6 +223,9 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
 
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_LIGHT_BRIGHTNESS_SECTION = "brightness_options"
+_LIGHT_HS_SECTION = "hs_options"
+_LIGHT_COLOR_TEMPERATURE_SECTION = "color_temperature_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -391,21 +394,36 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_TURN_ON): selector.ActionSelector(),
             probatio.Required(CONF_TURN_OFF): selector.ActionSelector(),
-            probatio.Optional(CONF_LEVEL): selector.TemplateSelector(),
-            probatio.Optional(CONF_LEVEL_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_HS): selector.TemplateSelector(),
-            probatio.Optional(CONF_HS_ACTION): selector.ActionSelector(),
+        }
+        color_temperature: dict[probatio.Marker, Any] = {
             probatio.Optional(CONF_TEMPERATURE_KELVIN): selector.TemplateSelector(),
         }
         # The deprecated temperature option is only shown to existing helpers
         if options and CONF_TEMPERATURE in options:
-            schema |= {
+            color_temperature |= {
                 probatio.Optional(CONF_TEMPERATURE): selector.TemplateSelector(
                     selector.TemplateSelectorConfig(read_only=True)
                 ),
             }
-        schema |= {
+        color_temperature |= {
             probatio.Optional(CONF_TEMPERATURE_ACTION): selector.ActionSelector(),
+        }
+        schema |= {
+            probatio.Optional(_LIGHT_BRIGHTNESS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_LEVEL): selector.TemplateSelector(),
+                    probatio.Optional(CONF_LEVEL_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_LIGHT_HS_SECTION): _section(
+                {
+                    probatio.Optional(CONF_HS): selector.TemplateSelector(),
+                    probatio.Optional(CONF_HS_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_LIGHT_COLOR_TEMPERATURE_SECTION): _section(
+                color_temperature
+            ),
         }
 
     if domain == Platform.LOCK:
@@ -810,12 +828,19 @@ def validate_user_input(
             tcv.requires_option(TURN_AWAY_MODE_OFF_ACTION, TURN_AWAY_MODE_ON_ACTION)(
                 user_input
             )
-        # The flow only removes omitted options at the top level of the schema
-        for fields in _section_fields(schema).values():
-            for field in fields:
+        # The flow only removes omitted top level options; do the same in
+        # sections, keeping read only fields like the flow does
+        for value in schema.schema.values():
+            if not isinstance(value, section):
+                continue
+            for field, validator in value.schema.schema.items():
                 if (
                     isinstance(field, probatio.Optional)
                     and field.schema not in user_input
+                    and not (
+                        isinstance(validator, selector.Selector)
+                        and validator.config.get("read_only")
+                    )
                 ):
                     handler.options.pop(field.schema, None)
         return {"template_type": template_type} | user_input
