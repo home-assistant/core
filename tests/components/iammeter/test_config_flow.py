@@ -199,15 +199,25 @@ async def test_conflicting_entity_ids(
 
 
 @pytest.mark.parametrize(
-    ("old_host", "old_port", "offline"),
+    ("old_host", "old_port", "setup_side_effect", "setup_state"),
     [
-        ("192.0.2.2", 80, False),
-        ("192.0.2.1", 8080, False),
-        ("192.0.2.2", 8080, True),
+        pytest.param("192.0.2.2", 80, None, ConfigEntryState.LOADED, id="host"),
+        pytest.param("192.0.2.1", 8080, None, ConfigEntryState.LOADED, id="port"),
+        pytest.param(
+            "192.0.2.2",
+            8080,
+            RequestsConnectionError,
+            ConfigEntryState.SETUP_RETRY,
+            id="offline",
+        ),
     ],
 )
 async def test_yaml_endpoint_change(
-    hass: HomeAssistant, old_host: str, old_port: int, offline: bool
+    hass: HomeAssistant,
+    old_host: str,
+    old_port: int,
+    setup_side_effect: type[RequestsConnectionError] | None,
+    setup_state: ConfigEntryState,
 ) -> None:
     """Reload a previously imported meter and poll its new endpoint."""
     entry = MockConfigEntry(
@@ -221,14 +231,11 @@ async def test_yaml_endpoint_change(
     with patch.object(
         Client, "get_data", autospec=True, return_value=MOCK_DATA
     ) as read:
-        if offline:
-            read.side_effect = [RequestsConnectionError()]
-            await hass.config_entries.async_setup(entry.entry_id)
-            assert entry.state is ConfigEntryState.SETUP_RETRY
-            read.side_effect = None
-        else:
-            assert await hass.config_entries.async_setup(entry.entry_id)
+        read.side_effect = setup_side_effect
+        await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        assert entry.state is setup_state
+        read.side_effect = None
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_IMPORT}, data=MOCK_INPUT
         )
