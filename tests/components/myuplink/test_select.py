@@ -1,8 +1,10 @@
 """Tests for myuplink select module."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 from aiohttp import ClientError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -131,3 +133,115 @@ async def test_select_states(
     """Test select entity state."""
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+SMART_HOME_MODE_ENTITY_ID = "select.gotham_city_smart_home_mode"
+SYSTEM_ID = "123456-7890-1234"
+
+
+async def test_smart_home_mode(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    setup_platform: None,
+) -> None:
+    """Test the system's smart home mode select."""
+    entry = entity_registry.async_get(SMART_HOME_MODE_ENTITY_ID)
+    assert entry.unique_id == f"{SYSTEM_ID}-smart_home_mode"
+    state = hass.states.get(SMART_HOME_MODE_ENTITY_ID)
+    assert state.state == "normal"
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "default",
+        "normal",
+        "away",
+        "vacation",
+        "home",
+    ]
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: SMART_HOME_MODE_ENTITY_ID,
+            SelectServiceArgument.OPTION: "vacation",
+        },
+        blocking=True,
+    )
+    mock_myuplink_client.async_set_smart_home_mode.assert_awaited_once_with(
+        SYSTEM_ID, {"smartHomeMode": "Vacation"}
+    )
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "vacation"
+
+
+async def test_smart_home_mode_pending(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    setup_platform: None,
+) -> None:
+    """Test that a new mode is shown until the API reports it, or for 30 minutes."""
+    coordinator = mock_config_entry.runtime_data
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: SMART_HOME_MODE_ENTITY_ID,
+            SelectServiceArgument.OPTION: "away",
+        },
+        blocking=True,
+    )
+
+    # The API still reports the old mode for a while after accepting the new one.
+    await coordinator.async_refresh()
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "away"
+
+    # After the pending time the reported mode wins again.
+    freezer.tick(timedelta(minutes=31))
+    await coordinator.async_refresh()
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
+
+    # Once the API reports the new mode, it is shown as reported.
+    mock_myuplink_client.async_get_smart_home_mode.return_value = {
+        "smartHomeMode": "Home"
+    }
+    await coordinator.async_refresh()
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "home"
+
+
+async def test_smart_home_mode_set_error(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    setup_platform: None,
+) -> None:
+    """Test that a failed request raises and keeps the reported mode."""
+    mock_myuplink_client.async_set_smart_home_mode.side_effect = ClientError
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: SMART_HOME_MODE_ENTITY_ID,
+                SelectServiceArgument.OPTION: "vacation",
+            },
+            blocking=True,
+        )
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
+
+
+@pytest.fixture
+def smart_home_mode_unavailable(mock_myuplink_client: MagicMock) -> None:
+    """Make reading the smart home mode fail."""
+    mock_myuplink_client.async_get_smart_home_mode.side_effect = ClientError
+
+
+@pytest.mark.usefixtures("smart_home_mode_unavailable")
+async def test_smart_home_mode_not_supported(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    setup_platform: None,
+) -> None:
+    """Test that no select is created when the mode can't be read."""
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID) is None
+    # The rest of the integration still sets up.
+    assert hass.states.get(ENTITY_ID) is not None

@@ -1,11 +1,12 @@
 """Coordinator for myUplink."""
 
 import asyncio.timeouts
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import override
 
+from aiohttp import ClientError
 from myuplink import Device, DevicePoint, MyUplinkAPI, System
 
 from homeassistant.config_entries import ConfigEntry
@@ -22,6 +23,7 @@ class CoordinatorData:
     systems: list[System]
     devices: dict[str, Device]
     points: dict[str, dict[str, DevicePoint]]
+    smart_home_modes: dict[str, str | None] = field(default_factory=dict)
 
 
 type MyUplinkConfigEntry = ConfigEntry[MyUplinkDataCoordinator]
@@ -70,8 +72,24 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
                 points[device_id] = point_info
 
+            # Smart home mode is per system. A system that doesn't support it,
+            # or a failed request, leaves the mode unknown instead of failing
+            # the whole update.
+            smart_home_modes: dict[str, str | None] = {}
+            for system in systems:
+                try:
+                    mode = await self.api.async_get_smart_home_mode(system.id)
+                except ClientError as err:
+                    _LOGGER.debug(
+                        "Smart home mode unavailable for system %s: %s", system.id, err
+                    )
+                    smart_home_modes[system.id] = None
+                else:
+                    smart_home_modes[system.id] = mode.get("smartHomeMode")
+
             return CoordinatorData(
                 systems=systems,
                 devices=devices,
                 points=points,
+                smart_home_modes=smart_home_modes,
             )

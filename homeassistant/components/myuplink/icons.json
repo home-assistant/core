@@ -46,6 +46,16 @@
           "on": "mdi:water-alert"
         }
       }
+    },
+    "select": {
+      "smart_home_mode": {
+        "default": "mdi:home-switch",
+        "state": {
+          "away": "mdi:home-export-outline",
+          "vacation": "mdi:palm-tree",
+          "home": "mdi:home"
+        }
+      }
     }
   },
   "services": {

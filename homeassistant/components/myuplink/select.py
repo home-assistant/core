@@ -1,5 +1,6 @@
 """Select entity for myUplink."""
 
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from aiohttp import ClientError
@@ -10,10 +11,11 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
-from .entity import MyUplinkEntity, async_add_device_entities
+from .entity import MyUplinkEntity, MyUplinkSystemEntity, async_add_device_entities
 from .helpers import find_matching_platform, skip_entity
 
 
@@ -24,6 +26,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up myUplink select."""
     coordinator: MyUplinkDataCoordinator = config_entry.runtime_data
+    known_systems: set[str] = set()
 
     def _entities_for_devices(device_ids: set[str]) -> list[SelectEntity]:
         entities: list[SelectEntity] = []
@@ -43,6 +46,22 @@ async def async_setup_entry(
                             unique_id_suffix=point_id,
                         )
                     )
+
+        # Setup system bound smart home mode select, for systems that report one
+        for system in coordinator.data.systems:
+            if system.id in known_systems:
+                continue
+            if coordinator.data.smart_home_modes.get(system.id) is None:
+                continue
+            known_systems.add(system.id)
+            entities.append(
+                MyUplinkSmartHomeModeSelect(
+                    coordinator=coordinator,
+                    system_id=system.id,
+                    device_id=system.devices[0].id,
+                    unique_id_suffix="smart_home_mode",
+                )
+            )
         return entities
 
     async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)
@@ -107,3 +126,67 @@ class MyUplinkSelect(MyUplinkEntity, SelectEntity):
             ) from err
 
         await self.coordinator.async_request_refresh()
+
+
+# API values of the system's smart home mode; the option keys are their
+# lowercase forms.
+SMART_HOME_MODES = ["Default", "Normal", "Away", "Vacation", "Home"]
+
+# The API accepts a new mode at once but can take up to about 30 minutes to
+# report it, so the chosen mode is shown until the API agrees or this time has
+# passed.
+SMART_HOME_MODE_PENDING = timedelta(minutes=30)
+
+
+class MyUplinkSmartHomeModeSelect(MyUplinkSystemEntity, SelectEntity):
+    """Representation of a myUplink system's smart home mode."""
+
+    _attr_translation_key = "smart_home_mode"
+    _attr_options = [mode.lower() for mode in SMART_HOME_MODES]
+
+    def __init__(
+        self,
+        coordinator: MyUplinkDataCoordinator,
+        system_id: str,
+        device_id: str,
+        unique_id_suffix: str,
+    ) -> None:
+        """Initialize the select."""
+        super().__init__(
+            coordinator=coordinator,
+            system_id=system_id,
+            device_id=device_id,
+            unique_id_suffix=unique_id_suffix,
+        )
+        self._pending: tuple[str, datetime] | None = None
+
+    @property
+    @override
+    def current_option(self) -> str | None:
+        """Retrieve the current smart home mode."""
+        mode = self.coordinator.data.smart_home_modes.get(self.system_id)
+        reported = mode.lower() if mode else None
+        if self._pending is not None:
+            option, until = self._pending
+            if reported != option and dt_util.utcnow() < until:
+                return option
+            self._pending = None
+        return reported if reported in self.options else None
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Set the smart home mode."""
+        mode = SMART_HOME_MODES[self.options.index(option)]
+        try:
+            await self.coordinator.api.async_set_smart_home_mode(
+                self.system_id, {"smartHomeMode": mode}
+            )
+        except ClientError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_smart_home_mode_error",
+                translation_placeholders={"entity": self.entity_id, "mode": mode},
+            ) from err
+
+        self._pending = (option, dt_util.utcnow() + SMART_HOME_MODE_PENDING)
+        self.async_write_ha_state()
