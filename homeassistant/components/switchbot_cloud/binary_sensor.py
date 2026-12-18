@@ -144,7 +144,10 @@ BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Roller Shade": (CALIBRATION_DESCRIPTION,),
     "Blind Tilt": (CALIBRATION_DESCRIPTION,),
     "Garage Door Opener": (DOOR_OPEN_DESCRIPTION,),
-    "Motion Sensor": (MOVE_DETECTED_DESCRIPTION,),
+    "Motion Sensor": (
+        MOVE_DETECTED_DESCRIPTION,
+        IS_LIGHT_DESCRIPTION,
+    ),
     "Contact Sensor": (
         MOVE_DETECTED_DESCRIPTION,
         IS_LIGHT_DESCRIPTION,
