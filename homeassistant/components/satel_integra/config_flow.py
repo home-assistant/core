@@ -438,10 +438,10 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_scan_resources(self._scan_controller),
             eager_start=False,
         )
-        self._scan_action = "scanning_partitions"
-        return await self.async_step_scan()
 
-    async def async_step_finish_discovery(
+        return await self.async_step_resource_discovery()
+
+    async def async_step_finish_reconfigure_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add missing resources after a complete discovery scan."""

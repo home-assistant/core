@@ -50,7 +50,7 @@
       "reconfigure": {
         "menu_options": {
           "connection": "Change connection settings",
-          "discover_resources": "Discover resources"
+          "rediscover_resources": "Rediscover resources"
         }
       },
       "user": {
