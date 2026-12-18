@@ -754,46 +754,31 @@ async def _async_find_timer(
     hass = intent_obj.hass
     device_id = intent_obj.device_id
     matching_timers = await _async_get_voice_timers(intent_obj, POLICY_CONTROL)
-    has_filter = False
 
     if status is not None:
-        has_filter = True
         matching_timers = [t for t in matching_timers if t.item.status == status]
-
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
 
     # Search by name first
     name: str | None = None
     if "name" in slots:
-        has_filter = True
         name = slots["name"]["value"]
         assert name is not None
         name_norm = _normalize_name(name)
 
         matching_timers = [t for t in matching_timers if t.name_normalized == name_norm]
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
 
     # Search by area name
     area_name: str | None = None
     if "area" in slots:
-        has_filter = True
         area_name = slots["area"]["value"]
         assert area_name is not None
         area_name_norm = _normalize_name(area_name)
 
         matching_timers = [t for t in matching_timers if t.area_name == area_name_norm]
-        if len(matching_timers) == 1:
-            # Only 1 match
-            return matching_timers[0]
 
     # Use starting time to disambiguate
     start_total_seconds: int | None = None
     if _has_start_time(slots):
-        has_filter = True
         start_total_seconds = _get_total_seconds(slots, "start_")
         matching_timers = [
             t
@@ -801,12 +786,7 @@ async def _async_find_timer(
             if round(t.item.created_duration.total_seconds()) == start_total_seconds
         ]
 
-        if len(matching_timers) == 1:
-            # Only 1 match remaining
-            return matching_timers[0]
-
-    if (not has_filter) and (len(matching_timers) == 1):
-        # Only 1 match remaining with no filter
+    if len(matching_timers) == 1:
         return matching_timers[0]
 
     # Use device id

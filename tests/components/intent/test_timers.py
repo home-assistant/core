@@ -2014,3 +2014,40 @@ async def test_cancel_all_timers_area(
     assert result.response_type is intent.IntentResponseType.ACTION_DONE
     timers = result.speech_slots.get("timers", [])
     assert len(timers) == 2
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize(
+    ("intent_type", "slots"),
+    [
+        pytest.param(
+            intent.INTENT_PAUSE_TIMER, {"name": {"value": "tea"}}, id="pause-again"
+        ),
+        pytest.param(
+            intent.INTENT_UNPAUSE_TIMER,
+            {"name": {"value": "pasta"}},
+            id="resume-running",
+        ),
+        pytest.param(
+            intent.INTENT_CANCEL_TIMER,
+            {"name": {"value": "pasta"}, "start_minutes": {"value": 5}},
+            id="wrong-duration",
+        ),
+    ],
+)
+async def test_timer_must_match_all_explicit_constraints(
+    hass: HomeAssistant, intent_type: str, slots: dict[str, dict[str, str | int]]
+) -> None:
+    """A single match for one constraint must not override another constraint."""
+    manager = hass.data[TIMER_DATA]
+    device_id = "test_device"
+    async_register_timer_handler(hass, device_id, MagicMock())
+    tea = manager.start_timer(device_id, None, 5, None, "en", name="tea")
+    pasta = manager.start_timer(device_id, None, 10, None, "en", name="pasta")
+    await manager.async_pause_timer(tea)
+
+    with pytest.raises(TimerNotFoundError):
+        await intent.async_handle(hass, "test", intent_type, slots, device_id=device_id)
+
+    assert not manager.timers[tea].is_active
+    assert manager.timers[pasta].is_active
