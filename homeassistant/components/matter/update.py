@@ -40,6 +40,19 @@ RELEASE_NOTES_MESSAGE_UPDATE_DURATION = UpdateReleaseNotesMessage(
     translation_key="update_duration",
 )
 
+# Update states that indicate an update procedure is active on the device.
+UPDATE_IN_PROGRESS_STATES = frozenset(
+    {
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kApplying,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnApply,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnQuery,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDelayedOnUserConsent,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kDownloading,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kQuerying,
+        clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kRollingBack,
+    }
+)
+
 
 @dataclass
 class MatterUpdateExtraStoredData(ExtraStoredData):
@@ -101,21 +114,36 @@ class MatterUpdate(MatterEntity, UpdateEntity):
     def _update_from_device(self) -> None:
         """Update from device."""
 
-        self._installed_software_version = self.get_matter_attribute_value(
+        installed_software_version: int | None = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersion
         )
+        self._installed_software_version = installed_software_version
         self._attr_installed_version = self.get_matter_attribute_value(
             clusters.BasicInformation.Attributes.SoftwareVersionString
         )
+
+        if self._software_update is not None and self._is_newer_than_installed(
+            self._software_update
+        ):
+            # The cached update is still newer than the installed version, so
+            # keep offering it. Reformat it in case the installed version
+            # string was reported after the numeric version.
+            self._attr_latest_version = self._format_latest_version(
+                self._software_update
+            )
+        else:
+            # The device caught up with the cached update, or there is no
+            # cached update. Reset it until the next update check.
+            self._software_update = None
+            self._attr_release_url = None
+            self._attr_latest_version = self._attr_installed_version
+
         update_state: clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum = (
             self.get_matter_attribute_value(
                 clusters.OtaSoftwareUpdateRequestor.Attributes.UpdateState
             )
         )
-        if (
-            update_state
-            == clusters.OtaSoftwareUpdateRequestor.Enums.UpdateStateEnum.kIdle
-        ):
+        if update_state not in UPDATE_IN_PROGRESS_STATES:
             self._attr_in_progress = False
             self._attr_update_percentage = None
             return
@@ -134,6 +162,15 @@ class MatterUpdate(MatterEntity, UpdateEntity):
             self._attr_update_percentage = update_progress
         else:
             self._attr_update_percentage = None
+
+    def _is_newer_than_installed(
+        self, update_information: MatterSoftwareVersion
+    ) -> bool:
+        """Return whether an update is newer than the installed version."""
+        return (
+            self._installed_software_version is None
+            or update_information.software_version > self._installed_software_version
+        )
 
     def _format_latest_version(
         self, update_information: MatterSoftwareVersion
@@ -157,7 +194,9 @@ class MatterUpdate(MatterEntity, UpdateEntity):
             update_information = await self.matter_client.check_node_update(
                 node_id=self._endpoint.node.node_id
             )
-            if not update_information:
+            if not update_information or not self._is_newer_than_installed(
+                update_information
+            ):
                 self._software_update = None
                 self._attr_latest_version = self._attr_installed_version
                 self._attr_release_url = None
@@ -220,6 +259,7 @@ class MatterUpdate(MatterEntity, UpdateEntity):
                 extra_data.as_dict()
             )
             self._software_update = matter_extra_data.software_update
+            self._update_from_device()
         else:
             # Check for updates when added the first time.
             await self.async_update()
