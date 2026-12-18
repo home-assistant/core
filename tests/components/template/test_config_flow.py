@@ -522,6 +522,10 @@ async def test_config_flow(
     assert result["step_id"] == template_type
 
     availability = {"availability": "{{ True }}"}
+    appearance = {
+        "icon": "{{ 'mdi:check' }}",
+        "picture": "{{ '/local/picture.png' }}",
+    }
 
     with patch(
         "homeassistant.components.template.async_setup_entry", wraps=async_setup_entry
@@ -532,7 +536,7 @@ async def test_config_flow(
                 "name": "My template",
                 **state_template,
                 **extra_input,
-                "additional_options": availability,
+                "additional_options": availability | appearance,
             },
         )
         await hass.async_block_till_done()
@@ -546,6 +550,7 @@ async def test_config_flow(
         **state_template,
         **extra_options,
         **availability,
+        **appearance,
     }
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -557,10 +562,13 @@ async def test_config_flow(
         **state_template,
         **extra_options,
         **availability,
+        **appearance,
     }
 
     state = hass.states.get(f"{template_type}.my_template")
     assert state.state == template_state
+    assert state.attributes["icon"] == "mdi:check"
+    assert state.attributes["entity_picture"] == "/local/picture.png"
     for key, value in extra_attrs.items():
         assert state.attributes[key] == value
 
@@ -1953,8 +1961,14 @@ async def test_config_flow_preview(
 
     availability = {
         "additional_options": {
-            "availability": "{{ is_state('binary_sensor.available', 'on') }}"
+            "availability": "{{ is_state('binary_sensor.available', 'on') }}",
+            "icon": "{{ 'mdi:check' }}",
+            "picture": "{{ '/local/picture.png' }}",
         }
+    }
+    appearance_attributes = {
+        "icon": "mdi:check",
+        "entity_picture": "/local/picture.png",
     }
 
     await client.send_json_auto_id(
@@ -1979,7 +1993,9 @@ async def test_config_flow_preview(
 
     msg = await client.receive_json()
     assert msg["event"] == {
-        "attributes": {"friendly_name": "My template"} | extra_attributes[0],
+        "attributes": {"friendly_name": "My template"}
+        | appearance_attributes
+        | extra_attributes[0],
         "domain": template_type,
         "listeners": {
             "all": False,
@@ -2003,6 +2019,7 @@ async def test_config_flow_preview(
         msg = await client.receive_json()
         assert msg["event"] == {
             "attributes": {"friendly_name": "My template"}
+            | appearance_attributes
             | extra_attributes[0]
             | extra_attributes[1],
             "domain": template_type,
@@ -2023,6 +2040,7 @@ async def test_config_flow_preview(
     msg = await client.receive_json()
     assert msg["event"] == {
         "attributes": {"friendly_name": "My template"}
+        | appearance_attributes
         | extra_attributes[0]
         | extra_attributes[1],
         "domain": template_type,

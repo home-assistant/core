@@ -22,6 +22,7 @@ from homeassistant.const import (
     CONF_DEVICE_CLASS,
     CONF_DEVICE_ID,
     CONF_HS,
+    CONF_ICON,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_NAME,
@@ -85,6 +86,7 @@ from .const import (
     CONF_AVAILABILITY,
     CONF_MAX,
     CONF_MIN,
+    CONF_PICTURE,
     CONF_PRESS,
     CONF_STEP,
     CONF_TURN_OFF,
@@ -622,6 +624,8 @@ def generate_schema(
         probatio.Optional(CONF_ADDITIONAL_OPTIONS): _section(
             {
                 probatio.Optional(CONF_AVAILABILITY): selector.TemplateSelector(),
+                probatio.Optional(CONF_ICON): selector.TemplateSelector(),
+                probatio.Optional(CONF_PICTURE): selector.TemplateSelector(),
                 **additional_options,
             }
         ),
