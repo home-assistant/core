@@ -2,7 +2,7 @@
   "domain": "lacrosse",
   "name": "LaCrosse",
   "categories": ["sensors.temperature_humidity"],
-  "codeowners": ["@vipwolf"],
+  "codeowners": [],
   "config_flow": true,
   "connectivity": ["rf", "serial"],
   "dependencies": ["usb"],
