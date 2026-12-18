@@ -620,6 +620,14 @@
       "liquid_gas_temperature": {
         "name": "Liquid gas temperature"
       },
+      "noise_reduction_level": {
+        "name": "Noise reduction level",
+        "state": {
+          "max_reduced": "Maximally reduced",
+          "not_reduced": "Not reduced",
+          "slightly_reduced": "Slightly reduced"
+        }
+      },
       "outside_humidity": {
         "name": "Outside humidity"
       },
