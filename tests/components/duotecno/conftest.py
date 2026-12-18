@@ -1,7 +1,6 @@
 """Common fixtures for the duotecno tests."""
 
 from collections.abc import Callable, Generator
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -44,7 +43,7 @@ def mock_config_entry() -> MockConfigEntry:
     )
 
 
-def mock_unit(unit_class: type, number: int, name: str, **attributes: Any) -> MagicMock:
+def mock_unit(unit_class: type, number: int, name: str) -> MagicMock:
     """Return a unit of node 12 as pyDuotecno reports it."""
     unit = MagicMock(spec=unit_class)
     unit.get_node_address.return_value = 12
@@ -52,9 +51,6 @@ def mock_unit(unit_class: type, number: int, name: str, **attributes: Any) -> Ma
     unit.get_number.return_value = number
     unit.get_name.return_value = name
     unit.is_available.return_value = True
-    unit.device_class = attributes.pop("device_class", "")
-    for method, value in attributes.items():
-        getattr(unit, method).return_value = value
     return unit
 
 
