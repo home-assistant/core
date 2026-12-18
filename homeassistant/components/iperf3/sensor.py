@@ -34,15 +34,6 @@ class Iperf3Sensor(StrEnum):
     UPLOAD = "upload"
 
 
-class Iperf3EntityStateAttribute(StrEnum):
-    """Iperf3 sensor attributes."""
-
-    PROTOCOL = "protocol"
-    REMOTE_HOST = "remote_host"
-    REMOTE_PORT = "remote_port"
-    VERSION = "version"
-
-
 @dataclass(kw_only=True, frozen=True)
 class Iperf3SensorEntityDescription(SensorEntityDescription):
     """Iperf3 sensor entity description."""
@@ -114,15 +105,9 @@ class Iperf3SensorEntity(RestoreSensor):
 
     @property
     @override
-    def native_value(self) -> StateType:
-        """Return the state of the device."""
-        return self.entity_description.value_fn(self._iperf3_data.data)
-
-    @property
-    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
-        # State attributes are deprecated and will can be removed in 2027.07.0
+        # State attributes are deprecated and can be removed in 2027.07.0
         return {
             ATTR_PROTOCOL: self._iperf3_data.protocol,
             ATTR_REMOTE_HOST: self._iperf3_data.host,
@@ -160,7 +145,10 @@ class Iperf3SensorEntity(RestoreSensor):
         if host == self._iperf3_data.host:
             if TYPE_CHECKING:
                 assert isinstance(self.device_info, DeviceInfo)
-            if self.device_info.sw_version != self._iperf3_data.data[ATTR_VERSION]:
+            if (
+                self._iperf3_data.data[ATTR_VERSION] is not None
+                and self.device_info.sw_version != self._iperf3_data.data[ATTR_VERSION]
+            ):
                 device_registry = dr.async_get(self.hass)
                 if device_entry := device_registry.async_get_device_by_identifier(
                     (DOMAIN, self._entry.entry_id), self._entry.entry_id
