@@ -169,7 +169,8 @@ jobs:
             echo "::notice title=Quality scale review skipped::PR #${PR_NUMBER} $(jq -r '.skip_reason' "${RESULTS}")"
           fi
       # The agentic approval workflow reads the head commit in this comment. It is
-      # updated in place, so a pull request has one.
+      # updated in place only while it is the latest comment of this workflow, so
+      # the current result is never above an older one.
       - name: Comment that the quality scale review does not apply
         if: steps.prepare.outputs.skip == 'true' && steps.prepare.outputs.too_long == 'false'
         env:
@@ -183,8 +184,10 @@ jobs:
           ## Quality scale review
 
           ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          # One line per comment of this workflow: the ID of a not-applicable
+          # comment, empty for the others (too long, agent).
           COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->"))) | .id' \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | test("<!-- quality-scale-reviewer-(not-applicable|too-long) -->|<!-- gh-aw-agentic-workflow:[^>]*workflow_id: quality-scale-reviewer[ ,]"))) | if (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->")) then .id else "" end' \
             | tail -n 1)
           if [ -n "${COMMENT_ID}" ]; then
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="${BODY}" > /dev/null
