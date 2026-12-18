@@ -740,7 +740,7 @@ def _node_ids_with_commands(client: MagicMock) -> set[int]:
     }
 
 
-async def test_setup_sets_up_waiting_nodes_when_node_added_during_setup(
+async def test_setup_sets_up_all_nodes_when_node_added_while_iterating_nodes(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
@@ -749,7 +749,7 @@ async def test_setup_sets_up_waiting_nodes_when_node_added_during_setup(
     climate_radio_thermostat_ct100_plus: Node,
     zp3111_not_ready_state: NodeDataType,
 ) -> None:
-    """Test a node added during setup does not stop setup from setting up the nodes that still wait for it."""
+    """Test setup sets up every existing node when a node is added while setup iterates over the nodes."""
     # Add a new node once setup reaches the multisensor and the thermostat still waits for its setup
     event = Event(
         "node added",
@@ -789,7 +789,7 @@ async def test_setup_sets_up_waiting_nodes_when_node_added_during_setup(
     }
 
 
-async def test_setup_skips_node_removed_during_setup(
+async def test_setup_skips_node_removed_before_its_setup_started(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
@@ -797,7 +797,7 @@ async def test_setup_skips_node_removed_during_setup(
     hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
 ) -> None:
-    """Test a node removed during setup gets no device or command and the other nodes are set up."""
+    """Test setup skips a node that is removed while it still waits for its setup to start."""
     # Remove the thermostat once setup reaches the multisensor and the thermostat still waits for its setup
     removed_node = climate_radio_thermostat_ct100_plus
     event = Event(
@@ -841,7 +841,7 @@ async def test_setup_cancels_started_node_setups_when_cancelled(
     hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
 ) -> None:
-    """Test cancelling setup while it starts node setups cancels the started node setups at their device config check."""
+    """Test cancelling the entry setup also cancels the node setups that already started."""
     # Hold every node setup at its device config check until the test releases it. A released check reports a changed config.
     send_command = client.async_send_command.side_effect
     node_setup_started = asyncio.Event()
