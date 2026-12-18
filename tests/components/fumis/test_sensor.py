@@ -9,7 +9,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
-    load_fixture,
+    async_load_fixture,
     snapshot_platform,
 )
 from syrupy.assertion import SnapshotAssertion
@@ -150,7 +150,7 @@ async def test_uptime_kept_per_stove(
 ) -> None:
     """Test two stoves that booted close together keep their own uptime."""
     # A second stove that booted one minute after the first one
-    info = orjson.loads(load_fixture("info.json", DOMAIN))
+    info = orjson.loads(await async_load_fixture(hass, "info.json", DOMAIN))
     info["controller"]["statistic"]["uptime"] -= 60
     second_entry = MockConfigEntry(
         title="Clou Duo",
