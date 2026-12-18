@@ -118,8 +118,14 @@ async def async_setup_entry(
         BlinkBinarySensor(coordinator, name, description)
         for name, camera in coordinator.api.cameras.items()
         for description in BINARY_SENSORS_TYPES
-        if description.key != TYPE_BATTERY
         or camera.attributes.get(TYPE_BATTERY) is not None
+        or (
+            not camera.online
+            and entity_registry.async_get_entity_id(
+                Platform.BINARY_SENSOR, DOMAIN, f"{camera.serial}-{TYPE_BATTERY}"
+            )
+            is not None
+        )
     ]
     for name, camera in coordinator.api.cameras.items():
         serial = camera.serial
