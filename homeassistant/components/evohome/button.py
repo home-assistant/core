@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import EvoConfigEntry, EvoLocationCoordinator
-from .entity import is_valid_zone, unique_zone_id
+from .entity import evo_device_info, is_valid_zone, unique_zone_id
 
 
 async def async_setup_entry(
@@ -54,6 +54,7 @@ class EvoResetButtonBase(CoordinatorEntity[EvoLocationCoordinator], ButtonEntity
 
         self._evo_device = evo_device
 
+        self._attr_device_info = evo_device_info(coordinator, evo_device)
         self._attr_unique_id = f"{evo_device.id}_reset"
 
     @override
