@@ -369,7 +369,7 @@ async def test_extended_heating_coordinator_refresh(
     extended_heating_feature(mock_vicare)["properties"]["active"]["value"] = True
     freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(EXTENDED_HEATING_SWITCH)
     assert state is not None
@@ -391,7 +391,7 @@ async def test_extended_heating_unavailable_on_read_error_and_recovers(
 
     freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(EXTENDED_HEATING_SWITCH)
     assert state is not None
@@ -401,7 +401,7 @@ async def test_extended_heating_unavailable_on_read_error_and_recovers(
     feature["properties"] = saved_properties
     freezer.tick(timedelta(seconds=DEFAULT_CACHE_DURATION))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get(EXTENDED_HEATING_SWITCH)
     assert state is not None
