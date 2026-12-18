@@ -33,6 +33,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_available_event,
     device_removed_event,
@@ -87,6 +88,12 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
     "setup/local_somfy_tahoma_switch_europe.json",
     "io://1234-5678-6508/2840629#1",
     "climate.ventilation",
+)
+# io:AtlanticPassAPCZoneControlMainComponent, auto switch on, operating mode heating
+ZONE_CONTROL = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#1",
+    "climate.my_home_zone_control",
 )
 
 SNAPSHOT_FIXTURES = [
@@ -1416,3 +1423,121 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
+
+
+@pytest.mark.parametrize(
+    ("hvac_mode", "expected_commands"),
+    [
+        pytest.param(
+            HVACMode.HEAT,
+            [("setHeatingCoolingAutoSwitch", ["off"])],
+            id="heat_only_auto_switch_changes",
+        ),
+        pytest.param(
+            HVACMode.COOL,
+            [
+                ("setHeatingCoolingAutoSwitch", ["off"]),
+                ("setPassAPCOperatingMode", ["cooling"]),
+            ],
+            id="cool",
+        ),
+        pytest.param(
+            HVACMode.OFF,
+            [
+                ("setHeatingCoolingAutoSwitch", ["off"]),
+                ("setPassAPCOperatingMode", ["stop"]),
+            ],
+            id="off",
+        ),
+    ],
+)
+async def test_zone_control_set_hvac_mode(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    hvac_mode: HVACMode,
+    expected_commands: list[tuple[str, list[Any] | None]],
+) -> None:
+    """Test the zone control sends only changed commands, as one execution."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=expected_commands,
+    )
+
+
+async def test_zone_control_set_hvac_mode_unchanged(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test the zone control sends nothing when the mode is already set."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_zone_control_set_hvac_mode_auto(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test auto only turns the auto switch on and keeps the operating mode."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                ZONE_CONTROL.device_url,
+                [
+                    {
+                        "name": OverkizState.CORE_HEATING_COOLING_AUTO_SWITCH,
+                        "type": 3,
+                        "value": "off",
+                    }
+                ],
+            )
+        ],
+    )
+    assert hass.states.get(ZONE_CONTROL.entity_id).state == HVACMode.HEAT
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[("setHeatingCoolingAutoSwitch", ["on"])],
+    )

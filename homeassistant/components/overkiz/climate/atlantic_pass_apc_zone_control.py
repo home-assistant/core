@@ -3,6 +3,7 @@
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
+from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -81,18 +82,38 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
+        # The device rejects an execution with a command that changes nothing
+        commands: list[Command] = []
 
         if self.is_auto_hvac_mode_available:
-            await self.executor.async_execute_command(
-                OverkizCommand.SET_HEATING_COOLING_AUTO_SWITCH,
+            auto_switch = (
                 OverkizCommandParam.ON
                 if hvac_mode == HVACMode.AUTO
-                else OverkizCommandParam.OFF,
+                else OverkizCommandParam.OFF
+            )
+            if (
+                self.device.states.get_value(
+                    OverkizState.CORE_HEATING_COOLING_AUTO_SWITCH
+                )
+                != auto_switch
+            ):
+                commands.append(
+                    Command(
+                        name=OverkizCommand.SET_HEATING_COOLING_AUTO_SWITCH,
+                        parameters=[auto_switch],
+                    )
+                )
+
+        if (
+            hvac_mode != HVACMode.AUTO
+            and self.device.states.get_value(OverkizState.IO_PASS_APC_OPERATING_MODE)
+            != HVAC_MODE_TO_OVERKIZ[hvac_mode]
+        ):
+            commands.append(
+                Command(
+                    name=OverkizCommand.SET_PASS_APC_OPERATING_MODE,
+                    parameters=[HVAC_MODE_TO_OVERKIZ[hvac_mode]],
+                )
             )
 
-        if hvac_mode == HVACMode.AUTO:
-            return
-
-        await self.executor.async_execute_command(
-            OverkizCommand.SET_PASS_APC_OPERATING_MODE, HVAC_MODE_TO_OVERKIZ[hvac_mode]
-        )
+        await self.executor.async_execute_commands(commands)
