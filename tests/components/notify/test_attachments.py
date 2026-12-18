@@ -131,7 +131,7 @@ def mock_media(local_file: Path) -> Generator[None]:
 
 async def _send(
     hass: HomeAssistant,
-    attachments: list[dict[str, str]],
+    attachments: str | list[dict[str, str]],
     context: Context | None = None,
 ) -> None:
     """Send a message with attachments."""
@@ -388,7 +388,7 @@ async def test_attachment_permission_admin(
 async def test_invalid_attachments(
     hass: HomeAssistant,
     entity: MockNotifyEntityAttachments,
-    attachments: Any,
+    attachments: str | list[dict[str, str]],
 ) -> None:
     """Test invalid attachments are rejected by the schema."""
     with pytest.raises(probatio.Invalid):
@@ -483,15 +483,19 @@ async def test_sync_entity_attachments(
     assert hass.states.get(ENTITY_ID).state != STATE_UNKNOWN
 
 
+@pytest.mark.parametrize("failing_method", ["write", "__exit__"])
 async def test_temp_file_removed_when_write_fails(
-    hass: HomeAssistant, entity: MockNotifyEntityAttachments, tmp_path: Path
+    hass: HomeAssistant,
+    entity: MockNotifyEntityAttachments,
+    tmp_path: Path,
+    failing_method: str,
 ) -> None:
-    """Test the temporary file is removed when writing the image fails."""
+    """Test the temporary file is removed when writing or closing it fails."""
     temp_path = tmp_path / "image.jpg"
     temp_path.touch()
     temp_file = MagicMock()
-    temp_file.__enter__.return_value.name = str(temp_path)
-    temp_file.__enter__.return_value.write.side_effect = OSError("Disk full")
+    temp_file.name = str(temp_path)
+    getattr(temp_file, failing_method).side_effect = OSError("Disk full")
     with (
         patch(
             "homeassistant.components.media_source.async_get_media_image",

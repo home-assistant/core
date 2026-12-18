@@ -56,17 +56,18 @@ async def async_check_attachment_permissions(
 
 def _save_media_image(image: media_source.MediaImage) -> Path:
     """Save a media image to a temporary file."""
-    with tempfile.NamedTemporaryFile(
+    temp_file = tempfile.NamedTemporaryFile(
         mode="wb",
         suffix=mimetypes.guess_extension(image.mime_type, False),
         delete=False,
-    ) as temp_file:
-        path = Path(temp_file.name)
-        try:
+    )
+    path = Path(temp_file.name)
+    try:
+        with temp_file:
             temp_file.write(image.content)
-        except OSError:
-            path.unlink(missing_ok=True)
-            raise
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
     return path
 
 
