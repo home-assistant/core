@@ -1,9 +1,10 @@
 """Test the System Monitor config flow."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+from psutil._ntuples import sdiskpart
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant import config_entries
 from homeassistant.components.systemmonitor.const import CONF_PROCESS, DOMAIN
@@ -243,3 +244,45 @@ async def test_remove_legacy_resources(
         mock_added_config_entry.entry_id
     )
     assert "legacy" not in result["data_schema"].schema
+
+
+@pytest.mark.usefixtures("mock_os")
+async def test_remove_legacy_resources_keeps_mounted_disks(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing resources of mounted disks keeps their entities."""
+    mock_psutil.disk_partitions.return_value.append(
+        sdiskpart("test3", "/media/my_disk", "ext4", "")
+    )
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "binary_sensor": {"process": []},
+            "resources": [
+                "disk_use_percent_/media/my_disk",
+                "disk_use_percent_/media/share/",
+            ],
+        },
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "disk_use_percent_media_my_disk"
+    )
+    assert entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "disk_use_percent_media_share"
+    )
+    events = async_capture_events(hass, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_PROCESS: [], "legacy": {"resources": []}},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert not [event for event in events if event.data["action"] == "remove"]
