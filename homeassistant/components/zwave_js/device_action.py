@@ -157,7 +157,12 @@ async def async_get_actions(
     registry = er.async_get(hass)
     actions: list[dict] = []
 
-    node = async_get_node_from_device_id(hass, device_id)
+    try:
+        node = async_get_node_from_device_id(hass, device_id)
+    except ValueError:
+        # A device without a node, like a SmartStart placeholder or a device kept
+        # after a node replace, has no actions.
+        return actions
 
     if node.client.driver and node.client.driver.controller.own_node == node:
         return actions

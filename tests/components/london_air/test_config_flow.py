@@ -9,6 +9,7 @@ from homeassistant.components.london_air.const import CONF_LOCATIONS, DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 
 async def test_user_flow_success(
@@ -131,3 +132,102 @@ async def test_import_already_configured(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "single_instance_allowed"
+
+
+async def test_reconfigure_success(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+) -> None:
+    """Test a successful reconfigure flow."""
+    result = await setup_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    suggested_values = {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+    }
+    assert suggested_values == {CONF_LOCATIONS: ["Merton"]}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_LOCATIONS: ["Merton", "Barnet"]},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    assert setup_entry.data == {CONF_LOCATIONS: ["Merton", "Barnet"]}
+    assert hass.states.get("sensor.barnet_air_quality") is not None
+    assert hass.states.get("sensor.merton_air_quality") is not None
+
+
+async def test_reconfigure_required(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+) -> None:
+    """Test the reconfigure flow when no locations are selected."""
+    result = await setup_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_LOCATIONS: []},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"][CONF_LOCATIONS] == "required"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_LOCATIONS: ["Barnet"]},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+
+async def test_reconfigure_removes_dropped_location_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    mock_london_air_client: AsyncMock,
+    london_air_data: LondonAirData,
+) -> None:
+    """Test reconfigure removes the device and entity of a dropped location."""
+    mock_london_air_client.async_update.return_value = london_air_data
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_LOCATIONS: ["Merton", "Barnet"]},
+        title="London Air",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    barnet_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "Barnet"), entry.entry_id
+    )
+    assert barnet_device is not None
+    barnet_entities = er.async_entries_for_device(entity_registry, barnet_device.id)
+    assert len(barnet_entities) == 1
+    barnet_entity_id = barnet_entities[0].entity_id
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_LOCATIONS: ["Merton"]},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_LOCATIONS: ["Merton"]}
+    await hass.async_block_till_done()
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "Barnet"), entry.entry_id
+        )
+        is None
+    )
+    assert entity_registry.async_get(barnet_entity_id) is None
+    assert hass.states.get(barnet_entity_id) is None
+
+    merton_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "Merton"), entry.entry_id
+    )
+    assert merton_device is not None
+    assert len(er.async_entries_for_device(entity_registry, merton_device.id)) == 1
