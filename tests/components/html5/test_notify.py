@@ -19,7 +19,12 @@ from pywebpush import WebPushException
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.html5 import DOMAIN, notify as html5
-from homeassistant.components.html5.const import ATTR_TAG, DATA_REGISTRATIONS
+from homeassistant.components.html5.const import (
+    ATTR_TAG,
+    DATA_REGISTRATIONS,
+    REGISTRATIONS_FILE,
+    SIGNAL_REGISTRATION_UPDATED,
+)
 from homeassistant.components.html5.http import ATTR_ACTION
 from homeassistant.components.html5.notify import ATTR_DISMISS, DEFAULT_TTL
 from homeassistant.components.html5.services import HTML5Service, HTML5ServiceArgument
@@ -33,6 +38,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, Targ
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.setup import async_setup_component
 from homeassistant.util.file import WriteError
 
@@ -234,7 +240,7 @@ async def test_registering_existing_device_view(
 
     assert resp.status == HTTPStatus.OK
     mock_save.assert_called_with(
-        hass.config.path(html5.REGISTRATIONS_FILE), {"unnamed device": SUBSCRIPTION_4}
+        hass.config.path(REGISTRATIONS_FILE), {"unnamed device": SUBSCRIPTION_4}
     )
 
 
@@ -265,7 +271,7 @@ async def test_registering_existing_device_view_with_name(
     assert resp.status == HTTPStatus.OK
 
     mock_save.assert_called_with(
-        hass.config.path(html5.REGISTRATIONS_FILE), {"test device": SUBSCRIPTION_4}
+        hass.config.path(REGISTRATIONS_FILE), {"test device": SUBSCRIPTION_4}
     )
 
 
@@ -361,7 +367,7 @@ async def test_unregistering_device_view(
     assert resp.status == HTTPStatus.OK
     assert len(mock_save.mock_calls) == 1
     mock_save.assert_called_once_with(
-        hass.config.path(html5.REGISTRATIONS_FILE), {"other device": SUBSCRIPTION_2}
+        hass.config.path(REGISTRATIONS_FILE), {"other device": SUBSCRIPTION_2}
     )
 
 
@@ -662,6 +668,48 @@ async def test_send_message_save_fails(
     assert e.value.translation_key == "channel_expired"
 
     assert "Error saving registration: Disk full" in caplog.text
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+@pytest.mark.freeze_time("2009-02-13T23:31:30.000Z")
+async def test_expiry_save_fails_refreshes_state(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+) -> None:
+    """Test the state is refreshed when a failed expiry save is rolled back."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def fail_save(*args: Any) -> None:
+        # While the registration is removed for the save, another update
+        # writes the state, so the entity goes unavailable.
+        async_dispatcher_send(hass, SIGNAL_REGISTRATION_UPDATED, "my-desktop")
+        assert hass.states.get("notify.my_desktop").state == STATE_UNAVAILABLE
+        raise WriteError("Disk full")
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+    with (
+        patch.object(hass, "async_add_executor_job", fail_save),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+
+    assert hass.states.get("notify.my_desktop").state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")

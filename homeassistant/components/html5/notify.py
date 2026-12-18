@@ -24,7 +24,7 @@ from homeassistant.components.notify import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.json import save_json
 from homeassistant.util.json import load_json_object
@@ -37,12 +37,11 @@ from .const import (
     ATTR_TIMESTAMP,
     ATTR_VAPID_EMAIL,
     ATTR_VAPID_PRV_KEY,
-    DATA_REGISTRATIONS,
     DATA_REGISTRATIONS_LOCK,
     DOMAIN,
-    REGISTRATIONS_FILE,
+    SIGNAL_REGISTRATION_UPDATED,
 )
-from .entity import HTML5Entity, Registration
+from .entity import HTML5Entity, Registration, async_setup_html5_entities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,13 +91,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the notification entity platform."""
 
-    json_path = hass.config.path(REGISTRATIONS_FILE)
-    registrations = hass.data[DATA_REGISTRATIONS]
-
-    session = async_get_clientsession(hass)
-    async_add_entities(
-        HTML5NotifyEntity(config_entry, target, registrations, session, json_path)
-        for target in registrations
+    async_setup_html5_entities(
+        hass, config_entry, async_add_entities, HTML5NotifyEntity
     )
 
 
@@ -144,7 +138,9 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
                 self.registrations[self.target] = registration
                 _LOGGER.error("Error saving registration: %s", err)
 
-        self.async_write_ha_state()
+        # Also after a rollback: state written while the registration was
+        # removed would otherwise stay unavailable.
+        async_dispatcher_send(self.hass, SIGNAL_REGISTRATION_UPDATED, self.target)
 
     async def _webpush(
         self,

@@ -5,19 +5,11 @@ from typing import Any, override
 from homeassistant.components.event import EventEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    ATTR_ACTION,
-    ATTR_DATA,
-    ATTR_TAG,
-    DATA_REGISTRATIONS,
-    DOMAIN,
-    REGISTRATIONS_FILE,
-)
-from .entity import HTML5Entity
+from .const import ATTR_ACTION, ATTR_DATA, ATTR_TAG, DOMAIN
+from .entity import HTML5Entity, async_setup_html5_entities
 
 PARALLEL_UPDATES = 0
 
@@ -29,14 +21,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the event entity platform."""
 
-    json_path = hass.config.path(REGISTRATIONS_FILE)
-    registrations = hass.data[DATA_REGISTRATIONS]
-
-    session = async_get_clientsession(hass)
-    async_add_entities(
-        HTML5EventEntity(config_entry, target, registrations, session, json_path)
-        for target in registrations
-    )
+    async_setup_html5_entities(hass, config_entry, async_add_entities, HTML5EventEntity)
 
 
 class HTML5EventEntity(HTML5Entity, EventEntity):
@@ -66,7 +51,7 @@ class HTML5EventEntity(HTML5Entity, EventEntity):
     @override
     async def async_added_to_hass(self) -> None:
         """Register event callback."""
-
+        await super().async_added_to_hass()
         self.async_on_remove(
             async_dispatcher_connect(self.hass, DOMAIN, self._async_handle_event)
         )

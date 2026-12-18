@@ -5,10 +5,19 @@ from typing import NotRequired, TypedDict, override
 from aiohttp import ClientSession
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import (
+    DATA_REGISTRATIONS,
+    DOMAIN,
+    REGISTRATIONS_FILE,
+    SIGNAL_REGISTRATION_UPDATED,
+)
 
 
 class Keys(TypedDict):
@@ -74,3 +83,49 @@ class HTML5Entity(Entity):
     def available(self) -> bool:
         """Return True if entity is available."""
         return super().available and self.target in self.registrations
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Follow changes to the registration."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_REGISTRATION_UPDATED,
+                self._async_registration_updated,
+            )
+        )
+
+    @callback
+    def _async_registration_updated(self, target: str) -> None:
+        """Update availability when this target's registration changes."""
+        if target == self.target:
+            self.async_write_ha_state()
+
+
+@callback
+def async_setup_html5_entities(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    entity_class: type[HTML5Entity],
+) -> None:
+    """Add entities for each registration, including those made later."""
+    registrations = hass.data[DATA_REGISTRATIONS]
+    json_path = hass.config.path(REGISTRATIONS_FILE)
+    session = async_get_clientsession(hass)
+    added: set[str] = set()
+
+    @callback
+    def async_add_new(*targets: str) -> None:
+        new = [t for t in targets if t in registrations and t not in added]
+        added.update(new)
+        async_add_entities(
+            entity_class(config_entry, target, registrations, session, json_path)
+            for target in new
+        )
+
+    async_add_new(*registrations)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, SIGNAL_REGISTRATION_UPDATED, async_add_new)
+    )
