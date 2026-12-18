@@ -170,6 +170,9 @@
       "input_with_number": {
         "name": "Input {input_number}"
       },
+      "is_heating": {
+        "name": "Heating"
+      },
       "motion_with_channel_name": {
         "name": "{channel_name} motion"
       },
