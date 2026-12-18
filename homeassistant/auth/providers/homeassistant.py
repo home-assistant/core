@@ -321,9 +321,10 @@ class HassAuthProvider(AuthProvider):
         )
 
         # The password was checked against the stored entry as it was before the
-        # executor job. If the entry changed meanwhile, the check is stale.
+        # executor job. If there was none, or it changed meanwhile, the check is
+        # stale.
         current = self.data.async_get_login(username)
-        if current is not login or current != stored:
+        if login is None or current is not login or current != stored:
             raise InvalidAuth
 
     async def async_add_auth(self, username: str, password: str) -> None:
