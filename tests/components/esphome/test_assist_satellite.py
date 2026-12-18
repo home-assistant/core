@@ -25,7 +25,9 @@ from aioesphomeapi import (
     VoiceAssistantFeature,
     VoiceAssistantWakeWordAudio,
 )
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components import (
@@ -69,7 +71,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.async_ import create_eager_task
 
 from .common import get_satellite_entity
-from .conftest import MockESPHomeDeviceType
+from .conftest import MockESPHomeDevice, MockESPHomeDeviceType
 
 from tests.components.tts.common import MockResultStream
 
@@ -2948,10 +2950,20 @@ async def test_wake_word_audio_subscription(
     assert mock_device.voice_assistant_wake_word_audio == expected_wake_word_audio
 
 
+async def _wait_out_resubscribe_delay(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await hass.async_block_till_done()
+    freezer.tick(5)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
 async def test_wake_word_audio_subscribed_again_when_the_answer_moves(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a device is told again when something starts wanting its audio.
 
@@ -2978,49 +2990,75 @@ async def test_wake_word_audio_subscribed_again_when_the_answer_moves(
         wanted = True
         voice_support._async_wake_words_changed(hass)
         await hass.async_block_till_done()
+        assert mock_device.voice_assistant_wake_word_audio is False
+
+        await _wait_out_resubscribe_delay(hass, freezer)
         assert mock_device.voice_assistant_wake_word_audio is True
 
         # And nothing happens when it fires but nothing moved
         voice_support._async_wake_words_changed(hass)
-        await hass.async_block_till_done()
+        await _wait_out_resubscribe_delay(hass, freezer)
         assert mock_device.voice_assistant_wake_word_audio is True
 
 
 _TTS_START = PipelineEvent(
     type=PipelineEventType.TTS_START, data={"tts_input": "test-tts-text"}
 )
+_INTENT_END = PipelineEvent(
+    type=PipelineEventType.INTENT_END,
+    data={
+        "intent_output": {
+            "conversation_id": "conversation",
+            "continue_conversation": False,
+            "response": {"speech": {}},
+        }
+    },
+)
 
 
-def _intent_end(continue_conversation: bool) -> PipelineEvent:
-    return PipelineEvent(
-        type=PipelineEventType.INTENT_END,
-        data={
-            "intent_output": {
-                "conversation_id": "conversation",
-                "continue_conversation": continue_conversation,
-                "response": {"speech": {}},
-            }
+async def _setup_resubscribing_satellite(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+) -> tuple[MockESPHomeDevice, EsphomeAssistSatellite]:
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+            | VoiceAssistantFeature.WAKE_WORD_AUDIO
         },
     )
+    await hass.async_block_till_done()
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+    return mock_device, satellite
+
+
+async def _start_run(satellite: EsphomeAssistSatellite) -> None:
+    await satellite.handle_pipeline_start(
+        conversation_id="",
+        flags=VoiceAssistantCommandFlag(0),  # stt
+        audio_settings=VoiceAssistantAudioSettings(),
+        wake_word_phrase=None,
+    )
+    await satellite.handle_audio(b"cmd")
 
 
 @pytest.mark.parametrize(
-    ("events", "subscribed_after_run", "subscribed_after_reply"),
+    ("events", "subscribed_after_run"),
     [
-        pytest.param([], True, True, id="no_reply"),
-        pytest.param([_intent_end(False), _TTS_START], False, True, id="reply"),
-        pytest.param(
-            [_intent_end(True), _TTS_START], False, False, id="continued_conversation"
-        ),
+        pytest.param([], True, id="no_reply"),
+        pytest.param([_INTENT_END, _TTS_START], False, id="reply"),
     ],
 )
 async def test_wake_word_audio_subscribed_again_once_idle(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    freezer: FrozenDateTimeFactory,
     events: list[PipelineEvent],
     subscribed_after_run: bool,
-    subscribed_after_reply: bool,
 ) -> None:
     """Test a device is not subscribed again while it has a run open.
 
@@ -3054,41 +3092,79 @@ async def test_wake_word_audio_subscribed_again_once_idle(
             new=async_pipeline_from_audio_stream,
         ),
     ):
-        mock_device = await mock_esphome_device(
-            mock_client=mock_client,
-            device_info={
-                "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
-                | VoiceAssistantFeature.API_AUDIO
-                | VoiceAssistantFeature.WAKE_WORD_AUDIO
-            },
+        mock_device, satellite = await _setup_resubscribing_satellite(
+            hass, mock_client, mock_esphome_device
         )
-        await hass.async_block_till_done()
-        satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
-        assert satellite is not None
 
+        await _start_run(satellite)
+
+        wanted = True
+        voice_support._async_wake_words_changed(hass)
+        await _wait_out_resubscribe_delay(hass, freezer)
+        assert mock_device.voice_assistant_wake_word_audio is False
+
+        await satellite.handle_pipeline_stop(abort=False)
         async with asyncio.timeout(1):
-            await satellite.handle_pipeline_start(
-                conversation_id="",
-                flags=VoiceAssistantCommandFlag(0),  # stt
-                audio_settings=VoiceAssistantAudioSettings(),
-                wake_word_phrase=None,
-            )
-            await satellite.handle_audio(b"cmd")
-
-            wanted = True
-            voice_support._async_wake_words_changed(hass)
-            await hass.async_block_till_done()
-            assert mock_device.voice_assistant_wake_word_audio is False
-
-            await satellite.handle_pipeline_stop(abort=False)
             await pipeline_finished.wait()
-            await hass.async_block_till_done()
-            assert mock_device.voice_assistant_wake_word_audio is subscribed_after_run
+        await _wait_out_resubscribe_delay(hass, freezer)
+        assert mock_device.voice_assistant_wake_word_audio is subscribed_after_run
 
-            await satellite.handle_announcement_finished(
-                VoiceAssistantAnnounceFinished(success=True)
-            )
-            assert mock_device.voice_assistant_wake_word_audio is subscribed_after_reply
+        await satellite.handle_announcement_finished(
+            VoiceAssistantAnnounceFinished(success=True)
+        )
+        await _wait_out_resubscribe_delay(hass, freezer)
+        assert mock_device.voice_assistant_wake_word_audio is True
+
+
+async def test_wake_word_audio_not_subscribed_again_before_a_follow_up_run(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a run the device starts soon after it goes idle is not cut off.
+
+    Continued conversations, start_conversation and ask_question start
+    their run only after the device has finished playing.
+    """
+    wanted = False
+    pipeline_finished = asyncio.Event()
+
+    async def async_pipeline_from_audio_stream(
+        *args: Any, stt_stream: AsyncIterable[bytes], **kwargs: Any
+    ) -> None:
+        async for _chunk in stt_stream:
+            pass
+        pipeline_finished.set()
+
+    with (
+        patch.object(
+            EsphomeAssistSatellite,
+            "_wake_word_audio_wanted",
+            property(lambda _self: wanted),
+        ),
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            new=async_pipeline_from_audio_stream,
+        ),
+    ):
+        mock_device, satellite = await _setup_resubscribing_satellite(
+            hass, mock_client, mock_esphome_device
+        )
+
+        wanted = True
+        voice_support._async_wake_words_changed(hass)
+        await hass.async_block_till_done()
+
+        await _start_run(satellite)
+        await _wait_out_resubscribe_delay(hass, freezer)
+        assert mock_device.voice_assistant_wake_word_audio is False
+
+        await satellite.handle_pipeline_stop(abort=False)
+        async with asyncio.timeout(1):
+            await pipeline_finished.wait()
+        await _wait_out_resubscribe_delay(hass, freezer)
+        assert mock_device.voice_assistant_wake_word_audio is True
 
 
 @pytest.mark.parametrize(
@@ -3951,6 +4027,7 @@ async def test_wake_word_audio_waits_for_the_satellite_configuration(
     hass: HomeAssistant,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
+    freezer: FrozenDateTimeFactory,
     active_wake_words: list[str],
     verified_wake_words: set[str],
     expected: bool,
@@ -3985,6 +4062,6 @@ async def test_wake_word_audio_waits_for_the_satellite_configuration(
                 | VoiceAssistantFeature.WAKE_WORD_AUDIO
             },
         )
-        await hass.async_block_till_done()
+        await _wait_out_resubscribe_delay(hass, freezer)
 
     assert mock_device.voice_assistant_wake_word_audio is expected
