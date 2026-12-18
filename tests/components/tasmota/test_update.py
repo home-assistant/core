@@ -1411,22 +1411,36 @@ async def test_install_retried_after_restart(
     ] == (NEWER_VERSION)
 
 
-async def test_install_minimal_without_version(
+@pytest.mark.parametrize(
+    ("version", "hardware", "ota_url"),
+    [
+        # tasmota-minimal reports its version only after a restart
+        (f"{NEWER_VERSION}(release-minimal)", None, ESP8266_OTA_URL),
+        (f"{NEWER_VERSION}(release-safeboot)", "ESP32-C3", SOLO1_OTA_URL),
+    ],
+)
+async def test_install_intermediate_without_previous_version(
     hass: HomeAssistant,
     mqtt_mock: MqttMockHAClient,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     aioclient_mock: AiohttpClientMocker,
+    version: str,
+    hardware: str | None,
+    ota_url: str,
 ) -> None:
-    """Test a retry from tasmota-minimal when no version is known."""
-    aioclient_mock.head(ESP8266_OTA_URL, status=200)
+    """Test a retry from an intermediate image when the previous version is unknown."""
+    aioclient_mock.head(ota_url, status=200)
     entity_id, fake, config = await _setup_device(hass, mqtt_mock, entity_registry)
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    fake.version = f"{INSTALLED_VERSION}(release-minimal)"
-    fake.ota_url = ESP8266_OTA_URL
-    fake.status_unknown = True
+    fake.version = version
+    fake.ota_url = ota_url
+    if hardware is None:
+        fake.status_unknown = True
+    else:
+        fake.hardware = hardware
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     _discover(hass, config)
@@ -1441,24 +1455,31 @@ async def test_install_minimal_without_version(
     device_registry.async_update_device(device.id, sw_version=None)
     await hass.async_block_till_done()
 
-    # Neither the device nor the registry tell the version before the upgrade
+    # The intermediate image has the new version, a successful upgrade would
+    # look like the same version
+    await _restart(hass, fake)
+    fake.fire("tele/LWT", "Online", retain=True)
+    await _settle(hass)
+    await hass.async_block_till_done()
     update_entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
     with pytest.raises(ServiceValidationError) as exc_info:
         await update_entity.async_install(None, False)
     assert exc_info.value.translation_key == "install_not_supported"
     assert fake.commands == []
 
-    # INFO1 reports the version, a later STATUS2 poll doesn't drop it
-    await _restart(hass, fake)
-    fake.fire("tele/LWT", "Online", retain=True)
-    await _settle(hass)
+    # With the previous version known again the retry works, tasmota-minimal
+    # keeps the version reported by INFO1 after the STATUS2 poll
+    device_registry.async_update_device(device.id, sw_version=INSTALLED_VERSION)
     await hass.async_block_till_done()
     task = _start_install(hass, entity_id)
     await _settle(hass)
     assert fake.commands == [("OtaUrl", ""), ("Upgrade", "1")]
-    fake.restart(f"{NEWER_VERSION}(release-tasmota)")
+    image = "tasmota" if hardware is None else "solo1"
+    fake.restart(f"{NEWER_VERSION}(release-{image})")
     await task
-    assert hass.states.get(entity_id).state == STATE_OFF
+    assert hass.states.get(entity_id).attributes[
+        UpdateEntityStateAttribute.INSTALLED_VERSION
+    ] == (NEWER_VERSION)
 
 
 async def test_no_update_entity_for_unknown_intermediate_image(

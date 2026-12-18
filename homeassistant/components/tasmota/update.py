@@ -494,10 +494,9 @@ class TasmotaUpdateEntity(
 
     def _previous_version(self, firmware: TasmotaFirmware) -> str | None:
         """Return the version the device runs, or ran before its upgrade."""
-        if firmware.is_intermediate and self.installed_version:
+        if firmware.is_intermediate:
             # The version of an intermediate image says nothing about the version
-            # the device ran before its upgrade. tasmota-minimal doesn't even
-            # report it before it restarts.
+            # the device ran before its upgrade, it's usually the new version
             return self.installed_version
         return firmware.version
 
