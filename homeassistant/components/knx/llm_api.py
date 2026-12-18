@@ -515,7 +515,7 @@ def _suggestions_func() -> _ToolFunc:
 
 
 async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
-    """The options of the `knx` part of an entity configuration."""
+    """The options of the `knx` and `registry` parts of an entity configuration."""
     platform = args[CONF_PLATFORM]
     return {
         "knx": get_serialized_schema(platform),
