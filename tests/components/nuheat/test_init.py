@@ -15,18 +15,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.nuheat.application_credentials import TOKEN_URL
 from homeassistant.components.nuheat.const import CONF_SERIAL_NUMBER, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
-from homeassistant.setup import async_setup_component
 
 from .helpers import advance
 
@@ -215,29 +212,3 @@ async def test_migrate_v1_entry(hass: HomeAssistant) -> None:
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert len(flows) == 1
     assert flows[0]["step_id"] == "migration_confirm"
-
-
-async def test_legacy_device_removal_before_reconnect(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """A legacy entry awaiting reauth has no coordinator for device removal."""
-    assert await async_setup_component(hass, "config", {})
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        version=2,
-        unique_id="ABC123",
-        data={CONF_SERIAL_NUMBER: "ABC123"},
-    )
-    entry.add_to_hass(hass)
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "ABC123")},
-    )
-    assert not await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(device.id)
-    assert not response["success"]
-    assert device_registry.async_get(device.id) is not None

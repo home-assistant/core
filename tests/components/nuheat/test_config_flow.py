@@ -1,6 +1,7 @@
 """Tests for the NuHeat integration."""
 
 import base64
+from collections.abc import Callable
 from copy import deepcopy
 import hashlib
 import time
@@ -692,13 +693,47 @@ async def test_reconnect_into_existing_account(
     assert device.config_entry_id == target.entry_id
 
 
+def add_identifier_conflict(
+    device_registry: dr.DeviceRegistry, owner: MockConfigEntry, device_id: str
+) -> None:
+    """Register the migrating thermostat's identifier on another entry."""
+    device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={(DOMAIN, "ABC123")}
+    )
+
+
+def add_connection_conflict(
+    device_registry: dr.DeviceRegistry, owner: MockConfigEntry, device_id: str
+) -> None:
+    """Register the migrating thermostat's connection on another entry."""
+    connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:00:01")
+    device_registry.async_update_device(device_id, new_connections={connection})
+    device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, connections={connection}
+    )
+
+
+def add_child_conflict(
+    device_registry: dr.DeviceRegistry, owner: MockConfigEntry, device_id: str
+) -> None:
+    """Register the migrating thermostat's identifier as a child device."""
+    parent = device_registry.async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={(DOMAIN, "PARENT")}
+    )
+    device_registry.async_get_or_create_child(
+        config_entry_id=owner.entry_id,
+        parent_device_id=parent.id,
+        identifiers={(DOMAIN, "ABC123")},
+    )
+
+
 @pytest.mark.parametrize(
-    ("owner_serial", "conflict"),
+    ("owner_serial", "add_conflict"),
     [
-        pytest.param(ACCOUNT_SUBJECT, "identifier", id="account-identifier"),
-        pytest.param("XYZ789", "identifier", id="legacy-identifier"),
-        pytest.param(ACCOUNT_SUBJECT, "connection", id="connection"),
-        pytest.param(ACCOUNT_SUBJECT, "child", id="child-identifier"),
+        pytest.param(ACCOUNT_SUBJECT, add_identifier_conflict, id="account-identifier"),
+        pytest.param("XYZ789", add_identifier_conflict, id="legacy-identifier"),
+        pytest.param(ACCOUNT_SUBJECT, add_connection_conflict, id="connection"),
+        pytest.param(ACCOUNT_SUBJECT, add_child_conflict, id="child-identifier"),
     ],
 )
 @pytest.mark.usefixtures("current_request_with_host", "flow_credentials")
@@ -710,7 +745,7 @@ async def test_reconnect_device_conflict_preserves_all_entries(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     owner_serial: str,
-    conflict: str,
+    add_conflict: Callable[[dr.DeviceRegistry, MockConfigEntry, str], None],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Abort before transferring any thermostat if a later device would collide."""
@@ -729,25 +764,7 @@ async def test_reconnect_device_conflict_preserves_all_entries(
         for candidate in (target, sibling)
         if candidate.unique_id == owner_serial
     )
-    if conflict == "connection":
-        connection = (dr.CONNECTION_NETWORK_MAC, "02:00:00:00:00:01")
-        device_registry.async_update_device(device_id, new_connections={connection})
-        device_registry.async_get_or_create(
-            config_entry_id=owner.entry_id, connections={connection}
-        )
-    elif conflict == "child":
-        parent = device_registry.async_get_or_create(
-            config_entry_id=owner.entry_id, identifiers={(DOMAIN, "PARENT")}
-        )
-        device_registry.async_get_or_create_child(
-            config_entry_id=owner.entry_id,
-            parent_device_id=parent.id,
-            identifiers={(DOMAIN, "ABC123")},
-        )
-    else:
-        device_registry.async_get_or_create(
-            config_entry_id=owner.entry_id, identifiers={(DOMAIN, "ABC123")}
-        )
+    add_conflict(device_registry, owner, device_id)
     original_devices = {device.id: device for device in device_registry.devices}
     original_child = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, "ABC123"), owner.entry_id

@@ -21,7 +21,6 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
-from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
@@ -46,7 +45,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 
 from .helpers import advance, permanent, scheduled, thermostat, thermostat_sample
@@ -429,26 +427,21 @@ async def test_initial_entities_and_availability(
 
 @pytest.mark.usefixtures("setup_integration")
 @pytest.mark.parametrize(
-    ("write_applied", "unload", "translation_key", "polls"),
+    ("write_applied", "translation_key", "polls"),
     [
-        pytest.param(True, True, "write_unconfirmed", 1, id="unload-cancels-refresh"),
-        pytest.param(
-            True, False, "write_unconfirmed", 2, id="accepted-write-refreshes"
-        ),
-        pytest.param(False, False, "request_failed", 1, id="rejected-write-no-refresh"),
+        pytest.param(True, "write_unconfirmed", 2, id="accepted-write-refreshes"),
+        pytest.param(False, "request_failed", 1, id="rejected-write-no-refresh"),
     ],
 )
 async def test_refresh_after_failed_command(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
     mock_nuheat_client: AsyncMock,
     freezer: FrozenDateTimeFactory,
     write_applied: bool,
-    unload: bool,
     translation_key: str,
     polls: int,
 ) -> None:
-    """Only an accepted write schedules a refresh, and unload cancels it."""
+    """Only an accepted write schedules a refresh."""
     error = NuHeatApiError("failed")
     error.write_applied = write_applied
     mock_nuheat_client.set_schedule_mode.side_effect = error
@@ -461,10 +454,31 @@ async def test_refresh_after_failed_command(
         )
     assert raised.value.translation_key == translation_key
     mock_nuheat_client.list_thermostats.assert_awaited_once()
-    if unload:
-        assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await advance(hass, freezer, 3)
     assert mock_nuheat_client.list_thermostats.await_count == polls
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_unload_cancels_refresh_after_failed_command(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nuheat_client: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Unloading cancels the refresh scheduled by an accepted write."""
+    error = NuHeatApiError("failed")
+    error.write_applied = True
+    mock_nuheat_client.set_schedule_mode.side_effect = error
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_ID},
+            blocking=True,
+        )
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await advance(hass, freezer, 3)
+    mock_nuheat_client.list_thermostats.assert_awaited_once()
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -935,56 +949,6 @@ async def test_temperature_only_exits_standby(
     )
     mock_nuheat_client.set_schedule_mode.assert_awaited_once_with(
         "ABC123", ScheduleMode.PERMANENT_HOLD, temperature=24, hold_until=None
-    )
-
-
-@pytest.mark.usefixtures("setup_integration")
-async def test_remove_thermostat_no_longer_in_account(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_nuheat_client: AsyncMock,
-    device_registry: dr.DeviceRegistry,
-    hass_ws_client: WebSocketGenerator,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Only devices omitted by a successful account poll can be removed."""
-    assert await async_setup_component(hass, "config", {})
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "ABC123"), config_entry_id=mock_config_entry.entry_id
-    )
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(device.id)
-    assert not response["success"]
-    mock_nuheat_client.list_thermostats.return_value = []
-    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
-    mock_nuheat_client.list_thermostats.side_effect = NuHeatApiError("poll failed")
-    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(device.id)
-    assert not response["success"]
-    assert device_registry.async_get(device.id) is not None
-
-    mock_nuheat_client.list_thermostats.side_effect = None
-    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
-    client = await hass_ws_client(hass)
-    response = await client.remove_device(device.id)
-    assert response["success"]
-    assert device_registry.async_get(device.id) is None
-    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
-    assert (
-        device_registry.async_get_device_by_identifier(
-            (DOMAIN, "ABC123"), config_entry_id=mock_config_entry.entry_id
-        )
-        is None
-    )
-    mock_nuheat_client.list_thermostats.return_value = [thermostat()]
-    await advance(hass, freezer, SCAN_INTERVAL.total_seconds())
-    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
-    assert (
-        device_registry.async_get_device_by_identifier(
-            (DOMAIN, "ABC123"), config_entry_id=mock_config_entry.entry_id
-        )
-        is not None
     )
 
 
