@@ -120,7 +120,7 @@ async def test_no_traffic_reading(
     await _async_poll(hass, freezer)
 
     assert (state := hass.states.get("sensor.truenas_eno1_rx"))
-    assert state.state == "unknown"
+    assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("mock_truenas_client")

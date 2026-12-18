@@ -15,7 +15,7 @@
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
           "host": "[%key:common::config_flow::data::host%]",
-          "username": "Username",
+          "username": "[%key:common::config_flow::data::username%]",
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
@@ -69,7 +69,7 @@
       "message": "The TrueNAS API key's user lacks permission to read the system information, network interfaces, or reporting statistics."
     },
     "update_failed": {
-      "message": "Error communicating with TrueNAS: {error}"
+      "message": "Error communicating with TrueNAS"
     }
   }
 }

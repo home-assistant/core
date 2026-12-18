@@ -33,6 +33,7 @@ def mock_truenas_client() -> Generator[MagicMock]:
             new=mock_client,
         ),
     ):
+        mock_client.return_value.username = None
         yield mock_client
 
 

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from aiotruenas import (
     NetworkInterface,
@@ -61,7 +61,8 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
             update_interval=SCAN_INTERVAL,
         )
         # The config flow always sets the unique_id to system.global.id.
-        assert config_entry.unique_id is not None
+        if TYPE_CHECKING:
+            assert config_entry.unique_id is not None
         self.system_id = config_entry.unique_id
         self.client = client
         self.system = TrueNASSystem(client)
@@ -91,18 +92,13 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
-                translation_placeholders={"error": str(err)},
             ) from err
         return TrueNASData(info=info, interfaces=interfaces, stats=stats)
 
     def _async_store_username(self) -> None:
         """Keep the key's owner that the client looked up, for later logins."""
         username = self.client.username
-        if (
-            isinstance(username, str)
-            and username
-            and not self.config_entry.data.get(CONF_USERNAME)
-        ):
+        if username and not self.config_entry.data.get(CONF_USERNAME):
             self.hass.config_entries.async_update_entry(
                 self.config_entry,
                 data={**self.config_entry.data, CONF_USERNAME: username},

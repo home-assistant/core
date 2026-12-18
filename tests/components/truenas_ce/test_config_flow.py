@@ -1,6 +1,7 @@
 """Tests for the TrueNAS config flow."""
 
 from dataclasses import replace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 from aiotruenas import (
@@ -57,10 +58,12 @@ async def test_full_flow(
 
 @pytest.mark.usefixtures("mock_setup_entry")
 @pytest.mark.parametrize(
-    ("username", "stored", "client_username"),
+    ("username", "expected_data", "client_username"),
     [
-        ("  admin  ", "admin", "admin"),
-        ("   ", None, None),
+        pytest.param(
+            "  admin  ", {**USER_INPUT, CONF_USERNAME: "admin"}, "admin", id="stripped"
+        ),
+        pytest.param("   ", USER_INPUT, None, id="blank"),
     ],
 )
 async def test_full_flow_username(
@@ -68,7 +71,7 @@ async def test_full_flow_username(
     mock_truenas_client: MagicMock,
     mock_truenas_system: AsyncMock,
     username: str,
-    stored: str | None,
+    expected_data: dict[str, Any],
     client_username: str | None,
 ) -> None:
     """Test a typed username is stripped and passed on; a blank one is dropped."""
@@ -80,10 +83,7 @@ async def test_full_flow_username(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    expected = dict(USER_INPUT)
-    if stored is not None:
-        expected[CONF_USERNAME] = stored
-    assert result["data"] == expected
+    assert result["data"] == expected_data
     assert result["result"].unique_id == SYSTEM_ID
     mock_truenas_client.assert_called_once_with(
         "192.168.1.10", "1-abcdef", verify_ssl=False, username=client_username
