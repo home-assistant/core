@@ -1,6 +1,7 @@
 """Test the Home Assistant local auth provider."""
 
 import asyncio
+import threading
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -225,6 +226,72 @@ async def test_race_condition_in_data_loading(hass: HomeAssistant) -> None:
         assert isinstance(results[0], hass_auth.InvalidAuth)
         # results[1] will be a TypeError if race condition occurred
         assert isinstance(results[1], hass_auth.InvalidAuth)
+
+
+async def test_add_auth_concurrent_same_username(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test adding the same username twice at once stores one password."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    # Both passwords are hashed at the same time, as in the race.
+    both_hashing = threading.Barrier(2, timeout=5)
+    hash_password = hass_auth.Data.hash_password
+
+    def hash_together(
+        data: hass_auth.Data, password: str, for_storage: bool = False
+    ) -> bytes:
+        both_hashing.wait()
+        return hash_password(data, password, for_storage)
+
+    with patch.object(hass_auth.Data, "hash_password", hash_together):
+        results = await asyncio.gather(
+            provider.async_add_auth("test-user", "first-pass"),
+            provider.async_add_auth("test-user", "second-pass"),
+            return_exceptions=True,
+        )
+
+    assert sum(isinstance(result, hass_auth.InvalidUser) for result in results) == 1
+    assert [user["username"] for user in data.users] == ["test-user"]
+
+
+async def test_add_hashed_auth_removed_while_saving(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a failed save of a password removed meanwhile raises the save error."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    write = data._store._io.async_write
+
+    async def first_write_fails(mode: str, json_data: str | bytes) -> None:
+        if not writing.is_set():
+            writing.set()
+            await finish_write.wait()
+            raise OSError("Disk full")
+        await write(mode, json_data)
+
+    with patch.object(data._store._io, "async_write", first_write_fails):
+        task = hass.async_create_task(
+            provider.async_add_hashed_auth("test-user", hashed_password)
+        )
+        await writing.wait()
+        # Like removing its user while the password is saved.
+        data.async_remove_auth("test-user")
+        finish_write.set()
+
+        with pytest.raises(OSError, match="Disk full"):
+            await task
+        await hass.async_block_till_done()
+
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "test-pass")
 
 
 def test_change_username(data: hass_auth.Data) -> None:
