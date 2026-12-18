@@ -79,10 +79,3 @@ RF_LEARN_CUSTOM = "custom"
 RF_LEARN_PRESETS: dict[str, float] = {"433_92": 433.92, "315": 315.0}
 RF_LEARN_OPTIONS = [RF_LEARN_SWEEP, *RF_LEARN_PRESETS, RF_LEARN_CUSTOM]
 RF_LEARN_DEFAULT_CUSTOM_MHZ = 433.92
-
-# Where an RM4 pro was measured receiving, in Hz. Narrower than where it
-# sends: nothing was heard between 431 and 433.42 MHz.
-RM4_PRO_RF_LEARN_RANGES: list[tuple[int, int]] = [
-    (305_000_000, 335_000_000),
-    (433_420_000, 438_000_000),
-]

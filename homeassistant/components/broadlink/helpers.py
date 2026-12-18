@@ -9,7 +9,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, RM4_PRO_RF_LEARN_RANGES
+from .const import DOMAIN
+
+# Where an RM4 pro was measured receiving, in Hz. Narrower than where it
+# sends: nothing was heard between 431 and 433.42 MHz.
+RM4_PRO_RF_LEARN_RANGES: list[tuple[int, int]] = [
+    (305_000_000, 335_000_000),
+    (433_420_000, 438_000_000),
+]
 
 
 def data_packet(value: Any) -> bytes:

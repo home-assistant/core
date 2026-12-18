@@ -421,11 +421,11 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
         device = self._device
 
         swept = (frequency := device.rf_learn_frequency) is None
-        if not swept:
-            validate_rf_learn_frequency(frequency)
         if swept:
             frequency = await self._async_sweep_rf_frequency(command)
             await asyncio.sleep(1)
+        else:
+            validate_rf_learn_frequency(frequency)
 
         try:
             await device.async_request(device.api.find_rf_packet, frequency)

@@ -860,18 +860,34 @@ async def test_remote_learn_rf_command_alternative_at_frequency(
 
 
 @pytest.mark.parametrize(
-    ("option", "sweeping", "prompt"),
+    ("option", "expected_created", "expected_dismissed", "pauses"),
     [
-        pytest.param("sweep", True, "Press the 'light' button again.", id="sweep"),
-        pytest.param("433_92", False, "Press the 'light' button.", id="at_frequency"),
+        pytest.param(
+            "sweep",
+            [
+                ("sweep_frequency", "Press and hold the 'light' button."),
+                ("learn_command", "Press the 'light' button again."),
+            ],
+            ["sweep_frequency", "learn_command"],
+            True,
+            id="sweep",
+        ),
+        pytest.param(
+            "433_92",
+            [("learn_command", "Press the 'light' button.")],
+            ["learn_command"],
+            False,
+            id="at_frequency",
+        ),
     ],
 )
 async def test_remote_learn_rf_command_prompts(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     option: str,
-    sweeping: bool,
-    prompt: str,
+    expected_created: list[tuple[str, str]],
+    expected_dismissed: list[str],
+    pauses: bool,
 ) -> None:
     """Test what the user is asked to do, and the pause only after a sweep."""
     device = get_device("Garage")
@@ -906,18 +922,10 @@ async def test_remote_learn_rf_command_prompts(
         dismiss.kwargs["notification_id"]
         for dismiss in mock_notification.async_dismiss.call_args_list
     ]
-    if sweeping:
-        assert created == [
-            ("sweep_frequency", "Press and hold the 'light' button."),
-            ("learn_command", prompt),
-        ]
-        assert dismissed == ["sweep_frequency", "learn_command"]
-        # The settling pause between the sweep and the learn.
-        assert call(1) in mock_sleep.call_args_list
-    else:
-        assert created == [("learn_command", prompt)]
-        assert dismissed == ["learn_command"]
-        assert call(1) not in mock_sleep.call_args_list
+    assert created == expected_created
+    assert dismissed == expected_dismissed
+    # The settling pause comes only between a sweep and the learn.
+    assert (call(1) in mock_sleep.call_args_list) is pauses
 
 
 @pytest.mark.usefixtures("mock_sleep")
