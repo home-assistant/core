@@ -2744,6 +2744,72 @@ async def test_a_stale_webhook_of_this_entry_is_replaced(
     ]
 
 
+@contextmanager
+def _replaced_webhook(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> Iterator[Mock]:
+    """Mock a setup whose stale registration is replaced, yielding the auth."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_WEBHOOK_ID: TEST_WEBHOOK_ID}
+    )
+
+    with (
+        _patched_retry_delays(),
+        _webhook_mocks(hass) as auth,
+        patch(
+            "homeassistant.components.netatmo.webhook.webhook_generate_url",
+            return_value=LOCAL_WEBHOOK_URL,
+        ),
+    ):
+        auth.async_addwebhook.side_effect = [
+            pyatmo.ApiError("Conflict", status=409, code="WH009"),
+            pyatmo.WebhookRegistration.REPLACED,
+            pyatmo.WebhookRegistration.REGISTERED,
+        ]
+        auth.async_list_webhooks.return_value = [OLD_LOCAL_WEBHOOK_URL]
+        yield auth
+
+
+async def test_a_replaced_registration_is_re_armed(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that a replaced registration is dropped and added if nothing activates."""
+    with _replaced_webhook(hass, config_entry) as auth:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert auth.async_addwebhook.call_count == 2
+        auth.async_dropwebhook.assert_not_called()
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + 1)
+        auth.async_dropwebhook.assert_called_once()
+
+        await _advance(hass, freezer, TEST_REARM_PAUSE + 1)
+        assert auth.async_addwebhook.call_args_list == [
+            call(LOCAL_WEBHOOK_URL),
+            call(LOCAL_WEBHOOK_URL, replace=True),
+            call(LOCAL_WEBHOOK_URL),
+        ]
+
+
+async def test_a_delivering_replaced_registration_is_not_re_armed(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test that an activation after a replace cancels the re-arm."""
+    with _replaced_webhook(hass, config_entry) as auth:
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        await simulate_webhook(
+            hass, config_entry.data[CONF_WEBHOOK_ID], FAKE_WEBHOOK_ACTIVATION
+        )
+
+        await _advance(hass, freezer, TEST_REARM_GRACE + TEST_REARM_PAUSE + 1)
+
+    auth.async_dropwebhook.assert_not_called()
+    assert auth.async_addwebhook.call_count == 2
+
+
 @pytest.mark.parametrize(
     "listing",
     [
