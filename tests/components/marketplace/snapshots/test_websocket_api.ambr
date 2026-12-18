@@ -16,6 +16,8 @@
     'can_install': True,
     'category': 'integration',
     'config_flow': True,
+    'connectivity': list([
+    ]),
     'custom': False,
     'default_branch': 'main',
     'description': 'This your first repo!',

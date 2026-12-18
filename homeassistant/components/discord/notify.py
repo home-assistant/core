@@ -10,11 +10,10 @@ import nextcord
 from nextcord.abc import Messageable
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     BaseNotificationService,
     NotifyEntity,
     NotifyEntityDescription,
+    NotifyServiceArgument,
 )
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_API_TOKEN
@@ -156,11 +155,11 @@ class DiscordNotificationService(BaseNotificationService):
         images: list[tuple[BytesIO | str, str]] = []
         embedding = None
 
-        if ATTR_TARGET not in kwargs:
+        if NotifyServiceArgument.TARGET not in kwargs:
             _LOGGER.error("No target specified")
             return
 
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
         embeds: list[nextcord.Embed] = []
         if ATTR_EMBED in data:
@@ -210,7 +209,7 @@ class DiscordNotificationService(BaseNotificationService):
         await discord_bot.login(self.token)
 
         try:
-            for channelid in kwargs[ATTR_TARGET]:
+            for channelid in kwargs[NotifyServiceArgument.TARGET]:
                 channelid = int(channelid)
                 # Must create new instances of File for each channel.
                 files = [nextcord.File(image, filename) for image, filename in images]

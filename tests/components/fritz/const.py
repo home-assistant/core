@@ -110,6 +110,7 @@ MOCK_FB_SERVICES: dict[str, dict[str, Any]] = {
     },
     "WANCommonIFC1": {
         "GetCommonLinkProperties": {
+            "NewWANAccessType": "DSL",
             "NewLayer1DownstreamMaxBitRate": 10087000,
             "NewLayer1UpstreamMaxBitRate": 2105000,
             "NewPhysicalLinkStatus": "Up",

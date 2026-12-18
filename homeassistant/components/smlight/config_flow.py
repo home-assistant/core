@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
-from pysmlight import Api2
+from pysmlight import Api2, Info
 from pysmlight.const import Devices
 from pysmlight.exceptions import SmlightAuthError, SmlightConnectionError
 
@@ -83,19 +83,20 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
             self.client = Api2(self._host, session=async_get_clientsession(self.hass))
 
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
-                    self._device_name = str(info.hostname)
-
-                    if info.model not in Devices:
-                        # pylint: disable-next=home-assistant-flow-call-in-try
-                        return self.async_abort(reason="unsupported_device")
-
-                    return await self._async_complete_entry(user_input)
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
             except SmlightConnectionError:
                 errors["base"] = "cannot_connect"
             except SmlightAuthError:
                 return await self.async_step_auth()
+            else:
+                if info is not None:
+                    self._device_name = str(info.hostname)
+
+                    if info.model not in Devices:
+                        return self.async_abort(reason="unsupported_device")
+
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
@@ -109,20 +110,22 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
+            except SmlightConnectionError:
+                return self.async_abort(reason="cannot_connect")
+            except SmlightAuthError:
+                errors["base"] = "invalid_auth"
+            else:
+                if info is not None:
                     self._device_name = str(info.hostname)
 
                     if info.model not in Devices:
-                        # pylint: disable-next=home-assistant-flow-call-in-try
                         return self.async_abort(reason="unsupported_device")
 
                     if self.source == SOURCE_RECONFIGURE:
-                        # pylint: disable-next=home-assistant-flow-call-in-try
                         await self.async_set_unique_id(format_mac(info.MAC))
-                        # pylint: disable-next=home-assistant-flow-call-in-try
                         self._abort_if_unique_id_mismatch()
-                        # pylint: disable-next=home-assistant-flow-call-in-try
                         return self.async_update_reload_and_abort(
                             self._get_reconfigure_entry(),
                             data_updates={
@@ -131,11 +134,7 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
                             },
                         )
 
-                    return await self._async_complete_entry(user_input)
-            except SmlightConnectionError:
-                return self.async_abort(reason="cannot_connect")
-            except SmlightAuthError:
-                errors["base"] = "invalid_auth"
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="auth", data_schema=STEP_AUTH_DATA_SCHEMA, errors=errors
@@ -175,20 +174,18 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                if not await self._async_check_auth_required(user_input):
-                    info = await self.client.get_info()
-
-                    if info.model not in Devices:
-                        # pylint: disable-next=home-assistant-flow-call-in-try
-                        return self.async_abort(reason="unsupported_device")
-
-                return await self._async_complete_entry(user_input)
-
+                auth_required = await self._async_check_auth_required(user_input)
+                info = await self.client.get_info() if not auth_required else None
             except SmlightConnectionError:
                 return self.async_abort(reason="cannot_connect")
-
             except SmlightAuthError:
                 return await self.async_step_auth()
+            else:
+                if info is not None:
+                    if info.model not in Devices:
+                        return self.async_abort(reason="unsupported_device")
+
+                    return await self._async_complete_entry(user_input, info)
 
         return self.async_show_form(
             step_id="confirm_discovery",
@@ -293,10 +290,8 @@ class SmlightConfigFlow(ConfigFlow, domain=DOMAIN):
         return False
 
     async def _async_complete_entry(
-        self, user_input: dict[str, Any]
+        self, user_input: dict[str, Any], info: Info
     ) -> ConfigFlowResult:
-        info = await self.client.get_info()
-
         await self.async_set_unique_id(
             format_mac(info.MAC), raise_on_progress=self.source != SOURCE_USER
         )

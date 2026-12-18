@@ -1,5 +1,6 @@
 """Services for the REST command integration."""
 
+from enum import StrEnum
 from http import HTTPStatus
 from json.decoder import JSONDecodeError
 import logging
@@ -22,7 +23,6 @@ from homeassistant.const import (
     CONF_USERNAME,
     CONF_VERIFY_SSL,
     HTTP_DIGEST_AUTHENTICATION,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import (
     HomeAssistant,
@@ -44,6 +44,12 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__package__)
+
+
+class RestCommandService(StrEnum):
+    """Store keys for rest command services."""
+
+    RELOAD = "reload"
 
 
 @callback
@@ -242,7 +248,7 @@ async def _async_reload_service_handler(service: ServiceCall) -> None:
 
     existing = hass.services.async_services_for_domain(DOMAIN)
     for existing_service in existing:
-        if existing_service == SERVICE_RELOAD:
+        if existing_service == RestCommandService.RELOAD:
             continue
         hass.services.async_remove(DOMAIN, existing_service)
 
@@ -255,7 +261,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register the REST command services."""
     hass.services.async_register(
         DOMAIN,
-        SERVICE_RELOAD,
+        RestCommandService.RELOAD,
         _async_reload_service_handler,
         schema=probatio.Schema({}),
     )

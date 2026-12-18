@@ -2,7 +2,7 @@
 # PR-triggered runs have no fixed head branch, so the CTR-021 workflow_run branch filter cannot be satisfied.
 strict: false
 name: quality-scale-reviewer
-run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}"
+run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}${{ github.event.workflow_run.conclusion == 'skipped' && ' (trigger workflow skipped)' || '' }}"
 description: >
   Reviews pull requests that touch an integration against the Integration
   Quality Scale rules the integration declares as `done` or `exempt` in its
@@ -14,8 +14,8 @@ description: >
   applies the repository's `ha-quality-scale-verify` skill to each selected
   rule and posts each violation as an inline review comment on the offending
   changed line, or a short comment when no rule is violated. Pull requests
-  above the size limit, or arriving after the workflow's daily AI-credit budget
-  is used up, are not reviewed; a comment states that.
+  that touch no integration with a quality scale or are above the size limit
+  are not reviewed; a comment states that.
 intent: >
   Pull requests that break a quality scale rule their integration claims to
   satisfy receive an inline review comment naming the rule on the offending
@@ -41,7 +41,11 @@ permissions:
   actions: read
   pull-requests: read
   copilot-requests: write
-max-daily-ai-credits: 10000
+# gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
+# rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+# Restore the daily guardrail once https://github.com/github/gh-aw/issues/89502 is fixed.
+max-daily-ai-credits: -1
+max-ai-credits: 1000
 tools:
   github:
     mode: gh-proxy
@@ -77,8 +81,6 @@ safe-outputs:
     hide-older-comments: true
   needs:
     - prepare
-  # The credit_budget_notice job comments on the pull request when the credit budget skips a run.
-  report-failure-as-issue: ["!daily_ai_credits_exceeded"]
 jobs:
   prepare:
     # Resolves the pull request from `workflow_run.head_sha` (or the dispatch
@@ -91,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write # To comment on PRs that are too long to review
+      pull-requests: write # To comment on PRs that are too long to review or need no review
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
@@ -166,6 +168,32 @@ jobs:
           if [ "$(jq -r '.skip' "${RESULTS}")" = "true" ]; then
             echo "::notice title=Quality scale review skipped::PR #${PR_NUMBER} $(jq -r '.skip_reason' "${RESULTS}")"
           fi
+      # The agentic approval workflow reads the head commit in this comment. It is
+      # updated in place only while it is the latest comment of this workflow, so
+      # the current result is never above an older one.
+      - name: Comment that the quality scale review does not apply
+        if: steps.prepare.outputs.skip == 'true' && steps.prepare.outputs.too_long == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
+          SKIP_REASON: ${{ steps.prepare.outputs.skip_reason }}
+        run: |
+          set -euo pipefail
+          BODY="<!-- quality-scale-reviewer-not-applicable -->
+          ## Quality scale review
+
+          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          # One line per comment of this workflow: the ID of a not-applicable
+          # comment, empty for the others (too long, agent).
+          COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | test("<!-- quality-scale-reviewer-(not-applicable|too-long) -->|<!-- gh-aw-agentic-workflow:[^>]*workflow_id: quality-scale-reviewer[ ,]"))) | if (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->")) then .id else "" end' \
+            | tail -n 1)
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="${BODY}" > /dev/null
+          else
+            gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${BODY}"
+          fi
       - name: Comment that the pull request is too long to review
         if: steps.prepare.outputs.too_long == 'true'
         env:
@@ -192,34 +220,6 @@ jobs:
           path: deterministic
           if-no-files-found: error
           retention-days: 7
-  # The activation job evaluates the daily AI-credit budget but may not write,
-  # and the conclusion job does not accept custom steps, so this job posts the
-  # notice when the budget is exceeded and the agent is skipped. gh-aw makes the
-  # agent job wait for every custom job, so the condition is on the step: a
-  # skipped job would skip the agent.
-  credit_budget_notice:
-    needs: [activation, prepare]
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Comment that the review was skipped by the daily AI-credit budget
-        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          MARKER='<!-- quality-scale-reviewer-credit-budget -->'
-          if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[].body' \
-              | grep -F "${MARKER}" >/dev/null; then
-            echo "Comment already posted on PR #${PR_NUMBER}"
-            exit 0
-          fi
-          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${MARKER}
-          ## Quality scale review
-
-          ⏭️ The automated Integration Quality Scale review was skipped: the workflow's daily AI-credit budget is used up."
 # One run per pull request: a newer push cancels the review of an older one as
 # soon as its trigger run is requested. The pull request number is not known
 # here for forks, its head repository and branch identify it. Completions of

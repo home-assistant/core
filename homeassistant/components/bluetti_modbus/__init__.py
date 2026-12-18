@@ -1,16 +1,12 @@
 """Support for BLUETTI power stations over Modbus."""
 
-from bluetti_modbus_lib import Balco260
+from bluetti_modbus_lib import AGGREGATE_SLAVE_ID, Balco260
 from modbus_connection import ModbusError, ModbusTcpParams
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import (
-    ConfigEntryError,
-    ConfigEntryNotReady,
-    HomeAssistantError,
-)
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import (
@@ -25,10 +21,10 @@ from .coordinator import (
     BluettiModbusDataUpdateCoordinator,
     BluettiModbusRuntimeData,
 )
-from .device import bms_device, restricted_device
+from .device import bms_device, pack_summary, restricted_device
 from .entity import bluetti_modbus_device_info
 
-PLATFORMS = [Platform.NUMBER, Platform.SENSOR]
+PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
 
 async def async_setup_entry(
@@ -38,7 +34,8 @@ async def async_setup_entry(
     params = ModbusTcpParams(host=entry.data[CONF_HOST], port=entry.data[CONF_PORT])
     try:
         unit = async_get_unit(hass, entry, params, entry.data[CONF_UNIT_ID])
-    except HomeAssistantError as err:
+        summary_unit = async_get_unit(hass, entry, params, AGGREGATE_SLAVE_ID)
+    except ModbusDeviceInUseError as err:
         # The device is already in use over different link settings, which
         # one shared connection cannot honour.
         raise ConfigEntryError(
@@ -49,7 +46,12 @@ async def async_setup_entry(
 
     device = restricted_device(unit)
     coordinator = BluettiModbusDataUpdateCoordinator(
-        hass, entry, device, name="readings", update_interval=SCAN_INTERVAL
+        hass,
+        entry,
+        device,
+        name="readings",
+        update_interval=SCAN_INTERVAL,
+        pack_summary=pack_summary(summary_unit),
     )
     await coordinator.async_config_entry_first_refresh()
     settings_device = Balco260(unit)

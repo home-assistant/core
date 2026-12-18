@@ -6,6 +6,7 @@ from zwave_js_server.const import CommandClass
 from zwave_js_server.const.command_class.lock import (
     LOCK_CMD_CLASS_TO_LOCKED_STATE_MAP,
     LOCK_CMD_CLASS_TO_PROPERTY_MAP,
+    LOCKED_PROPERTY,
     DoorLockCCConfigurationSetOptions,
     DoorLockMode,
     OperationType,
@@ -19,15 +20,21 @@ from zwave_js_server.util.lock import (
     set_usercode,
 )
 
-from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockEntity, LockState
+from homeassistant.components.lock import (
+    DOMAIN as LOCK_DOMAIN,
+    LockEntity,
+    LockEntityDescription,
+    LockState,
+)
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceResponse, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import lock_helpers
-from .const import DOMAIN, LOGGER, ZWaveJSServiceArgument
-from .entity import ZWaveBaseEntity
+from .const import DOMAIN, DOOR_LOCK_CURRENT_MODE_SCHEMA, LOGGER, ZWaveJSServiceArgument
+from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .lock_helpers import (
     CREDENTIAL_RULE_REVERSE_MAP,
     CREDENTIAL_TYPE_REVERSE_MAP,
@@ -37,7 +44,12 @@ from .lock_helpers import (
     SetUserReturn,
     UsersResult,
 )
-from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
+from .models import (
+    NewZWaveDiscoverySchema,
+    ValueType,
+    ZwaveJSConfigEntry,
+    ZWaveValueDiscoverySchema,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -73,13 +85,13 @@ async def async_setup_entry(
     client = config_entry.runtime_data.client
 
     @callback
-    def async_add_lock(info: ZwaveDiscoveryInfo) -> None:
+    def async_add_lock(info: NewZwaveDiscoveryInfo) -> None:
         """Add Z-Wave Lock."""
         driver = client.driver
         assert driver is not None  # Driver is ready before platforms are loaded.
-        entities: list[ZWaveBaseEntity] = []
-        entities.append(ZWaveLock(config_entry, driver, info))
-
+        entities: list[ZWaveBaseEntity] = [
+            info.entity_class(config_entry, driver, info)
+        ]
         async_add_entities(entities)
 
     config_entry.async_on_unload(
@@ -344,3 +356,28 @@ class ZWaveLock(ZWaveBaseEntity, LockEntity):
             raise _credential_service_error(
                 "delete_all_credentials_failed", err, user_id=str(user_id)
             ) from err
+
+
+DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # Door Lock CC
+    NewZWaveDiscoverySchema(
+        platform=Platform.LOCK,
+        primary_value=DOOR_LOCK_CURRENT_MODE_SCHEMA,
+        # Allow the Door Lock CC current mode select to discover the same value
+        allow_multi=True,
+        entity_description=LockEntityDescription(key="door_lock"),
+        entity_class=ZWaveLock,
+    ),
+    # Only discover the Lock CC if the Door Lock CC isn't also present on the node
+    NewZWaveDiscoverySchema(
+        platform=Platform.LOCK,
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.LOCK},
+            property={LOCKED_PROPERTY},
+            type={ValueType.BOOLEAN},
+        ),
+        absent_values=[DOOR_LOCK_CURRENT_MODE_SCHEMA],
+        entity_description=LockEntityDescription(key="lock"),
+        entity_class=ZWaveLock,
+    ),
+]

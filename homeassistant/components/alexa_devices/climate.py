@@ -5,16 +5,14 @@ from typing import Any, override
 from aioamazondevices.structures import AmazonDeviceSensor
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityDescription,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import slugify
@@ -365,21 +363,24 @@ class AmazonClimateEntity(AmazonEntity, ClimateEntity):
         """Set the target temperature or temperature range."""
         # the available setpoints depend on the mode, so it is applied first
         if (
-            hvac_mode := kwargs.get(ATTR_HVAC_MODE)
+            hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)
         ) is not None and hvac_mode != self.hvac_mode:
             await self.async_set_hvac_mode(hvac_mode)
         scale = UNIT_TO_AMAZON[self.native_temperature_unit]
-        if ATTR_TEMPERATURE in kwargs:
-            target = self._round_to_step(kwargs[ATTR_TEMPERATURE])
+        if ClimateServiceArgument.TEMPERATURE in kwargs:
+            target = self._round_to_step(kwargs[ClimateServiceArgument.TEMPERATURE])
             await self._async_call_feature_operation(
                 "setTargetSetpoint",
                 {"targetSetpoint": {"value": target, "scale": scale}},
                 {"targetSetpoint": target},
                 scale=scale,
             )
-        if ATTR_TARGET_TEMP_LOW in kwargs and ATTR_TARGET_TEMP_HIGH in kwargs:
-            low = self._round_to_step(kwargs[ATTR_TARGET_TEMP_LOW])
-            high = self._round_to_step(kwargs[ATTR_TARGET_TEMP_HIGH])
+        if (
+            ClimateServiceArgument.TARGET_TEMP_LOW in kwargs
+            and ClimateServiceArgument.TARGET_TEMP_HIGH in kwargs
+        ):
+            low = self._round_to_step(kwargs[ClimateServiceArgument.TARGET_TEMP_LOW])
+            high = self._round_to_step(kwargs[ClimateServiceArgument.TARGET_TEMP_HIGH])
             await self._async_call_feature_operation(
                 "setTargetSetpoint",
                 {
