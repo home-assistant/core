@@ -48,6 +48,7 @@ from aioesphomeapi import (
     UserService,
     ValveInfo,
     WaterHeaterInfo,
+    WizardInputField,
     build_device_unique_id,
 )
 from aioesphomeapi.model import ButtonInfo, SerialProxyIdentity
@@ -159,6 +160,7 @@ class StoreData(TypedDict, total=False):
     device_info: dict[str, Any]
     device_capabilities: dict[str, Any]
     device_wizard: dict[str, Any]
+    wizard_inputs: dict[str, list[str]]
     services: list[dict[str, Any]]
     api_version: dict[str, Any]
     states: dict[str, list[dict[str, Any]]]
@@ -196,6 +198,9 @@ class RuntimeEntryData:
     child_device_ids: set[int] = field(default_factory=set)
     device_capabilities: DeviceCapabilities | None = None
     device_wizard: DeviceWizard | None = None
+    # Entity ids the user picked for the wizard inputs, by input key. The device
+    # keeps a pick in RAM only, so every pick is sent again on each connection.
+    wizard_inputs: dict[int, list[str]] = field(default_factory=dict)
     # Identity of the device behind each serial proxy port, keyed by instance index.
     # Filled from the device on connect and kept current by its hotplug messages, so
     # the USB port scanner can answer without asking the device.
@@ -545,6 +550,10 @@ class RuntimeEntryData:
             self.device_capabilities = DeviceCapabilities.from_dict(device_capabilities)
         if (device_wizard := restored.pop("device_wizard", None)) is not None:
             self.device_wizard = DeviceWizard.from_dict(device_wizard)
+        self.wizard_inputs = {
+            int(key): entity_ids
+            for key, entity_ids in restored.pop("wizard_inputs", {}).items()
+        }
         restored_states = restored.pop("states", {})
         expected_disconnect = restored.pop("expected_disconnect", False)
         infos: list[EntityInfo] = []
@@ -601,6 +610,10 @@ class RuntimeEntryData:
             store_data["device_capabilities"] = self.device_capabilities.to_dict()
         if self.device_wizard is not None:
             store_data["device_wizard"] = self.device_wizard.to_dict()
+        if self.wizard_inputs:
+            store_data["wizard_inputs"] = {
+                str(key): entity_ids for key, entity_ids in self.wizard_inputs.items()
+            }
         for info_type, infos in self.info.items():
             comp_type = INFO_TO_COMPONENT_TYPE[info_type]
             store_data[comp_type] = [info.to_dict() for info in infos.values()]  # type: ignore[literal-required]
@@ -628,6 +641,49 @@ class RuntimeEntryData:
 
         self._pending_storage = _memorized_storage
         self.store.async_delay_save(_memorized_storage, SAVE_DELAY)
+
+    @callback
+    def async_set_wizard_input(
+        self, wizard_input: WizardInputField, entity_ids: list[str]
+    ) -> None:
+        """Store the pick of a wizard input and send it when the device is connected.
+
+        Raises ValueError for a pick the device would reject; nothing is stored then.
+        """
+        if entity_ids:
+            value = wizard_input.join_entity_ids(entity_ids)
+            if self.available:
+                self.client.wizard_input_set(wizard_input.key, value)
+            self.wizard_inputs[wizard_input.key] = entity_ids
+        else:
+            # The device ignores an empty entity id, so nothing is sent. It keeps
+            # the old pick in RAM until it restarts.
+            self.wizard_inputs.pop(wizard_input.key, None)
+        self.async_save_to_store()
+
+    @callback
+    def async_send_wizard_inputs(self) -> None:
+        """Send the stored picks of the inputs the device's wizard still has.
+
+        Picks of inputs the wizard no longer has are kept, in case the input comes back.
+        """
+        if self.device_wizard is None:
+            return
+        for page in self.device_wizard.pages:
+            for wizard_input in page.inputs:
+                if not (entity_ids := self.wizard_inputs.get(wizard_input.key)):
+                    continue
+                try:
+                    self.client.wizard_input_set(
+                        wizard_input.key, wizard_input.join_entity_ids(entity_ids)
+                    )
+                except ValueError as err:
+                    _LOGGER.warning(
+                        "%s: Not sending the pick of wizard input %s: %s",
+                        self.name,
+                        wizard_input.key,
+                        err,
+                    )
 
     async def async_cleanup(self) -> None:
         """Cleanup the entry data when disconnected or unloading."""
