@@ -18,7 +18,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.homekit_controller import config_flow
-from homeassistant.components.homekit_controller.const import DOMAIN
+from homeassistant.components.homekit_controller.const import DOMAIN, KNOWN_DEVICES
 from homeassistant.components.homekit_controller.storage import async_get_entity_storage
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -615,7 +615,9 @@ async def test_discovery_already_configured_update_csharp(
         unique_id="aa:bb:cc:dd:ee:ff",
     )
     entry.add_to_hass(hass)
-    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+
+    connection_mock = AsyncMock()
+    hass.data[KNOWN_DEVICES] = {"AA:BB:CC:DD:EE:FF": connection_mock}
 
     device = setup_mock_accessory(controller)
     discovery_info = get_device_discovery_info(device)
@@ -1257,7 +1259,9 @@ async def test_discovery_updates_ip_when_config_entry_set_up(
         unique_id="aa:bb:cc:dd:ee:ff",
     )
     entry.add_to_hass(hass)
-    entry.mock_state(hass, config_entries.ConfigEntryState.LOADED)
+
+    connection_mock = AsyncMock()
+    hass.data[KNOWN_DEVICES] = {"AA:BB:CC:DD:EE:FF": connection_mock}
 
     device = setup_mock_accessory(controller)
     discovery_info = get_device_discovery_info(device)

@@ -17,7 +17,7 @@ from aiohomekit.model.status_flags import StatusFlags
 from aiohomekit.utils import domain_supported, domain_to_name, serialize_broadcast_key
 import probatio
 
-from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import device_registry as dr
@@ -27,7 +27,7 @@ from homeassistant.helpers.service_info.zeroconf import (
 )
 from homeassistant.helpers.typing import VolDictType
 
-from .const import DOMAIN
+from .const import DOMAIN, KNOWN_DEVICES
 from .storage import async_get_entity_storage
 from .utils import async_get_controller
 
@@ -238,15 +238,11 @@ class HomekitControllerFlowHandler(ConfigFlow, domain=DOMAIN):
         }
         # If the device is already paired and known to us we should monitor c#
         # (config_num) for changes. If it changes, we check for new entities
-        if (
-            paired
-            and existing_entry
-            and existing_entry.state
-            in (ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.LOADED)
-        ):
-            self.hass.config_entries.async_update_entry(
-                existing_entry, data={**existing_entry.data, **updated_ip_port}
-            )
+        if paired and upper_case_hkid in self.hass.data.get(KNOWN_DEVICES, {}):
+            if existing_entry:
+                self.hass.config_entries.async_update_entry(
+                    existing_entry, data={**existing_entry.data, **updated_ip_port}
+                )
             return self.async_abort(reason="already_configured")
 
         # If this aiohomekit doesn't support this particular device, ignore it.

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from aiohomekit.model.characteristics.characteristic_types import CharacteristicsTypes
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import (
@@ -122,8 +123,6 @@ def _async_get_diagnostics(
     device: DeviceEntry | None = None,
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    connection = entry.runtime_data
-
     data: dict[str, Any] = {
         "config-entry": {
             "title": entry.title,
@@ -131,6 +130,11 @@ def _async_get_diagnostics(
             "data": async_redact_data(entry.data, REDACTED_CONFIG_ENTRY_KEYS),
         }
     }
+
+    if entry.state is not ConfigEntryState.LOADED:
+        return data
+
+    connection = entry.runtime_data
 
     # This is the raw data as returned by homekit
     # It is roughly equivalent to what is in .storage/homekit_controller-entity-map

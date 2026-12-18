@@ -86,3 +86,19 @@ async def test_child_device(
     assert [
         child_device["name"] for child_device in parent_diag["device"]["child_devices"]
     ] == ["Eve Energy Strip 1", "Eve Energy Strip 2", "Eve Energy Strip 3"]
+
+
+async def test_config_entry_not_loaded(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test diagnostics for an unloaded config entry return only the entry."""
+    accessories = await setup_accessories_from_file(hass, "koogeek_ls1.json")
+    config_entry, _ = await setup_test_accessories(hass, accessories)
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, config_entry)
+
+    assert set(diag) == {"config-entry"}
+    assert diag["config-entry"]["title"] == config_entry.title

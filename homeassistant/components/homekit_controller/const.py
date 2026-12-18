@@ -10,6 +10,7 @@ from aiohomekit.model.services import ServicesTypes
 
 DOMAIN = "homekit_controller"
 
+KNOWN_DEVICES = f"{DOMAIN}-devices"
 CONTROLLER = f"{DOMAIN}-controller"
 ENTITY_MAP = f"{DOMAIN}-entity-map"
 TRIGGERS = f"{DOMAIN}-triggers"
