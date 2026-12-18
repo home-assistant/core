@@ -17,6 +17,15 @@ _LOGGER = logging.getLogger(__name__)
 SKIP_DISK_TYPES = {"proc", "tmpfs", "devtmpfs"}
 
 
+def split_legacy_disk_resource(resource: str) -> tuple[str, str]:
+    """Return the sensor type and the path of a legacy disk resource."""
+    # Paths can hold underscores, so match the sensor type from the start
+    for sensor_type in ("disk_free", "disk_use_percent"):
+        if resource.startswith(f"{sensor_type}_"):
+            return sensor_type, resource.removeprefix(f"{sensor_type}_")
+    return "disk_use", resource.removeprefix("disk_use_")
+
+
 def get_all_disk_mounts(
     hass: HomeAssistant, psutil_wrapper: ha_psutil.PsutilWrapper
 ) -> set[str]:
