@@ -9,13 +9,7 @@ from zwave_js_server.const import CommandClass
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value, get_value_id_str
 
-from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    CONF_DEVICE_ID,
-    CONF_ENTITY_ID,
-    CONF_OPTIONS,
-    MATCH_ALL,
-)
+from homeassistant.const import CONF_DEVICE_ID, CONF_ENTITY_ID, CONF_OPTIONS, MATCH_ALL
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
@@ -34,6 +28,7 @@ from ..const import (
     ATTR_COMMAND_CLASS_NAME,
     ATTR_CURRENT_VALUE,
     ATTR_CURRENT_VALUE_RAW,
+    ATTR_DEVICE_ID,
     ATTR_ENDPOINT,
     ATTR_NODE_ID,
     ATTR_PREVIOUS_VALUE,
