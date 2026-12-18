@@ -7,14 +7,9 @@ import pytest
 
 from homeassistant.components.demo import DOMAIN
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -59,10 +54,10 @@ async def test_state_attributes(hass: HomeAssistant) -> None:
 
     state = hass.states.get(ENTITY_LIGHT)
     assert state.state == STATE_ON
-    assert state.attributes.get(ATTR_XY_COLOR) == (0.4, 0.4)
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 25
-    assert state.attributes.get(ATTR_RGB_COLOR) == (255, 234, 164)
-    assert state.attributes.get(ATTR_EFFECT) == "rainbow"
+    assert state.attributes.get(LightEntityStateAttribute.XY_COLOR) == (0.4, 0.4)
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 25
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (255, 234, 164)
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "rainbow"
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -75,8 +70,8 @@ async def test_state_attributes(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(ENTITY_LIGHT)
-    assert state.attributes.get(ATTR_RGB_COLOR) == (251, 253, 255)
-    assert state.attributes.get(ATTR_XY_COLOR) == (0.319, 0.327)
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == (251, 253, 255)
+    assert state.attributes.get(LightEntityStateAttribute.XY_COLOR) == (0.319, 0.327)
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -90,10 +85,16 @@ async def test_state_attributes(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(ENTITY_LIGHT)
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 2500
-    assert state.attributes.get(ATTR_MAX_COLOR_TEMP_KELVIN) == 6535
-    assert state.attributes.get(ATTR_MIN_COLOR_TEMP_KELVIN) == 2000
-    assert state.attributes.get(ATTR_EFFECT) == "off"
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 2500
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN)
+        == 6535
+    )
+    assert (
+        state.attributes.get(LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN)
+        == 2000
+    )
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == "off"
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -107,8 +108,8 @@ async def test_state_attributes(hass: HomeAssistant) -> None:
     )
 
     state = hass.states.get(ENTITY_LIGHT)
-    assert state.attributes.get(ATTR_COLOR_TEMP_KELVIN) == 3000
-    assert state.attributes.get(ATTR_BRIGHTNESS) == 128
+    assert state.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN) == 3000
+    assert state.attributes.get(LightEntityStateAttribute.BRIGHTNESS) == 128
 
 
 async def test_turn_off(hass: HomeAssistant) -> None:

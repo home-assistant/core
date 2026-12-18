@@ -36,6 +36,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
     rank_name_match,
+    substitute_translation_placeholders,
 )
 from homeassistant.helpers.service import (
     async_get_all_descriptions,
@@ -107,11 +108,14 @@ def async_get_exposed_entities(
         "current_temperature",
         "temperature_unit",
         "brightness",
+        "color_temp_kelvin",
         "humidity",
         "unit_of_measurement",
         "device_class",
         "current_position",
         "percentage",
+        "fan_mode",
+        "fan_modes",
         "volume_level",
         "media_title",
         "media_artist",
@@ -185,6 +189,8 @@ def async_get_exposed_entities(
                 str(attr_name): (
                     str(attr_value)
                     if isinstance(attr_value, (Enum, Decimal, int))
+                    else [str(item) for item in attr_value]
+                    if isinstance(attr_value, (list, tuple))
                     else attr_value
                 )
                 for attr_name, attr_value in state.attributes.items()
@@ -482,9 +488,7 @@ def _describe_action(
     def text(config: dict[str, Any], item: str, translation_key: str) -> str:
         """Return a text of the description, else its translation."""
         value = config.get(item) or translations.get(translation_key, "")
-        for placeholder, replacement in placeholders.items():
-            value = value.replace(f"{{{placeholder}}}", replacement)
-        return value
+        return substitute_translation_placeholders(value, placeholders) or ""
 
     fields: dict[str, dict[str, Any]] = {}
     for field, config in _action_fields(action_description["fields"]):

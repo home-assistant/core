@@ -6,6 +6,7 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pyvesync.const import AirQualityLevel
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
@@ -193,9 +194,123 @@ async def test_cook_end_time_across_updates(
     assert state.state == "2026-11-16T12:13:08+00:00"
 
 
+@pytest.mark.parametrize(
+    ("aq_level", "expected_state"),
+    [
+        pytest.param(AirQualityLevel.POOR, "poor", id="poor"),
+        pytest.param(AirQualityLevel.UNKNOWN, STATE_UNKNOWN, id="unknown"),
+    ],
+)
+async def test_air_quality(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    aq_level: AirQualityLevel,
+    expected_state: str,
+) -> None:
+    """Test air quality levels, with an unknown level reported as unknown."""
+    mock_devices_response(
+        aioclient_mock,
+        "Air Purifier Vital 200S",
+        details_override={"AQLevel": aq_level.value},
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.air_purifier_vital_200s_air_quality")
+    assert state is not None
+    assert state.state == expected_state
+
+
 async def test_humidity(
     hass: HomeAssistant, humidifier_config_entry: MockConfigEntry
 ) -> None:
     """Test the state of humidity sensor entity."""
 
     assert hass.states.get(ENTITY_HUMIDIFIER_HUMIDITY).state == "35"
+
+
+DRYING_END_ENTITY = "sensor.humidifier_6000s_drying_end_time"
+
+
+def _mock_drying(
+    aioclient_mock: AiohttpClientMocker, drying_state: int, remaining: int
+) -> None:
+    """Mock a 6000S reporting the given drying state and seconds left."""
+    mock_devices_response(
+        aioclient_mock,
+        "Humidifier 6000s",
+        details_override={
+            "dryingMode": {
+                "dryingLevel": 1,
+                "autoDryingSwitch": 1,
+                "dryingState": drying_state,
+                "dryingRemain": remaining,
+            }
+        },
+    )
+
+
+@pytest.mark.freeze_time("2026-11-16 12:00:00+00:00")
+@pytest.mark.parametrize(
+    ("drying_state", "expected"),
+    [
+        pytest.param(1, "2026-11-16T12:27:44+00:00", id="drying"),
+        pytest.param(2, STATE_UNKNOWN, id="paused"),
+        pytest.param(0, STATE_UNKNOWN, id="done"),
+    ],
+)
+async def test_drying_end_time(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    drying_state: int,
+    expected: str,
+) -> None:
+    """Test the drying end time is only reported while the device is drying."""
+    _mock_drying(aioclient_mock, drying_state, 1664)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DRYING_END_ENTITY)
+    assert state is not None
+    assert state.state == expected
+
+
+@pytest.mark.freeze_time("2026-11-16 12:00:00+00:00")
+async def test_drying_end_time_across_updates(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the drying end time holds while the cloud countdown lags behind."""
+    _mock_drying(aioclient_mock, 1, 1664)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DRYING_END_ENTITY)
+    assert state is not None
+    assert state.state == "2026-11-16T12:27:44+00:00"
+
+    async def refresh(drying_state: int, remaining: int) -> State | None:
+        aioclient_mock.clear_requests()
+        _mock_drying(aioclient_mock, drying_state, remaining)
+        freezer.tick(timedelta(seconds=UPDATE_INTERVAL + 1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return hass.states.get(DRYING_END_ENTITY)
+
+    # The cloud has not lowered the countdown for a few polls: end time holds.
+    for _ in range(3):
+        state = await refresh(1, 1664)
+        assert state is not None
+        assert state.state == "2026-11-16T12:27:44+00:00"
+
+    # Paused, for example when the humidifier is turned back on.
+    state = await refresh(2, 1400)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN

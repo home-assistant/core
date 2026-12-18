@@ -41,8 +41,23 @@
       "battery_temperature": {
         "name": "Battery temperature"
       },
+      "battery_temperature_max": {
+        "name": "Maximum battery temperature"
+      },
+      "battery_temperature_min": {
+        "name": "Minimum battery temperature"
+      },
+      "cabin_temperature": {
+        "name": "Cabin temperature"
+      },
       "calibrated_ref_cons": {
         "name": "Calibrated ref cons"
+      },
+      "charge_limit_ac": {
+        "name": "AC charge limit"
+      },
+      "charge_limit_dc": {
+        "name": "DC charge limit"
       },
       "charging_state": {
         "name": "Charging state",
@@ -53,6 +68,21 @@
           "not_charging": "Not charging",
           "plugged_in": "Plugged in"
         }
+      },
+      "driving_state": {
+        "name": "Driving state",
+        "state": {
+          "drive": "Drive",
+          "neutral": "Neutral",
+          "park": "Park",
+          "reverse": "Reverse"
+        }
+      },
+      "external_temperature": {
+        "name": "External temperature"
+      },
+      "hvac_power": {
+        "name": "HVAC power"
       },
       "odometer": {
         "name": "Odometer"

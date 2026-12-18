@@ -56,24 +56,24 @@ async def test_panel_faults(
 
 
 @pytest.mark.parametrize("model", ["b5512"])
+@pytest.mark.usefixtures("mock_panel")
 async def test_area_ready_to_arm(
     hass: HomeAssistant,
-    mock_panel: AsyncMock,
     area: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test that fault sensor state changes after inducing a fault."""
+    """Test that area ready to arm sensor state changes when readiness updates."""
     await setup_integration(hass, mock_config_entry)
     entity_id = "binary_sensor.area1_area_ready_to_arm_away"
     entity_id_2 = "binary_sensor.area1_area_ready_to_arm_home"
     assert hass.states.get(entity_id).state == STATE_ON
     assert hass.states.get(entity_id_2).state == STATE_ON
     area.all_ready = False
-    await call_observable(hass, area.status_observer)
+    await call_observable(hass, area.ready_observer)
     assert hass.states.get(entity_id).state == STATE_OFF
     assert hass.states.get(entity_id_2).state == STATE_ON
     area.part_ready = False
-    await call_observable(hass, area.status_observer)
+    await call_observable(hass, area.ready_observer)
     assert hass.states.get(entity_id).state == STATE_OFF
     assert hass.states.get(entity_id_2).state == STATE_OFF
 

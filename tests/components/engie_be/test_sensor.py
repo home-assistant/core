@@ -6,10 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
-    AccountRelation,
-    BusinessAgreement,
     ConsumptionAddress,
-    CustomerAccount,
     CustomerAccountRelations,
     EanPrices,
     EngieBeCommunicationError,
@@ -20,6 +17,12 @@ from aioengiebelgium import (
     PriceSlot,
     PricesResponse,
     ServicePoint,
+    TouDirectionSchedule,
+    TouGridMeterSchedule,
+    TouSchedule,
+    TouScheduleItem,
+    TouSchedulesResponse,
+    TouSlot,
     bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -32,14 +35,14 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.engie_be.const import (
+    BRUSSELS_TIME_ZONE,
+    CONTRACTS_RETRY_INTERVAL,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
+    TOU_SCAN_INTERVAL,
 )
-from homeassistant.components.engie_be.coordinator import (
-    EngieBePricesData,
-    mask_identifier,
-)
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -53,19 +56,35 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .conftest import (
     BAN,
     BAN_2,
-    BRUSSELS_TIME_ZONE,
+    EPEX_CURRENT_HOUR_UNIQUE_ID,
+    EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
+    EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     GAS_CONVERSION_COEFFICIENT,
+    INJECTION_SLOT_UNIQUE_ID,
     OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
+    OFFTAKE_SLOT_UNIQUE_ID,
+    OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+    advance_time,
+    build_bi_horaire_tou_schedule,
+    build_contracts,
     build_epex_payload,
-    build_epex_payload_with_gap,
+    build_offtake_tou_schedules,
     build_prices,
     build_relations,
     build_service_point,
+    build_single_rate_tou_schedule,
+    build_tou_direction_schedule,
+    build_tou_schedules,
+    get_entity_id,
+    get_state,
+    price_sensors,
     setup_dynamic_entry,
     setup_entry,
     without_capacity_tariff,
 )
+
+GAS_PER_M3_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS_per_m3"
 
 
 def _prices_by_ban(
@@ -82,20 +101,34 @@ def _prices_by_ban(
     return _side_effect
 
 
-@pytest.mark.usefixtures("mock_engie_client", "entity_registry_enabled_by_default")
+def build_epex_payload_with_gap(
+    start: datetime,
+    end: datetime,
+    granularity: EpexGranularity = EpexGranularity.HOURLY,
+) -> EpexPayload:
+    """Build a payload and drop the hourly slot covering the frozen afternoon."""
+    payload = build_epex_payload(start, end, granularity)
+    if granularity is not EpexGranularity.HOURLY:
+        return payload
+    gap_start = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
+    return EpexPayload(
+        slots=tuple(slot for slot in payload.slots if slot.start != gap_start),
+        slot_duration=payload.slot_duration,
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "frozen_afternoon")
 async def test_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
     snapshot: SnapshotAssertion,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the energy-price sensors for an offtake-only and a dual-direction EAN."""
-    freezer.move_to(datetime(2026, 11, 15, 12, 0, tzinfo=BRUSSELS_TIME_ZONE))
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    """Test the sensors and devices of a dynamic-tariff household with an offtake-only and a dual-direction EAN."""
+    with patch("homeassistant.components.engie_be._PLATFORMS", [Platform.SENSOR]):
+        await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
     device_entries = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
@@ -107,63 +140,13 @@ async def test_sensors(
 
 
 @pytest.mark.usefixtures("mock_engie_client")
-async def test_slot_aware_naming(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test slot-aware translation keys drive friendly names while unique_ids keep the raw slot code."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    total_hours_entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
-    )
-    assert total_hours_entity_id is not None
-    total_hours_state = hass.states.get(total_hours_entity_id)
-    assert total_hours_state is not None
-    assert "total_hours" not in total_hours_state.name.lower()
-
-    peak_unique_id = f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_PEAK"
-    peak_entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, peak_unique_id
-    )
-    assert peak_entity_id is not None
-    peak_entry = entity_registry.async_get(peak_entity_id)
-    assert peak_entry is not None
-    assert peak_entry.unique_id == peak_unique_id
-    peak_state = hass.states.get(peak_entity_id)
-    assert peak_state is not None
-    assert peak_state.name.endswith("Electricity peak offtake price")
-
-    fallback_unique_id = f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_WEEKEND"
-    fallback_entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, fallback_unique_id
-    )
-    assert fallback_entity_id is not None
-    fallback_state = hass.states.get(fallback_entity_id)
-    assert fallback_state is not None
-    assert fallback_state.name.endswith("Electricity offtake price (weekend)")
-
-    assert (
-        entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_EN"
-        )
-        is None
-    )
-
-
-@pytest.mark.usefixtures("mock_engie_client")
 async def test_excl_vat_disabled_by_default(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test excl-VAT price sensors are disabled by default, incl-VAT ones are not."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    """Test excl. VAT price sensors start disabled and incl. VAT ones start enabled."""
+    await setup_entry(hass, mock_config_entry)
 
     entity_entries = without_capacity_tariff(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
@@ -187,7 +170,13 @@ async def test_excl_vat_disabled_by_default(
 SECOND_ELECTRICITY_EAN = "541448820000000003_ID1"
 
 
-def _single_period_prices(ean: str) -> EanPrices:
+def _single_period_prices(
+    ean: str,
+    *,
+    slot_code: str = "TOTAL_HOURS",
+    price_value: float | None = 0.2,
+    price_value_excl_vat: float | None = 0.19,
+) -> EanPrices:
     """Build a single-period, offtake-only EanPrices for the given EAN."""
     return EanPrices(
         ean=ean,
@@ -198,9 +187,9 @@ def _single_period_prices(ean: str) -> EanPrices:
                 vat_tariff=6.0,
                 offtake=(
                     PriceSlot(
-                        time_of_use_slot_code="TOTAL_HOURS",
-                        price_value=0.2,
-                        price_value_excl_vat=0.19,
+                        time_of_use_slot_code=slot_code,
+                        price_value=price_value,
+                        price_value_excl_vat=price_value_excl_vat,
                     ),
                 ),
             ),
@@ -222,23 +211,17 @@ async def test_duplicate_type_suffix(
     mock_engie_client.return_value.async_get_service_point.side_effect = lambda ean: (
         ServicePoint(ean_energy_types={bare_ean(ean): "ELECTRICITY"})
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     names: dict[str, str] = {}
     for ean in eans:
-        entity_id = entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{BAN}_{ean}_offtake_TOTAL_HOURS"
+        state = get_state(
+            hass, entity_registry, Platform.SENSOR, f"{BAN}_{ean}_offtake_TOTAL_HOURS"
         )
-        assert entity_id is not None
-        state = hass.states.get(entity_id)
-        assert state is not None
         names[ean] = state.name
 
     for ean in eans:
         assert names[ean].endswith(f"({bare_ean(ean)[-4:]})")
-    assert names[OFFTAKE_INJECTION_EAN] != names[SECOND_ELECTRICITY_EAN]
 
 
 async def test_type_fallback_when_service_point_lookup_fails(
@@ -252,51 +235,27 @@ async def test_type_fallback_when_service_point_lookup_fails(
         EngieBeCommunicationError("boom"),
         ServicePoint(ean_energy_types={bare_ean(OFFTAKE_INJECTION_EAN): "ELECTRICITY"}),
     ]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
     )
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
     assert state.name.endswith("Offtake price")
-
-
-def _empty_address_relations() -> CustomerAccountRelations:
-    """Build relations for a single BAN with an all-empty consumption address."""
-    return CustomerAccountRelations(
-        accounts=(
-            AccountRelation(
-                id="account-1",
-                admin=True,
-                customer_account=CustomerAccount(
-                    customer_account_number="can-1",
-                    business_agreements=(
-                        BusinessAgreement(
-                            business_agreement_number=BAN,
-                            active=True,
-                            consumption_address=ConsumptionAddress(
-                                street="",
-                                house_number="",
-                                postal_code="",
-                                city="",
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        )
-    )
 
 
 @pytest.mark.parametrize(
     "relations",
     [
-        pytest.param(build_relations(with_address=False), id="no-address"),
-        pytest.param(_empty_address_relations(), id="empty-address"),
+        pytest.param(build_relations(BAN, address=None), id="no-address"),
+        pytest.param(
+            build_relations(
+                BAN,
+                address=ConsumptionAddress(
+                    street="", house_number="", postal_code="", city=""
+                ),
+            ),
+            id="empty-address",
+        ),
     ],
 )
 async def test_device_name_falls_back_to_masked_ban(
@@ -310,15 +269,13 @@ async def test_device_name_falls_back_to_masked_ban(
     mock_engie_client.return_value.async_get_customer_account_relations.return_value = (
         relations
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     household_device = device_registry.async_get_device_by_identifier(
         (DOMAIN, BAN), mock_config_entry.entry_id
     )
     assert household_device is not None
-    assert household_device.name == f"Business agreement {mask_identifier(BAN)}"
+    assert household_device.name == "Business agreement …0001"
 
 
 @pytest.mark.parametrize(
@@ -326,11 +283,6 @@ async def test_device_name_falls_back_to_masked_ban(
     [
         pytest.param(date(2026, 8, 1), date(2026, 9, 1), id="inside-window"),
         pytest.param(date(2026, 8, 13), date(2026, 9, 1), id="first-day-inclusive"),
-        pytest.param(
-            date(2026, 8, 1),
-            date(2026, 9, 1),
-            id="date-objects",
-        ),
     ],
 )
 async def test_period_window_creates_sensors(
@@ -347,11 +299,9 @@ async def test_period_window_creates_sensors(
     mock_engie_client.return_value.async_get_prices.return_value = build_prices(
         valid_from=valid_from, valid_to=valid_to
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    entity_entries = without_capacity_tariff(
+    entity_entries = price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
     enabled_entries = [
@@ -378,11 +328,9 @@ async def test_period_window_uses_brussels_date(
     mock_engie_client.return_value.async_get_prices.return_value = build_prices(
         valid_from=date(2026, 8, 13), valid_to=date(2026, 8, 14)
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    assert without_capacity_tariff(
+    assert price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 
@@ -404,19 +352,21 @@ async def test_period_window_skips_sensors(
     valid_from: date | None,
     valid_to: date | None,
 ) -> None:
-    """Test no sensors are created when no period covers today (locks in exclusive valid_to)."""
+    """Test no sensors are created when no period covers today, including the day valid_to names."""
     freezer.move_to("2026-08-13T12:00:00+02:00")
     mock_engie_client.return_value.async_get_prices.return_value = build_prices(
         valid_from=valid_from, valid_to=valid_to
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    entity_entries = without_capacity_tariff(
-        er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
+    assert (
+        price_sensors(
+            er.async_entries_for_config_entry(
+                entity_registry, mock_config_entry.entry_id
+            )
+        )
+        == []
     )
-    assert without_capacity_tariff(entity_entries) == []
 
 
 async def test_period_window_refresh_makes_existing_sensors_unavailable(
@@ -431,11 +381,9 @@ async def test_period_window_refresh_makes_existing_sensors_unavailable(
     mock_engie_client.return_value.async_get_prices.return_value = build_prices(
         valid_from=date(2026, 8, 1), valid_to=date(2026, 8, 13)
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    entity_entries = without_capacity_tariff(
+    entity_entries = price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
     enabled_entity_entries = [
@@ -445,9 +393,7 @@ async def test_period_window_refresh_makes_existing_sensors_unavailable(
     ]
     assert enabled_entity_entries
 
-    freezer.tick(timedelta(days=1, seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, timedelta(days=1, seconds=30))
 
     for entity_entry in enabled_entity_entries:
         assert entity_registry.async_get(entity_entry.entity_id) is not None
@@ -456,73 +402,39 @@ async def test_period_window_refresh_makes_existing_sensors_unavailable(
         assert state.state == STATE_UNAVAILABLE
 
 
-def _degraded_slots_empty() -> EngieBePricesData:
-    """Return prices data with no slots or EANs at all."""
-    return EngieBePricesData(slots={}, eans=())
-
-
-def _degraded_period_expired() -> EngieBePricesData:
-    """Return prices data whose only period for the EAN has expired."""
-    return EngieBePricesData(slots={}, eans=(OFFTAKE_ONLY_EAN,))
-
-
-def _degraded_slot_code_absent() -> EngieBePricesData:
-    """Return prices data whose current period has no matching offtake slot."""
-    return EngieBePricesData(
-        slots={
-            (OFFTAKE_ONLY_EAN, "offtake", "OTHER_CODE"): PriceSlot(
-                time_of_use_slot_code="OTHER_CODE",
-                price_value=0.5,
-                price_value_excl_vat=0.5,
-            )
-        },
-        eans=(OFFTAKE_ONLY_EAN,),
-    )
-
-
-def _degraded_ean_absent() -> EngieBePricesData:
-    """Return prices data whose slots belong to a different EAN entirely."""
-    return EngieBePricesData(
-        slots={
-            (OFFTAKE_INJECTION_EAN, "offtake", "TOTAL_HOURS"): PriceSlot(
-                time_of_use_slot_code="TOTAL_HOURS",
-                price_value=0.5,
-                price_value_excl_vat=0.5,
-            )
-        },
-        eans=(OFFTAKE_INJECTION_EAN,),
-    )
-
-
-@pytest.mark.usefixtures("mock_engie_client")
 @pytest.mark.parametrize(
-    "degraded_data",
+    "degraded_prices",
     [
-        pytest.param(_degraded_slots_empty, id="slots-empty"),
-        pytest.param(_degraded_period_expired, id="period-expired"),
-        pytest.param(_degraded_slot_code_absent, id="slot-code-absent"),
-        pytest.param(_degraded_ean_absent, id="ean-absent"),
+        pytest.param(PricesResponse(items=()), id="slots-empty"),
+        pytest.param(build_prices(valid_to=date(2001, 1, 1)), id="period-expired"),
+        pytest.param(
+            PricesResponse(
+                items=(_single_period_prices(OFFTAKE_ONLY_EAN, slot_code="OTHER_CODE"),)
+            ),
+            id="slot-code-absent",
+        ),
+        pytest.param(
+            PricesResponse(items=(_single_period_prices(OFFTAKE_INJECTION_EAN),)),
+            id="ean-absent",
+        ),
     ],
 )
 async def test_available_degrades_for_missing_slot(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    degraded_data: Callable[[], EngieBePricesData],
+    freezer: FrozenDateTimeFactory,
+    degraded_prices: PricesResponse,
 ) -> None:
-    """Test a missing slot key makes the entity unavailable for every degraded-data branch."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+    """Test a price sensor becomes unavailable when a refresh no longer contains its slot."""
+    await setup_entry(hass, mock_config_entry)
+    entity_id = get_entity_id(
+        entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
     )
-    assert entity_id is not None
 
-    coordinator = mock_config_entry.runtime_data.households[BAN].prices
-    coordinator.async_set_updated_data(degraded_data())
-    await hass.async_block_till_done()
+    mock_engie_client.return_value.async_get_prices.return_value = degraded_prices
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL)
 
     state = hass.states.get(entity_id)
     assert state is not None
@@ -545,27 +457,21 @@ async def test_recovering_ban_adds_entities(
         build_prices(),
         EngieBeCommunicationError("boom"),
     ]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     ban_2_unique_id = f"{BAN_2}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
     assert (
-        entity_registry.async_get_entity_id("sensor", DOMAIN, ban_2_unique_id) is None
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, ban_2_unique_id)
+        is None
     )
 
     mock_engie_client.return_value.async_get_prices.side_effect = [
         build_prices(),
         build_prices(),
     ]
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
-    ban_2_entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, ban_2_unique_id
-    )
-    assert ban_2_entity_id is not None
+    ban_2_entity_id = get_entity_id(entity_registry, Platform.SENSOR, ban_2_unique_id)
     entity_entry = entity_registry.async_get(ban_2_entity_id)
     assert entity_entry is not None
     ban_2_device = device_registry.async_get_device_by_identifier(
@@ -587,12 +493,10 @@ async def test_period_gap_heals(
     mock_engie_client.return_value.async_get_prices.return_value = build_prices(
         valid_from=date(2026, 8, 14), valid_to=date(2026, 9, 1)
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     assert (
-        without_capacity_tariff(
+        price_sensors(
             er.async_entries_for_config_entry(
                 entity_registry, mock_config_entry.entry_id
             )
@@ -600,11 +504,9 @@ async def test_period_gap_heals(
         == []
     )
 
-    freezer.tick(timedelta(days=1, seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, timedelta(days=1, seconds=30))
 
-    assert without_capacity_tariff(
+    assert price_sensors(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 
@@ -636,10 +538,8 @@ async def test_new_slot_code_appears(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a new time-of-use slot code adds exactly its incl/excl VAT sensor pair."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    """Test a new time-of-use slot code adds exactly its incl. and excl. VAT sensors."""
+    await setup_entry(hass, mock_config_entry)
 
     count_before = len(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
@@ -653,9 +553,7 @@ async def test_new_slot_code_appears(
     mock_engie_client.return_value.async_get_prices.return_value = _add_offtake_slot(
         build_prices(), OFFTAKE_INJECTION_EAN, extra_slot
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     count_after = len(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
@@ -663,10 +561,12 @@ async def test_new_slot_code_appears(
     assert count_after == count_before + 2
 
     incl_vat_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_NIGHT"
+        Platform.SENSOR,
+        DOMAIN,
+        f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_NIGHT",
     )
     excl_vat_id = entity_registry.async_get_entity_id(
-        "sensor",
+        Platform.SENSOR,
         DOMAIN,
         f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_NIGHT_excl_vat",
     )
@@ -682,17 +582,13 @@ async def test_no_duplicate_entities_on_repeated_refresh(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test refreshing with identical data does not add duplicate entities."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     count_before = len(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     )
 
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     count_after = len(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
@@ -718,9 +614,7 @@ async def test_late_service_point_failure_falls_back(
         build_prices(),
         EngieBeCommunicationError("boom"),
     ]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     mock_engie_client.return_value.async_get_prices.side_effect = _prices_by_ban(
         {BAN: build_prices(), BAN_2: ban_2_prices}
@@ -728,47 +622,32 @@ async def test_late_service_point_failure_falls_back(
     mock_engie_client.return_value.async_get_service_point.side_effect = (
         EngieBeCommunicationError("boom")
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN_2}_{SECOND_ELECTRICITY_EAN}_offtake_TOTAL_HOURS"
+    state = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        f"{BAN_2}_{SECOND_ELECTRICITY_EAN}_offtake_TOTAL_HOURS",
     )
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
     assert state.name.endswith("Offtake price")
 
 
 def _prices_entity_id(entity_registry: er.EntityRegistry, ban: str) -> str:
     """Return the entity_id for a BAN's offtake-only price sensor."""
-    unique_id = f"{ban}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
-    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
-    assert entity_id is not None
-    return entity_id
+    return get_entity_id(
+        entity_registry,
+        Platform.SENSOR,
+        f"{ban}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS",
+    )
 
 
 def _single_ban_prices_response(ean: str, price_value: float) -> PricesResponse:
     """Build a prices response with one offtake slot for the given EAN and price."""
     return PricesResponse(
         items=(
-            EanPrices(
-                ean=ean,
-                periods=(
-                    PricePeriod(
-                        valid_from=date(2000, 1, 1),
-                        valid_to=date(2099, 12, 31),
-                        vat_tariff=6.0,
-                        offtake=(
-                            PriceSlot(
-                                time_of_use_slot_code="TOTAL_HOURS",
-                                price_value=price_value,
-                                price_value_excl_vat=price_value,
-                            ),
-                        ),
-                    ),
-                ),
+            _single_period_prices(
+                ean, price_value=price_value, price_value_excl_vat=price_value
             ),
         )
     )
@@ -789,9 +668,7 @@ async def _setup_two_bans(
             BAN_2: _single_ban_prices_response(OFFTAKE_ONLY_EAN, 0.2),
         }
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
 
 async def test_single_ban_transient_failure_goes_unavailable(
@@ -810,9 +687,7 @@ async def test_single_ban_transient_failure_goes_unavailable(
             BAN_2: EngieBeCommunicationError("boom"),
         }
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     state_ban = hass.states.get(_prices_entity_id(entity_registry, BAN))
     state_ban_2 = hass.states.get(_prices_entity_id(entity_registry, BAN_2))
@@ -835,9 +710,7 @@ async def test_all_bans_fail(
     mock_engie_client.return_value.async_get_prices.side_effect = (
         EngieBeCommunicationError("boom")
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     state_ban = hass.states.get(_prices_entity_id(entity_registry, BAN))
     state_ban_2 = hass.states.get(_prices_entity_id(entity_registry, BAN_2))
@@ -859,9 +732,7 @@ async def test_unexpected_exception_is_not_swallowed(
     await _setup_two_bans(hass, mock_config_entry, mock_engie_client)
 
     mock_engie_client.return_value.async_get_prices.side_effect = ValueError("boom")
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert "Unexpected error fetching" in caplog.text
 
@@ -885,9 +756,7 @@ async def test_failure_and_recovery_are_logged_once(
         }
     )
     caplog.clear()
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert caplog.text.count("Error fetching") == 1
     assert "recovered" not in caplog.text
@@ -899,9 +768,7 @@ async def test_failure_and_recovery_are_logged_once(
             BAN_2: _single_ban_prices_response(OFFTAKE_ONLY_EAN, 0.3),
         }
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert "Error fetching" not in caplog.text
     caplog.clear()
@@ -912,9 +779,7 @@ async def test_failure_and_recovery_are_logged_once(
             BAN_2: _single_ban_prices_response(OFFTAKE_ONLY_EAN, 0.5),
         }
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert caplog.text.count("recovered") == 1
 
@@ -939,9 +804,7 @@ async def test_recovery_after_all_bans_fail(
     mock_engie_client.return_value.async_get_prices.side_effect = (
         EngieBeCommunicationError("boom")
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     mock_engie_client.return_value.async_get_prices.side_effect = _prices_by_ban(
         {
@@ -949,9 +812,7 @@ async def test_recovery_after_all_bans_fail(
             BAN_2: _single_ban_prices_response(OFFTAKE_ONLY_EAN, 0.5),
         }
     )
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     state_ban = hass.states.get(_prices_entity_id(entity_registry, BAN))
     state_ban_2 = hass.states.get(_prices_entity_id(entity_registry, BAN_2))
@@ -977,16 +838,12 @@ async def test_service_point_transient_failure_is_retried(
         EngieBeCommunicationError("boom"),
         ServicePoint(ean_energy_types={bare_ean(OFFTAKE_ONLY_EAN): "GAS"}),
     ]
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
     assert "Fetching service point for …0001 failed" in caplog.text
     assert "…_ID1" not in caplog.text
 
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert mock_engie_client.return_value.async_get_service_point.call_count == 2
 
@@ -1004,27 +861,47 @@ async def test_service_point_success_without_ean_is_cached_once(
     mock_engie_client.return_value.async_get_service_point.side_effect = lambda ean: (
         ServicePoint(ean_energy_types={})
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    freezer.tick(PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert mock_engie_client.return_value.async_get_service_point.call_count == 1
 
 
-GAS_PER_M3_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS_per_m3"
-
-
-async def _advance_time(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
+async def test_service_point_fetched_once_per_meter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Move the clock forward and let the scheduled refreshes finish."""
-    freezer.tick(delta)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    """Test two suffixed EANs of one meter share a single service point fetch."""
+    second_suffix_ean = f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2"
+    mock_engie_client.return_value.async_get_prices.return_value = PricesResponse(
+        items=(
+            _single_period_prices(OFFTAKE_ONLY_EAN),
+            _single_period_prices(second_suffix_ean),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    mock_engie_client.return_value.async_get_service_point.assert_called_once_with(
+        OFFTAKE_ONLY_EAN
+    )
+    expected = str(round(0.2 * GAS_CONVERSION_COEFFICIENT, 6))
+    first_state = hass.states.get(
+        get_entity_id(entity_registry, Platform.SENSOR, GAS_PER_M3_UNIQUE_ID)
+    )
+    second_state = hass.states.get(
+        get_entity_id(
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{second_suffix_ean}_offtake_TOTAL_HOURS_per_m3",
+        )
+    )
+    assert first_state is not None
+    assert first_state.state == expected
+    assert second_state is not None
+    assert second_state.state == expected
 
 
 def _gas_service_point_side_effect(
@@ -1048,19 +925,12 @@ async def _setup_single_gas_ean(
     client.async_get_service_point.side_effect = _gas_service_point_side_effect(
         coefficient
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
 
 def _gas_per_m3_state(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> str:
     """Return the state of the gas price per m³ sensor."""
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, GAS_PER_M3_UNIQUE_ID
-    )
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
+    state = get_state(hass, entity_registry, Platform.SENSOR, GAS_PER_M3_UNIQUE_ID)
     return state.state
 
 
@@ -1093,11 +963,11 @@ async def test_gas_conversion_coefficient_refreshes_daily(
     client.async_get_service_point.side_effect = _gas_service_point_side_effect(
         coefficient
     )
-    await _advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert client.async_get_service_point.call_count == 1
 
-    await _advance_time(hass, freezer, timedelta(days=1))
+    await advance_time(hass, freezer, timedelta(days=1))
 
     assert client.async_get_service_point.call_count == 2
     assert _gas_per_m3_state(hass, entity_registry) == expected_state
@@ -1117,7 +987,7 @@ async def test_failed_daily_coefficient_refresh_is_retried(
     client = mock_engie_client.return_value
 
     client.async_get_service_point.side_effect = EngieBeCommunicationError("boom")
-    await _advance_time(hass, freezer, timedelta(days=1))
+    await advance_time(hass, freezer, timedelta(days=1))
 
     assert client.async_get_service_point.call_count == 2
     assert _gas_per_m3_state(hass, entity_registry) == str(
@@ -1125,10 +995,99 @@ async def test_failed_daily_coefficient_refresh_is_retried(
     )
 
     client.async_get_service_point.side_effect = _gas_service_point_side_effect(12.0)
-    await _advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     assert client.async_get_service_point.call_count == 3
     assert _gas_per_m3_state(hass, entity_registry) == str(0.123456 * 12.0)
+
+
+async def test_slot_without_price_shows_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the price sensors show unknown when the slot carries no price."""
+    client = mock_engie_client.return_value
+    client.async_get_prices.return_value = PricesResponse(
+        items=(
+            _single_period_prices(
+                OFFTAKE_ONLY_EAN, price_value=None, price_value_excl_vat=None
+            ),
+        )
+    )
+    client.async_get_service_point.side_effect = _gas_service_point_side_effect(
+        GAS_CONVERSION_COEFFICIENT
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        get_state(
+            hass, entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        ).state
+        == STATE_UNKNOWN
+    )
+    assert (
+        get_state(hass, entity_registry, Platform.SENSOR, GAS_PER_M3_UNIQUE_ID).state
+        == STATE_UNKNOWN
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "price_value",
+        "price_value_excl_vat",
+        "expected_incl_state",
+        "expected_excl_state",
+    ),
+    [
+        pytest.param(0.2, None, str(0.2), STATE_UNKNOWN, id="excl-vat-missing"),
+        pytest.param(None, 0.19, STATE_UNKNOWN, str(0.19), id="incl-vat-missing"),
+    ],
+)
+async def test_sensor_reading_missing_price_shows_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    price_value: float | None,
+    price_value_excl_vat: float | None,
+    expected_incl_state: str,
+    expected_excl_state: str,
+) -> None:
+    """Test a sensor shows unknown when the price it reads is missing."""
+    client = mock_engie_client.return_value
+    client.async_get_prices.return_value = PricesResponse(
+        items=(
+            _single_period_prices(
+                OFFTAKE_ONLY_EAN,
+                price_value=price_value,
+                price_value_excl_vat=price_value_excl_vat,
+            ),
+        )
+    )
+    client.async_get_service_point.side_effect = _gas_service_point_side_effect(
+        GAS_CONVERSION_COEFFICIENT
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    excl_vat_unique_id = f"{OFFTAKE_TOTAL_HOURS_UNIQUE_ID}_excl_vat"
+    entity_registry.async_update_entity(
+        get_entity_id(entity_registry, Platform.SENSOR, excl_vat_unique_id),
+        disabled_by=None,
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+
+    assert (
+        get_state(
+            hass, entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        ).state
+        == expected_incl_state
+    )
+    assert (
+        get_state(hass, entity_registry, Platform.SENSOR, excl_vat_unique_id).state
+        == expected_excl_state
+    )
 
 
 def _service_points_failing_for(failing_ean: str) -> Callable[[str], ServicePoint]:
@@ -1154,11 +1113,9 @@ async def test_failing_service_point_does_not_refetch_healthy_ones(
     client.async_get_service_point.side_effect = _service_points_failing_for(
         OFFTAKE_INJECTION_EAN
     )
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
+    await setup_entry(hass, mock_config_entry)
 
-    await _advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
 
     fetched = [call.args[0] for call in client.async_get_service_point.call_args_list]
     assert fetched.count(OFFTAKE_ONLY_EAN) == 1
@@ -1176,77 +1133,20 @@ async def test_gas_coefficient_appearing_later_adds_per_m3_sensor(
     await _setup_single_gas_ean(hass, mock_config_entry, mock_engie_client, None)
 
     assert (
-        entity_registry.async_get_entity_id("sensor", DOMAIN, GAS_PER_M3_UNIQUE_ID)
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, GAS_PER_M3_UNIQUE_ID
+        )
         is None
     )
 
     mock_engie_client.return_value.async_get_service_point.side_effect = (
         _gas_service_point_side_effect(GAS_CONVERSION_COEFFICIENT)
     )
-    await _advance_time(hass, freezer, timedelta(days=1))
+    await advance_time(hass, freezer, timedelta(days=1))
 
     assert _gas_per_m3_state(hass, entity_registry) == str(
         0.123456 * GAS_CONVERSION_COEFFICIENT
     )
-
-
-async def test_service_point_fetched_once_per_meter(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test two suffixed EANs of one meter share a single service point fetch."""
-    second_suffix_ean = f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2"
-    mock_engie_client.return_value.async_get_prices.return_value = PricesResponse(
-        items=(
-            _single_period_prices(OFFTAKE_ONLY_EAN),
-            _single_period_prices(second_suffix_ean),
-        )
-    )
-    await setup_entry(hass, mock_config_entry)
-
-    mock_engie_client.return_value.async_get_service_point.assert_called_once_with(
-        OFFTAKE_ONLY_EAN
-    )
-    expected = str(round(0.2 * GAS_CONVERSION_COEFFICIENT, 6))
-    for unique_id in (
-        GAS_PER_M3_UNIQUE_ID,
-        f"{BAN}_{second_suffix_ean}_offtake_TOTAL_HOURS_per_m3",
-    ):
-        entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
-        assert entity_id is not None
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.state == expected
-
-
-@pytest.mark.usefixtures("frozen_afternoon")
-async def test_epex_entities_on_household_device(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-    device_registry: dr.DeviceRegistry,
-) -> None:
-    """Test the EPEX entities belong to the device of their household."""
-    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
-
-    household_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, BAN), mock_config_entry.entry_id
-    )
-    assert household_device is not None
-    epex_entries = [
-        entity_entry
-        for entity_entry in er.async_entries_for_config_entry(
-            entity_registry, mock_config_entry.entry_id
-        )
-        if entity_entry.unique_id.startswith(f"{BAN}_epex_")
-    ]
-    assert len(epex_entries) == 9
-    assert {entity_entry.device_id for entity_entry in epex_entries} == {
-        household_device.id
-    }
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1262,52 +1162,34 @@ async def test_epex_sensors_unknown_during_slot_gap(
     )
     await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
-    hourly_current = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_current_hour"
+    hourly_current_state = get_state(
+        hass, entity_registry, Platform.SENSOR, EPEX_CURRENT_HOUR_UNIQUE_ID
     )
-    assert hourly_current is not None
-    hourly_current_state = hass.states.get(hourly_current)
-    assert hourly_current_state is not None
     assert hourly_current_state.state == STATE_UNKNOWN
 
-    quarter_current = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_current_quarter_hour"
+    quarter_current_state = get_state(
+        hass, entity_registry, Platform.SENSOR, f"{BAN}_epex_current_quarter_hour"
     )
-    assert quarter_current is not None
-    quarter_current_state = hass.states.get(quarter_current)
-    assert quarter_current_state is not None
     assert float(quarter_current_state.state) == pytest.approx(0.15)
 
-    next_hour = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_next_hour"
+    next_hour_state = get_state(
+        hass, entity_registry, Platform.SENSOR, f"{BAN}_epex_next_hour"
     )
-    assert next_hour is not None
-    next_hour_state = hass.states.get(next_hour)
-    assert next_hour_state is not None
     assert float(next_hour_state.state) == pytest.approx(0.16)
 
-    hourly_low = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_low_today_hour"
+    hourly_low_state = get_state(
+        hass, entity_registry, Platform.SENSOR, EPEX_LOW_TODAY_HOUR_UNIQUE_ID
     )
-    assert hourly_low is not None
-    hourly_low_state = hass.states.get(hourly_low)
-    assert hourly_low_state is not None
     assert hourly_low_state.state == STATE_UNKNOWN
 
-    hourly_high = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_high_today_hour"
+    hourly_high_state = get_state(
+        hass, entity_registry, Platform.SENSOR, f"{BAN}_epex_high_today_hour"
     )
-    assert hourly_high is not None
-    hourly_high_state = hass.states.get(hourly_high)
-    assert hourly_high_state is not None
     assert hourly_high_state.state == STATE_UNKNOWN
 
-    quarter_low = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_low_today_quarter_hour"
+    quarter_low_state = get_state(
+        hass, entity_registry, Platform.SENSOR, f"{BAN}_epex_low_today_quarter_hour"
     )
-    assert quarter_low is not None
-    quarter_low_state = hass.states.get(quarter_low)
-    assert quarter_low_state is not None
     assert float(quarter_low_state.state) == pytest.approx(0.01)
 
 
@@ -1322,10 +1204,9 @@ async def test_epex_sensors_update_on_quarter_boundaries(
     freezer.move_to(datetime(2026, 10, 3, 14, 7, tzinfo=BRUSSELS_TIME_ZONE))
     await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
-    quarter_entity_id = entity_registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{BAN}_epex_current_quarter_hour"
+    quarter_entity_id = get_entity_id(
+        entity_registry, Platform.SENSOR, f"{BAN}_epex_current_quarter_hour"
     )
-    assert quarter_entity_id is not None
     before_state = hass.states.get(quarter_entity_id)
     assert before_state is not None
     assert float(before_state.state) == pytest.approx(0.15)
@@ -1341,18 +1222,6 @@ async def test_epex_sensors_update_on_quarter_boundaries(
     assert mock_engie_client.return_value.async_get_epex_prices.call_count == (
         call_count
     )
-
-
-def _epex_state(
-    hass: HomeAssistant, entity_registry: er.EntityRegistry, key: str
-) -> str:
-    """Return the state of one EPEX entity of the dynamic household."""
-    platform = "binary_sensor" if key == "epex_tomorrow_available" else "sensor"
-    entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, f"{BAN}_{key}")
-    assert entity_id is not None
-    state = hass.states.get(entity_id)
-    assert state is not None
-    return state.state
 
 
 @pytest.mark.parametrize(
@@ -1390,8 +1259,18 @@ async def test_epex_sensors_on_dst_days(
         "epex_high_today_quarter_hour": 0.2475,
     }
     for key, value in expected.items():
-        assert float(_epex_state(hass, entity_registry, key)) == pytest.approx(value)
-    assert _epex_state(hass, entity_registry, "epex_tomorrow_available") == STATE_ON
+        assert float(
+            get_state(hass, entity_registry, Platform.SENSOR, f"{BAN}_{key}").state
+        ) == pytest.approx(value)
+    assert (
+        get_state(
+            hass,
+            entity_registry,
+            Platform.BINARY_SENSOR,
+            EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+        ).state
+        == STATE_ON
+    )
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1417,9 +1296,27 @@ async def test_epex_empty_payload_keeps_entities_unknown(
     client.async_get_epex_prices.side_effect = _empty_payload
     await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
-    assert _epex_state(hass, entity_registry, "epex_current_hour") == STATE_UNKNOWN
-    assert _epex_state(hass, entity_registry, "epex_low_today_hour") == STATE_UNKNOWN
-    assert _epex_state(hass, entity_registry, "epex_tomorrow_available") == STATE_OFF
+    assert (
+        get_state(
+            hass, entity_registry, Platform.SENSOR, EPEX_CURRENT_HOUR_UNIQUE_ID
+        ).state
+        == STATE_UNKNOWN
+    )
+    assert (
+        get_state(
+            hass, entity_registry, Platform.SENSOR, EPEX_LOW_TODAY_HOUR_UNIQUE_ID
+        ).state
+        == STATE_UNKNOWN
+    )
+    assert (
+        get_state(
+            hass,
+            entity_registry,
+            Platform.BINARY_SENSOR,
+            EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+        ).state
+        == STATE_OFF
+    )
 
     call_count = client.async_get_epex_prices.call_count
     freezer.tick(EPEX_SCAN_INTERVAL)
@@ -1441,7 +1338,12 @@ async def test_epex_slot_gap_heals_on_next_refresh(
     client = mock_engie_client.return_value
     client.async_get_epex_prices.side_effect = build_epex_payload_with_gap
     await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
-    assert _epex_state(hass, entity_registry, "epex_low_today_hour") == STATE_UNKNOWN
+    assert (
+        get_state(
+            hass, entity_registry, Platform.SENSOR, EPEX_LOW_TODAY_HOUR_UNIQUE_ID
+        ).state
+        == STATE_UNKNOWN
+    )
 
     call_count = client.async_get_epex_prices.call_count
     client.async_get_epex_prices.side_effect = build_epex_payload
@@ -1451,23 +1353,545 @@ async def test_epex_slot_gap_heals_on_next_refresh(
 
     assert client.async_get_epex_prices.call_count == call_count + 1
     assert float(
-        _epex_state(hass, entity_registry, "epex_current_hour")
+        get_state(
+            hass, entity_registry, Platform.SENSOR, EPEX_CURRENT_HOUR_UNIQUE_ID
+        ).state
     ) == pytest.approx(0.16)
     assert float(
-        _epex_state(hass, entity_registry, "epex_low_today_hour")
+        get_state(
+            hass, entity_registry, Platform.SENSOR, EPEX_LOW_TODAY_HOUR_UNIQUE_ID
+        ).state
     ) == pytest.approx(0.01)
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default", "frozen_afternoon")
-async def test_epex_sensors_snapshot(
+@pytest.mark.usefixtures("frozen_afternoon", "mock_engie_client")
+async def test_tou_slot_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a fixed-tariff household gets offtake and injection slot sensors on the weekend."""
+    await setup_entry(hass, mock_config_entry)
+
+    for unique_id in (OFFTAKE_SLOT_UNIQUE_ID, INJECTION_SLOT_UNIQUE_ID):
+        entity_id = get_entity_id(entity_registry, Platform.SENSOR, unique_id)
+        assert entity_registry.async_get(entity_id) == snapshot(
+            name=f"{entity_id}-entry"
+        )
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_slot_sensors_for_dynamic_household(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    snapshot: SnapshotAssertion,
 ) -> None:
-    """Test the sensors of a household with a dynamic tariff."""
-    with patch("homeassistant.components.engie_be._PLATFORMS", [Platform.SENSOR]):
-        await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
+    """Test a dynamic-tariff household gets no slot sensors and fetches no schedules."""
+    await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
-    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+    mock_engie_client.return_value.async_get_tou_schedules.assert_not_called()
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "offtake_schedule",
+    [
+        pytest.param(build_single_rate_tou_schedule(), id="single-rate"),
+        pytest.param(build_single_rate_tou_schedule("offpeak"), id="flat-offpeak"),
+    ],
+)
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_slot_sensors_for_single_code_household(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    offtake_schedule: TouDirectionSchedule,
+) -> None:
+    """Test a household whose supplier schedule has one slot code gets no slot sensors."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=offtake_schedule,
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, INJECTION_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        pytest.param(
+            datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "peak",
+            id="weekday-afternoon",
+        ),
+        pytest.param(
+            datetime(2026, 10, 6, 2, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="after-midnight",
+        ),
+        pytest.param(
+            datetime(2026, 10, 3, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="weekend",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_engie_client")
+async def test_tou_slot_state_at_frozen_time(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    moment: datetime,
+    expected: str,
+) -> None:
+    """Test the slot state at a frozen time, including a slot that crosses midnight."""
+    freezer.move_to(moment)
+    await setup_entry(hass, mock_config_entry)
+
+    offtake_id = get_entity_id(entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert hass.states.get(offtake_id).state == expected
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_injection_sensor_without_injection_schedule(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a meter with only an offtake schedule gets no injection slot sensor."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is not None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, INJECTION_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+async def test_tou_slot_gap_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the slot sensor reports unknown when no slot covers the current time."""
+    freezer.move_to(datetime(2026, 10, 5, 22, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=build_tou_direction_schedule(
+                    weekday=(
+                        TouSlot(start_time="07:00", end_time="22:00", slot_code="peak"),
+                        TouSlot(
+                            start_time="23:00", end_time="07:00", slot_code="offpeak"
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_meter_dropped_from_schedules_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the slot sensor reports unknown once its meter leaves the schedules."""
+    await setup_entry(hass, mock_config_entry)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(items=())
+    )
+
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.state == STATE_UNKNOWN
+
+
+async def test_tou_unknown_slot_code_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unrecognized slot code reports unknown and logs one warning."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=build_bi_horaire_tou_schedule(peak_code="weekend"),
+            ),
+        )
+    )
+    freezer.move_to(datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.state == STATE_UNKNOWN
+    assert caplog.text.count("Unknown time-of-use slot code: weekend") == 1
+
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert caplog.text.count("Unknown time-of-use slot code: weekend") == 1
+
+
+async def test_tou_slot_boundary_wakes_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the slot state changes at the slot boundaries, without a refetch."""
+    freezer.move_to(datetime(2026, 10, 5, 21, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    await setup_entry(hass, mock_config_entry)
+    client = mock_engie_client.return_value
+    offtake_id = get_entity_id(entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert hass.states.get(offtake_id).state == "peak"
+    fetch_count = client.async_get_tou_schedules.call_count
+
+    freezer.move_to(datetime(2026, 10, 5, 22, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(offtake_id).state == "offpeak"
+    assert client.async_get_tou_schedules.call_count == fetch_count
+
+    freezer.move_to(datetime(2026, 10, 5, 23, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(offtake_id).state == "offpeak"
+
+    freezer.move_to(datetime(2026, 10, 6, 7, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(offtake_id).state == "peak"
+
+
+def assert_suffixed_slot_sensor_names(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    *eans: str,
+) -> None:
+    """Assert the slot sensors of the given EANs carry their last 4 EAN digits."""
+    for ean in eans:
+        state = get_state(
+            hass,
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{ean}_supplier_offtake",
+        )
+        assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
+
+
+async def test_tou_duplicate_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test slot sensors get a distinct last-4 EAN suffix when two meters have a slot schedule."""
+    eans = (OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(*eans)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert_suffixed_slot_sensor_names(hass, entity_registry, *eans)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_ean_suffix_next_to_single_rate_meter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a lone slot sensor gets no EAN suffix when the other meter is single-rate."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=(
+                *build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN).items,
+                *build_offtake_tou_schedules(
+                    SECOND_ELECTRICITY_EAN, offtake=build_single_rate_tou_schedule()
+                ).items,
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.name.endswith("Supplier offtake slot")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_second_slot_meter_reloads_with_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a second slot meter appearing later renames the first slot sensor with its EAN suffix."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN)
+    )
+    await setup_entry(hass, mock_config_entry)
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.name.endswith("Supplier offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    first_state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
+    )
+    second_state = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        f"{BAN}_{SECOND_ELECTRICITY_EAN}_supplier_offtake",
+    )
+    assert first_state.name.endswith(f"({bare_ean(OFFTAKE_INJECTION_EAN)[-4:]})")
+    assert second_state.name.endswith(f"({bare_ean(SECOND_ELECTRICITY_EAN)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_second_slot_meter_reloads_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a second slot meter schedules one reload, even across later updates."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN)
+    )
+    await setup_entry(hass, mock_config_entry)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    )
+
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_slot_meter_seen_alone_then_together_renames_with_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test meters seen alone in turn and then together still get suffixed slot sensor names."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(SECOND_ELECTRICITY_EAN)
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+    for ean in (OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN):
+        state = get_state(
+            hass,
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{ean}_supplier_offtake",
+        )
+        assert state.name.endswith("Supplier offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    )
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as mock_reload:
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert_suffixed_slot_sensor_names(
+        hass, entity_registry, OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN
+    )
+
+
+async def test_tou_fetch_failure_makes_slot_sensors_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing ToU fetch only takes the slot sensors unavailable."""
+    await setup_entry(hass, mock_config_entry)
+    entity_id = get_entity_id(entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+
+    mock_engie_client.return_value.async_get_tou_schedules.side_effect = (
+        EngieBeCommunicationError("boom")
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    assert (
+        hass.states.get(
+            get_entity_id(
+                entity_registry, Platform.SENSOR, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+            )
+        ).state
+        != STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_slot_sensors_after_tariff_retry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a pending household that resolves to fixed gets its slot sensors."""
+    client = mock_engie_client.return_value
+    client.async_get_energy_contracts.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+    client.async_get_energy_contracts.side_effect = None
+    client.async_get_energy_contracts.return_value = build_contracts()
+    await advance_time(hass, freezer, CONTRACTS_RETRY_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.state == "offpeak"
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_tou_slot_sensors_without_supplier_schedule(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a meter with only a network schedule gets no supplier slot sensors."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=(
+                TouScheduleItem(
+                    ean_with_suffix=OFFTAKE_INJECTION_EAN,
+                    grid_meter_schedules=(
+                        TouGridMeterSchedule(
+                            grid_meter_number="meter-1",
+                            dgo_tgo=TouSchedule(
+                                active_configuration_id="dgo-config-1",
+                                offtake=build_bi_horaire_tou_schedule(),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "prices_side_effect",
+    [
+        pytest.param(lambda *_: PricesResponse(items=()), id="empty"),
+        pytest.param(EngieBeCommunicationError("boom"), id="fetch-fails"),
+    ],
+)
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_tou_slot_sensors_independent_of_prices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    prices_side_effect: Callable[..., PricesResponse] | Exception,
+) -> None:
+    """Test slot sensors appear when the price list is empty or its fetch fails."""
+    mock_engie_client.return_value.async_get_prices.side_effect = prices_side_effect
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
+    assert state.state == "offpeak"

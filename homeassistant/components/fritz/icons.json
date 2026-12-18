@@ -14,6 +14,9 @@
       }
     },
     "sensor": {
+      "connection_type": {
+        "default": "mdi:wan"
+      },
       "external_ip": {
         "default": "mdi:earth"
       },
@@ -81,6 +84,9 @@
     },
     "dial": {
       "service": "mdi:phone-dial"
+    },
+    "get_mesh_info": {
+      "service": "mdi:lan"
     },
     "reboot": {
       "service": "mdi:refresh"

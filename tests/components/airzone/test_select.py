@@ -7,7 +7,6 @@ from aioairzone.common import AirzoneStages, OperationMode, QAdapt
 from aioairzone.const import (
     API_COLD_ANGLE,
     API_DATA,
-    API_HEAT_ANGLE,
     API_HEAT_STAGE,
     API_MODE,
     API_Q_ADAPT,
@@ -257,7 +256,7 @@ async def test_airzone_select_grille_angle(hass: HomeAssistant) -> None:
             {
                 API_SYSTEM_ID: 1,
                 API_ZONE_ID: 3,
-                API_HEAT_ANGLE: 2,
+                "heatAngle": 2,
             }
         ]
     }

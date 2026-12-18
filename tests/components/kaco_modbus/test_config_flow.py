@@ -11,6 +11,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.kaco_modbus.const import DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -80,7 +81,9 @@ async def test_user_step_success(
         ),
         (lambda: _raising(ModbusTimeoutError("no answer")), "cannot_connect"),
         # The device is already held on different link settings.
-        (lambda: _raising(HomeAssistantError("in use")), "cannot_connect"),
+        (lambda: _raising(ModbusDeviceInUseError("in use")), "device_in_use"),
+        # Only the dedicated error stands for a device already held.
+        (lambda: _raising(HomeAssistantError("other")), "unknown"),
         (lambda: _raising(RuntimeError("boom")), "unknown"),
     ],
 )
@@ -177,9 +180,19 @@ async def test_reconfigure_rejects_a_different_inverter(hass: HomeAssistant) -> 
     assert result["reason"] == "unique_id_mismatch"
 
 
+@pytest.mark.parametrize(
+    ("error", "expected_error"),
+    [
+        pytest.param(ModbusTimeoutError("no answer"), "cannot_connect", id="no_answer"),
+        pytest.param(ModbusDeviceInUseError("in use"), "device_in_use", id="in_use"),
+    ],
+)
 @pytest.mark.usefixtures("mock_temporary_unit", "mock_get_unit")
 async def test_reconfigure_errors_then_recovers(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    error: Exception,
+    expected_error: str,
 ) -> None:
     """Test a failure shows on the reconfigure form, which still completes.
 
@@ -190,13 +203,13 @@ async def test_reconfigure_errors_then_recovers(
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
 
-    with _raising(ModbusTimeoutError("no answer")):
+    with _raising(error):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], MOCK_USER_INPUT
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": expected_error}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {**MOCK_USER_INPUT, CONF_HOST: "192.168.1.101"}

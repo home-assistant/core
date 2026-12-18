@@ -13,7 +13,7 @@ async def test_entry_diagnostics(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     hass_client: ClientSessionGenerator,
-    setup_guardian: None,  # relies on config_entry fixture
+    setup_guardian: None,
 ) -> None:
     """Test config entry diagnostics."""
     data: GuardianData = config_entry.runtime_data

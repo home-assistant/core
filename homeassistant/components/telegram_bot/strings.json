@@ -97,12 +97,25 @@
         "user": "Add allowed chat ID"
       },
       "step": {
-        "user": {
+        "reconfigure": {
           "data": {
-            "chat_id": "Chat ID"
+            "chat_id": "[%key:component::telegram_bot::config_subentries::allowed_chat_ids::step::user::data::chat_id%]",
+            "message_thread_id": "[%key:component::telegram_bot::config_subentries::allowed_chat_ids::step::user::data::message_thread_id%]"
           },
           "data_description": {
-            "chat_id": "ID representing the user or group chat to which messages can be sent."
+            "chat_id": "[%key:component::telegram_bot::config_subentries::allowed_chat_ids::step::user::data_description::chat_id%]",
+            "message_thread_id": "[%key:component::telegram_bot::config_subentries::allowed_chat_ids::step::user::data_description::message_thread_id%]"
+          },
+          "title": "Update chat"
+        },
+        "user": {
+          "data": {
+            "chat_id": "Chat ID",
+            "message_thread_id": "Message thread ID"
+          },
+          "data_description": {
+            "chat_id": "ID representing the user or group chat to which messages can be sent.",
+            "message_thread_id": "Optional Telegram forum topic thread ID. Leave empty for chats without topics or to send to the default thread."
           },
           "description": "Before you proceed, send any message to your bot: [{bot_username}]({bot_url}). This is required because Telegram prevents bots from initiating chats with users.\n\nThen follow these steps to get your chat ID:\n\n1. Open Telegram and start a chat with [{id_bot_username}]({id_bot_url}).\n1. Send any message to the bot.\n1. Your chat ID is in the `ID` field of the bot's response.\n\nMost recent chat: {most_recent_chat}",
           "title": "Add chat"
@@ -193,13 +206,13 @@
       "message": "{telegram_bot} is not loaded"
     },
     "failed_to_load_url": {
-      "message": "Failed to load URL: {error}"
+      "message": "Failed to load {url}: {error}"
     },
     "failed_to_load_url_empty": {
-      "message": "Failed to load URL: the server returned no data."
+      "message": "Failed to load {url}: the server returned no data."
     },
     "failed_to_load_url_status": {
-      "message": "Failed to load URL: the server responded with status code {status_code}."
+      "message": "Failed to load {url}: the server responded with status code {status_code}."
     },
     "invalid_api_key": {
       "message": "The Telegram bot API token is invalid."
@@ -236,6 +249,12 @@
     },
     "platform_setup_failed": {
       "message": "Failed to set up the Telegram bot."
+    }
+  },
+  "issues": {
+    "deprecated_verify_ssl_default": {
+      "description": "A Telegram bot action tried to download a file from {url}, but the SSL certificate of that server could not be verified.\n\nThe action does not set the **Verify SSL** option, so Home Assistant tried the download again without verifying the certificate. This fallback will be removed in a future release, and the action will then fail.\n\nTo resolve this, fix the SSL certificate of the server. Without verification, anyone who can intercept the connection can pretend to be the server, read the credentials set in the action and replace the file. If you accept that risk, for example for a server on your own network, set `verify_ssl: false` in the actions that download from it instead (under **URL options** in the UI). Then restart Home Assistant to clear this issue.",
+      "title": "Telegram bot action downloads from a server with an unverified SSL certificate"
     }
   },
   "options": {
