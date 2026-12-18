@@ -16,7 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.typing import ConfigType
 
-from .conftest import create_config_entry, mock_evohome_api
+from .conftest import create_config_entry, mock_evohome_api, user_id_fixture
 from .const import CACHED_TOKENS, TOKEN_STORE_KEY, USER_ID, USERNAME
 
 NEW_PASSWORD = "new_password"
@@ -141,19 +141,68 @@ async def test_user_flow_no_systems(hass: HomeAssistant, config: ConfigType) -> 
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_user_flow_single_instance(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("username", "logins"),
+    [
+        pytest.param(USERNAME, 0, id="same_username"),
+        pytest.param(f"new_{USERNAME}", 1, id="same_user_id"),
+    ],
+)
+async def test_user_flow_already_configured(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    config: ConfigType,
+    mock_config_entry: MockConfigEntry,
+    mock_token_request: AsyncMock,
+    username: str,
+    logins: int,
 ) -> None:
-    """Test a second account can't be set up."""
+    """Test an account can't be set up twice, by its username or its user id."""
 
     mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    with mock_evohome_api("default"):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config | {CONF_USERNAME: username}
+        )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "single_instance_allowed"
+    assert result["reason"] == "already_configured"
+    assert mock_token_request.call_count == logins
+    assert TOKEN_STORE_KEY not in hass_storage
+
+
+async def test_user_flow_second_account(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    config: ConfigType,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test another account is set up beside the first, with its own token cache."""
+
+    mock_config_entry.add_to_hass(hass)
+    other_user_id = user_id_fixture("h157546")
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with (
+        mock_evohome_api("h157546"),
+        patch("homeassistant.components.evohome.async_setup_entry", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], config | {CONF_USERNAME: f"new_{USERNAME}"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == other_user_id
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 2
+    assert f"{DOMAIN}.{other_user_id}" in hass_storage
+    assert TOKEN_STORE_KEY not in hass_storage
 
 
 async def test_reauth_flow(

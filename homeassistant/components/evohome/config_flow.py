@@ -106,11 +106,13 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            self._async_abort_entries_match({CONF_USERNAME: user_input[CONF_USERNAME]})
             error = await self._async_validate(
                 user_input[CONF_USERNAME], user_input[CONF_PASSWORD]
             )
             if error is None:
                 await self.async_set_unique_id(self._user_id)
+                self._abort_if_unique_id_configured()
                 await self._async_save_tokens()
                 return self.async_create_entry(
                     title=user_input[CONF_USERNAME], data=user_input
@@ -128,6 +130,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Import the configuration from configuration.yaml, once."""
 
+        self._async_abort_entries_match({CONF_USERNAME: import_data[CONF_USERNAME]})
         error = await self._async_validate(
             import_data[CONF_USERNAME], import_data[CONF_PASSWORD]
         )
@@ -137,6 +140,7 @@ class EvohomeConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
 
         await self.async_set_unique_id(self._user_id)
+        self._abort_if_unique_id_configured()
         await self._async_save_tokens()
         return self.async_create_entry(
             title=import_data[CONF_USERNAME], data=import_data

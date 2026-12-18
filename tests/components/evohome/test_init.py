@@ -18,6 +18,7 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import (
     CONF_PASSWORD,
     CONF_SCAN_INTERVAL,
+    CONF_USERNAME,
     EVENT_STATE_CHANGED,
     Platform,
 )
@@ -395,24 +396,36 @@ async def test_import_yaml_keeps_registry_entries(
     assert entity.disabled_by is er.RegistryEntryDisabler.USER
 
 
+@pytest.mark.parametrize(
+    ("changes", "client_setups"),
+    [
+        pytest.param({CONF_PASSWORD: "changed"}, 1, id="same_username"),
+        pytest.param({CONF_USERNAME: "changed@gmail.com"}, 2, id="same_user_id"),
+    ],
+)
 async def test_import_yaml_already_configured(
     hass: HomeAssistant,
     config: ConfigType,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
+    changes: dict[str, str],
+    client_setups: int,
 ) -> None:
-    """Test the YAML configuration is imported only once, but is still deprecated."""
+    """Test the YAML configuration is imported only once, but is still deprecated.
+
+    The import logs in only if no entry has its username.
+    """
 
     mock_config_entry.add_to_hass(hass)
 
     with patch.object(
         ec2.EvohomeClient, "setup", wraps=ec2.EvohomeClient.setup, autospec=True
     ) as mock_setup:
-        await _async_setup_yaml(hass, config | {CONF_PASSWORD: "changed"})
+        await _async_setup_yaml(hass, config | changes)
 
     assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
     assert mock_config_entry.data == config
-    mock_setup.assert_awaited_once()  # by the entry's setup, not by the import
+    assert mock_setup.await_count == client_setups
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert issue_registry.async_get_issue(DOMAIN, "deprecated_yaml")
 
