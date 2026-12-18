@@ -7,7 +7,7 @@ from pystiebeleltron import ControllerModel, StiebelEltronModbusError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.components.stiebel_eltron.const import DOMAIN, UNIT_ID
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -93,7 +93,7 @@ async def test_form_conflicting_link_settings(hass: HomeAssistant) -> None:
     )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -156,6 +156,7 @@ async def test_reconfigure_flow(
     ("side_effect", "expected_error"),
     [
         pytest.param(StiebelEltronModbusError, "cannot_connect", id="cannot_connect"),
+        pytest.param(ModbusDeviceInUseError, "device_in_use", id="device_in_use"),
         pytest.param(Exception, "unknown", id="unknown"),
         # Only the dedicated error stands for a host and port already held
         pytest.param(HomeAssistantError, "unknown", id="unrelated_error"),
@@ -293,6 +294,7 @@ async def test_dhcp_discovery_already_configured(
     ("side_effect", "expected_reason"),
     [
         pytest.param(StiebelEltronModbusError, "cannot_connect", id="cannot_connect"),
+        pytest.param(ModbusDeviceInUseError, "device_in_use", id="device_in_use"),
         pytest.param(Exception, "unknown", id="unknown"),
         # Only the dedicated error stands for a host and port already held
         pytest.param(HomeAssistantError, "unknown", id="unrelated_error"),

@@ -537,11 +537,11 @@
     },
     "deprecated_legacy_door_tilt_state": {
       "description": "The binary sensor `{entity_id}` is deprecated because it has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` is on only when the door or window is tilted.",
-      "title": "Deprecation: {entity_name}"
+      "title": "[%key:component::zwave_js::issues::deprecated_legacy_door_open_state::title%]"
     },
     "deprecated_mains_disconnected": {
       "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7. It has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` has the opposite state: it is on when AC mains power is connected and off when it is disconnected. Invert the triggers and conditions that use `{entity_id}` when you replace it.",
-      "title": "Deprecation: {entity_name}"
+      "title": "[%key:component::zwave_js::issues::deprecated_legacy_door_open_state::title%]"
     },
     "deprecated_ping_action": {
       "description": "The `{action}` action is deprecated and will be removed in Home Assistant 2027.6. Use the **Ping** button entity of each Z-Wave device with the `button.press` action instead, and update any automations or scripts that use `{action}`.",
@@ -560,7 +560,7 @@
               "confirm": "Re-interview device",
               "ignore": "Ignore device config update"
             },
-            "title": "Device configuration file changed: {device_name}"
+            "title": "[%key:component::zwave_js::issues::device_config_file_changed::title%]"
           }
         }
       },
@@ -575,7 +575,7 @@
         "step": {
           "confirm": {
             "description": "A Z-Wave adapter of model {controller_model} was connected to the {config_entry_title} configuration entry. This adapter has a different ID ({new_unique_id}) than the previously connected adapter ({old_unique_id}).\n\nReasons for a different adapter ID could be:\n\n1. The adapter was factory reset using a 3rd party application.\n2. A backup of the adapter's non-volatile memory was restored to the adapter using a 3rd party application.\n3. A different adapter was connected to this configuration entry.\n\nIf a different adapter was connected, you should instead set up a new configuration entry for the new adapter.\n\nIf you are sure that the current adapter is the correct adapter, confirm by pressing Submit. The configuration entry will remember the new adapter ID.",
-            "title": "An unknown adapter was detected"
+            "title": "[%key:component::zwave_js::issues::migrate_unique_id::title%]"
           }
         }
       },

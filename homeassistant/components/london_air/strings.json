@@ -8,6 +8,14 @@
       "required": "Please select at least one location."
     },
     "step": {
+      "reconfigure": {
+        "data": {
+          "locations": "[%key:component::london_air::config::step::user::data::locations%]"
+        },
+        "data_description": {
+          "locations": "[%key:component::london_air::config::step::user::data_description::locations%]"
+        }
+      },
       "user": {
         "data": {
           "locations": "Locations"
