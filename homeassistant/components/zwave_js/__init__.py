@@ -1414,7 +1414,7 @@ async def _async_reload_when_server_answers(
                 # A retry may have started while the probe waited for the server
                 if entry.state is ConfigEntryState.SETUP_RETRY:
                     hass.config_entries.async_schedule_reload(entry.entry_id)
-                return
+                    return
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:

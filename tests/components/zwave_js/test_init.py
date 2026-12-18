@@ -699,6 +699,48 @@ async def test_reload_when_server_answers_during_retry(
     assert client.connect.call_count == 1
 
 
+async def test_reload_when_server_answers_after_failed_retry(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the probe goes on when a setup retry that started during it fails."""
+    connect = client.connect.side_effect
+    await _async_lose_connection(hass, client, listen_block)
+    release_connect = asyncio.Event()
+
+    async def failing_connect() -> None:
+        await release_connect.wait()
+        raise BaseZwaveJSServerError("Server not up")
+
+    async def start_retry(*_: Any) -> None:
+        freezer.tick(timedelta(seconds=3))
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+    client.connect.side_effect = failing_connect
+    get_server_version.side_effect = start_retry
+    await _async_tick(hass, freezer, 2)
+
+    assert integration.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+    release_connect.set()
+    # The setup retry runs as a background task
+    for _ in range(20):
+        await hass.async_block_till_done()
+
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    client.connect.side_effect = connect
+    get_server_version.side_effect = None
+    await _async_tick(hass, freezer, 2)
+
+    assert integration.state is ConfigEntryState.LOADED
+
+
 @pytest.mark.parametrize("method", ["async_remove", "async_unload"])
 async def test_reload_when_server_answers_stops(
     hass: HomeAssistant,
