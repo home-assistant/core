@@ -4,7 +4,8 @@
 import asyncio
 from collections.abc import Mapping
 import logging
-from typing import Any, MappingProxyType, cast, override
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, cast, override
 
 import probatio
 from satel_integra import (
@@ -305,7 +306,7 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_resource_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Discover panel resources with progress reporting."""
+        """Scan the panel with progress reporting."""
         assert self._scan_task is not None
         if self._scan_task.done():
             return self.async_show_progress_done(
@@ -375,7 +376,9 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return self._async_create_panel_entry()
 
-        assert self._scan_task is not None
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
         result = self._scan_task.result()
         subentries = _scan_result_to_subentries(result) if result is not None else []
         if not subentries:
@@ -416,10 +419,10 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         """Choose what to reconfigure."""
         return self.async_show_menu(
             step_id="reconfigure",
-            menu_options=["connection", "discover_resources"],
+            menu_options=["connection", "rediscover_resources"],
         )
 
-    async def async_step_discover_resources(
+    async def async_step_rediscover_resources(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Start discovery using the existing panel connection."""
@@ -436,9 +439,9 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             eager_start=False,
         )
         self._scan_action = "scanning_partitions"
-        return await self.async_step_resource_discovery()
+        return await self.async_step_scan()
 
-    async def async_step_finish_reconfigure_discovery(
+    async def async_step_finish_discovery(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Add missing resources after a complete discovery scan."""
@@ -449,7 +452,6 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         ):
             return self.async_abort(reason="discovery_unavailable")
         assert self._scan_task is not None
-
         try:
             result = self._scan_task.result()
         except Exception:
