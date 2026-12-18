@@ -1,0 +1,107 @@
+# serializer version: 1
+# name: test_entry_diagnostics
+  dict({
+    'data': dict({
+      'authorities': dict({
+        'Barnet': dict({
+          'centre_latitude': '51.60904',
+          'centre_latitude_wgs84': None,
+          'centre_longitude': '-0.20629',
+          'centre_longitude_wgs84': None,
+          'code': '3',
+          'name': 'Barnet',
+          'sites': list([
+            dict({
+              'latitude': '51.61000',
+              'latitude_wgs84': None,
+              'longitude': '-0.20500',
+              'longitude_wgs84': None,
+              'number_of_pollutants': 0,
+              'pollutants': list([
+              ]),
+              'site_code': 'BA1',
+              'site_name': 'Barnet Test Site',
+              'site_type': 'Background',
+              'status': 'no_species_data',
+              'updated': '2017-08-03T03:00:00+01:00',
+            }),
+          ]),
+          'status': 'Low',
+        }),
+        'City of London': dict({
+          'centre_latitude': '51.51333',
+          'centre_latitude_wgs84': '6712603.132989',
+          'centre_longitude': '-0.088947',
+          'centre_longitude_wgs84': '-9901.534748',
+          'code': '7',
+          'name': 'City of London',
+          'sites': list([
+          ]),
+          'status': None,
+        }),
+        'Merton': dict({
+          'centre_latitude': '51.415672',
+          'centre_latitude_wgs84': '6695153.285882',
+          'centre_longitude': '-0.191814',
+          'centre_longitude_wgs84': '-21352.636807',
+          'code': '24',
+          'name': 'Merton',
+          'sites': list([
+            dict({
+              'latitude': '51.4161384794862',
+              'latitude_wgs84': '6695236.54926',
+              'longitude': '-0.192230805042824',
+              'longitude_wgs84': '-21399.0353321',
+              'number_of_pollutants': 1,
+              'pollutants': list([
+                dict({
+                  'code': 'PM10',
+                  'description': 'PM10 Particulate',
+                  'index': '2',
+                  'index_source': 'Trigger',
+                  'quality': 'Low',
+                  'summary': 'PM10 is Low',
+                }),
+              ]),
+              'site_code': 'ME2',
+              'site_name': 'Merton Road',
+              'site_type': 'Roadside',
+              'status': 'Low',
+              'updated': '2017-08-03T03:00:00+01:00',
+            }),
+            dict({
+              'latitude': '51.40162',
+              'latitude_wgs84': '6692543.79001',
+              'longitude': '-0.19589212',
+              'longitude_wgs84': '-21810.7165116',
+              'number_of_pollutants': 1,
+              'pollutants': list([
+                dict({
+                  'code': 'NO2',
+                  'description': 'Nitrogen Dioxide',
+                  'index': '1',
+                  'index_source': 'Measurement',
+                  'quality': 'Low',
+                  'summary': 'NO2 is Low',
+                }),
+              ]),
+              'site_code': 'ME9',
+              'site_name': 'Morden Civic Centre 2',
+              'site_type': 'Roadside',
+              'status': 'Low',
+              'updated': '2017-08-03T03:00:00+01:00',
+            }),
+          ]),
+          'status': 'Low',
+        }),
+      }),
+      'group_name': 'London',
+      'time_to_live': 38,
+    }),
+    'entry_data': dict({
+      'locations': list([
+        'Merton',
+      ]),
+    }),
+  })
+# ---
