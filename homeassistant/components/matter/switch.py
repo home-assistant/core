@@ -129,7 +129,7 @@ class MatterGenericCommandSwitch(MatterSwitch):
             # custom command defined to set the new value
             await self.send_device_command(
                 self.entity_description.on_command(),
-                self.entity_description.command_timeout,
+                timed_request_timeout_ms=self.entity_description.command_timeout,
             )
 
     @override
@@ -138,7 +138,7 @@ class MatterGenericCommandSwitch(MatterSwitch):
         if self.entity_description.off_command:
             await self.send_device_command(
                 self.entity_description.off_command(),
-                self.entity_description.command_timeout,
+                timed_request_timeout_ms=self.entity_description.command_timeout,
             )
 
     @callback
@@ -149,22 +149,6 @@ class MatterGenericCommandSwitch(MatterSwitch):
         if value_convert := self.entity_description.device_to_ha:
             value = value_convert(value)
         self._attr_is_on = value
-
-    @override
-    async def send_device_command(
-        self,
-        command: ClusterCommand,
-        command_timeout: int | None = None,
-        **kwargs: Any,
-    ) -> None:
-        """Send device command with timeout."""
-        await self.matter_client.send_device_command(
-            node_id=self._endpoint.node.node_id,
-            endpoint_id=self._endpoint.endpoint_id,
-            command=command,
-            timed_request_timeout_ms=command_timeout,
-            **kwargs,
-        )
 
 
 class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
@@ -182,7 +166,6 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="evse_circuit_capacity_unknown",
-                translation_placeholders={"name": str(self.name)},
             )
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
@@ -190,7 +173,7 @@ class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
                 minimumChargeCurrent=min(EVSE_MINIMUM_CHARGE_CURRENT, circuit_capacity),
                 maximumChargeCurrent=circuit_capacity,
             ),
-            self.entity_description.command_timeout,
+            timed_request_timeout_ms=self.entity_description.command_timeout,
         )
 
 
@@ -615,7 +598,7 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(
-            custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+            custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         vendor_id=(4447,),
     ),

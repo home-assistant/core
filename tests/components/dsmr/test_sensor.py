@@ -84,9 +84,6 @@ async def test_default_setup(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -115,7 +112,7 @@ async def test_default_setup(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -346,9 +343,6 @@ async def test_setup_only_energy(
         "dsmr_version": "2.2",
         "serial_id": "1234",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -366,7 +360,7 @@ async def test_setup_only_energy(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -400,9 +394,6 @@ async def test_v4_meter(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -423,7 +414,7 @@ async def test_v4_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -466,9 +457,6 @@ async def test_v5_meter(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -489,7 +477,7 @@ async def test_v5_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -523,9 +511,6 @@ async def test_luxembourg_meter(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -557,7 +542,7 @@ async def test_luxembourg_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -592,9 +577,6 @@ async def test_luxembourg_smarty_encrypted_meter(
         "serial_id_gas": "5678",
         "encryption_key": "aabbccddeeff00112233445566778899",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -626,7 +608,7 @@ async def test_luxembourg_smarty_encrypted_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -668,9 +650,6 @@ async def test_austrian_sagemcom_encrypted_meter(
         "serial_id_gas": None,
         "encryption_key": "aabbccddeeff00112233445566778899",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -703,7 +682,6 @@ async def test_austrian_sagemcom_encrypted_meter(
         domain="dsmr",
         unique_id="/dev/ttyUSB0",
         data=entry_data,
-        options=entry_options,
     )
 
     mock_entry.add_to_hass(hass)
@@ -743,9 +721,6 @@ async def test_eonhu_meter(
         "dsmr_version": "5EONHU",
         "serial_id": "1234",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -766,7 +741,7 @@ async def test_eonhu_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -800,9 +775,6 @@ async def test_belgian_meter(
         "dsmr_version": "5B",
         "serial_id": "1234",
         "serial_id_gas": None,
-    }
-    entry_options = {
-        "time_between_update": 0,
     }
 
     telegram = Telegram()
@@ -928,7 +900,7 @@ async def test_belgian_meter(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -962,9 +934,6 @@ async def test_belgian_meter_alt(
         "dsmr_version": "5B",
         "serial_id": "1234",
         "serial_id_gas": None,
-    }
-    entry_options = {
-        "time_between_update": 0,
     }
 
     telegram = Telegram()
@@ -1066,7 +1035,7 @@ async def test_belgian_meter_alt(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -1100,9 +1069,6 @@ async def test_belgian_meter_mbus(
         "dsmr_version": "5B",
         "serial_id": "1234",
         "serial_id_gas": None,
-    }
-    entry_options = {
-        "time_between_update": 0,
     }
 
     telegram = Telegram()
@@ -1179,7 +1145,7 @@ async def test_belgian_meter_mbus(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -1213,9 +1179,6 @@ async def test_belgian_meter_low(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1225,7 +1188,7 @@ async def test_belgian_meter_low(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -1259,9 +1222,6 @@ async def test_swedish_meter(
         "serial_id": None,
         "serial_id_gas": None,
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1286,7 +1246,6 @@ async def test_swedish_meter(
         domain="dsmr",
         unique_id="/dev/ttyUSB0",
         data=entry_data,
-        options=entry_options,
     )
 
     mock_entry.add_to_hass(hass)
@@ -1320,9 +1279,6 @@ async def test_easymeter(
         "serial_id": None,
         "serial_id_gas": None,
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1347,7 +1303,6 @@ async def test_easymeter(
         domain="dsmr",
         unique_id="/dev/ttyUSB0",
         data=entry_data,
-        options=entry_options,
     )
 
     mock_entry.add_to_hass(hass)
@@ -1537,9 +1492,6 @@ async def test_reconnect(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1568,7 +1520,7 @@ async def test_reconnect(
     protocol.wait_closed = wait_closed
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -1623,9 +1575,6 @@ async def test_gas_meter_providing_energy_reading(
         "serial_id": "1234",
         "serial_id_gas": "5678",
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1641,7 +1590,7 @@ async def test_gas_meter_providing_energy_reading(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     mock_entry.add_to_hass(hass)
@@ -1671,9 +1620,6 @@ async def test_heat_meter_mbus(
         "serial_id": "1234",
         "serial_id_gas": None,
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1694,7 +1640,7 @@ async def test_heat_meter_mbus(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     hass.loop.set_debug(True)
@@ -1729,9 +1675,6 @@ async def test_heat_cool_meter_mbus(
         "serial_id": "1234",
         "serial_id_gas": None,
     }
-    entry_options = {
-        "time_between_update": 0,
-    }
 
     telegram = Telegram()
     telegram.add(
@@ -1752,7 +1695,7 @@ async def test_heat_cool_meter_mbus(
     )
 
     mock_entry = MockConfigEntry(
-        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data, options=entry_options
+        domain="dsmr", unique_id="/dev/ttyUSB0", data=entry_data
     )
 
     hass.loop.set_debug(True)
@@ -2229,3 +2172,153 @@ def test_parse_eso_lt_telegram() -> None:
     assert telegram.CURRENT_ELECTRICITY_USAGE.value == Decimal("0.145")
     assert telegram.INSTANTANEOUS_VOLTAGE_L1.value == Decimal("243.0")
     assert telegram.INSTANTANEOUS_CURRENT_L1.value == 1
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    (
+        "version",
+        "specification",
+        "telegram_text",
+        "expected_entities",
+        "missing_entities",
+    ),
+    [
+        (
+            "5SWISS",
+            "SWISS",
+            (
+                "/ISK5\\2MT382-1000\r\n"
+                "\r\n"
+                "0-0:1.0.0(240101120000W)\r\n"
+                "0-0:0.0.0(12345678)\r\n"
+                "1-0:1.8.0(000123.456*kWh)\r\n"
+                "1-0:1.8.1(000100.000*kWh)\r\n"
+                "1-0:1.8.2(000023.456*kWh)\r\n"
+                "0-0:96.14.0(0001)\r\n"
+                "1-0:96.7.21(2)\r\n"
+                "!CF92\r\n"
+            ),
+            {
+                "electricity_imported_total": "123.456",
+                "electricity_used_tariff_1": "100.0",
+                "short_power_failure_count": "2.0",
+            },
+            {"electricity_exported_total"},
+        ),
+        (
+            "ISKRA_IE",
+            "ISKRA_IE",
+            (
+                "/ISK5\\2MT382-1000\r\n"
+                "\r\n"
+                "0-0:1.0.0(240101120000W)\r\n"
+                "1-0:1.8.1(000100.000*kWh)\r\n"
+                "1-0:1.8.2(000023.456*kWh)\r\n"
+                "1-0:2.8.1(000010.000*kWh)\r\n"
+                "1-0:2.8.2(000002.000*kWh)\r\n"
+                "0-0:96.14.0(0001)\r\n"
+                "1-0:1.7.0(00.145*kW)\r\n"
+            ),
+            {
+                "electricity_used_tariff_1": "100.0",
+                "electricity_delivered_tariff_1": "10.0",
+                "current_electricity_usage": "0.145",
+            },
+            {
+                "electricity_imported_total",
+                "electricity_exported_total",
+                "short_power_failure_count",
+            },
+        ),
+    ],
+)
+async def test_swiss_and_iskra_meter_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    dsmr_connection_fixture: tuple[MagicMock, MagicMock, MagicMock],
+    version: str,
+    specification: str,
+    telegram_text: str,
+    expected_entities: dict[str, str],
+    missing_entities: set[str],
+) -> None:
+    """Test profile-specific entities with telegrams parsed by dsmr-parser."""
+    (connection_factory, _transport, _protocol) = dsmr_connection_fixture
+    telegram = TelegramParser(getattr(telegram_specifications, specification)).parse(
+        telegram_text, throw_ex=True
+    )
+
+    entry = MockConfigEntry(
+        domain="dsmr",
+        unique_id="/dev/ttyUSB0",
+        data={
+            "port": "/dev/ttyUSB0",
+            "dsmr_version": version,
+            "serial_id": "1234",
+        },
+        options={"time_between_update": 0},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    telegram_callback = connection_factory.call_args_list[0][0][2]
+    telegram_callback(telegram)
+    await hass.async_block_till_done()
+
+    for entity_key, expected_state in expected_entities.items():
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", "dsmr", f"1234_{entity_key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected_state
+
+    for entity_key in missing_entities:
+        assert (
+            entity_registry.async_get_entity_id("sensor", "dsmr", f"1234_{entity_key}")
+            is None
+        )
+
+
+def test_swiss_and_iskra_sensor_support() -> None:
+    """Guard profile allowlists, including disabled-by-default Swiss counters."""
+    sensors = {sensor.key: sensor for sensor in SENSORS}
+
+    for key in (
+        "electricity_active_tariff",
+        "electricity_used_tariff_1",
+        "electricity_used_tariff_2",
+        "electricity_delivered_tariff_1",
+        "electricity_delivered_tariff_2",
+    ):
+        versions = sensors[key].dsmr_versions
+        assert versions is not None
+        assert {"5SWISS", "ISKRA_IE"} <= versions
+
+    versions = sensors["electricity_imported_total"].dsmr_versions
+    assert versions is not None
+    assert "5SWISS" in versions
+    assert "ISKRA_IE" not in versions
+
+    versions = sensors["electricity_exported_total"].dsmr_versions
+    assert versions is not None
+    assert "5SWISS" not in versions
+    assert "ISKRA_IE" not in versions
+
+    for key in (
+        "short_power_failure_count",
+        "long_power_failure_count",
+        "voltage_sag_l1_count",
+        "voltage_sag_l2_count",
+        "voltage_sag_l3_count",
+        "voltage_swell_l1_count",
+        "voltage_swell_l2_count",
+        "voltage_swell_l3_count",
+    ):
+        versions = sensors[key].dsmr_versions
+        assert versions is not None
+        assert "5SWISS" in versions
+        assert "ISKRA_IE" not in versions

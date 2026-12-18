@@ -6,9 +6,7 @@ from typing import cast
 
 from awesomeversion import AwesomeVersion
 from zwave_js_server.const import (
-    CURRENT_STATE_PROPERTY,
     CURRENT_VALUE_PROPERTY,
-    TARGET_STATE_PROPERTY,
     TARGET_VALUE_PROPERTY,
     CommandClass,
 )
@@ -30,17 +28,14 @@ from .button import DISCOVERY_SCHEMAS as BUTTON_SCHEMAS
 from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
-    COVER_POSITION_PROPERTY_KEYS,
-    COVER_TILT_PROPERTY_KEYS,
     LOGGER,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+    SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
+    WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
+    WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
-from .discovery_data_template import (
-    ConfigurableFanValueMappingDataTemplate,
-    CoverTiltDataTemplate,
-    FanValueMapping,
-    FixedFanValueMappingDataTemplate,
-)
+from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
+from .discovery_data_template import CoverTiltDataTemplate
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
@@ -70,6 +65,7 @@ from .switch import DISCOVERY_SCHEMAS as SWITCH_SCHEMAS
 NEW_DISCOVERY_SCHEMAS: dict[Platform, list[NewZWaveDiscoverySchema]] = {
     Platform.BINARY_SENSOR: BINARY_SENSOR_SCHEMAS,
     Platform.CLIMATE: CLIMATE_SCHEMAS,
+    Platform.COVER: COVER_SCHEMAS,
     Platform.EVENT: EVENT_SCHEMAS,
     Platform.FAN: FAN_SCHEMAS,
     Platform.HUMIDIFIER: HUMIDIFIER_SCHEMAS,
@@ -136,12 +132,6 @@ class ZWaveDiscoverySchema:
     discovery_suppressed: bool = False
 
 
-SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_MULTILEVEL},
-    property={TARGET_VALUE_PROPERTY},
-    type={ValueType.NUMBER},
-)
-
 SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
 )
@@ -152,236 +142,10 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     property_key={None},
 )
 
-WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_POSITION_PROPERTY_KEYS,
-)
-
-WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.WINDOW_COVERING},
-    property={CURRENT_VALUE_PROPERTY},
-    property_key=COVER_TILT_PROPERTY_KEYS,
-)
-
 # For device class mapping see:
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # Honeywell 39358 In-Wall Fan Control using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0039},
-        product_id={0x3131},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Control - 12730 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3034},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 33), (34, 67), (68, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 14314 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={
-            0x3131,
-            0x3138,  # 14314 / ZW4002
-        },
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 14287 / 55258 / ZW4002
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3337},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
-        ),
-    ),
-    # GE/Jasco - In-Wall Smart Fan Controls - 58446 / ZWA4013
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x0063},
-        product_id={0x3533},
-        product_type={0x4944},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
-        ),
-    ),
-    # Leviton ZW4SF fan controllers using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x001D},
-        product_id={0x0002},
-        product_type={0x0038},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 25), (26, 50), (51, 75), (76, 99)]),
-        ),
-    ),
-    # Leviton VRF01 fan controllers using switch multilevel CC
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x001D},
-        product_id={0x0209, 0x0334},
-        product_type={0x1001},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(speeds=[(1, 32), (33, 66), (67, 99)]),
-        ),
-    ),
-    # Inovelli LZW36 light / fan controller combo using switch multilevel CC
-    # The fan is endpoint 2, the light is endpoint 1.
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x031E},
-        product_id={0x0001},
-        product_type={0x000E},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            endpoint={2},
-            property={CURRENT_VALUE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        data_template=FixedFanValueMappingDataTemplate(
-            FanValueMapping(
-                presets={1: "breeze"}, speeds=[(2, 33), (34, 66), (67, 99)]
-            ),
-        ),
-    ),
-    # HomeSeer HS-FC200+
-    ZWaveDiscoverySchema(
-        platform=Platform.FAN,
-        hint="has_fan_value_mapping",
-        manufacturer_id={0x000C},
-        product_id={0x0001},
-        product_type={0x0203},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=ConfigurableFanValueMappingDataTemplate(
-            configuration_option=ZwaveValueID(
-                property_=5, command_class=CommandClass.CONFIGURATION, endpoint=0
-            ),
-            configuration_value_to_fan_value_mapping={
-                0: FanValueMapping(speeds=[(1, 33), (34, 66), (67, 99)]),
-                1: FanValueMapping(speeds=[(1, 24), (25, 49), (50, 74), (75, 99)]),
-            },
-        ),
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to roller blind (0, 1)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={0, 1},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to gate (3, 4)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="gate",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={3, 4},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to venetian blind (2)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind_tilt",
-        manufacturer_id={0x010F},
-        product_id={0x1000, 0x1001},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        data_template=CoverTiltDataTemplate(
-            current_tilt_value_id=ZwaveValueID(
-                property_="fibaro",
-                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
-                endpoint=0,
-                property_key="venetianBlindsTilt",
-            ),
-            target_tilt_value_id=ZwaveValueID(
-                property_="fibaro",
-                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
-                endpoint=0,
-                property_key="venetianBlindsTilt",
-            ),
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.MANUFACTURER_PROPRIETARY},
-                property={"fibaro"},
-                property_key={"venetianBlindsTilt"},
-            ),
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={2},
-            ),
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR222
-    # Operating mode (10) set to venetian blind (2)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x010F},
-        product_type={0x0301, 0x0302},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={10},
-                endpoint={0},
-                value={2},
-            )
-        ],
-    ),
     # Fibaro Shutter Fibaro FGR223
     # Combine both switch_multilevel endpoints into blind_tilt
     # if operating mode (151) is set to venetian blind (2)
@@ -543,92 +307,6 @@ DISCOVERY_SCHEMAS = [
         product_type={0x0003},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     ),
-    # Aeotec Nano Shutter ZW141
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0371},
-        product_id={0x008D},
-        product_type={0x0003, 0x0103, 0x0203},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Qubino flush shutter
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0159},
-        product_id={0x0052, 0x0053},
-        product_type={0x0003},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Graber/Bali/Spring Fashion Covers
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x026E},
-        product_id={0x5A31},
-        product_type={0x4353},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # iBlinds v2 window blind motor
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind",
-        manufacturer_id={0x0287},
-        product_id={0x000D},
-        product_type={0x0003},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Merten 507801 Connect Roller Shutter
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={0, 1},
-            type={ValueType.NUMBER},
-        ),
-        assumed_state=True,
-    ),
-    # Merten 507801 Connect Roller Shutter.
-    # Disable endpoint 2, as it has no practical function. CC: Switch_Multilevel
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x007A},
-        product_id={0x0001},
-        product_type={0x8003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        assumed_state=True,
-        entity_registry_enabled_default=False,
-    ),
-    # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shade",
-        manufacturer_id={0x045A},
-        product_id={0x0507},
-        product_type={0x0904},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Simon IO: Roller Blind (700 Series)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0267},
-        product_id={0x0000},
-        product_type={0x0102},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
     # Vision Security ZL7432 In Wall Dual Relay Switch
     ZWaveDiscoverySchema(
         platform=Platform.SWITCH,
@@ -669,18 +347,6 @@ DISCOVERY_SCHEMAS = [
     ),
     # ====== START OF GENERIC MAPPING SCHEMAS =======
     # cover
-    # window coverings
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="window_covering",
-        primary_value=WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
-    ),
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="window_covering",
-        primary_value=WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        absent_values=[WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA],
-    ),
     ZWaveDiscoverySchema(
         platform=Platform.COVER,
         hint="multilevel_switch",
@@ -695,24 +361,6 @@ DISCOVERY_SCHEMAS = [
         absent_values=[
             WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
             WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
-        ],
-    ),
-    # cover
-    # motorized barriers
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="motorized_barrier",
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.BARRIER_OPERATOR},
-            property={CURRENT_STATE_PROPERTY},
-            type={ValueType.NUMBER},
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.BARRIER_OPERATOR},
-                property={TARGET_STATE_PROPERTY},
-                type={ValueType.NUMBER},
-            ),
         ],
     ),
     # fan
