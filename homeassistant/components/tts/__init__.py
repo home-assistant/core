@@ -1521,7 +1521,7 @@ class TextToSpeechUrlView(HomeAssistantView):
             )
         except HomeAssistantError as err:
             _LOGGER.error("Error on init tts: %s", err)
-            return self.json({"error": err}, HTTPStatus.BAD_REQUEST)
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
 
         stream.async_set_message(message)
 
