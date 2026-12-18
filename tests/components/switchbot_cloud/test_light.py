@@ -517,7 +517,8 @@ async def test_rgbicww_ceiling_light_status(
         ColorMode.RGB
     ]
     assert LightEntityCapabilityAttribute.EFFECT_LIST not in main.attributes
-    assert len(color.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 26
+    assert len(color.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 27
+    assert EFFECT_OFF in color.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]
     if main_state == STATE_ON:
         assert main.attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
         assert main.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3000

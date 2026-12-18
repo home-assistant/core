@@ -462,7 +462,7 @@ class SwitchBotCloudRGBICWWCeilingColorLight(SwitchBotCloudRGBICWWCeilingLight):
     _attr_supported_color_modes = {ColorMode.RGB}
     _attr_color_mode = ColorMode.RGB
     _attr_supported_features = LightEntityFeature.EFFECT
-    _attr_effect_list = list(_LIGHT_EFFECTS)
+    _attr_effect_list = [EFFECT_OFF, *_LIGHT_EFFECTS]
 
     _turn_on_command = RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT
     _turn_off_command = RGBICWWCeilingLightCommands.TURN_OFF_COLOR_LIGHT
