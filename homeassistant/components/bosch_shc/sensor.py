@@ -78,7 +78,6 @@ PURITY_RATING_SENSOR = "purity_rating"
 POWER_SENSOR = "power"
 ENERGY_SENSOR = "energy"
 ENERGY_YIELD_SENSOR = "energy_yield"
-POWER_YIELD_SENSOR = "power_yield"
 COMMUNICATION_QUALITY_SENSOR = "communication_quality"
 FLOOR_TEMPERATURE_SENSOR = "floor_temperature"
 SIREN_BATTERY_SENSOR = "siren_battery"
@@ -302,21 +301,6 @@ _ENERGY_YIELD_DESCRIPTION: SHCSensorEntityDescription[_YieldDevice] = (
         ),
     )
 )
-_POWER_YIELD_DESCRIPTION: SHCSensorEntityDescription[_YieldDevice] = (
-    SHCSensorEntityDescription(
-        key=POWER_YIELD_SENSOR,
-        translation_key=POWER_YIELD_SENSOR,
-        device_class=SensorDeviceClass.POWER,
-        state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UnitOfPower.WATT,
-        suggested_display_precision=1,
-        value_fn=lambda device: (
-            None
-            if device.powerconsumption is None
-            else max(-device.powerconsumption, 0.0)
-        ),
-    )
-)
 _COMPACT_POWER_DESCRIPTION: SHCSensorEntityDescription[SHCSmartPlugCompact] = (
     SHCSensorEntityDescription(
         key=POWER_SENSOR,
@@ -530,12 +514,11 @@ async def async_setup_entry(
         SHCSensor(
             hass,
             device,
-            description,
+            _ENERGY_YIELD_DESCRIPTION,
             shc_info.unique_id,
             config_entry.entry_id,
         )
         for device in yield_devices
-        for description in (_ENERGY_YIELD_DESCRIPTION, _POWER_YIELD_DESCRIPTION)
     )
 
     entities.extend(

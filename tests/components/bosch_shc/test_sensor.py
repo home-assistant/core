@@ -556,14 +556,11 @@ async def test_pv_yield_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """A plug in Mini-PV mode reports yield energy and positive yield power."""
+    """A plug in Mini-PV mode reports its yield energy."""
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("sensor.smart_plug_energy_yield").state == "2.5"
-    assert hass.states.get("sensor.smart_plug_power_yield").state == "120.0"
     assert hass.states.get("sensor.compact_pv_energy_yield").state == "0.5"
-    # Net consumption means no production.
-    assert hass.states.get("sensor.compact_pv_power_yield").state == "0.0"
 
 
 @pytest.mark.parametrize(
@@ -578,4 +575,3 @@ async def test_plug_without_pv_has_no_yield_sensors(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("sensor.smart_plug_energy_yield") is None
-    assert hass.states.get("sensor.smart_plug_power_yield") is None
