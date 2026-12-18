@@ -6,6 +6,7 @@ import dataclasses
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
@@ -9294,6 +9295,55 @@ async def test_usb_rediscovery_keeps_prompt_of_remaining_entry(
     assert len(flows) == 1
     assert flows[0]["flow_id"] == flow_id
     assert flows[0]["step_id"] == "confirm_usb_migration"
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+@pytest.mark.parametrize("stored_adapter", [False, True])
+async def test_usb_rediscovery_after_entry_removed_during_stored_adapter_check(
+    hass: HomeAssistant, stored_adapter: bool
+) -> None:
+    """Test the adapter is offered when its non-app entry is removed during the check."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://localhost:3000"},
+        title=TITLE,
+        unique_id="1234",
+    )
+    entry.add_to_hass(hass)
+    check_started = threading.Event()
+    release_check = threading.Event()
+
+    def is_stored_adapter(device: str, usb_paths: list[str]) -> bool:
+        check_started.set()
+        assert release_check.wait(10)
+        return stored_adapter
+
+    # A function, not a mock, so the check runs in the executor
+    with patch(
+        "homeassistant.components.zwave_js.config_flow._is_stored_adapter",
+        is_stored_adapter,
+    ):
+        assert await async_setup_component(hass, "usb", {})
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        assert await hass.async_add_executor_job(check_started.wait, 10)
+        await hass.config_entries.async_remove(entry.entry_id)
+        # The flow in the check blocks the rediscovery of the removal
+        assert (
+            len(
+                hass.config_entries.flow.async_progress_by_handler(
+                    DOMAIN, include_uninitialized=True
+                )
+            )
+            == 1
+        )
+        release_check.set()
+        await _async_wait_for_discovery_flows(hass)
+
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "installation_type"
 
 
 @pytest.mark.usefixtures("supervisor", "addon_running", "stop_addon")

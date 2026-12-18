@@ -691,7 +691,7 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             if not self._reconfigure_config_entry:
                 # The adapter of a server not managed by the app
-                if await self.hass.async_add_executor_job(
+                is_stored_adapter = await self.hass.async_add_executor_job(
                     _is_stored_adapter,
                     discovery_info.device,
                     [
@@ -699,7 +699,14 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
                         for entry in current_config_entries
                         if (usb_path := entry.data.get(CONF_USB_PATH))
                     ],
+                )
+                if any(
+                    self.hass.config_entries.async_get_entry(entry.entry_id) is None
+                    for entry in current_config_entries
                 ):
+                    # This flow blocks the rediscovery of an entry removed meanwhile
+                    return await self.async_step_usb(discovery_info)
+                if is_stored_adapter:
                     return self.async_abort(reason="already_configured")
                 return self.async_abort(
                     reason="addon_required",
