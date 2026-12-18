@@ -167,12 +167,18 @@ class IntentPlatformProtocol(Protocol):
         """Set up platform intents."""
 
 
-def _cover_uses_tilt(
-    state: State, lift_feature: CoverEntityFeature, tilt_feature: CoverEntityFeature
-) -> bool:
-    """Return whether the cover supports tilt for this action but not lift."""
+_COVER_LIFT_FEATURES = (
+    CoverEntityFeature.OPEN
+    | CoverEntityFeature.CLOSE
+    | CoverEntityFeature.SET_POSITION
+    | CoverEntityFeature.STOP
+)
+
+
+def _cover_uses_tilt(state: State, tilt_feature: CoverEntityFeature) -> bool:
+    """Return whether the cover only tilts and supports this tilt action."""
     features: int = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
-    return bool(features & tilt_feature and not (features & lift_feature))
+    return bool(features & tilt_feature and not (features & _COVER_LIFT_FEATURES))
 
 
 class OnOffIntentHandler(intent.ServiceIntentHandler):
@@ -210,17 +216,13 @@ class OnOffIntentHandler(intent.ServiceIntentHandler):
             if service == HomeAssistantService.TURN_ON:
                 service_name: str = (
                     CoverService.OPEN_TILT
-                    if _cover_uses_tilt(
-                        state, CoverEntityFeature.OPEN, CoverEntityFeature.OPEN_TILT
-                    )
+                    if _cover_uses_tilt(state, CoverEntityFeature.OPEN_TILT)
                     else CoverService.OPEN
                 )
             else:
                 service_name = (
                     CoverService.CLOSE_TILT
-                    if _cover_uses_tilt(
-                        state, CoverEntityFeature.CLOSE, CoverEntityFeature.CLOSE_TILT
-                    )
+                    if _cover_uses_tilt(state, CoverEntityFeature.CLOSE_TILT)
                     else CoverService.CLOSE
                 )
 
@@ -461,11 +463,7 @@ class SetPositionIntentHandler(intent.DynamicServiceIntentHandler):
             return (
                 COVER_DOMAIN,
                 CoverService.SET_TILT_POSITION
-                if _cover_uses_tilt(
-                    state,
-                    CoverEntityFeature.SET_POSITION,
-                    CoverEntityFeature.SET_TILT_POSITION,
-                )
+                if _cover_uses_tilt(state, CoverEntityFeature.SET_TILT_POSITION)
                 else CoverService.SET_POSITION,
             )
 
@@ -523,9 +521,7 @@ class StopMovingIntentHandler(intent.DynamicServiceIntentHandler):
             return (
                 COVER_DOMAIN,
                 CoverService.STOP_TILT
-                if _cover_uses_tilt(
-                    state, CoverEntityFeature.STOP, CoverEntityFeature.STOP_TILT
-                )
+                if _cover_uses_tilt(state, CoverEntityFeature.STOP_TILT)
                 else CoverService.STOP,
             )
 
