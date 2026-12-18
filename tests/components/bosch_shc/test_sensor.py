@@ -490,7 +490,6 @@ async def test_battery_level_disabled_by_default(
     assert entry.unique_id == "serial-hdm:HomeMaticIP:motion1_battery_level"
 
 
-
 @pytest.mark.parametrize(
     "device_buckets",
     [
