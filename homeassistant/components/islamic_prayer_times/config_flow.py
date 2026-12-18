@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFl
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import section
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     LocationSelector,
     NumberSelector,
@@ -17,6 +18,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CALC_METHODS,
@@ -50,7 +52,7 @@ from .const import (
     NAME,
     SCHOOLS,
 )
-from .coordinator import IslamicPrayerTimesConfigEntry
+from .coordinator import IslamicPrayerTimesConfigEntry, validate_prayer_options
 
 ANGLE_SELECTOR = NumberSelector(
     NumberSelectorConfig(
@@ -131,21 +133,38 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
         """Initialize options flow."""
         self._options: dict[str, Any] = {}
 
+    def _validate_options(self, options: dict[str, Any]) -> None:
+        """Validate that options produce valid, ordered prayer windows."""
+        latitude = float(
+            self.config_entry.data.get(CONF_LATITUDE, self.hass.config.latitude)
+        )
+        longitude = float(
+            self.config_entry.data.get(CONF_LONGITUDE, self.hass.config.longitude)
+        )
+        validate_prayer_options(latitude, longitude, options, dt_util.now().date())
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage options."""
+        errors: dict[str, str] = {}
         if user_input is not None:
             self._options = dict(user_input)
             if self._options.get(CONF_CALC_METHOD) == "custom":
                 return await self.async_step_custom()
-            return self.async_create_entry(title="", data=self._options)
+            try:
+                self._validate_options(self._options)
+            except HomeAssistantError:
+                errors["base"] = "invalid_prayer_times"
+            else:
+                return self.async_create_entry(title="", data=self._options)
 
-        current_offsets = self.config_entry.options.get(CONF_OFFSETS, {})
+        current_options = (
+            user_input if user_input is not None else self.config_entry.options
+        )
+        current_offsets = current_options.get(CONF_OFFSETS, {})
         offset_schema = {
-            probatio.Optional(
-                key, default=current_offsets.get(key, 0)
-            ): OFFSET_SELECTOR
+            probatio.Optional(key, default=current_offsets.get(key, 0)): OFFSET_SELECTOR
             for key in (
                 CONF_FAJR_OFFSET,
                 CONF_SUNRISE_OFFSET,
@@ -160,9 +179,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
         options = {
             probatio.Optional(
                 CONF_CALC_METHOD,
-                default=self.config_entry.options.get(
-                    CONF_CALC_METHOD, DEFAULT_CALC_METHOD
-                ),
+                default=current_options.get(CONF_CALC_METHOD, DEFAULT_CALC_METHOD),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=CALC_METHODS,
@@ -172,7 +189,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             ),
             probatio.Optional(
                 CONF_LAT_ADJ_METHOD,
-                default=self.config_entry.options.get(
+                default=current_options.get(
                     CONF_LAT_ADJ_METHOD, DEFAULT_LAT_ADJ_METHOD
                 ),
             ): SelectSelector(
@@ -184,9 +201,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             ),
             probatio.Optional(
                 CONF_MIDNIGHT_MODE,
-                default=self.config_entry.options.get(
-                    CONF_MIDNIGHT_MODE, DEFAULT_MIDNIGHT_MODE
-                ),
+                default=current_options.get(CONF_MIDNIGHT_MODE, DEFAULT_MIDNIGHT_MODE),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=MIDNIGHT_MODES,
@@ -196,7 +211,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             ),
             probatio.Optional(
                 CONF_SCHOOL,
-                default=self.config_entry.options.get(CONF_SCHOOL, DEFAULT_SCHOOL),
+                default=current_options.get(CONF_SCHOOL, DEFAULT_SCHOOL),
             ): SelectSelector(
                 SelectSelectorConfig(
                     options=SCHOOLS,
@@ -206,7 +221,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             ),
             probatio.Optional(
                 CONF_ISHA_CALENDAR_END,
-                default=self.config_entry.options.get(
+                default=current_options.get(
                     CONF_ISHA_CALENDAR_END, DEFAULT_ISHA_CALENDAR_END
                 ),
             ): SelectSelector(
@@ -223,41 +238,43 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
         }
 
         return self.async_show_form(
-            step_id="init", data_schema=probatio.Schema(options)
+            step_id="init", data_schema=probatio.Schema(options), errors=errors
         )
 
     async def async_step_custom(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Configure custom solar depression angles."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title="", data={**self._options, **user_input}
-            )
+            merged_options = {**self._options, **user_input}
+            try:
+                self._validate_options(merged_options)
+            except HomeAssistantError:
+                errors["base"] = "invalid_prayer_times"
+            else:
+                return self.async_create_entry(title="", data=merged_options)
 
+        current_options = (
+            user_input if user_input is not None else self.config_entry.options
+        )
         schema: dict[probatio.Marker, Any] = {
             probatio.Required(
                 CONF_FAJR_ANGLE,
-                default=self.config_entry.options.get(
-                    CONF_FAJR_ANGLE, DEFAULT_FAJR_ANGLE
-                ),
+                default=current_options.get(CONF_FAJR_ANGLE, DEFAULT_FAJR_ANGLE),
             ): ANGLE_SELECTOR,
             probatio.Required(
                 CONF_ISHA_ANGLE,
-                default=self.config_entry.options.get(
-                    CONF_ISHA_ANGLE, DEFAULT_ISHA_ANGLE
-                ),
+                default=current_options.get(CONF_ISHA_ANGLE, DEFAULT_ISHA_ANGLE),
             ): ANGLE_SELECTOR,
             probatio.Optional(
                 CONF_MAGHRIB_ANGLE,
                 description={
-                    "suggested_value": self.config_entry.options.get(
-                        CONF_MAGHRIB_ANGLE
-                    )
+                    "suggested_value": current_options.get(CONF_MAGHRIB_ANGLE)
                 },
             ): ANGLE_SELECTOR,
         }
 
         return self.async_show_form(
-            step_id="custom", data_schema=probatio.Schema(schema)
+            step_id="custom", data_schema=probatio.Schema(schema), errors=errors
         )

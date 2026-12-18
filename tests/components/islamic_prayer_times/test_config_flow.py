@@ -8,9 +8,11 @@ from homeassistant.components.islamic_prayer_times.const import (
     CONF_CALC_METHOD,
     CONF_DHUHR_OFFSET,
     CONF_FAJR_ANGLE,
+    CONF_FAJR_OFFSET,
     CONF_ISHA_ANGLE,
     CONF_ISHA_CALENDAR_END,
     CONF_LAT_ADJ_METHOD,
+    CONF_MAGHRIB_ANGLE,
     CONF_MAGHRIB_OFFSET,
     CONF_MIDNIGHT_MODE,
     CONF_OFFSETS,
@@ -149,3 +151,107 @@ async def test_options_custom_angles_and_offsets(hass: HomeAssistant) -> None:
     assert result["data"][CONF_OFFSETS][CONF_SUNRISE_OFFSET] == -7
     assert result["data"][CONF_OFFSETS][CONF_DHUHR_OFFSET] == 5
     assert result["data"][CONF_OFFSETS][CONF_MAGHRIB_OFFSET] == 7
+
+
+async def test_options_invalid_offsets_rejected(hass: HomeAssistant) -> None:
+    """Test offsets that invert prayer windows are rejected on init and custom steps."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Islamic Prayer Times",
+        data=MOCK_CONFIG,
+        options={CONF_CALC_METHOD: "isna"},
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_CALC_METHOD: "isna",
+            CONF_OFFSETS: {
+                CONF_FAJR_OFFSET: 60,
+                CONF_SUNRISE_OFFSET: -60,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["errors"] == {"base": "invalid_prayer_times"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_CALC_METHOD: "custom",
+            CONF_OFFSETS: {
+                CONF_FAJR_OFFSET: 60,
+                CONF_SUNRISE_OFFSET: -60,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "custom"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_FAJR_ANGLE: 18.0,
+            CONF_ISHA_ANGLE: 16.0,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "custom"
+    assert result["errors"] == {"base": "invalid_prayer_times"}
+
+
+async def test_options_invalid_custom_angles_rejected(hass: HomeAssistant) -> None:
+    """Test custom angles that invert prayer windows are rejected until corrected."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Islamic Prayer Times",
+        data=MOCK_CONFIG,
+        options={CONF_CALC_METHOD: "custom"},
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_CALC_METHOD: "custom"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "custom"
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_FAJR_ANGLE: 18.0,
+            CONF_MAGHRIB_ANGLE: 20.0,
+            CONF_ISHA_ANGLE: 16.0,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "custom"
+    assert result["errors"] == {"base": "invalid_prayer_times"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_FAJR_ANGLE: 18.0,
+            CONF_MAGHRIB_ANGLE: 4.0,
+            CONF_ISHA_ANGLE: 16.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_CALC_METHOD] == "custom"
+    assert result["data"][CONF_FAJR_ANGLE] == 18.0
+    assert result["data"][CONF_MAGHRIB_ANGLE] == 4.0

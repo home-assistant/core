@@ -74,6 +74,9 @@
     }
   },
   "options": {
+    "error": {
+      "invalid_prayer_times": "The configured calculation settings or time adjustments produce invalid or overlapping prayer times."
+    },
     "step": {
       "custom": {
         "data": {
