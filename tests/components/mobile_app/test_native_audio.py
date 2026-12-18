@@ -1,18 +1,23 @@
 """Tests for explicitly authorized native audio control."""
 
 import asyncio
+from collections.abc import Generator
 from copy import deepcopy
 from datetime import timedelta
-from unittest.mock import AsyncMock, MagicMock, patch
+import math
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import probatio
 import pytest
 from pytest_homeassistant.common import MockUser
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.media_player import (
     BrowseMedia,
     MediaClass,
+    MediaPlayerEntity,
     MediaPlayerEntityFeature,
     SearchMedia,
 )
@@ -26,12 +31,12 @@ from homeassistant.components.mobile_app.native_audio import (
     NativeAudioChannel,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 
 @pytest.fixture
-def native_state():
+def native_state() -> dict[str, Any]:
     """Provide safe native player metadata."""
     return {
         "session_id": "native-session",
@@ -48,7 +53,9 @@ def native_state():
 
 
 @pytest.fixture
-def channel(hass: HomeAssistant, native_state):
+def channel(
+    hass: HomeAssistant, native_state: dict[str, Any]
+) -> Generator[NativeAudioChannel]:
     """Provide a connected and authorized test device."""
     channel = NativeAudioChannel(hass)
     channel.connect(MagicMock(), 1, "native-session")
@@ -57,7 +64,25 @@ def channel(hass: HomeAssistant, native_state):
     channel.disconnect()
 
 
-async def test_command_requires_execution_ack(channel, native_state):
+@pytest.fixture
+def native_player(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+) -> tuple[MediaPlayerEntity, NativeAudioChannel]:
+    """Provide an unconnected player after the integration has been set up."""
+    from homeassistant.components.mobile_app.media_player import MobileAppMediaPlayer  # noqa: PLC0415
+
+    webhook_id = create_registrations[0]["webhook_id"]
+    entry = hass.data[DOMAIN][DATA_CONFIG_ENTRIES][webhook_id]
+    channel: NativeAudioChannel = entry.runtime_data
+    player = MobileAppMediaPlayer(entry, channel)
+    player.hass = hass
+    return player, channel
+
+
+async def test_command_requires_execution_ack(
+    channel: NativeAudioChannel, native_state: dict[str, Any]
+) -> None:
     """Delivery alone never changes state or completes a command."""
     task = asyncio.create_task(channel.command("select", {"item_id": "entry-257"}))
     await asyncio.sleep(0)
@@ -75,7 +100,9 @@ async def test_command_requires_execution_ack(channel, native_state):
     assert not channel.complete(event["command_id"], native_state, None)
 
 
-async def test_ack_can_precede_newer_heartbeat_in_native_time(channel, native_state):
+async def test_ack_can_precede_newer_heartbeat_in_native_time(
+    channel: NativeAudioChannel, native_state: dict[str, Any]
+) -> None:
     """A delayed ACK resolves execution without regressing a newer heartbeat."""
     task = asyncio.create_task(channel.command("pause"))
     await asyncio.sleep(0)
@@ -89,7 +116,7 @@ async def test_ack_can_precede_newer_heartbeat_in_native_time(channel, native_st
     assert channel.state == newer
 
 
-async def test_timeout_and_disconnect_are_explicit(channel):
+async def test_timeout_and_disconnect_are_explicit(channel: NativeAudioChannel) -> None:
     """Unreachable or disconnected devices do not report optimistic success."""
     with (
         patch("homeassistant.components.mobile_app.native_audio.COMMAND_TIMEOUT", 0.01),
@@ -101,7 +128,9 @@ async def test_timeout_and_disconnect_are_explicit(channel):
         await channel.command("resume")
 
 
-async def test_disconnect_fails_inflight_and_pending_is_bounded(channel):
+async def test_disconnect_fails_inflight_and_pending_is_bounded(
+    channel: NativeAudioChannel,
+) -> None:
     """Only one unacknowledged operation may exist on a device."""
     task = asyncio.create_task(channel.command("next"))
     await asyncio.sleep(0)
@@ -112,7 +141,9 @@ async def test_disconnect_fails_inflight_and_pending_is_bounded(channel):
         await task
 
 
-async def test_failed_execution_and_ended_authorization(channel, native_state):
+async def test_failed_execution_and_ended_authorization(
+    channel: NativeAudioChannel, native_state: dict[str, Any]
+) -> None:
     """Native failure rejects the service, and a stopped session cannot revive."""
     task = asyncio.create_task(channel.command("next"))
     await asyncio.sleep(0)
@@ -128,8 +159,10 @@ async def test_failed_execution_and_ended_authorization(channel, native_state):
 
 
 async def test_ordinary_user_owns_only_its_registration(
-    hass, hass_ws_client, create_registrations
-):
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
     """Subscription needs registration ownership, not administrator privileges."""
     user = MockUser(
         groups=[await hass.auth.async_get_group(GROUP_ID_USER)]
@@ -158,7 +191,9 @@ async def test_ordinary_user_owns_only_its_registration(
     await client.close()
 
 
-def test_state_session_and_metadata_validation(channel, native_state):
+def test_state_session_and_metadata_validation(
+    channel: NativeAudioChannel, native_state: dict[str, Any]
+) -> None:
     """State cannot replace authorization or carry media credentials."""
     with pytest.raises(HomeAssistantError, match="session changed"):
         channel.update({**native_state, "session_id": "another-session"})
@@ -167,10 +202,12 @@ def test_state_session_and_metadata_validation(channel, native_state):
     with pytest.raises(probatio.Invalid):
         STATE_SCHEMA(unsafe)
     with pytest.raises(probatio.Invalid):
-        STATE_SCHEMA({**native_state, "position": float("nan")})
+        STATE_SCHEMA({**native_state, "position": math.nan})
 
 
-async def test_stale_lease_cannot_be_used_between_expiry_checks(channel, native_state):
+async def test_stale_lease_cannot_be_used_between_expiry_checks(
+    channel: NativeAudioChannel, native_state: dict[str, Any]
+) -> None:
     """Availability is checked at send time, not just by the expiry timer."""
     channel.updated_at = dt_util.utcnow() - timedelta(seconds=31)
     with pytest.raises(HomeAssistantError, match="unavailable"):
@@ -207,8 +244,13 @@ async def test_stale_lease_cannot_be_used_between_expiry_checks(channel, native_
     ],
 )
 async def test_play_media_service_starts_media_from_an_idle_session(
-    hass, hass_ws_client, create_registrations, version, resolved_url, expected_resource
-):
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    version: int,
+    resolved_url: str,
+    expected_resource: dict[str, str],
+) -> None:
     """A standard media-source selection starts playback without a queued item."""
     webhook_id = create_registrations[0]["webhook_id"]
     client = await hass_ws_client(hass)
@@ -308,8 +350,11 @@ async def test_play_media_service_starts_media_from_an_idle_session(
 
 
 async def test_websocket_opt_in_and_socket_ownership(
-    hass, hass_ws_client, create_registrations, native_state
-):
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    native_state: dict[str, Any],
+) -> None:
     """Only the registered socket can publish and enable the device entity."""
     webhook_id = create_registrations[0]["webhook_id"]
     channel = hass.data[DOMAIN][DATA_NATIVE_AUDIO][webhook_id]
@@ -501,3 +546,120 @@ async def test_websocket_opt_in_and_socket_ownership(
     await client.close()
     await hass.async_block_till_done()
     assert hass.states.get(players[0].entity_id).state == "unavailable"
+
+
+async def test_player_control_commands(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+) -> None:
+    """Forward media player controls to the native audio session."""
+    player, channel = native_player
+    command = AsyncMock()
+
+    with patch.object(channel, "command", new=command):
+        await player.async_media_play()
+        await player.async_media_pause()
+        await player.async_media_stop()
+        await player.async_media_next_track()
+        await player.async_media_previous_track()
+        await player.async_media_seek(12.5)
+        await player.async_set_volume_level(0.7)
+
+    assert command.await_args_list == [
+        call("resume"),
+        call("pause"),
+        call("stop"),
+        call("next"),
+        call("previous"),
+        call("seek", {"position": 12.5}),
+        call("volume", {"volume": 0.7}),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("media_type", "media_id", "expected_mime_type", "expected_title"),
+    [
+        (
+            "url",
+            "https://media.example/track%20one.mp3",
+            "audio/mpeg",
+            "track one.mp3",
+        ),
+        (
+            "audio/aac",
+            "https://media.example/track.aac",
+            "audio/aac",
+            "track.aac",
+        ),
+    ],
+)
+async def test_play_media_direct_url(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    media_type: str,
+    media_id: str,
+    expected_mime_type: str,
+    expected_title: str,
+) -> None:
+    """Play a direct audio URL with an inferred or explicit MIME type."""
+    player, channel = native_player
+    command = AsyncMock()
+
+    with patch.object(channel, "command", new=command):
+        await player.async_play_media(media_type, media_id)
+
+    command.assert_awaited_once()
+    command_type, payload = command.await_args.args
+    assert command_type == "play_media"
+    assert payload["item"]["title"] == expected_title
+    assert payload["item"]["resource"] == {
+        "url": media_id,
+        "mime_type": expected_mime_type,
+    }
+
+
+@pytest.mark.parametrize(
+    ("media_type", "media_id", "kwargs", "message"),
+    [
+        (
+            "music",
+            "https://media.example/track.mp3",
+            {"enqueue": "add"},
+            "replacing the current media",
+        ),
+        (
+            "video",
+            "https://media.example/track.mp4",
+            {},
+            "only supports audio media",
+        ),
+        (
+            "audio/mpeg",
+            "https://media.example/track.mp3#fragment",
+            {},
+            "valid HTTP media URL",
+        ),
+        (
+            "url",
+            "https://media.example/document.pdf",
+            {},
+            "only supports audio media",
+        ),
+    ],
+)
+async def test_play_media_rejects_unsupported_inputs(
+    native_player: tuple[MediaPlayerEntity, NativeAudioChannel],
+    media_type: str,
+    media_id: str,
+    kwargs: dict[str, str],
+    message: str,
+) -> None:
+    """Reject unsupported enqueue modes, URLs, and media types."""
+    player, channel = native_player
+    command = AsyncMock()
+
+    with (
+        patch.object(channel, "command", new=command),
+        pytest.raises(ServiceValidationError, match=message),
+    ):
+        await player.async_play_media(media_type, media_id, **kwargs)
+
+    command.assert_not_awaited()

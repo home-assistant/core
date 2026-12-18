@@ -18,13 +18,12 @@ from homeassistant.components.media_player import (
     SearchMediaQuery,
     async_process_play_media_url,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID
+from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DATA_NATIVE_AUDIO, DOMAIN
+from . import MobileAppConfigEntry
 from .helpers import device_info
 from .native_audio import NativeAudioChannel
 
@@ -43,13 +42,11 @@ _AUDIO_MEDIA_CLASSES = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: MobileAppConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add a player only after the device opts in to native remote control."""
-    channel: NativeAudioChannel = hass.data[DOMAIN][DATA_NATIVE_AUDIO][
-        entry.data[CONF_WEBHOOK_ID]
-    ]
+    channel = entry.runtime_data
     added = False
 
     @callback
@@ -82,7 +79,9 @@ class MobileAppMediaPlayer(MediaPlayerEntity):
         | MediaPlayerEntityFeature.SEARCH_MEDIA
     )
 
-    def __init__(self, entry: ConfigEntry, channel: NativeAudioChannel) -> None:
+    def __init__(
+        self, entry: MobileAppConfigEntry, channel: NativeAudioChannel
+    ) -> None:
         """Associate the player with the existing mobile_app device."""
         self._channel = channel
         self._attr_unique_id = f"{entry.data[ATTR_DEVICE_ID]}_native_audio"
