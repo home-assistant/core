@@ -1,5 +1,6 @@
 """Support for Atlantic Pass APC Zone Control."""
 
+import asyncio
 from datetime import time
 from typing import cast, override
 
@@ -55,6 +56,10 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     ) -> None:
         """Init method."""
         super().__init__(device_url, coordinator)
+
+        # The execution that last wrote a time program, by program
+        self._time_program_executions: dict[int, str] = {}
+        self._time_program_lock = asyncio.Lock()
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
 
@@ -143,37 +148,61 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         self, program: int, schedule: dict[str, list[dict[str, time]]]
     ) -> None:
         """Set the comfort periods of a time program, days not given are kept."""
-        current = self._get_time_program(program)
-        days: list[TimeProgram] = []
-        for day in TIME_PROGRAM_DAYS:
-            if day not in schedule:
-                periods = current.get(day, [])
-            else:
-                periods = self._validate_periods(day, schedule[day])
-            unused = TIME_PROGRAM_PERIODS_PER_DAY - len(periods)
-            days.append({day: periods + [TIME_PROGRAM_UNUSED_PERIOD] * unused})
+        # A later request has to see the execution of the one before it
+        async with self._time_program_lock:
+            # The days that are kept come from the reported state, which does not
+            # have the change of an execution that is still running.
+            if (
+                self._time_program_executions.get(program)
+                in self.coordinator.executions
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="time_program_update_in_progress",
+                    translation_placeholders={"program": str(program)},
+                )
 
-        # Refresh in the same execution, the device does not report the change itself
-        await self.executor.async_execute_commands(
-            [
-                Command(
-                    name=OverkizCommand.SET_TIME_PROGRAM_BY_ID,
-                    parameters=[str(program), days],
-                ),
-                Command(
-                    name=OverkizCommand.REFRESH_TIME_PROGRAM_BY_ID,
-                    parameters=[str(program)],
-                ),
-            ]
-        )
+            current = self._get_time_program(program)
+            days: list[TimeProgram] = []
+            for day in TIME_PROGRAM_DAYS:
+                if day not in schedule:
+                    periods = current.get(day, [])
+                else:
+                    periods = self._validate_periods(day, schedule[day])
+                unused = TIME_PROGRAM_PERIODS_PER_DAY - len(periods)
+                days.append({day: periods + [TIME_PROGRAM_UNUSED_PERIOD] * unused})
+
+            # Refresh in the same execution, the device does not report the change
+            exec_id = await self.executor.async_execute_commands(
+                [
+                    Command(
+                        name=OverkizCommand.SET_TIME_PROGRAM_BY_ID,
+                        parameters=[str(program), days],
+                    ),
+                    Command(
+                        name=OverkizCommand.REFRESH_TIME_PROGRAM_BY_ID,
+                        parameters=[str(program)],
+                    ),
+                ]
+            )
+            if exec_id is not None:
+                self._time_program_executions[program] = exec_id
 
     @staticmethod
     def _validate_periods(
         day: str, periods: list[dict[str, time]]
     ) -> list[dict[str, str]]:
         """Return the periods of a day in device format, sorted by start time."""
+        # The device stores hours and minutes only
         periods = sorted(
-            periods, key=lambda period: period[OverkizServiceArgument.START]
+            (
+                {
+                    key: value.replace(second=0, microsecond=0)
+                    for key, value in period.items()
+                }
+                for period in periods
+            ),
+            key=lambda period: period[OverkizServiceArgument.START],
         )
         previous_end: time | None = None
         for period in periods:

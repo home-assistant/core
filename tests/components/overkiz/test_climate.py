@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
-from pyoverkiz.enums import OverkizState
+from pyoverkiz.enums import ExecutionState, OverkizState
 from pyoverkiz.exceptions import OverkizError
 from pyoverkiz.models import Event
 import pytest
@@ -45,6 +45,7 @@ from .helpers import (
     device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
+    execution_state_changed_event,
 )
 
 # io:HeatingValveIOComponent
@@ -1519,6 +1520,9 @@ async def test_set_time_program(
         pytest.param([{"start": "08:00", "end": "08:00"}], id="empty_period"),
         pytest.param([{"start": "08:00", "end": "07:00"}], id="end_before_start"),
         pytest.param(
+            [{"start": "08:00:10", "end": "08:00:50"}], id="empty_period_in_minutes"
+        ),
+        pytest.param(
             [{"start": "06:00", "end": "09:00"}, {"start": "08:00", "end": "10:00"}],
             id="overlap",
         ),
@@ -1626,3 +1630,56 @@ async def test_time_program_services_not_supported(
         )
 
     assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_set_time_program_while_previous_change_is_running(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a program is not changed again before its previous change has ended."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    monday = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+        OverkizServiceArgument.SCHEDULE: {"monday": []},
+    }
+    tuesday = {**monday, OverkizServiceArgument.SCHEDULE: {"tuesday": []}}
+
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_update_in_progress"
+
+    # Another program is not affected
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {**tuesday, OverkizServiceArgument.PROGRAM: 1},
+        blocking=True,
+    )
+    assert mock_client.execute_action_group.await_count == 1
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.COMPLETED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+    )
+    assert mock_client.execute_action_group.await_count == 2

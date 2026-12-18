@@ -257,6 +257,9 @@
     "time_program_periods_overlap": {
       "message": "The periods on {day} overlap."
     },
+    "time_program_update_in_progress": {
+      "message": "Time program {program} is still being changed, try again when that is done."
+    },
     "time_programs_not_supported": {
       "message": "{entity_id} does not have time programs."
     },
