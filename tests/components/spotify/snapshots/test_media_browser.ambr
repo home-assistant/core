@@ -14,7 +14,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_playlists',
         'media_content_type': 'spotify://current_user_playlists',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Playlists',
       }),
       dict({
@@ -26,7 +26,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_followed_artists',
         'media_content_type': 'spotify://current_user_followed_artists',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Artists',
       }),
       dict({
@@ -38,7 +38,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_saved_albums',
         'media_content_type': 'spotify://current_user_saved_albums',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Albums',
       }),
       dict({
@@ -50,7 +50,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_saved_tracks',
         'media_content_type': 'spotify://current_user_saved_tracks',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Liked songs',
       }),
       dict({
@@ -62,7 +62,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_saved_shows',
         'media_content_type': 'spotify://current_user_saved_shows',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Podcasts',
       }),
       dict({
@@ -74,7 +74,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_recently_played',
         'media_content_type': 'spotify://current_user_recently_played',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Recently played',
       }),
       dict({
@@ -86,7 +86,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_top_artists',
         'media_content_type': 'spotify://current_user_top_artists',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Top Artists',
       }),
       dict({
@@ -98,7 +98,7 @@
         'media_content_id': 'spotify://01j5tx5a0ff6g5v0qjx6hbc94t/current_user_top_tracks',
         'media_content_type': 'spotify://current_user_top_tracks',
         'search_media_classes': None,
-        'thumbnail': None,
+        'thumbnail': '/api/brands/integration/spotify/logo.png',
         'title': 'Top Tracks',
       }),
     ]),

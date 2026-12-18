@@ -20,7 +20,6 @@ from homeassistant.util.percentage import (
 from .common import is_fan, is_purifier, rgetattr
 from .const import (
     DOMAIN,
-    VS_DEVICES,
     VS_DISCOVERY,
     VS_FAN_MODE_AUTO,
     VS_FAN_MODE_ECO,
@@ -69,7 +68,9 @@ async def async_setup_entry(
         )
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(

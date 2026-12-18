@@ -22,12 +22,12 @@ from homeassistant import config_entries, setup
 from homeassistant.components import binary_sensor, template
 from homeassistant.components.template.const import BINARY_SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, State
 from homeassistant.data_entry_flow import FlowResultType
@@ -703,7 +703,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        "additional_options": expected_advanced_options,
+        **expected_advanced_options,
     }
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -713,7 +713,7 @@ async def test_config_flow_binary_sensor_delay_options(
         "name": "My template",
         "template_type": "binary_sensor",
         "state": "{{ true }}",
-        "additional_options": expected_advanced_options,
+        **expected_advanced_options,
     }
     state = hass.states.get("binary_sensor.my_template")
     assert state.state == expected_state
@@ -802,7 +802,7 @@ async def test_available_without_availability_template(hass: HomeAssistant) -> N
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(
@@ -838,7 +838,7 @@ async def test_availability_template(hass: HomeAssistant) -> None:
     state = hass.states.get(TEST_BINARY_SENSOR.entity_id)
 
     assert state.state != STATE_UNAVAILABLE
-    assert state.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
 
 @pytest.mark.parametrize(

@@ -24,6 +24,7 @@ from homeassistant.helpers.typing import ConfigType, Undefined
 
 from .const import (
     DEFAULT_AI_TASK_NAME,
+    DEFAULT_LIVE_NAME,
     DEFAULT_STT_NAME,
     DEFAULT_TITLE,
     DEFAULT_TTS_NAME,
@@ -31,6 +32,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_AI_TASK_OPTIONS,
     RECOMMENDED_CHAT_MODEL,
+    RECOMMENDED_LIVE_OPTIONS,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TTS_OPTIONS,
     TIMEOUT_MILLIS,
@@ -201,12 +203,13 @@ async def async_migrate_integration(hass: HomeAssistant) -> None:
             await hass.config_entries.async_remove(entry.entry_id)
         else:
             _add_ai_task_and_stt_subentries(hass, entry)
+            _add_live_subentry(hass, entry)
             hass.config_entries.async_update_entry(
                 entry,
                 title=DEFAULT_TITLE,
                 options={},
                 version=2,
-                minor_version=4,
+                minor_version=5,
             )
 
 
@@ -272,6 +275,10 @@ async def async_migrate_entry(
                 )
         hass.config_entries.async_update_entry(entry, minor_version=4)
 
+    if entry.version == 2 and entry.minor_version == 4:
+        _add_live_subentry(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=5)
+
     LOGGER.debug(
         "Migration to version %s:%s successful", entry.version, entry.minor_version
     )
@@ -296,6 +303,21 @@ def _add_ai_task_and_stt_subentries(
             data=MappingProxyType(RECOMMENDED_STT_OPTIONS),
             subentry_type="stt",
             title=DEFAULT_STT_NAME,
+            unique_id=None,
+        ),
+    )
+
+
+def _add_live_subentry(
+    hass: HomeAssistant, entry: GoogleGenerativeAIConfigEntry
+) -> None:
+    """Add a Live voice agent subentry to the config entry."""
+    hass.config_entries.async_add_subentry(
+        entry,
+        ConfigSubentry(
+            data=MappingProxyType(RECOMMENDED_LIVE_OPTIONS),
+            subentry_type="live",
+            title=DEFAULT_LIVE_NAME,
             unique_id=None,
         ),
     )

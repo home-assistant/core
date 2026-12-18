@@ -2,16 +2,22 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from ipaddress import IPv4Network
 from typing import TYPE_CHECKING, Any, cast
 
 from aiohttp import ClientError
-from tesla_fleet_api.exceptions import InsufficientCredits, TeslaFleetError
+from tesla_fleet_api.exceptions import (
+    InsufficientCredits,
+    InvalidToken,
+    TeslaFleetError,
+)
 from tesla_fleet_api.tesla import EnergySiteRouter
 from tesla_fleet_api.tesla.bluetooth import TeslaBluetooth
 from tesla_fleet_api.tesla.powerwall import (
     PowerwallAuthenticationError,
     PowerwallClient,
     PowerwallCommandError,
+    PowerwallConnectionError,
     PowerwallError,
     PowerwallNotSupportedError,
 )
@@ -19,6 +25,8 @@ from tesla_fleet_api.teslemetry import EnergySite, Vehicle
 from tesla_fleet_api.teslemetry.energysite import TeslemetryEnergySite
 from teslemetry_stream.const import CreditsEvent
 
+from homeassistant.components import network
+from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -33,8 +41,10 @@ from .const import (
     BLE_PARENT_LOCK_KEY,
     CREDITS_URL,
     DOMAIN,
+    ISSUE_ENERGY_SITE_NOT_PAIRED,
     ISSUE_GATEWAY_NOT_FOUND,
     ISSUE_INSUFFICIENT_CREDITS,
+    ISSUE_REMOTE_SERVICES_DISABLED,
     LOGGER,
     VEHICLE_KEY_FILE,
 )
@@ -54,9 +64,57 @@ class PowerwallKeyRejectedError(Exception):
     """Signal that the gateway refused a v1r-signed read with our RSA key."""
 
 
+@callback
+def async_expire_token(hass: HomeAssistant, entry: TeslemetryConfigEntry) -> None:
+    """Mark the stored access token expired so the next request refreshes it.
+
+    Used when the server rejects a token that HA's clock still thinks is valid,
+    for example after the host was suspended.
+    """
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, CONF_TOKEN: {**entry.data[CONF_TOKEN], "expires_at": 0}},
+    )
+
+
+async def async_call_with_token_refresh[_T](
+    hass: HomeAssistant,
+    entry: TeslemetryConfigEntry,
+    call: Callable[[], Awaitable[_T]],
+) -> _T:
+    """Await an API call, retrying once with a refreshed token if it is rejected."""
+    try:
+        return await call()
+    except InvalidToken:
+        async_expire_token(hass, entry)
+    return await call()
+
+
+class GatewayMismatchError(PowerwallConnectionError):
+    """The address answers as another gateway than the energy site's own."""
+
+
+def check_gateway_din(din: str, gateway_din: str | None) -> None:
+    """Raise if the connected gateway is not the one the cloud reports."""
+    if gateway_din and din != gateway_din:
+        raise GatewayMismatchError(
+            f"Gateway reports DIN {din} instead of {gateway_din}"
+        )
+
+
 def gateway_issue_id(entry_id: str, site_id: int) -> str:
     """Return the repair issue id for a site whose local gateway was not found."""
     return f"{ISSUE_GATEWAY_NOT_FOUND}_{entry_id}_{site_id}"
+
+
+def energy_site_not_paired_issue_id(entry_id: str, site_id: int) -> str:
+    """Return the repair issue id for a site Teslemetry cannot sign commands for."""
+    return f"{ISSUE_ENERGY_SITE_NOT_PAIRED}_{entry_id}_{site_id}"
+
+
+def remote_services_disabled_issue_id(entry_id: str, site_id: int) -> str:
+    """Return the repair issue id for a site that refused a command with Remote Services off."""
+    return f"{ISSUE_REMOTE_SERVICES_DISABLED}_{entry_id}_{site_id}"
 
 
 def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySite:
@@ -70,6 +128,16 @@ def cloud_energy_site(api: EnergySite | EnergySiteRouter) -> TeslemetryEnergySit
         TeslemetryEnergySite,
         api.secondary if isinstance(api, EnergySiteRouter) else api,
     )
+
+
+async def async_get_local_networks(hass: HomeAssistant) -> list[IPv4Network]:
+    """Return the IPv4 networks of Home Assistant's enabled adapters."""
+    return [
+        IPv4Network(f"{ipv4['address']}/{ipv4['network_prefix']}", strict=False)
+        for adapter in await network.async_get_adapters(hass)
+        if adapter["enabled"]
+        for ipv4 in adapter["ipv4"]
+    ]
 
 
 def create_powerwall_client(
@@ -97,12 +165,13 @@ async def async_verify_local_gateway(
     key_pem: bytes,
     *,
     legacy_gateway: bool,
+    gateway_din: str | None = None,
 ) -> None:
     """Prove the LAN connection and the RSA key against the gateway."""
     async with create_powerwall_client(
         hass, host, password, key_pem, legacy_gateway=legacy_gateway
     ) as client:
-        await client.connect()
+        check_gateway_din(await client.connect(), gateway_din)
         try:
             # connect() passed the password, so a failure here is key rejection.
             await client.get_status()

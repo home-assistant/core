@@ -90,9 +90,9 @@ class SmartTubLight(SmartTubEntity, LightEntity):
     @override
     def effect(self) -> str | None:
         """Return the current effect."""
-        mode = self.light.mode.name.lower()
-        if mode in self.effect_list:
-            return mode
+        effect = self._light_mode_to_effect(self.light.mode)
+        if effect in self.effect_list:
+            return effect
         return None
 
     @property

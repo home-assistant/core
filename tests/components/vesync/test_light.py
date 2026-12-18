@@ -21,10 +21,10 @@ from homeassistant.components.vesync.const import DOMAIN
 from homeassistant.components.vesync.services import VeSyncService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -231,7 +231,9 @@ async def test_rgb_nightlight_state(
     )
     assert (state := hass.states.get(entity_id)) is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "OasisMist Night light"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME] == "OasisMist Night light"
+    )
     assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 0, 64)
     entry = entity_registry.async_get(entity_id)
     assert entry is not None

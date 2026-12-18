@@ -27,7 +27,7 @@ async def async_setup_entry(
     entities = [
         YoLinkCoverEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type
+        if device_coordinator.device.type
         in [ATTR_GARAGE_DOOR_CONTROLLER, ATTR_DEVICE_FINGER]
     ]
     async_add_entities(entities)
@@ -45,7 +45,7 @@ class YoLinkCoverEntity(YoLinkEntity, CoverEntity):
     ) -> None:
         """Init YoLink garage door entity."""
         super().__init__(config_entry, coordinator)
-        self._attr_unique_id = f"{coordinator.device.device_id}_door_state"
+        self._attr_unique_id = f"{coordinator.device.id}_door_state"
         self._attr_device_class = CoverDeviceClass.GARAGE
         self._attr_supported_features = (
             CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
