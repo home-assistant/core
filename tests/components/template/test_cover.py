@@ -1783,7 +1783,7 @@ async def test_setup_config_entry(
 
 
 async def test_setup_config_entry_supported_speeds(hass: HomeAssistant) -> None:
-    """Test a cover from a config entry with speeds in the additional options."""
+    """Test a cover from a config entry with supported speeds."""
     template_config_entry = MockConfigEntry(
         data={},
         domain=template.DOMAIN,
@@ -1791,10 +1791,12 @@ async def test_setup_config_entry_supported_speeds(hass: HomeAssistant) -> None:
             "name": "My template",
             "state": "{{ 'open' }}",
             "set_cover_position": [],
-            "additional_options": {"supported_speeds": TEST_SPEEDS},
+            "supported_speeds": TEST_SPEEDS,
             "template_type": COVER_DOMAIN,
         },
         title="My template",
+        version=3,
+        minor_version=1,
     )
     template_config_entry.add_to_hass(hass)
 
@@ -1823,7 +1825,7 @@ async def test_flow_preview(
             "name": "My template",
             "state": "{{ 'open' }}",
             "set_cover_position": [],
-            "additional_options": {"supported_speeds": TEST_SPEEDS},
+            "speed_options": {"supported_speeds": TEST_SPEEDS},
         },
     )
 

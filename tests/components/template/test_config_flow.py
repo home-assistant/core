@@ -933,10 +933,7 @@ async def test_config_flow_device(
             ["open", "closed"],
             {"one": "open", "two": "closed"},
             {"set_cover_position": []},
-            {
-                "set_cover_position": [],
-                "additional_options": {"supported_speeds": ["slow", "fast"]},
-            },
+            {"set_cover_position": []},
             "state",
             None,
         ),
@@ -1572,6 +1569,60 @@ async def test_options_climate_temperature_limits_migrated(
     state = hass.states.get("climate.my_template")
     assert state.attributes["min_temp"] == 5.0
     assert state.attributes["max_temp"] == 25.0
+
+
+async def test_options_cover_speed_section(hass: HomeAssistant) -> None:
+    """Test the cover speeds are shown in their own section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "set_cover_position": [],
+            "supported_speeds": ["slow", "fast"],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    speed_section = result["data_schema"].schema["speed_options"]
+    assert speed_section.options == {"collapsed": True}
+    assert get_schema_suggested_value(
+        speed_section.schema.schema, "supported_speeds"
+    ) == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "set_cover_position": [],
+            "speed_options": {"supported_speeds": ["slow", "medium", "fast"]},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "set_cover_position": [],
+        "supported_speeds": ["slow", "medium", "fast"],
+    }
+    await hass.async_block_till_done()
+
+    # The entry is reloaded with the edited speeds
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "medium", "fast"]
 
 
 LIGHT_OPTIONS = {
