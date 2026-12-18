@@ -706,136 +706,6 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
-@pytest.mark.parametrize("change", ["added", "removed", "replaced"])
-async def test_nodes_change_during_setup(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    client: MagicMock,
-    multisensor_6: Node,
-    hank_binary_switch: Node,
-    climate_radio_thermostat_ct100_plus: Node,
-    zp3111_not_ready_state: NodeDataType,
-    hank_binary_switch_state: NodeDataType,
-    change: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test setup continues when the nodes change while they are set up."""
-    removed_node = climate_radio_thermostat_ct100_plus
-    added_state = {**deepcopy(zp3111_not_ready_state), "isSecure": False}
-    if change == "replaced":
-        added_state = deepcopy(hank_binary_switch_state)
-        added_state["nodeId"] = removed_node.node_id
-    events = []
-    if change in ("removed", "replaced"):
-        events.append(
-            Event(
-                "node removed",
-                {
-                    "source": "controller",
-                    "event": "node removed",
-                    "reason": 0 if change == "removed" else 3,
-                    "node": {"nodeId": removed_node.node_id},
-                },
-            )
-        )
-    if change in ("added", "replaced"):
-        events.append(
-            Event(
-                "node added",
-                {
-                    "source": "controller",
-                    "event": "node added",
-                    "node": added_state,
-                    "result": {},
-                },
-            )
-        )
-
-    async def get_provisioning_entries() -> list[ProvisioningEntry]:
-        for event in events:
-            hass.loop.call_soon(client.driver.controller.receive_event, event)
-        return []
-
-    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
-    entry.add_to_hass(hass)
-    with patch(
-        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
-        side_effect=get_provisioning_entries,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert "Error handling event" not in caplog.text
-    for node in (multisensor_6, hank_binary_switch):
-        assert device_registry.async_get_device_by_identifier(
-            get_device_id(client.driver, node), entry.entry_id
-        )
-    if change == "removed":
-        assert not device_registry.async_get_device_by_identifier(
-            get_device_id(client.driver, removed_node), entry.entry_id
-        )
-        return
-
-    added_node = client.driver.controller.nodes[added_state["nodeId"]]
-    assert added_node is not removed_node
-    device = device_registry.async_get_device_by_identifier(
-        get_device_id(client.driver, added_node), entry.entry_id
-    )
-    assert device
-    if change == "replaced":
-        assert get_device_id_ext(client.driver, added_node) in device.identifiers
-    assert er.async_entries_for_device(entity_registry, device.id)
-
-
-async def test_check_pre_provisioned_device_on_setup(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    client: MagicMock,
-    multisensor_6: Node,
-) -> None:
-    """Test a pre-provisioned device of a node that exists during setup."""
-    dsk = "test"
-    node = multisensor_6
-    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
-    entry.add_to_hass(hass)
-    pre_provisioned_device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, f"provision_{dsk}")},
-    )
-    provisioning_entry = ProvisioningEntry.from_dict(
-        {
-            "dsk": dsk,
-            "securityClasses": [SecurityClass.S2_UNAUTHENTICATED],
-            "nodeId": node.node_id,
-            "device_id": pre_provisioned_device.id,
-        }
-    )
-    with (
-        patch(
-            f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
-            return_value=[provisioning_entry],
-        ) as get_entries,
-        patch(f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry") as get_entry,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert get_entries.call_count == 1
-    assert get_entry.call_count == 0
-    device = device_registry.async_get(pre_provisioned_device.id)
-    assert device
-    assert device.identifiers == {
-        get_device_id(client.driver, node),
-        get_device_id_ext(client.driver, node),
-    }
-    assert device.sw_version == node.firmware_version
-    # There should only be the controller and the pre-provisioned device
-    assert len(device_registry.devices) == 2
-
-
 @pytest.mark.usefixtures("integration")
 async def test_on_node_added_not_ready(
     hass: HomeAssistant,
@@ -3857,7 +3727,7 @@ async def test_server_logging(
         # because HA thinks it already is enabled
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        assert len(client.async_send_command.call_args_list) == 1
+        assert len(client.async_send_command.call_args_list) == 2
         assert "driver.update_log_config" not in {
             call[0][0]["command"] for call in client.async_send_command.call_args_list
         }

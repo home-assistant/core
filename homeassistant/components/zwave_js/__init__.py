@@ -22,9 +22,6 @@ from zwave_js_server.exceptions import (
     InvalidServerVersion,
     NotConnected,
 )
-from zwave_js_server.model.controller.inclusion_and_provisioning import (
-    ProvisioningEntry,
-)
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.endpoint import Endpoint
 from zwave_js_server.model.node import EndpointGroup, Node as ZwaveNode
@@ -493,13 +490,28 @@ class DriverEvents:
             self.hass.bus.async_listen(EVENT_LOGGING_CHANGED, handle_logging_changed)
         )
 
-        provisioning_entries = await controller.async_get_provisioning_entries()
-        provisioning_entries_by_node_id = {
-            node_id: entry
-            for entry in provisioning_entries
-            if entry.additional_properties
-            and (node_id := entry.additional_properties.get("nodeId")) is not None
-        }
+        # run discovery on controller node
+        if controller.own_node:
+            await self.controller_events.async_on_node_added(controller.own_node)
+
+        # run discovery on all other ready nodes
+        await asyncio.gather(
+            *(
+                self.controller_events.async_on_node_added(node)
+                for node in controller.nodes.values()
+                if node != controller.own_node
+            )
+        )
+
+        # listen for driver ready event to reload the config entry
+        self.config_entry.async_on_unload(
+            driver.on(
+                "driver ready",
+                lambda _: self.hass.config_entries.async_schedule_reload(
+                    self.config_entry.entry_id
+                ),
+            )
+        )
 
         # listen for new nodes being added to the mesh
         self.config_entry.async_on_unload(
@@ -515,45 +527,6 @@ class DriverEvents:
         # NOTE: This will not remove nodes that were removed when HA was not running
         self.config_entry.async_on_unload(
             controller.on("node removed", self.controller_events.async_on_node_removed)
-        )
-        # Take the snapshot right after the listeners so each node is set up once
-        nodes = [
-            node for node in controller.nodes.values() if node != controller.own_node
-        ]
-
-        # run discovery on controller node
-        if controller.own_node:
-            await self.controller_events.async_on_node_added(
-                controller.own_node, provisioning_entries_by_node_id
-            )
-
-        # run discovery on all other ready nodes
-        node_tasks: list[asyncio.Task[None]] = []
-        for node in nodes:
-            # Nodes can be removed or replaced while the loop yields
-            if controller.nodes.get(node.node_id) is not node:
-                continue
-            node_tasks.append(
-                self.config_entry.async_create_task(
-                    self.hass,
-                    self.controller_events.async_on_node_added(
-                        node, provisioning_entries_by_node_id
-                    ),
-                    f"{DOMAIN}_node_{node.node_id}_added",
-                )
-            )
-            # Start one node per event loop iteration so other work can run in between
-            await asyncio.sleep(0)
-        await asyncio.gather(*node_tasks)
-
-        # listen for driver ready event to reload the config entry
-        self.config_entry.async_on_unload(
-            driver.on(
-                "driver ready",
-                lambda _: self.hass.config_entries.async_schedule_reload(
-                    self.config_entry.entry_id
-                ),
-            )
         )
 
         # listen for identify events for the controller
@@ -615,7 +588,7 @@ class DriverEvents:
         ]
         provisioned_devices = [
             self.dev_reg.async_get(entry.additional_properties["device_id"])
-            for entry in provisioning_entries
+            for entry in await controller.async_get_provisioning_entries()
             if entry.additional_properties
             and "device_id" in entry.additional_properties
         ]
@@ -652,11 +625,7 @@ class ControllerEvents:
         self.dev_reg.async_remove_device(device.id)
         self.discovered_value_ids.pop(device.id, None)
 
-    async def async_on_node_added(
-        self,
-        node: ZwaveNode,
-        provisioning_entries: dict[int, ProvisioningEntry] | None = None,
-    ) -> None:
+    async def async_on_node_added(self, node: ZwaveNode) -> None:
         """Handle node added event."""
         # Remove stale entities that may exist from a previous interview when an
         # interview is started.
@@ -671,7 +640,7 @@ class ControllerEvents:
             )
         )
 
-        await self.async_check_pre_provisioned_device(node, provisioning_entries)
+        await self.async_check_pre_provisioned_device(node)
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -734,9 +703,8 @@ class ControllerEvents:
         device = self.dev_reg.async_get_device_by_identifier(
             dev_id, self.config_entry.entry_id
         )
-        # A node removed during setup can have no device yet
-        if device is None:
-            return
+        # We assert because we know the device exists
+        assert device
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):
             self.discovered_value_ids.pop(device.id, None)
 
@@ -809,20 +777,13 @@ class ControllerEvents:
             f"{DOMAIN}.identify_controller.{dev_id[1]}",
         )
 
-    async def async_check_pre_provisioned_device(
-        self,
-        node: ZwaveNode,
-        provisioning_entries: dict[int, ProvisioningEntry] | None,
-    ) -> None:
+    async def async_check_pre_provisioned_device(self, node: ZwaveNode) -> None:
         """Check if the node was pre-provisioned and update the device registry."""
-        if provisioning_entries is None:
-            provisioning_entry = (
-                await self.driver_events.driver.controller.async_get_provisioning_entry(
-                    node.node_id
-                )
+        provisioning_entry = (
+            await self.driver_events.driver.controller.async_get_provisioning_entry(
+                node.node_id
             )
-        else:
-            provisioning_entry = provisioning_entries.get(node.node_id)
+        )
         if (
             provisioning_entry
             and provisioning_entry.additional_properties
