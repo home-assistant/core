@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyoverkiz.enums import OverkizState
-from pyoverkiz.models import Setup
+from pyoverkiz.enums import OverkizCommand, OverkizState
+from pyoverkiz.models import CommandDefinitions, Setup
 import pytest
 from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -227,6 +227,30 @@ async def test_switch_service_call(
         command_name=expected_command,
         **({"parameters": expected_parameters} if expected_parameters else {}),
     )
+
+
+async def test_zone_switch_requires_command(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+) -> None:
+    """Test a state without its command does not create a switch."""
+
+    def remove_heating_command(setup: Setup) -> None:
+        for device in setup.devices:
+            device.definition.commands = CommandDefinitions(
+                [
+                    command
+                    for command in device.definition.commands.values()
+                    if command.command_name != OverkizCommand.SET_HEATING_ON_OFF
+                ]
+            )
+
+    await setup_overkiz_integration(
+        fixture=ZONE_HEATING.fixture, mutate=remove_heating_command
+    )
+
+    assert hass.states.get(ZONE_HEATING.entity_id) is None
+    assert hass.states.get(ZONE_COOLING.entity_id) is not None
 
 
 async def test_switch_state_update(

@@ -212,6 +212,8 @@ async def async_setup_entry(
             for state in device.definition.states
             if (description := SUPPORTED_STATES.get(state))
             and description.widget in (None, device.widget)
+            and device.supports_command(description.turn_on)
+            and device.supports_command(description.turn_off)
         )
 
     async_add_entities(entities)
