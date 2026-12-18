@@ -307,7 +307,9 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Scan the panel with progress reporting."""
-        assert self._scan_task is not None
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
         if self._scan_task.done():
             return self.async_show_progress_done(
                 next_step_id=(
@@ -451,7 +453,9 @@ class SatelConfigFlow(ConfigFlow, domain=DOMAIN):
             or entry.runtime_data.client.controller is not self._scan_controller
         ):
             return self.async_abort(reason="discovery_unavailable")
-        assert self._scan_task is not None
+        if TYPE_CHECKING:
+            assert self._scan_task is not None
+
         try:
             result = self._scan_task.result()
         except Exception:
