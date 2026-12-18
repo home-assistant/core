@@ -247,6 +247,59 @@ async def test_dimmable_light_restore_brightness_after_off_transition(
         ("mock_dimmable_light", "light.mock_dimmable_light"),
     ],
 )
+async def test_dimmable_light_off_transition_when_already_off(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+) -> None:
+    """Test an off transition on a light that is already off keeps its level."""
+
+    # The light was turned off without a transition, so it kept its level
+    set_node_attribute(matter_node, 1, 8, 0, 200)
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
+    # Fading to the minimum level would overwrite the stored level of the
+    # light, so the OnOff cluster is used instead
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id, "transition": 3},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.Off(),
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Nothing was cached, so a plain turn_on uses the OnOff cluster
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.On(),
+    )
+    matter_client.send_device_command.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_dimmable_light", "light.mock_dimmable_light"),
+    ],
+)
 async def test_off_transition_brightness_invalidated_when_turned_on_externally(
     hass: HomeAssistant,
     matter_client: MagicMock,

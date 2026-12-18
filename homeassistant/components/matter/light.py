@@ -451,11 +451,13 @@ class MatterLight(MatterEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
-        transition = kwargs.get(ATTR_TRANSITION, 0)
+        transition = kwargs.get(LightServiceArgument.TRANSITION, 0)
         if self._transitions_disabled:
             transition = 0
 
-        if transition > 0 and self._supports_brightness:
+        # Only fade while the light is on, otherwise we would move a light that
+        # is already off to the minimum level and lose its brightness.
+        if transition > 0 and self._supports_brightness and self._attr_is_on:
             # Per the Matter spec, moving to the minimum level turns the
             # light off, so this fades the light down and then turns it off.
             min_level = (
@@ -466,9 +468,9 @@ class MatterLight(MatterEntity, LightEntity):
             )
             # Remember the brightness so the next plain turn_on can restore it
             # instead of coming back at the minimum level we faded down to.
-            # Only cache it while the light is on, otherwise we would store the
-            # minimum level and the next turn_on would leave the light off.
-            if self._attr_is_on and self._attr_brightness:
+            # A brightness of 0 is the minimum level, which would leave the
+            # light off on the next turn_on, so don't cache it.
+            if self._attr_brightness:
                 self._off_brightness = self._attr_brightness
             await self.send_device_command(
                 clusters.LevelControl.Commands.MoveToLevelWithOnOff(
