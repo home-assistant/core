@@ -504,14 +504,15 @@ class DriverEvents:
         # run discovery on controller node
         if controller.own_node:
             await self.controller_events.async_on_node_added(
-                controller.own_node, provisioning_entries_by_node_id
+                controller.own_node,
+                provisioning_entries_by_node_id.get(controller.own_node.node_id),
             )
 
         # run discovery on all other ready nodes
         await asyncio.gather(
             *(
                 self.controller_events.async_on_node_added(
-                    node, provisioning_entries_by_node_id
+                    node, provisioning_entries_by_node_id.get(node.node_id)
                 )
                 for node in controller.nodes.values()
                 if node != controller.own_node
@@ -528,12 +529,17 @@ class DriverEvents:
             )
         )
 
+        async def handle_node_added(node: ZwaveNode) -> None:
+            await self.controller_events.async_on_node_added(
+                node, await controller.async_get_provisioning_entry(node.node_id)
+            )
+
         # listen for new nodes being added to the mesh
         self.config_entry.async_on_unload(
             controller.on(
                 "node added",
                 lambda event: self.hass.async_create_task(
-                    self.controller_events.async_on_node_added(event["node"]),
+                    handle_node_added(event["node"]),
                     eager_start=False,
                 ),
             )
@@ -641,9 +647,7 @@ class ControllerEvents:
         self.discovered_value_ids.pop(device.id, None)
 
     async def async_on_node_added(
-        self,
-        node: ZwaveNode,
-        provisioning_entries: dict[int, ProvisioningEntry] | None = None,
+        self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
     ) -> None:
         """Handle node added event."""
         # Remove stale entities that may exist from a previous interview when an
@@ -659,7 +663,7 @@ class ControllerEvents:
             )
         )
 
-        await self.async_check_pre_provisioned_device(node, provisioning_entries)
+        self.async_check_pre_provisioned_device(node, provisioning_entry)
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -796,20 +800,11 @@ class ControllerEvents:
             f"{DOMAIN}.identify_controller.{dev_id[1]}",
         )
 
-    async def async_check_pre_provisioned_device(
-        self,
-        node: ZwaveNode,
-        provisioning_entries: dict[int, ProvisioningEntry] | None,
+    @callback
+    def async_check_pre_provisioned_device(
+        self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
     ) -> None:
         """Check if the node was pre-provisioned and update the device registry."""
-        if provisioning_entries is None:
-            provisioning_entry = (
-                await self.driver_events.driver.controller.async_get_provisioning_entry(
-                    node.node_id
-                )
-            )
-        else:
-            provisioning_entry = provisioning_entries.get(node.node_id)
         if (
             provisioning_entry
             and provisioning_entry.additional_properties
