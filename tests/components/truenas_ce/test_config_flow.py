@@ -84,6 +84,7 @@ async def test_full_flow_username(
     if stored is not None:
         expected[CONF_USERNAME] = stored
     assert result["data"] == expected
+    assert result["result"].unique_id == SYSTEM_ID
     mock_truenas_client.assert_called_once_with(
         "192.168.1.10", "1-abcdef", verify_ssl=False, username=client_username
     )
