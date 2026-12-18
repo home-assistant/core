@@ -45,6 +45,7 @@ CONF_SOCKET_PATH = "socket_path"
 CONF_USB_PATH = "usb_path"
 CONF_USE_ADDON = "use_addon"
 CONF_DATA_COLLECTION_OPTED_IN = "data_collection_opted_in"
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 DOMAIN = "zwave_js"
 
 
