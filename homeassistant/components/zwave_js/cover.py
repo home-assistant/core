@@ -45,6 +45,7 @@ from .const import (
     COVER_POSITION_PROPERTY_KEYS,
     COVER_TILT_PROPERTY_KEYS,
     DOMAIN,
+    SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
     WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
@@ -56,6 +57,7 @@ from .models import (
     ZwaveDiscoveryInfo,
     ZwaveJSConfigEntry,
     ZWaveValueDiscoverySchema,
+    ZwaveValueID,
 )
 
 PARALLEL_UPDATES = 0
@@ -379,7 +381,7 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -404,31 +406,16 @@ class ZWaveMultilevelSwitchCover(CoverPositionMixin):
             self._moving_state_disabled = True
 
         # Entity class attributes
-        self._attr_device_class = CoverDeviceClass.WINDOW
-        if (
-            isinstance(self.info, ZwaveDiscoveryInfo)
-            and self.info.platform_hint
-            and self.info.platform_hint.startswith("shutter")
-        ):
-            self._attr_device_class = CoverDeviceClass.SHUTTER
-        elif (
-            isinstance(self.info, ZwaveDiscoveryInfo)
-            and self.info.platform_hint
-            and self.info.platform_hint.startswith("blind")
-        ):
-            self._attr_device_class = CoverDeviceClass.BLIND
-        elif (
-            isinstance(self.info, ZwaveDiscoveryInfo)
-            and self.info.platform_hint
-            and self.info.platform_hint.startswith("gate")
-        ):
-            self._attr_device_class = CoverDeviceClass.GATE
-        elif (
-            isinstance(self.info, ZwaveDiscoveryInfo)
-            and self.info.platform_hint
-            and self.info.platform_hint.startswith("shade")
-        ):
-            self._attr_device_class = CoverDeviceClass.SHADE
+        # New discovery schemas set the device class in the entity description.
+        if isinstance(self.info, ZwaveDiscoveryInfo):
+            self._attr_device_class = CoverDeviceClass.WINDOW
+            hint = self.info.platform_hint or ""
+            if hint.startswith("shutter"):
+                self._attr_device_class = CoverDeviceClass.SHUTTER
+            elif hint.startswith("blind"):
+                self._attr_device_class = CoverDeviceClass.BLIND
+            elif hint.startswith("gate"):
+                self._attr_device_class = CoverDeviceClass.GATE
 
 
 class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
@@ -438,7 +425,7 @@ class ZWaveTiltCover(ZWaveMultilevelSwitchCover, CoverTiltMixin):
         self,
         config_entry: ZwaveJSConfigEntry,
         driver: Driver,
-        info: ZwaveDiscoveryInfo,
+        info: ZwaveDiscoveryInfo | NewZwaveDiscoveryInfo,
     ) -> None:
         """Initialize a ZWaveCover entity."""
         super().__init__(config_entry, driver, info)
@@ -673,7 +660,212 @@ class ZwaveMotorizedBarrier(ZWaveBaseEntity, CoverEntity):
         await self._async_set_value(self._target_state, BarrierState.CLOSED)
 
 
+SHUTTER_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="shutter", device_class=CoverDeviceClass.SHUTTER
+)
+SHUTTER_DISABLED_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="shutter_disabled",
+    device_class=CoverDeviceClass.SHUTTER,
+    entity_registry_enabled_default=False,
+)
+BLIND_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="blind", device_class=CoverDeviceClass.BLIND
+)
+GATE_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="gate", device_class=CoverDeviceClass.GATE
+)
+SHADE_ENTITY_DESCRIPTION = CoverEntityDescription(
+    key="shade", device_class=CoverDeviceClass.SHADE
+)
+
 DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
+    # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to roller blind (0, 1)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={0, 1},
+            )
+        ],
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to gate (3, 4)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={3, 4},
+            )
+        ],
+        entity_description=GATE_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to venetian blind (2)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_id={0x1000, 0x1001},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        data_template=CoverTiltDataTemplate(
+            current_tilt_value_id=ZwaveValueID(
+                property_="fibaro",
+                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
+                endpoint=0,
+                property_key="venetianBlindsTilt",
+            ),
+            target_tilt_value_id=ZwaveValueID(
+                property_="fibaro",
+                command_class=CommandClass.MANUFACTURER_PROPRIETARY,
+                endpoint=0,
+                property_key="venetianBlindsTilt",
+            ),
+        ),
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.MANUFACTURER_PROPRIETARY},
+                property={"fibaro"},
+                property_key={"venetianBlindsTilt"},
+            ),
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={2},
+            ),
+        ],
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveTiltCover,
+    ),
+    # Fibaro Shutter Fibaro FGR222
+    # Operating mode (10) set to venetian blind (2)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x010F},
+        product_type={0x0301, 0x0302},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        required_values=[
+            ZWaveValueDiscoverySchema(
+                command_class={CommandClass.CONFIGURATION},
+                property={10},
+                endpoint={0},
+                value={2},
+            )
+        ],
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Aeotec Nano Shutter ZW141
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0371},
+        product_id={0x008D},
+        product_type={0x0003, 0x0103, 0x0203},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Qubino flush shutter
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0159},
+        product_id={0x0052, 0x0053},
+        product_type={0x0003},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Graber/Bali/Spring Fashion Covers
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x026E},
+        product_id={0x5A31},
+        product_type={0x4353},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # iBlinds v2 window blind motor
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0287},
+        product_id={0x000D},
+        product_type={0x0003},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=BLIND_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Merten 507801 Connect Roller Shutter
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x007A},
+        product_id={0x0001},
+        product_type={0x8003},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={0, 1},
+            type={ValueType.NUMBER},
+        ),
+        assumed_state=True,
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Merten 507801 Connect Roller Shutter.
+    # Disable endpoint 2, as it has no practical function. CC: Switch_Multilevel
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x007A},
+        product_id={0x0001},
+        product_type={0x8003},
+        primary_value=ZWaveValueDiscoverySchema(
+            command_class={CommandClass.SWITCH_MULTILEVEL},
+            property={CURRENT_VALUE_PROPERTY},
+            endpoint={2},
+            type={ValueType.NUMBER},
+        ),
+        assumed_state=True,
+        entity_description=SHUTTER_DISABLED_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # ZVIDAR Z-CM-V01 (SmartWings/Deyi WM25L/V Z-Wave Motor for Roller Shade)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x045A},
+        product_id={0x0507},
+        product_type={0x0904},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=SHADE_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # Simon IO: Roller Blind (700 Series)
+    NewZWaveDiscoverySchema(
+        platform=Platform.COVER,
+        manufacturer_id={0x0267},
+        product_id={0x0000},
+        product_type={0x0102},
+        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
+        entity_description=SHUTTER_ENTITY_DESCRIPTION,
+        entity_class=ZWaveMultilevelSwitchCover,
+    ),
+    # ====== START OF GENERIC MAPPING SCHEMAS =======
     # Window Covering CC
     NewZWaveDiscoverySchema(
         platform=Platform.COVER,
