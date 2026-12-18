@@ -445,7 +445,7 @@ class MatterLight(MatterEntity, LightEntity):
             return
 
         # labs - if preview feature is enabled, then
-        # if device is already on, don't send anohter on command
+        # if device is already on, don't send another on command
         if (
             async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
             and self._attr_is_on
