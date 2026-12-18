@@ -36,6 +36,7 @@ def client_fixture() -> Generator[Mock]:
     client = Mock(Client)
     client.host = MOCK_HOST
     client.port = MOCK_PORT
+    client.amxduet = None
 
     queue = Queue[BaseException | None]()
     state_listeners: dict[int, set[Callable[[CommandCodes], None]]] = defaultdict(set)

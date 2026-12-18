@@ -1,13 +1,17 @@
 """Tests for the Arcam FMJ config entry setup."""
 
+from unittest.mock import Mock, patch
+
+from arcam.fmj.packets import AmxDuetResponse
+from arcam.fmj.state import State
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.arcam_fmj.const import DOMAIN
+from homeassistant.components.arcam_fmj.const import CONF_AMXDUET, DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .conftest import MOCK_UUID
+from .conftest import MOCK_CONFIG_ENTRY, MOCK_HOST, MOCK_NAME, MOCK_PORT, MOCK_UUID
 
 
 @pytest.mark.usefixtures("player_setup")
@@ -27,3 +31,90 @@ async def test_device_via_device_links(
     )
     assert zone2_device is not None
     assert zone2_device.via_device_id == zone1_device.id
+
+
+MOCK_AMXDUET = {"Device-Make": "ARCAM", "Device-Model": "AVR30"}
+
+
+async def _setup_entry(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> Mock:
+    """Set up the entry and return the patched Client class."""
+    states = {1: state_1, 2: state_2}
+    with (
+        patch(
+            "homeassistant.components.arcam_fmj.Client", return_value=client
+        ) as client_cls,
+        patch(
+            "homeassistant.components.arcam_fmj.coordinator.State",
+            side_effect=lambda cli, zone: states[zone],
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return client_cls
+
+
+async def test_amxduet_passed_to_client(
+    hass: HomeAssistant,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that stored AMX data is passed to the client as a fallback."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG_ENTRY, CONF_AMXDUET: MOCK_AMXDUET},
+        title=MOCK_NAME,
+        unique_id=MOCK_UUID,
+    )
+    entry.add_to_hass(hass)
+
+    client_cls = await _setup_entry(hass, entry, client, state_1, state_2)
+
+    client_cls.assert_called_once_with(MOCK_HOST, MOCK_PORT, amxduet=MOCK_AMXDUET)
+
+
+async def test_amxduet_not_stored(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that setup without stored AMX data passes none to the client."""
+    client_cls = await _setup_entry(hass, mock_config_entry, client, state_1, state_2)
+
+    client_cls.assert_called_once_with(MOCK_HOST, MOCK_PORT, amxduet=None)
+    assert CONF_AMXDUET not in mock_config_entry.data
+
+
+async def test_amxduet_stored_after_update(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that the device's AMX data is stored once it has been identified."""
+    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
+
+    await _setup_entry(hass, mock_config_entry, client, state_1, state_2)
+
+    assert mock_config_entry.data == {
+        **MOCK_CONFIG_ENTRY,
+        CONF_AMXDUET: MOCK_AMXDUET,
+    }
+
+    # A changed answer from the device replaces the stored data.
+    client.amxduet = AmxDuetResponse({**MOCK_AMXDUET, "Device-Revision": "2.0"})
+    await mock_config_entry.runtime_data.coordinators[1].async_refresh()
+
+    assert mock_config_entry.data[CONF_AMXDUET] == {
+        **MOCK_AMXDUET,
+        "Device-Revision": "2.0",
+    }

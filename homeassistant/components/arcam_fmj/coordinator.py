@@ -19,7 +19,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import DOMAIN
+from .const import CONF_AMXDUET, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         try:
             self.update_in_progress = True
             await self.state.update()
+            self._async_store_amxduet()
         except (ConnectionFailed, NotConnectedException) as err:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
@@ -87,6 +88,19 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             ) from err
         finally:
             self.update_in_progress = False
+
+    @callback
+    def _async_store_amxduet(self) -> None:
+        """Store the device's AMX data so the next setup can use it as a fallback."""
+        if (amxduet := self.client.amxduet) is None:
+            return
+        values = dict(amxduet.values)
+        if values == self.config_entry.data.get(CONF_AMXDUET):
+            return
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            data={**self.config_entry.data, CONF_AMXDUET: values},
+        )
 
     @callback
     def _async_notify_state(self, cc: CommandCodes) -> None:

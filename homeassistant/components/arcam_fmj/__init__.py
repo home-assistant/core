@@ -12,7 +12,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .const import DEFAULT_SCAN_INTERVAL
+from .const import CONF_AMXDUET, DEFAULT_SCAN_INTERVAL
 from .coordinator import ArcamFmjConfigEntry, ArcamFmjCoordinator, ArcamFmjRuntimeData
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,7 +27,11 @@ PLATFORMS = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcamFmjConfigEntry) -> None:
     """Set up config entry."""
-    client = Client(entry.data[CONF_HOST], entry.data[CONF_PORT])
+    client = Client(
+        entry.data[CONF_HOST],
+        entry.data[CONF_PORT],
+        amxduet=entry.data.get(CONF_AMXDUET),
+    )
 
     coordinators: dict[int, ArcamFmjCoordinator] = {}
     for zone in (1, 2):
