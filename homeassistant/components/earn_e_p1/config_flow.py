@@ -6,11 +6,12 @@ from typing import TYPE_CHECKING, Any, override
 from earn_e_p1 import EarnEP1Device, PacketType, discover, validate
 import probatio
 
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
+from . import EarnEP1ConfigEntry
 from .const import CONF_SERIAL, DOMAIN, EARN_E_P1_DATA
 
 _LOGGER = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ class EarnEP1ConfigFlow(ConfigFlow, domain=DOMAIN):
         return await validate(host, timeout=VALIDATION_TIMEOUT)
 
     async def _async_update_entry(
-        self, entry: ConfigEntry, host: str, data_updates: dict[str, Any]
+        self, entry: EarnEP1ConfigEntry, host: str, data_updates: dict[str, Any]
     ) -> ConfigFlowResult:
         """Point an existing entry at the device and abort."""
         # Lets a discovery flow record its discovery key on the entry.
