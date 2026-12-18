@@ -949,9 +949,9 @@ class SystemMonitorSensor(CoordinatorEntity[SystemMonitorCoordinator], SensorEnt
     @override
     async def async_added_to_hass(self) -> None:
         """When added to hass."""
-        self.coordinator.update_subscribers[
-            self.entity_description.add_to_update(self)
-        ].add(self._attr_unique_id)
+        self.coordinator.update_subscribers.setdefault(
+            self.entity_description.add_to_update(self), set()
+        ).add(self._attr_unique_id)
         return await super().async_added_to_hass()
 
     @override

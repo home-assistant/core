@@ -1,6 +1,5 @@
 """DataUpdateCoordinators for the System monitor integration."""
 
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -137,9 +136,8 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self._disk_mounts: set[sdiskpart] = set()
 
         self._initial_update: bool = True
-        # Disks are added while running, so their keys are created on first use
-        self.update_subscribers: defaultdict[tuple[str, str], set[str]] = defaultdict(
-            set, self.set_subscribers_tuples(arguments)
+        self.update_subscribers: dict[tuple[str, str], set[str]] = (
+            self.set_subscribers_tuples(arguments)
         )
 
     def set_subscribers_tuples(
@@ -203,7 +201,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         )
 
     def _update_disk_mounts(self) -> set[str]:
-        """Return the mounted disks.
+        """Update disk mounts and return the mount points.
 
         Only new partitions are checked, so a mount that does not respond
         is not accessed on every update. A partition that is mounted again
@@ -223,7 +221,6 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         disk_mounts = self._update_disk_mounts()
         disks: dict[str, sdiskusage] = {}
         for argument in {*self._arguments, *disk_mounts}:
-            # get() does not add keys from the executor thread
             if self.update_subscribers.get(("disks", argument)) or self._initial_update:
                 try:
                     usage: sdiskusage = self._psutil.disk_usage(argument)
