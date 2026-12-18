@@ -475,7 +475,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.min:
+            if temp.metadata.min is not None:
                 min_temp = temp.metadata.min
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
@@ -494,7 +494,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.max:
+            if temp.metadata.max is not None:
                 max_temp = temp.metadata.max
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
@@ -847,6 +847,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             },
             dependent_value=ZwaveValueID(
                 property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Namron 16A Touch Thermostat (4512744 white, 4512745 black)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x0438},
+        product_id={0xD013, 0xD025},
+        product_type={0x0200},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                "Room sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+                "Floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Regulates on the room sensor, the floor sensor only limits
+                "Room and floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=10, command_class=CommandClass.CONFIGURATION, endpoint=0
             ),
         ),
         entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
