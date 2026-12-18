@@ -1147,6 +1147,7 @@ class DefaultAgent(ConversationEntity):
                     # An empty name would match anywhere in the input.
                     continue
 
+                # Grouped like the intent name filter, which keeps punctuation
                 area_ids = name_area_ids.setdefault(name.strip().casefold(), set())
                 if area_id is not None:
                     area_ids.add(area_id)
