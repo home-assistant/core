@@ -57,6 +57,7 @@ from homeassistant.helpers import (
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.redact import REDACTED
 from homeassistant.setup import async_setup_component
 
@@ -4093,3 +4094,24 @@ async def test_reported_serial_port_ignored_with_app(
     assert entry.state is ConfigEntryState.LOADED
     assert entry.data["usb_path"] == "/test"
     from_path.assert_not_called()
+
+
+async def test_value_entity_uses_node_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a value entity on the node device gets the registered node device."""
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert device
+    entity = next(
+        platform.entities[AIR_TEMPERATURE_SENSOR]
+        for platform in async_get_platforms(hass, DOMAIN)
+        if AIR_TEMPERATURE_SENSOR in platform.entities
+    )
+    assert entity.device_info is None
+    assert entity.device_entry == device
