@@ -16,7 +16,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -70,6 +70,7 @@ SNAPSHOT_FIXTURES = [
     OFFICE_BLINDS_MEMORIZED_POSITION,
     EXPECTED_NUMBER_OF_SHOWER,
     COMFORT_ROOM_TEMPERATURE,
+    WATER_HEATER_BOOST_MODE_DURATION,
 ]
 
 
@@ -316,6 +317,81 @@ async def test_number_boost_window_days_left(
 
     state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
     assert state.state == "0"
+
+
+@pytest.mark.freeze_time("2026-06-21 20:12:01+00:00")
+@pytest.mark.parametrize(
+    ("device_states", "expected"),
+    [
+        pytest.param(
+            [
+                {
+                    "name": OverkizState.CORE_BOOST_END_DATE.value,
+                    "type": 11,
+                    "value": {
+                        "year": 2026,
+                        "month": "??",
+                        "day": 31,
+                        "hour": 13,
+                        "minute": 12,
+                        "second": 1,
+                        "weekday": "??",
+                    },
+                },
+            ],
+            # June has no day 31: the nearest candidate is May 31, already past.
+            "0",
+            id="day_missing_from_this_month",
+        ),
+        pytest.param(
+            [
+                {
+                    "name": OverkizState.CORE_BOOST_END_DATE.value,
+                    "type": 11,
+                    "value": {"year": 2026, "month": 6},
+                },
+            ],
+            STATE_UNKNOWN,
+            id="incomplete_end_date",
+        ),
+        pytest.param(
+            [
+                {
+                    "name": OverkizState.MODBUSLINK_DHW_BOOST_MODE.value,
+                    "type": 3,
+                    "value": None,
+                },
+            ],
+            STATE_UNKNOWN,
+            id="boost_mode_not_reported",
+        ),
+    ],
+)
+async def test_number_boost_window_missing_data(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    device_states: list[dict[str, Any]],
+    expected: str,
+) -> None:
+    """Test an end date without its month, missing fields or no boost mode."""
+    await setup_overkiz_integration(fixture=WATER_HEATER_BOOST_MODE_DURATION.fixture)
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+                device_states=device_states,
+            )
+        ],
+    )
+
+    state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
+    assert state.state == expected
 
 
 NOW_DATE = {

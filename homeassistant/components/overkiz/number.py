@@ -137,10 +137,10 @@ def _boost_window_commands(device: Device, value: float) -> list[Command]:
 
 def _boost_window_days_left(device: Device) -> float | None:
     """Return the days left in the boost window, 0 when boost is off."""
-    if device.states.get_value(OverkizState.MODBUSLINK_DHW_BOOST_MODE) not in (
-        OverkizCommandParam.ON,
-        OverkizCommandParam.PROG,
-    ):
+    boost_mode = device.states.get_value(OverkizState.MODBUSLINK_DHW_BOOST_MODE)
+    if boost_mode is None:
+        return None
+    if boost_mode not in (OverkizCommandParam.ON, OverkizCommandParam.PROG):
         return 0
     end: Any = device.states.get_value(OverkizState.CORE_BOOST_END_DATE)
     now = dt_util.now()
