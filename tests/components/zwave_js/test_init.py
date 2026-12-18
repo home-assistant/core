@@ -706,8 +706,14 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
-@pytest.mark.parametrize("event_type", ["node added", "node removed"])
-async def test_nodes_change_during_setup(
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        pytest.param("node added", id="node_added_during_setup"),
+        pytest.param("node removed", id="node_removed_during_setup"),
+    ],
+)
+async def test_setup_finishes_when_nodes_change_during_setup(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
@@ -717,7 +723,8 @@ async def test_nodes_change_during_setup(
     zp3111_not_ready_state: NodeDataType,
     event_type: str,
 ) -> None:
-    """Test setup continues when the nodes change while they are set up."""
+    """Test setup loads and sets up the remaining nodes when a node is added or removed while it runs."""
+    # Build the controller event that adds a new node or removes the thermostat
     removed_node = climate_radio_thermostat_ct100_plus
     event = Event(
         event_type,
@@ -736,11 +743,12 @@ async def test_nodes_change_during_setup(
         },
     )
 
+    # Send the event once setup reaches the multisensor and the thermostat still waits for its setup
     def get_provisioning_entry(node_id: int) -> None:
-        # Change the nodes while the setup loop has the removed node left to start
         if node_id == multisensor_6.node_id:
             hass.loop.call_soon(client.driver.controller.receive_event, event)
 
+    # Set up the config entry with that hook on the provisioning lookup
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
     with patch(
@@ -750,11 +758,14 @@ async def test_nodes_change_during_setup(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
+    # The entry is loaded and the nodes that stay have a device
     assert entry.state is ConfigEntryState.LOADED
     for node in (multisensor_6, hank_binary_switch):
         assert device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
         )
+
+    # The removed node has no device and gets no command
     if event_type == "node removed":
         assert not device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, removed_node), entry.entry_id
