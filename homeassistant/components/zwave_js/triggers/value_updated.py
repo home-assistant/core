@@ -9,7 +9,13 @@ from zwave_js_server.const import CommandClass
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value, get_value_id_str
 
-from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID, CONF_OPTIONS, MATCH_ALL
+from homeassistant.const import (
+    ATTR_DEVICE_ID,
+    CONF_DEVICE_ID,
+    CONF_ENTITY_ID,
+    CONF_OPTIONS,
+    MATCH_ALL,
+)
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
@@ -59,8 +65,8 @@ ATTR_FROM = "from"
 ATTR_TO = "to"
 
 _OPTIONS_SCHEMA_DICT = {
-    probatio.Optional(ATTR_DEVICE_ID): probatio.All(probatio.EnsureList(), [cv.string]),
-    probatio.Optional(ATTR_ENTITY_ID): cv.entity_ids,
+    probatio.Optional(CONF_DEVICE_ID): probatio.All(probatio.EnsureList(), [cv.string]),
+    probatio.Optional(CONF_ENTITY_ID): cv.entity_ids,
     probatio.Required(ATTR_COMMAND_CLASS): probatio.All(
         probatio.Coerce(int), probatio.In({cc.value: cc.name for cc in CommandClass})
     ),
@@ -79,7 +85,7 @@ _CONFIG_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_OPTIONS): probatio.All(
             _OPTIONS_SCHEMA_DICT,
-            probatio.AtLeastOne(ATTR_ENTITY_ID, ATTR_DEVICE_ID),
+            probatio.AtLeastOne(CONF_ENTITY_ID, CONF_DEVICE_ID),
         ),
     },
 )
@@ -97,11 +103,11 @@ async def async_validate_trigger_config(
 
     if not async_get_nodes_from_targets(
         hass,
-        entity_ids=options.get(ATTR_ENTITY_ID, []),
-        device_ids=options.get(ATTR_DEVICE_ID, []),
+        entity_ids=options.get(CONF_ENTITY_ID, []),
+        device_ids=options.get(CONF_DEVICE_ID, []),
     ):
         raise probatio.Invalid(
-            f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
+            f"No nodes found for given {CONF_DEVICE_ID}s or {CONF_ENTITY_ID}s."
         )
 
     # A child device still resolves to its node, so a child target whose endpoint is
@@ -113,7 +119,7 @@ async def async_validate_trigger_config(
     dev_reg = dr.async_get(hass)
     targets_a_child = False
     kept_device_ids: list[str] = []
-    for device_id in options.get(ATTR_DEVICE_ID, []):
+    for device_id in options.get(CONF_DEVICE_ID, []):
         if not isinstance(
             device_entry := dev_reg.async_get(device_id), dr.ChildDeviceEntry
         ):
@@ -128,7 +134,7 @@ async def async_validate_trigger_config(
             kept_device_ids.append(device_id)
     if targets_a_child and not async_get_nodes_from_targets(
         hass,
-        entity_ids=options.get(ATTR_ENTITY_ID, []),
+        entity_ids=options.get(CONF_ENTITY_ID, []),
         device_ids=kept_device_ids,
     ):
         raise probatio.Invalid(
@@ -144,12 +150,12 @@ async def async_attach_trigger(
     dev_reg = dr.async_get(hass)
     if not async_get_nodes_from_targets(
         hass,
-        entity_ids=options.get(ATTR_ENTITY_ID, []),
-        device_ids=options.get(ATTR_DEVICE_ID, []),
+        entity_ids=options.get(CONF_ENTITY_ID, []),
+        device_ids=options.get(CONF_DEVICE_ID, []),
         dev_reg=dev_reg,
     ):
         raise ValueError(
-            f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
+            f"No nodes found for given {CONF_DEVICE_ID}s or {CONF_ENTITY_ID}s."
         )
 
     from_value = options[ATTR_FROM]
@@ -234,7 +240,7 @@ async def async_attach_trigger(
         # across networks.
         device_ids: list[str] = []
         child_device_by_node: dict[tuple[str, str], dr.AnyDeviceEntry] = {}
-        for device_id in options.get(ATTR_DEVICE_ID, []):
+        for device_id in options.get(CONF_DEVICE_ID, []):
             if not isinstance(
                 device_entry := dev_reg.async_get(device_id), dr.ChildDeviceEntry
             ):
@@ -268,7 +274,7 @@ async def async_attach_trigger(
         # configurations are not broken
         for node in async_get_nodes_from_targets(
             hass,
-            entity_ids=options.get(ATTR_ENTITY_ID, []),
+            entity_ids=options.get(CONF_ENTITY_ID, []),
             device_ids=device_ids,
             dev_reg=dev_reg,
         ):
