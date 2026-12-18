@@ -29,6 +29,3 @@ def sensor_entity_key(
 def sensor_device_key(entry_id: str, sensor_key: str) -> str:
     """Return a receiver-scoped identifier for a sensor device."""
     return f"{entry_id}_{sensor_key}"
-
-
-TYPES = ["battery", "humidity", "temperature"]

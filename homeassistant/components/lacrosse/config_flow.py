@@ -171,7 +171,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
 
         sensors: dict[str, dict[str, Any]] = {}
-        for slug, sensor_config in import_config.get(CONF_SENSORS, {}).items():
+        for slug, sensor_config in import_config[CONF_SENSORS].items():
             sensor_input = dict(sensor_config)
             sensor_input[CONF_NAME] = sensor_input.pop(CONF_NAME, slug)
             sensors[slug] = sensor_input
