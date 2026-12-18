@@ -1,9 +1,11 @@
 """The test for state automation."""
 
 from datetime import timedelta
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
 from pytest_homeassistant.common import (
     assert_setup_component,
@@ -12,15 +14,12 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.triggers import state as state_trigger
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import ENTITY_MATCH_ALL, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -75,8 +74,8 @@ async def test_if_fires_on_entity_change(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -136,8 +135,8 @@ async def test_if_fires_on_entity_change_uuid(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -691,8 +690,8 @@ async def test_if_not_fires_on_entities_change_with_for_after_stop(
     await hass.async_block_till_done()
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -1826,3 +1825,49 @@ async def test_variables_priority(
     await hass.async_block_till_done()
     assert len(service_calls) == 2
     assert service_calls[1].data["some"] == "test.entity_2 - 0:00:10"
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "state", "to": "on"},
+            [([0, "entity_id"], "required key not provided at '[0].entity_id'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "state", "options": {"to": "on"}},
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "required key not provided at '[0].options.entity_id'",
+                )
+            ],
+            id="options_missing_field",
+        ),
+        pytest.param(
+            {
+                "platform": "state",
+                "options": {"entity_id": "test.entity", "to": "on", "not_to": "off"},
+            },
+            [
+                (
+                    [0, "options", "to"],
+                    "two or more values in the same group of exclusion "
+                    "<StateTriggerArgument.TO: 'to'> at '[0].options.<to>'",
+                )
+            ],
+            id="options_exclusive",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors

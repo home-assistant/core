@@ -10,10 +10,9 @@ from typing import TYPE_CHECKING, Any, Self, final, override
 from propcache.api import cached_property
 
 from homeassistant.const import CONF_UNIT_OF_MEASUREMENT, UnitOfTemperature
-from homeassistant.core import async_get_hass_or_none, callback
+from homeassistant.core import callback
 from homeassistant.helpers.entity import Entity, EntityDescription
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
-from homeassistant.loader import async_suggest_report_issue
 
 from .const import (
     AMBIGUOUS_UNITS,
@@ -35,14 +34,11 @@ class NumberEntityDescription(EntityDescription, frozen_or_thawed=True):
     """A class that describes number entities."""
 
     device_class: NumberDeviceClass | None = None
-    max_value: None = None
-    min_value: None = None
     mode: NumberMode | None = None
     native_max_value: float | None = None
     native_min_value: float | None = None
     native_step: float | None = None
     native_unit_of_measurement: str | None = None
-    step: None = None
     unit_of_measurement: None = None  # Type override, use native_unit_of_measurement
 
 
@@ -89,51 +85,16 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
     entity_description: NumberEntityDescription
     _attr_device_class: NumberDeviceClass | None
-    _attr_max_value: None
-    _attr_min_value: None
     _attr_mode: NumberMode
     _attr_state: None = None
-    _attr_step: None
     _attr_unit_of_measurement: None  # Subclasses of NumberEntity should not set this
-    _attr_value: None
     _attr_native_max_value: float
     _attr_native_min_value: float
     _attr_native_step: float
     _attr_native_unit_of_measurement: str | None
     _attr_native_value: float | None = None
-    _deprecated_number_entity_reported = False
     _invalid_unit_of_measurement_reported = False
     _number_option_unit_of_measurement: str | None = None
-
-    @override
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Post initialisation processing."""
-        super().__init_subclass__(**kwargs)
-        if any(
-            method in cls.__dict__
-            for method in (
-                "async_set_value",
-                "max_value",
-                "min_value",
-                "set_value",
-                "step",
-                "unit_of_measurement",
-                "value",
-            )
-        ):
-            report_issue = async_suggest_report_issue(
-                async_get_hass_or_none(), module=cls.__module__
-            )
-            _LOGGER.warning(
-                (
-                    "%s::%s is overriding deprecated methods on an instance of "
-                    "NumberEntity, this is not valid and will be unsupported "
-                    "from Home Assistant 2022.10. Please %s"
-                ),
-                cls.__module__,
-                cls.__name__,
-                report_issue,
-            )
 
     @override
     async def async_internal_added_to_hass(self) -> None:
@@ -358,6 +319,23 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
 
         return native_unit_of_measurement
 
+    @property
+    @final
+    @override
+    def internal_original_unit_of_measurement(self) -> str | None:
+        """Return the unit of measurement before unit conversion."""
+        if (
+            native_unit_of_measurement := self.__native_unit_of_measurement_compat
+        ) is not None:
+            return native_unit_of_measurement
+
+        if (translation_key := self._unit_of_measurement_translation_key) is not None:
+            return self.platform_data.default_language_platform_translations.get(
+                translation_key
+            )
+
+        return None
+
     @cached_property
     def native_value(self) -> float | None:
         """Return the value reported by the number."""
@@ -378,16 +356,6 @@ class NumberEntity(Entity, cached_properties=CACHED_PROPERTIES_WITH_ATTR_):
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
         await self.hass.async_add_executor_job(self.set_native_value, value)
-
-    @final
-    def set_value(self, value: float) -> None:
-        """Set new value."""
-        raise NotImplementedError
-
-    @final
-    async def async_set_value(self, value: float) -> None:
-        """Set new value."""
-        await self.hass.async_add_executor_job(self.set_value, value)
 
     def _convert_to_state_value(
         self,

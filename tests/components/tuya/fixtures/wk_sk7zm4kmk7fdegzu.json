@@ -1,0 +1,598 @@
+{
+  "name": "复制-Thermostat",
+  "product_name": "复制-Thermostat",
+  "category": "wk",
+  "product_id": "sk7zm4kmk7fdegzu",
+  "online": true,
+  "mqtt_connected": true,
+  "endpoint": "https://apigw.tuyacn.com",
+  "disabled_by": null,
+  "disabled_polling": false,
+  "sub": false,
+  "time_zone": "+08:00",
+  "active_time": "2026-12-11T01:31:07+00:00",
+  "create_time": "2026-12-11T01:31:07+00:00",
+  "update_time": "2026-12-11T01:31:07+00:00",
+  "set_up": true,
+  "support_local": true,
+  "function": {
+    "switch": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "eco": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "temp_set": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 50,
+        "max": 450,
+        "scale": 1,
+        "step": 5
+      }
+    },
+    "upper_temp": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 150,
+        "max": 450,
+        "scale": 1,
+        "step": 10
+      }
+    },
+    "lower_temp": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 50,
+        "max": 150,
+        "scale": 1,
+        "step": 10
+      }
+    },
+    "temp_correction": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": -14,
+        "max": 14,
+        "scale": 0,
+        "step": 1
+      }
+    },
+    "child_lock": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "factory_reset": {
+      "type": "Boolean",
+      "value": {}
+    },
+    "brightness": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "level": {
+      "type": "Enum",
+      "value": {
+        "range": ["auto", "middle", "low", "high"]
+      }
+    },
+    "mode": {
+      "type": "Enum",
+      "value": {
+        "range": ["cold", "hot", "wind"]
+      }
+    },
+    "eco_cool_temp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 300,
+        "scale": 1,
+        "step": 10,
+        "unit": "°C"
+      }
+    },
+    "eco_heat_temp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 300,
+        "scale": 1,
+        "step": 10,
+        "unit": "℃"
+      }
+    },
+    "state": {
+      "type": "Enum",
+      "value": {
+        "range": ["auto", "manual"]
+      }
+    },
+    "deadzonetemp": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 5,
+        "scale": 0,
+        "step": 1,
+        "unit": "℃"
+      }
+    },
+    "fillout": {
+      "type": "Integer",
+      "value": {
+        "min": -14,
+        "max": 14,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "fillhum": {
+      "type": "Integer",
+      "value": {
+        "min": -10,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "consensoheat": {
+      "type": "Integer",
+      "value": {
+        "min": 25,
+        "max": 45,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "consensocool": {
+      "type": "Integer",
+      "value": {
+        "min": 5,
+        "max": 25,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "heathys": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "coolhys": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "hum_max": {
+      "type": "Integer",
+      "value": {
+        "min": 60,
+        "max": 80,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "hum_min": {
+      "type": "Integer",
+      "value": {
+        "min": 20,
+        "max": 40,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "hum_set": {
+      "type": "Integer",
+      "value": {
+        "min": 20,
+        "max": 80,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "high_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "med_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    },
+    "low_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      }
+    }
+  },
+  "status_range": {
+    "level": {
+      "type": "Enum",
+      "value": {
+        "range": ["auto", "middle", "low", "high"]
+      },
+      "report_type": null
+    },
+    "mode": {
+      "type": "Enum",
+      "value": {
+        "range": ["cold", "hot", "wind"]
+      },
+      "report_type": null
+    },
+    "work_state": {
+      "type": "Enum",
+      "value": {
+        "range": ["close", "open"]
+      },
+      "report_type": null
+    },
+    "eco_cool_temp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 300,
+        "scale": 1,
+        "step": 10,
+        "unit": "°C"
+      },
+      "report_type": null
+    },
+    "eco_heat_temp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 300,
+        "scale": 1,
+        "step": 10,
+        "unit": "℃"
+      },
+      "report_type": null
+    },
+    "state": {
+      "type": "Enum",
+      "value": {
+        "range": ["auto", "manual"]
+      },
+      "report_type": null
+    },
+    "deadzonetemp": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 5,
+        "scale": 0,
+        "step": 1,
+        "unit": "℃"
+      },
+      "report_type": null
+    },
+    "fillout": {
+      "type": "Integer",
+      "value": {
+        "min": -14,
+        "max": 14,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "fillhum": {
+      "type": "Integer",
+      "value": {
+        "min": -10,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "consensoheat": {
+      "type": "Integer",
+      "value": {
+        "min": 25,
+        "max": 45,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "consensocool": {
+      "type": "Integer",
+      "value": {
+        "min": 5,
+        "max": 25,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "heathys": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "coolhys": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "outtemp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 900,
+        "scale": 1,
+        "step": 5,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "humtemp": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 100,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "hum_max": {
+      "type": "Integer",
+      "value": {
+        "min": 60,
+        "max": 80,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "hum_min": {
+      "type": "Integer",
+      "value": {
+        "min": 20,
+        "max": 40,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "hum_set": {
+      "type": "Integer",
+      "value": {
+        "min": 20,
+        "max": 80,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "high_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "med_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "low_fan": {
+      "type": "Integer",
+      "value": {
+        "min": 1,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    },
+    "switch": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "eco": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "temp_set": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 50,
+        "max": 450,
+        "scale": 1,
+        "step": 5
+      },
+      "report_type": null
+    },
+    "upper_temp": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 150,
+        "max": 450,
+        "scale": 1,
+        "step": 10
+      },
+      "report_type": null
+    },
+    "lower_temp": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 50,
+        "max": 150,
+        "scale": 1,
+        "step": 10
+      },
+      "report_type": null
+    },
+    "temp_correction": {
+      "type": "Integer",
+      "value": {
+        "unit": "",
+        "min": -14,
+        "max": 14,
+        "scale": 0,
+        "step": 1
+      },
+      "report_type": null
+    },
+    "child_lock": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "temp_current": {
+      "type": "Integer",
+      "value": {
+        "unit": "℃",
+        "min": 0,
+        "max": 900,
+        "scale": 1,
+        "step": 5
+      },
+      "report_type": "un_known"
+    },
+    "valve_state": {
+      "type": "Enum",
+      "value": {
+        "range": ["open", "close"]
+      },
+      "report_type": null
+    },
+    "factory_reset": {
+      "type": "Boolean",
+      "value": {},
+      "report_type": null
+    },
+    "brightness": {
+      "type": "Integer",
+      "value": {
+        "min": 0,
+        "max": 10,
+        "scale": 0,
+        "step": 1,
+        "unit": ""
+      },
+      "report_type": null
+    }
+  },
+  "status": {
+    "switch": true,
+    "mode": "hot",
+    "eco": false,
+    "temp_set": 225,
+    "upper_temp": 300,
+    "temp_current": 225,
+    "lower_temp": 150,
+    "temp_correction": -8,
+    "level": "middle",
+    "work_state": "close",
+    "valve_state": "close",
+    "factory_reset": false,
+    "child_lock": false,
+    "eco_cool_temp": 260,
+    "eco_heat_temp": 190,
+    "state": "manual",
+    "deadzonetemp": 5,
+    "brightness": 6,
+    "fillout": -14,
+    "fillhum": 1,
+    "consensoheat": 27,
+    "consensocool": 12,
+    "heathys": 5,
+    "coolhys": 5,
+    "outtemp": 185,
+    "humtemp": 55,
+    "hum_max": 71,
+    "hum_min": 20,
+    "hum_set": 20,
+    "high_fan": 1,
+    "med_fan": 1,
+    "low_fan": 1
+  }
+}

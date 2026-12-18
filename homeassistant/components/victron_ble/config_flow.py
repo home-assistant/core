@@ -69,6 +69,14 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The key changes with the device PIN, so check the latest advertisement,
+            # unless its mode is not recognized and the key can't be checked against it
+            if (
+                service_info := bluetooth.async_last_service_info(
+                    self.hass, self._discovered_device, connectable=False
+                )
+            ) and VictronBluetoothDeviceData().supported(service_info):
+                discovery_info = service_info
             # see if we can create a device with the access token
             device = VictronBluetoothDeviceData(user_input[CONF_ACCESS_TOKEN])
             if device.validate_advertisement_key(
@@ -106,7 +114,7 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         await bluetooth.async_request_active_scan(self.hass)
-        current_addresses = self._async_current_ids()
+        current_addresses = self._async_current_ids(include_ignore=False)
         for discovery_info in async_discovered_service_info(self.hass, False):
             address = discovery_info.address
             if address in current_addresses or address in self._discovered_devices:

@@ -18,7 +18,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
-from homeassistant.helpers.automation import move_top_level_schema_fields_to_options
+from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.trigger import (
     Trigger,
@@ -149,10 +149,10 @@ class EventTrigger(Trigger):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
     @override
@@ -169,16 +169,18 @@ class EventTrigger(Trigger):
                 raise probatio.Invalid(f"Config entry '{entry_id}' not found")
 
         if async_bypass_dynamic_config_validation(hass, options):
-            return config
+            return config  # type: ignore[no-any-return]
 
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            hass, options
+            hass,
+            entity_ids=options.get(ATTR_ENTITY_ID, []),
+            device_ids=options.get(ATTR_DEVICE_ID, []),
         ):
             raise probatio.Invalid(
                 f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
             )
 
-        return config
+        return config  # type: ignore[no-any-return]
 
     def __init__(self, hass: HomeAssistant, config: TriggerConfig) -> None:
         """Initialize trigger."""
@@ -196,7 +198,10 @@ class EventTrigger(Trigger):
         dev_reg = dr.async_get(self._hass)
         options = self._options
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            self._hass, options, dev_reg=dev_reg
+            self._hass,
+            entity_ids=options.get(ATTR_ENTITY_ID, []),
+            device_ids=options.get(ATTR_DEVICE_ID, []),
+            dev_reg=dev_reg,
         ):
             raise ValueError(
                 f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
@@ -270,7 +275,10 @@ class EventTrigger(Trigger):
         dev_reg = dr.async_get(self._hass)
         if not (
             nodes := async_get_nodes_from_targets(
-                self._hass, self._options, dev_reg=dev_reg
+                self._hass,
+                entity_ids=self._options.get(ATTR_ENTITY_ID, []),
+                device_ids=self._options.get(ATTR_DEVICE_ID, []),
+                dev_reg=dev_reg,
             )
         ):
             entry_id = self._options[ATTR_CONFIG_ENTRY_ID]

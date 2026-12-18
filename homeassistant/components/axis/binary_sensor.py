@@ -21,23 +21,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 
 from . import AxisConfigEntry
-from .entity import AxisEventDescription, AxisEventEntity
+from .entity import AxisEventDescription, AxisEventEntity, event_id_is_int
 from .hub import AxisHub
 
 
 @dataclass(frozen=True, kw_only=True)
 class AxisBinarySensorDescription(AxisEventDescription, BinarySensorEntityDescription):
     """Axis binary sensor entity description."""
-
-
-@callback
-def event_id_is_int(event_id: str) -> bool:
-    """Make sure event ID is int."""
-    try:
-        _ = int(event_id)
-    except ValueError:
-        return False
-    return True
 
 
 @callback
@@ -110,6 +100,24 @@ def object_analytics_name_fn(hub: AxisHub, event: Event) -> str:
 
 
 ENTITY_DESCRIPTIONS = (
+    AxisBinarySensorDescription(
+        key="Air quality alarm",
+        translation_key="air_quality_alarm",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        event_topic=EventTopic.AIR_QUALITY_ALARM,
+    ),
+    AxisBinarySensorDescription(
+        key="Air quality sensor masking",
+        translation_key="masking",
+        device_class=BinarySensorDeviceClass.TAMPER,
+        event_topic=EventTopic.AIR_QUALITY_MASKING,
+    ),
+    AxisBinarySensorDescription(
+        key="Vaping",
+        translation_key="vaping",
+        device_class=BinarySensorDeviceClass.SMOKE,
+        event_topic=EventTopic.AIR_QUALITY_VAPING,
+    ),
     AxisBinarySensorDescription(
         key="Input port state",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
@@ -195,6 +203,9 @@ class AxisBinarySensor(AxisEventEntity, BinarySensorEntity):
     ) -> None:
         """Initialize the Axis binary sensor."""
         super().__init__(hub, description, event)
+
+        if event.topic_base is EventTopic.AIR_QUALITY_ALARM:
+            self._attr_translation_placeholders = {"event_id": event.id}
 
         self._attr_is_on = event.is_tripped
         self.cancel_scheduled_update: Callable[[], None] | None = None
