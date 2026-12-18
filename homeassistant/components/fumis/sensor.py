@@ -258,7 +258,6 @@ SENSORS: tuple[FumisSensorEntityDescription, ...] = (
     ),
     FumisSensorEntityDescription(
         key="uptime",
-        translation_key="uptime",
         device_class=SensorDeviceClass.UPTIME,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: (
