@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from chip.clusters import Objects as clusters
-from matter_server.client.models.device_types import OnOffPlugInUnit
+from matter_server.client.models.device_types import GenericSwitch, OnOffPlugInUnit
 from matter_server.common.custom_clusters import EveCluster
 
 from homeassistant.config_entries import ConfigEntry
@@ -32,6 +32,17 @@ if TYPE_CHECKING:
 CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
     OnOffPlugInUnit,
 }
+
+# Button device types whose endpoints split into child devices next to the node's
+# outputs, when those split and the outputs' name source names the buttons too,
+# e.g. the extra buttons of a wall switch named by position. See
+# `_button_child_device_names`.
+BUTTON_CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
+    GenericSwitch,
+}
+
+# Device types whose endpoints can split into child devices
+_SPLITTABLE_DEVICE_TYPES = CHILD_DEVICE_TYPES | BUTTON_CHILD_DEVICE_TYPES
 
 # Vendor clusters whose entities stay on the node device, also on an endpoint that
 # splits into a child device. The Eve Energy dual outlet carries the Eve cluster
@@ -214,7 +225,9 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
     plug. A group splits into child devices only when one name source (semantic
     tags or vendor labels) names every endpoint of the group with distinct names,
     and those names don't collide with the names of another group of the node.
-    An endpoint that isn't in the result doesn't split.
+    Next to outputs that split, the node's buttons may split too, see
+    `_button_child_device_names`. An endpoint that isn't in the result doesn't
+    split.
     """
     groups: list[list[MatterEndpoint]] = []
     for endpoint in node.endpoints.values():
@@ -245,20 +258,50 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
         ):
             continue
         child_device_names.update(names)
+    if child_device_names:
+        child_device_names.update(_button_child_device_names(node, child_device_names))
     return child_device_names
+
+
+def _button_child_device_names(
+    node: MatterNode, output_names: dict[int, ChildDeviceName]
+) -> dict[int, ChildDeviceName]:
+    """Return the child device names of the buttons of a node whose outputs split.
+
+    The button endpoints split when the name source that names the outputs also
+    names the buttons, all with distinct names. Otherwise they stay on the node
+    device; they never stop the outputs from splitting.
+    """
+    buttons = [
+        endpoint
+        for endpoint in node.endpoints.values()
+        if endpoint.endpoint_id not in output_names
+        and _endpoint_maps_to_node_device(endpoint)
+        and BUTTON_CHILD_DEVICE_TYPES & endpoint.device_types
+        and not CHILD_DEVICE_TYPES & endpoint.device_types
+    ]
+    if not buttons:
+        return {}
+    outputs = [node.endpoints[endpoint_id] for endpoint_id in output_names]
+    names = resolve_group_names([*outputs, *buttons])
+    if names is None or any(
+        names[endpoint_id] != name for endpoint_id, name in output_names.items()
+    ):
+        return {}
+    return {endpoint.endpoint_id: names[endpoint.endpoint_id] for endpoint in buttons}
 
 
 def endpoint_requires_child_device(endpoint: MatterEndpoint) -> bool:
     """Return if the endpoint should be represented as its own child device.
 
     True for an endpoint of a sibling group that splits into named child devices,
-    see `get_child_device_names`. Its entities are then placed on its own child
+    or a button next to them, see `get_child_device_names`. Its entities are then placed on its own child
     device, apart from those of a vendor cluster covering the node, see
     `get_entity_child_device_owner`.
     """
     # Skip naming the whole node for endpoints that can never split.
     if not _endpoint_maps_to_node_device(endpoint) or not (
-        CHILD_DEVICE_TYPES & endpoint.device_types
+        _SPLITTABLE_DEVICE_TYPES & endpoint.device_types
     ):
         return False
     return endpoint.endpoint_id in get_child_device_names(endpoint.node)

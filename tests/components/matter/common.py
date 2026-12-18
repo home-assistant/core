@@ -154,6 +154,7 @@ FIXTURES = [
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_switch_6_gang",
 ]
 
 

@@ -22,6 +22,7 @@ from homeassistant.helpers import device_registry as dr
 from .common import (
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
+    set_node_attribute,
     setup_integration_with_node_fixture,
 )
 
@@ -44,8 +45,12 @@ from .common import (
         # Endpoints sharing a primary attribute but of different device types are
         # the same physical unit, so they are not split.
         ("inovelli_vtm31", 1, False),
-        # Generic Switch (button) endpoints are not split.
+        # Generic Switch (button) endpoints of a node whose outputs don't split
+        # stay on the node device.
         ("haojai_switch", 1, False),
+        # Next to outputs that split, buttons named by their position split too.
+        ("zimi_smarter_switch_6_gang", 1, True),
+        ("zimi_smarter_switch_6_gang", 5, True),
         # A nested composed endpoint collapses onto its compose parent device.
         ("silabs_refrigerator", 2, False),
         # A bridge's endpoints are never split into child devices; their bridged
@@ -60,6 +65,17 @@ def test_endpoint_requires_child_device(
     node = create_node_from_fixture(node_fixture)
 
     assert endpoint_requires_child_device(node.endpoints[endpoint_id]) is expected
+
+
+def test_buttons_colliding_with_outputs_stay_on_node() -> None:
+    """Test buttons named like an output stay on the node device."""
+    node = create_node_from_fixture("zimi_smarter_switch_6_gang")
+    # Button 5 gets the position tags of output 1 (top left)
+    set_node_attribute(node, 5, 29, 4, node.node_data.attributes["1/29/4"])
+
+    assert endpoint_requires_child_device(node.endpoints[1]) is True
+    assert endpoint_requires_child_device(node.endpoints[5]) is False
+    assert endpoint_requires_child_device(node.endpoints[6]) is False
 
 
 EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {
