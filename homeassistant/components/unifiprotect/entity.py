@@ -693,9 +693,9 @@ class ProtectEntityDescription(EntityDescription, Generic[T]):  # noqa: UP046
     def get_ufp_value(self, obj: T) -> Any:
         """Return value from UniFi Protect device; overridden in __post_init__."""
         # ufp_value or ufp_value_fn are required, the
-        # RuntimeError is to catch any issues in the code
+        # NotImplementedError is to catch any issues in the code
         # with new descriptions.
-        raise RuntimeError(  # pragma: no cover
+        raise NotImplementedError(
             f"`ufp_value` or `ufp_value_fn` is required for {self}"
         )
 

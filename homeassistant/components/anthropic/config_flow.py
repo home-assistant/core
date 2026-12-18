@@ -528,11 +528,6 @@ class ConversationSubentryFlowHandler(ConfigSubentryFlow):
                 )
             ] = bool
 
-        if not step_schema:
-            # Currently our schema is always present, but if one day it becomes empty,
-            # then the below line is needed to skip this step
-            user_input = {}  # pragma: no cover
-
         if user_input is not None:
             if self.options.get(CONF_THINKING_TYPE) == "enabled" and self.options[
                 CONF_THINKING_BUDGET
