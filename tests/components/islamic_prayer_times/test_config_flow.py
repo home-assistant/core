@@ -188,8 +188,8 @@ async def test_options_invalid_offsets_rejected(hass: HomeAssistant) -> None:
         user_input={
             CONF_CALC_METHOD: "custom",
             CONF_OFFSETS: {
-                CONF_FAJR_OFFSET: 60,
-                CONF_SUNRISE_OFFSET: -60,
+                CONF_FAJR_OFFSET: 45,
+                CONF_SUNRISE_OFFSET: -45,
             },
         },
     )
@@ -206,6 +206,19 @@ async def test_options_invalid_offsets_rejected(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "custom"
     assert result["errors"] == {"base": "invalid_prayer_times"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_FAJR_ANGLE: 30.0,
+            CONF_ISHA_ANGLE: 16.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_CALC_METHOD] == "custom"
+    assert result["data"][CONF_FAJR_ANGLE] == 30.0
+    assert result["data"][CONF_OFFSETS][CONF_FAJR_OFFSET] == 45
+    assert result["data"][CONF_OFFSETS][CONF_SUNRISE_OFFSET] == -45
 
 
 async def test_options_invalid_custom_angles_rejected(hass: HomeAssistant) -> None:
