@@ -3336,6 +3336,62 @@ async def test_replace_node_without_firmware_update_support(
     assert hass.states.get(beta_firmware_switch_entity_id) is None
 
 
+async def test_replace_node_with_firmware_update_support(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3: Node,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the firmware entities are restored on the new device.
+
+    The new hardware supports firmware updates, so the firmware update entity and the
+    beta firmware switch are created again and keep their customizations.
+    """
+    custom_firmware_update_entity_id = "update.custom_firmware"
+    custom_beta_firmware_switch_entity_id = "switch.custom_beta_firmware"
+    entity_registry.async_update_entity(
+        "update.floor_thermostat_firmware",
+        new_entity_id=custom_firmware_update_entity_id,
+        name="Custom firmware",
+    )
+    entity_registry.async_update_entity(
+        "switch.floor_thermostat_beta_firmware_updates",
+        new_entity_id=custom_beta_firmware_switch_entity_id,
+        name="Custom beta firmware",
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(climate_heatit_z_trm3_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    state = deepcopy(removed_state)
+    state["manufacturerId"] = climate_heatit_z_trm3_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=removed_state, state=state)
+
+    device_id_ext = get_device_id_ext(
+        client.driver, client.driver.controller.nodes[climate_heatit_z_trm3.node_id]
+    )
+    assert device_id_ext
+    new_device = device_registry.async_get_device_by_identifier(
+        device_id_ext, integration.entry_id
+    )
+    assert new_device
+    firmware_update_entry = entity_registry.async_get(custom_firmware_update_entity_id)
+    assert firmware_update_entry
+    assert firmware_update_entry.name == "Custom firmware"
+    assert firmware_update_entry.device_id == new_device.id
+    assert hass.states.get(custom_firmware_update_entity_id)
+    beta_firmware_switch_entry = entity_registry.async_get(
+        custom_beta_firmware_switch_entity_id
+    )
+    assert beta_firmware_switch_entry
+    assert beta_firmware_switch_entry.name == "Custom beta firmware"
+    assert beta_firmware_switch_entry.device_id == new_device.id
+
+
 async def test_node_hardware_change_at_setup(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
