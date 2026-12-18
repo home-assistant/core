@@ -214,7 +214,7 @@ def activate_quickmode(mock_vicare: MockPyViCare, device: int, quickmode: str) -
     pytest.fail(f"quickmode {quickmode} not found in fixture")
 
 
-EXTENDED_HEATING_SWITCH = "switch.model0_extended_heating"
+EXTENDED_HEATING_SWITCH = "switch.model0_heating_circuit_0_extended_heating"
 
 
 def extended_heating_feature(mock_vicare: MockPyViCare) -> dict:
