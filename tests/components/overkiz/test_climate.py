@@ -1,5 +1,6 @@
 """Tests for the Overkiz climate platform."""
 
+import asyncio
 from collections.abc import Generator
 from datetime import timedelta
 from pathlib import Path
@@ -1643,3 +1644,107 @@ async def test_zone_control_set_hvac_mode_after_failed_execution(
     )
 
     assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_zone_control_set_hvac_mode_while_request_is_sent(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a mode requested while another one is being sent is not lost."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    request_sent = asyncio.Event()
+    execute_action_group = mock_client.execute_action_group.side_effect
+
+    async def wait_for_release(*args: Any, **kwargs: Any) -> str:
+        await request_sent.wait()
+        return await execute_action_group(*args, **kwargs)
+
+    mock_client.execute_action_group.side_effect = wait_for_release
+
+    calls = [
+        hass.async_create_task(
+            hass.services.async_call(
+                "climate",
+                "set_hvac_mode",
+                {
+                    "entity_id": ZONE_CONTROL.entity_id,
+                    ClimateServiceArgument.HVAC_MODE: hvac_mode,
+                },
+                blocking=True,
+            )
+        )
+        for hvac_mode in (HVACMode.HEAT, HVACMode.AUTO)
+    ]
+    await asyncio.sleep(0)
+    request_sent.set()
+    await asyncio.gather(*calls)
+
+    assert [
+        [
+            (command.name, command.parameters)
+            for command in call.kwargs["actions"][0].commands
+        ]
+        for call in mock_client.execute_action_group.await_args_list
+    ] == [
+        [("setHeatingCoolingAutoSwitch", ["off"])],
+        [("setHeatingCoolingAutoSwitch", ["on"])],
+    ]
+
+
+async def test_zone_control_set_hvac_mode_after_one_of_two_executions_failed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a failed execution is forgotten while an earlier one is still running."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+        },
+        blocking=True,
+    )
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-2",
+                new_state=ExecutionState.FAILED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[("setPassAPCOperatingMode", ["cooling"])],
+    )

@@ -1,6 +1,7 @@
 """Support for Atlantic Pass APC Zone Control."""
 
-from typing import cast, override
+import asyncio
+from typing import NamedTuple, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 from pyoverkiz.models import Command
@@ -33,6 +34,13 @@ STATE_TO_COMMAND: dict[OverkizState, OverkizCommand] = {
 }
 
 
+class RequestedState(NamedTuple):
+    """A value sent to the device and the execution that carries it."""
+
+    value: str
+    exec_id: str
+
+
 class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     """Representation of Atlantic Pass APC Zone Control."""
 
@@ -47,8 +55,9 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         """Init method."""
         super().__init__(device_url, coordinator)
 
-        # Values sent to the device that it has not reported yet
-        self._requested_states: dict[OverkizState, str] = {}
+        # Values sent to the device, kept while their execution is running
+        self._requested_states: dict[OverkizState, RequestedState] = {}
+        self._hvac_mode_lock = asyncio.Lock()
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
 
@@ -93,21 +102,18 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     @callback
     @override
     def _handle_coordinator_update(self) -> None:
-        """Forget the requested values once no execution is running for the device."""
-        if not any(
-            command.device_url == self.device_url
-            for commands in self.coordinator.executions.values()
-            for command in commands
-        ):
-            self._requested_states.clear()
+        """Forget the requested values whose execution has ended."""
+        self._requested_states = {
+            state: requested
+            for state, requested in self._requested_states.items()
+            if requested.exec_id in self.coordinator.executions
+        }
 
         super()._handle_coordinator_update()
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        # The device rejects an execution with a command that changes nothing.
-        # Compare with a value that was just requested, the reported state lags behind.
         requested: dict[OverkizState, str] = {}
 
         if self.is_auto_hvac_mode_available:
@@ -122,17 +128,31 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
                 hvac_mode
             ]
 
-        changed = {
-            state: value
-            for state, value in requested.items()
-            if self._requested_states.get(state, self.device.states.get_value(state))
-            != value
-        }
+        # A later request has to see the values of the one before it
+        async with self._hvac_mode_lock:
+            # The device rejects an execution with a command that changes nothing.
+            # Compare with a value that was just requested, the reported state lags.
+            changed = {
+                state: value
+                for state, value in requested.items()
+                if (
+                    self._requested_states[state].value
+                    if state in self._requested_states
+                    else self.device.states.get_value(state)
+                )
+                != value
+            }
 
-        await self.executor.async_execute_commands(
-            [
-                Command(name=STATE_TO_COMMAND[state], parameters=[value])
-                for state, value in changed.items()
-            ]
-        )
-        self._requested_states.update(changed)
+            exec_id = await self.executor.async_execute_commands(
+                [
+                    Command(name=STATE_TO_COMMAND[state], parameters=[value])
+                    for state, value in changed.items()
+                ]
+            )
+            if exec_id is not None:
+                self._requested_states.update(
+                    {
+                        state: RequestedState(value, exec_id)
+                        for state, value in changed.items()
+                    }
+                )
