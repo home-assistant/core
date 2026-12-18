@@ -241,7 +241,7 @@ class Server:
         except TimeoutError as err:
             msg = "Go2rtc server didn't start correctly"
             _LOGGER.exception(msg)
-            self._log_server_output(logging.WARNING)
+            self._log_server_output(logging.WARNING, "Go2rtc server log:")
             await self._stop()
             raise Go2RTCServerStartError from err
 
@@ -263,10 +263,9 @@ class Server:
             if not self._startup_complete.is_set() and _SUCCESSFUL_BOOT_MESSAGE in msg:
                 self._startup_complete.set()
 
-    def _log_server_output(self, loglevel: int) -> None:
-        """Log captured process output, then clear the log buffer."""
-        for line in list(self._log_buffer):  # Copy the deque to avoid mutation error
-            _LOGGER.log(loglevel, line)
+    def _log_server_output(self, loglevel: int, msg: str) -> None:
+        """Log a message with the captured process output, then clear the log buffer."""
+        _LOGGER.log(loglevel, "%s\n%s", msg, "\n".join(self._log_buffer))
         self._log_buffer.clear()
 
     async def _watchdog(self) -> None:
@@ -296,8 +295,9 @@ class Server:
                     await asyncio.sleep(_RESPAWN_COOLDOWN)
                     try:
                         await self._stop()
-                        _LOGGER.warning("Go2rtc unexpectedly stopped, server log:")
-                        self._log_server_output(logging.WARNING)
+                        self._log_server_output(
+                            logging.WARNING, "Go2rtc unexpectedly stopped, server log:"
+                        )
                         _LOGGER.debug("Spawning new go2rtc server")
                         with suppress(Go2RTCServerStartError):
                             await self._start()

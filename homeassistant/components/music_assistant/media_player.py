@@ -660,6 +660,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         url: str | None = None,
         message: str | None = None,
         tts_entity_id: str | None = None,
+        language: str | None = None,
+        options: dict[str, Any] | None = None,
         use_pre_announce: bool | None = None,
         pre_announce_url: str | None = None,
         announce_volume: int | None = None,
@@ -679,7 +681,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 )
             sourced_media = await media_source.async_resolve_media(
                 self.hass,
-                tts.generate_media_source_id(self.hass, message, engine=tts_entity_id),
+                tts.generate_media_source_id(
+                    self.hass,
+                    message,
+                    engine=tts_entity_id,
+                    language=language,
+                    options=options,
+                ),
                 self.entity_id,
             )
             url = async_process_play_media_url(self.hass, sourced_media.url)

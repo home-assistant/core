@@ -21,7 +21,6 @@ from .entity import (
     ReolinkChannelEntityDescription,
     ReolinkChimeCoordinatorEntity,
     ReolinkChimeEntityDescription,
-    ReolinkEntityDescription,
     ReolinkHostChimeCoordinatorEntity,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
@@ -34,7 +33,7 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkNumberEntityDescription(
     NumberEntityDescription,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
 ):
     """A class that describes number entities for a camera channel."""
 
@@ -42,7 +41,6 @@ class ReolinkNumberEntityDescription(
     get_min_value: Callable[[Host, int, int | None], float] | None = None
     method: Callable[[Host, int, int | None, float], Any]
     mode: NumberMode = NumberMode.AUTO
-    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     value: Callable[[Host, int, int | None], float | None]
 
 
@@ -54,9 +52,9 @@ class ReolinkSmartAINumberEntityDescription(
     """A class that describes smart AI number entities."""
 
     smart_type: str
-    method: Callable[[Host, int, int, float], Any]
+    method: Callable[[Host, int, int | None, int, float], Any]
     mode: NumberMode = NumberMode.AUTO
-    value: Callable[[Host, int, int], float | None]
+    value: Callable[[Host, int, int | None, int], float | None]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -89,6 +87,7 @@ NUMBER_ENTITIES = (
         cmd_key="GetZoomFocus",
         cmd_id=294,
         translation_key="zoom",
+        lens_entity=True,
         mode=NumberMode.SLIDER,
         native_step=1,
         get_min_value=lambda api, ch, sub: api.zoom_range(ch)["zoom"]["min"],
@@ -102,6 +101,7 @@ NUMBER_ENTITIES = (
         cmd_key="GetZoomFocus",
         cmd_id=294,
         translation_key="focus",
+        lens_entity=True,
         mode=NumberMode.SLIDER,
         native_step=1,
         get_min_value=lambda api, ch, sub: api.zoom_range(ch)["focus"]["min"],
@@ -251,6 +251,7 @@ NUMBER_ENTITIES = (
         key="guard_return_time",
         cmd_key="GetPtzGuard",
         translation_key="guard_return_time",
+        lens_entity=True,
         entity_category=EntityCategory.CONFIG,
         device_class=NumberDeviceClass.DURATION,
         native_step=1,
@@ -312,7 +313,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=100,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_sensitivity", sub) and api.ai_supported(ch, "face")
+            api.supported(ch, "ai_sensitivity", sub)
+            and api.supported(ch, "ai_face", sub)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "face"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -329,7 +331,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=100,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_sensitivity", sub) and api.ai_supported(ch, "people")
+            api.supported(ch, "ai_sensitivity", sub)
+            and api.supported(ch, "ai_people", sub)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "people"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -346,7 +349,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=100,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_sensitivity", sub) and api.ai_supported(ch, "vehicle")
+            api.supported(ch, "ai_sensitivity", sub)
+            and api.supported(ch, "ai_vehicle", sub)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "vehicle"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -381,7 +385,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=100,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_sensitivity", sub) and api.ai_supported(ch, "package")
+            api.supported(ch, "ai_sensitivity", sub)
+            and api.supported(ch, "ai_package", sub)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "package"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -399,7 +404,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.ai_supported(ch, "dog_cat")
+            and api.supported(ch, "ai_dog_cat", sub)
             and not api.supported(ch, "ai_animal", sub)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "dog_cat"),
@@ -452,7 +457,7 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.ai_supported(ch, "face")
+            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_face", sub)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "face"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "face"),
@@ -470,7 +475,7 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.ai_supported(ch, "people")
+            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_people", sub)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "people"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "people"),
@@ -509,7 +514,7 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.ai_supported(ch, "vehicle")
+            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_vehicle", sub)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "vehicle"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "vehicle"),
@@ -527,7 +532,7 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.ai_supported(ch, "package")
+            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_package", sub)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "package"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "package"),
@@ -546,7 +551,7 @@ NUMBER_ENTITIES = (
         native_max_value=8,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_delay", sub)
-            and api.ai_supported(ch, "dog_cat")
+            and api.supported(ch, "ai_dog_cat", sub)
             and not api.supported(ch, "ai_animal", sub)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "dog_cat"),
@@ -779,11 +784,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        supported=lambda api, ch: api.supported(ch, "ai_crossline"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_sensitivity(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_crossline", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_sensitivity(
             ch, "crossline", loc
         ),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "crossline", loc, sensitivity=int(value)
         ),
     ),
@@ -798,11 +803,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        supported=lambda api, ch: api.supported(ch, "ai_intrusion"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_sensitivity(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_intrusion", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_sensitivity(
             ch, "intrusion", loc
         ),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "intrusion", loc, sensitivity=int(value)
         ),
     ),
@@ -817,11 +822,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        supported=lambda api, ch: api.supported(ch, "ai_linger"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_sensitivity(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_linger", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_sensitivity(
             ch, "loitering", loc
         ),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "loitering", loc, sensitivity=int(value)
         ),
     ),
@@ -836,9 +841,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        supported=lambda api, ch: api.supported(ch, "ai_forgotten_item"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_sensitivity(ch, "legacy", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_forgotten_item", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_sensitivity(
+            ch, "legacy", loc
+        ),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "legacy", loc, sensitivity=int(value)
         ),
     ),
@@ -853,9 +860,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_step=1,
         native_min_value=0,
         native_max_value=100,
-        supported=lambda api, ch: api.supported(ch, "ai_taken_item"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_sensitivity(ch, "loss", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_taken_item", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_sensitivity(
+            ch, "loss", loc
+        ),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "loss", loc, sensitivity=int(value)
         ),
     ),
@@ -872,9 +881,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         native_min_value=0,
         native_max_value=10,
-        supported=lambda api, ch: api.supported(ch, "ai_intrusion"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_delay(ch, "intrusion", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_intrusion", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_delay(
+            ch, "intrusion", loc
+        ),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "intrusion", loc, delay=int(value)
         ),
     ),
@@ -890,9 +901,11 @@ SMART_AI_NUMBER_ENTITIES = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         native_min_value=1,
         native_max_value=10,
-        supported=lambda api, ch: api.supported(ch, "ai_linger"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_delay(ch, "loitering", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_linger", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_delay(
+            ch, "loitering", loc
+        ),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "loitering", loc, delay=int(value)
         ),
     ),
@@ -909,9 +922,9 @@ SMART_AI_NUMBER_ENTITIES = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         native_min_value=1,
         native_max_value=30,
-        supported=lambda api, ch: api.supported(ch, "ai_forgotten_item"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_delay(ch, "legacy", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_forgotten_item", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_delay(ch, "legacy", loc),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "legacy", loc, delay=int(value)
         ),
     ),
@@ -928,9 +941,9 @@ SMART_AI_NUMBER_ENTITIES = (
         native_unit_of_measurement=UnitOfTime.SECONDS,
         native_min_value=1,
         native_max_value=30,
-        supported=lambda api, ch: api.supported(ch, "ai_taken_item"),
-        value=lambda api, ch, loc: api.baichuan.smart_ai_delay(ch, "loss", loc),
-        method=lambda api, ch, loc, value: api.baichuan.set_smart_ai(
+        supported=lambda api, ch, sub: api.supported(ch, "ai_taken_item", sub),
+        value=lambda api, ch, sub, loc: api.baichuan.smart_ai_delay(ch, "loss", loc),
+        method=lambda api, ch, sub, loc, value: api.baichuan.set_smart_ai(
             ch, "loss", loc, delay=int(value)
         ),
     ),
@@ -1008,13 +1021,16 @@ async def async_setup_entry(
         if entity_description.supported(api, channel, sub_channel)
     ]
     entities.extend(
-        ReolinkSmartAINumberEntity(reolink_data, channel, location, entity_description)
+        ReolinkSmartAINumberEntity(
+            reolink_data, channel, sub_channel, location, entity_description
+        )
         for entity_description in SMART_AI_NUMBER_ENTITIES
         for channel in api.stream_channels
+        for sub_channel in api.sub_channels(channel)
         for location in api.baichuan.smart_location_list(
             channel, entity_description.smart_type
         )
-        if entity_description.supported(api, channel)
+        if entity_description.supported(api, channel, sub_channel)
     )
     entities.extend(
         ReolinkHostNumberEntity(reolink_data, entity_description)
@@ -1089,12 +1105,13 @@ class ReolinkSmartAINumberEntity(ReolinkChannelCoordinatorEntity, NumberEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         location: int,
         entity_description: ReolinkSmartAINumberEntityDescription,
     ) -> None:
         """Initialize Reolink number entity."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
 
         unique_index = self._host.api.baichuan.smart_ai_index(
             channel, entity_description.smart_type, location
@@ -1114,7 +1131,7 @@ class ReolinkSmartAINumberEntity(ReolinkChannelCoordinatorEntity, NumberEntity):
     def native_value(self) -> float | None:
         """State of the number entity."""
         return self.entity_description.value(
-            self._host.api, self._channel, self._location
+            self._host.api, self._channel, self._sub_channel, self._location
         )
 
     @raise_translated_error
@@ -1122,7 +1139,7 @@ class ReolinkSmartAINumberEntity(ReolinkChannelCoordinatorEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         await self.entity_description.method(
-            self._host.api, self._channel, self._location, value
+            self._host.api, self._channel, self._sub_channel, self._location, value
         )
         self.async_write_ha_state()
 

@@ -89,11 +89,11 @@
     },
     "deprecated_yaml_import_issue_invalid_auth": {
       "description": "Configuring {integration_title} via YAML is deprecated and will be removed in a future release. While importing your configuration, a stored authentication token could not be found or was invalid. Please remove the {domain} configuration from your YAML and set the integration up via the UI.",
-      "title": "The {integration_title} YAML configuration is being removed"
+      "title": "[%key:component::remember_the_milk::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {
       "description": "Configuring {integration_title} via YAML is deprecated and will be removed in a future release. While importing your configuration, an unknown error occurred. Please remove the {domain} configuration from your YAML and set the integration up via the UI.",
-      "title": "The {integration_title} YAML configuration is being removed"
+      "title": "[%key:component::remember_the_milk::issues::deprecated_yaml_import_issue_cannot_connect::title%]"
     }
   },
   "services": {
