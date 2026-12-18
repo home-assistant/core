@@ -23,7 +23,7 @@ from .coordinator import IZoneConfigEntry, IZoneCoordinator
 from .discovery import (
     async_discover_endpoint,
     async_ensure_discovery,
-    async_stop_discovery,
+    async_maybe_stop_discovery,
 )
 from .services import async_setup_services
 
@@ -283,5 +283,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> No
     coordinator = entry.runtime_data
     await coordinator.async_shutdown()
     await coordinator.controller.close()
-    if not hass.config_entries.async_loaded_entries(DOMAIN):
-        await async_stop_discovery(hass)
+    await async_maybe_stop_discovery(hass)
