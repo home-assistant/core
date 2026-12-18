@@ -9,17 +9,19 @@ from typing import override
 from arcam.fmj.client import Client
 from arcam.fmj.commands import CommandCodes
 from arcam.fmj.errors import ConnectionFailed, NotConnectedException
+from arcam.fmj.packets import AmxDuetResponse
 from arcam.fmj.state import State
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailedUnreachable,
 )
 
-from .const import CONF_AMXDUET, DOMAIN
+from .const import CONF_AMXDUET, DEFAULT_MODEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +35,15 @@ class ArcamFmjRuntimeData:
 
 
 type ArcamFmjConfigEntry = ConfigEntry[ArcamFmjRuntimeData]
+
+
+def _model_from_amxduet(
+    amxduet: AmxDuetResponse | None,
+) -> tuple[str, str | None]:
+    """Return the device model and software version from AMX data."""
+    if amxduet is None:
+        return DEFAULT_MODEL, None
+    return amxduet.device_model or DEFAULT_MODEL, amxduet.device_revision
 
 
 class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
@@ -66,11 +77,14 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             device_name += f" Zone {zone}"
 
         self.device_name = device_name
+        self.device_identifier = (DOMAIN, unique_id_device)
+        model, sw_version = _model_from_amxduet(client.amxduet)
         self.device_info = DeviceInfo(
-            identifiers={(DOMAIN, unique_id_device)},
+            identifiers={self.device_identifier},
             manufacturer="Arcam",
-            model="Arcam FMJ AVR",
+            model=model,
             name=device_name,
+            sw_version=sw_version,
         )
         self.zone_unique_id = f"{unique_id}-{zone}"
 
@@ -101,6 +115,16 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             self.config_entry,
             data={**self.config_entry.data, CONF_AMXDUET: values},
         )
+
+        model, sw_version = _model_from_amxduet(amxduet)
+        device_registry = dr.async_get(self.hass)
+        for coordinator in self.config_entry.runtime_data.coordinators.values():
+            if device := device_registry.async_get_device_by_identifier(
+                coordinator.device_identifier, self.config_entry.entry_id
+            ):
+                device_registry.async_update_device(
+                    device.id, model=model, sw_version=sw_version
+                )
 
     @callback
     def _async_notify_state(self, cc: CommandCodes) -> None:

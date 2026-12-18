@@ -33,7 +33,11 @@ async def test_device_via_device_links(
     assert zone2_device.via_device_id == zone1_device.id
 
 
-MOCK_AMXDUET = {"Device-Make": "ARCAM", "Device-Model": "AVR30"}
+MOCK_AMXDUET = {
+    "Device-Make": "ARCAM",
+    "Device-Model": "AVR30",
+    "Device-Revision": "1.0",
+}
 
 
 async def _setup_entry(
@@ -118,3 +122,69 @@ async def test_amxduet_stored_after_update(
         **MOCK_AMXDUET,
         "Device-Revision": "2.0",
     }
+
+
+def _zone_devices(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry
+) -> list[dr.DeviceEntry]:
+    """Return the devices of both zones."""
+    devices = [
+        device_registry.async_get_device_by_identifier((DOMAIN, uid), entry.entry_id)
+        for uid in (MOCK_UUID, f"{MOCK_UUID}-2")
+    ]
+    assert all(devices)
+    return devices
+
+
+async def test_device_model_from_stored_amxduet(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that the devices get their model from stored AMX data at setup."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**MOCK_CONFIG_ENTRY, CONF_AMXDUET: MOCK_AMXDUET},
+        title=MOCK_NAME,
+        unique_id=MOCK_UUID,
+    )
+    entry.add_to_hass(hass)
+    # The client holds the seed until the device answers.
+    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
+
+    await _setup_entry(hass, entry, client, state_1, state_2)
+
+    for device in _zone_devices(device_registry, entry):
+        assert device.model == "AVR30"
+        assert device.sw_version == "1.0"
+
+
+async def test_device_model_updated_from_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that the devices get the model the device reports."""
+    await _setup_entry(hass, mock_config_entry, client, state_1, state_2)
+
+    for device in _zone_devices(device_registry, mock_config_entry):
+        assert device.model == "Arcam FMJ AVR"
+        assert device.sw_version is None
+
+    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
+    await mock_config_entry.runtime_data.coordinators[1].async_refresh()
+
+    for device in _zone_devices(device_registry, mock_config_entry):
+        assert device.model == "AVR30"
+        assert device.sw_version == "1.0"
+
+    client.amxduet = AmxDuetResponse({**MOCK_AMXDUET, "Device-Revision": "2.0"})
+    await mock_config_entry.runtime_data.coordinators[2].async_refresh()
+
+    for device in _zone_devices(device_registry, mock_config_entry):
+        assert device.sw_version == "2.0"
