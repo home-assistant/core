@@ -3,22 +3,24 @@
 import asyncio
 import logging
 import threading
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import WebSocketGenerator
 from serial import SerialException
 
-from homeassistant.components.lacrosse.const import DOMAIN, sensor_entity_key
-from homeassistant.config_entries import (
-    SOURCE_IMPORT,
-    SOURCE_USER,
-    ConfigEntryState,
-    ConfigSubentryDataWithId,
+from homeassistant.components.lacrosse.const import (
+    DOMAIN,
+    sensor_device_key,
+    sensor_entity_key,
 )
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.setup import async_setup_component
 
@@ -29,13 +31,13 @@ async def test_receivers_with_same_sensor_key(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    mock_subentries: list[ConfigSubentryDataWithId],
+    device_registry: DeviceRegistry,
+    mock_sensors: dict[str, dict[str, str | int]],
 ) -> None:
     """Test identical sensor keys on different receivers remain independent."""
     second_entry = MockConfigEntry(
         domain=DOMAIN,
-        data={**ENTRY_DATA, "device": "/dev/ttyUSB1"},
-        subentries_data=mock_subentries,
+        data={**ENTRY_DATA, "device": "/dev/ttyUSB1", "sensors": mock_sensors},
     )
 
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
@@ -45,19 +47,29 @@ async def test_receivers_with_same_sensor_key(
         assert await hass.config_entries.async_setup(second_entry.entry_id)
         await hass.async_block_till_done()
 
+        device_ids = set()
         for entry in (config_entry, second_entry):
-            for subentry in entry.subentries.values():
+            assert not entry.subentries
+            for sensor_key in entry.data["sensors"]:
+                device = device_registry.async_get_device_by_identifier(
+                    (DOMAIN, sensor_device_key(entry.entry_id, sensor_key)),
+                    entry.entry_id,
+                )
+                assert device is not None
+                device_ids.add(device.id)
                 entity_id = entity_registry.async_get_entity_id(
                     "sensor",
                     DOMAIN,
-                    f"{entry.entry_id}_{sensor_entity_key(subentry.subentry_id, 'temperature')}",
+                    f"{entry.entry_id}_{sensor_entity_key(sensor_key, 'temperature')}",
                 )
                 assert entity_id is not None
                 entity = entity_registry.async_get(entity_id)
                 assert entity.config_entry_id == entry.entry_id
-                assert entity.config_subentry_id == subentry.subentry_id
+                assert entity.config_subentry_id is None
+                assert entity.device_id == device.id
                 assert hass.states.get(entity_id) is not None
 
+        assert len(device_ids) == 4
         assert await hass.config_entries.async_reload(config_entry.entry_id)
         await hass.async_block_till_done()
 
@@ -68,13 +80,12 @@ async def test_readings_are_isolated_by_receiver_and_sensor(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    mock_subentries: list[ConfigSubentryDataWithId],
+    mock_sensors: dict[str, dict[str, str | int]],
 ) -> None:
     """Test readings only update matching sensors on the receiving device."""
     second_entry = MockConfigEntry(
         domain=DOMAIN,
-        data={**ENTRY_DATA, "device": "/dev/ttyUSB1"},
-        subentries_data=mock_subentries,
+        data={**ENTRY_DATA, "device": "/dev/ttyUSB1", "sensors": mock_sensors},
     )
     receivers = [MagicMock(), MagicMock()]
 
@@ -175,12 +186,13 @@ async def test_setup_and_unload(
         )
 
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "sensor_1"), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
         )
         assert device is not None
         assert entity_entry.device_id == device.id
         assert device.config_subentry_id == entity_entry.config_subentry_id
-        assert device.config_subentry_id in entry.subentries
+        assert device.config_subentry_id is None
+        assert not entry.subentries
         assert hass.states.get(entity_id) is not None
 
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -195,18 +207,16 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
     device_registry: DeviceRegistry,
     config_entry: MockConfigEntry,
 ) -> None:
-    """Test subentry-based entity IDs survive a sensor ID change and reload."""
+    """Test entity IDs survive a sensor ID change and reload."""
     entry = config_entry
-    subentry = entry.subentries["sensor_1"]
-    unique_id = (
-        f"{entry.entry_id}_{sensor_entity_key(subentry.subentry_id, 'temperature')}"
-    )
+    key = "sensor_1"
+    unique_id = f"{entry.entry_id}_{sensor_entity_key(key, 'temperature')}"
 
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, subentry.subentry_id), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
         )
         assert device is not None
         assert device.model == "Sensor ID 1"
@@ -217,20 +227,24 @@ async def test_sensor_entity_id_survives_sensor_id_change_and_reload(
             == "Outdoor Temperature"
         )
 
-        result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
-        result = await hass.config_entries.subentries.async_configure(
-            result["flow_id"],
-            {"id": 7},
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "select_sensor"}
         )
-        assert result["reason"] == "reconfigure_successful"
-        assert subentry.unique_id == "7"
-
-        assert await hass.config_entries.async_reload(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"sensor": key}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"id": 7}
+        )
+        assert result["type"] == "create_entry"
         await hass.async_block_till_done()
 
     assert entity_registry.async_get(entity_id).unique_id == unique_id
     updated_device = device_registry.async_get(device.id)
-    assert updated_device.identifiers == {(DOMAIN, subentry.subentry_id)}
+    assert updated_device.identifiers == {
+        (DOMAIN, sensor_device_key(entry.entry_id, key))
+    }
     assert updated_device.model == "Sensor ID 7"
 
 
@@ -245,27 +259,33 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     device_registry: DeviceRegistry,
+    area_registry: ar.AreaRegistry,
     sensor_input: dict[str, int | str],
     expected_name: str,
 ) -> None:
     """Test ID changes preserve names and disabled settings after reload."""
-    entry = MockConfigEntry(domain=DOMAIN, data=ENTRY_DATA)
+    entry = MockConfigEntry(domain=DOMAIN, data={**ENTRY_DATA, "sensors": {}})
     entry.add_to_hass(hass)
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
         assert await hass.config_entries.async_setup(entry.entry_id)
-        result = await hass.config_entries.subentries.async_init(
-            (entry.entry_id, "sensor"), context={"source": SOURCE_USER}
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "add_sensor"}
         )
-        await hass.config_entries.subentries.async_configure(
+        await hass.config_entries.options.async_configure(
             result["flow_id"], sensor_input
         )
         await hass.async_block_till_done()
-        subentry = next(iter(entry.subentries.values()))
+        key = next(iter(entry.data["sensors"]))
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, subentry.subentry_id), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
         )
         assert device is not None
         assert device.name == expected_name
+        area = area_registry.async_create("Garden")
+        device_registry.async_update_device(
+            device.id, name_by_user="My sensor", area_id=area.id
+        )
         entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
         assert len(entities) == 3
         entity_registry.async_update_entity(
@@ -279,19 +299,28 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
                 entity_registry, entry.entry_id
             )
         }
-        original_data = dict(subentry.data)
-        result = await entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
-        result = await hass.config_entries.subentries.async_configure(
+        original_data = dict(entry.data["sensors"][key])
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "select_sensor"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"sensor": key}
+        )
+        result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"id": 7}
         )
-        assert result["reason"] == "reconfigure_successful"
+        assert result["type"] == "create_entry"
         await hass.async_block_till_done()
 
-    assert subentry.title == expected_name
-    assert subentry.data == {**original_data, "id": 7}
+    assert entry.data["sensors"][key] == {**original_data, "id": 7}
     updated_device = device_registry.async_get(device.id)
     assert updated_device.name == expected_name
-    assert updated_device.identifiers == {(DOMAIN, subentry.subentry_id)}
+    assert updated_device.name_by_user == "My sensor"
+    assert updated_device.area_id == area.id
+    assert updated_device.identifiers == {
+        (DOMAIN, sensor_device_key(entry.entry_id, key))
+    }
     assert {
         entity.entity_id: (entity.unique_id, entity.name, entity.disabled_by)
         for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id)
@@ -299,7 +328,7 @@ async def test_ui_sensor_reconfigure_preserves_names_and_entities(
 
 
 @pytest.mark.parametrize(
-    ("subentry_id", "original_name", "other_subentry_id", "other_name"),
+    ("sensor_key", "original_name", "other_sensor_key", "other_name"),
     [
         pytest.param(
             "sensor_1", "Outdoor", "sensor_2", "LaCrosse sensor 2", id="named"
@@ -313,43 +342,31 @@ async def test_sensor_names_stay_in_sync(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     device_registry: DeviceRegistry,
-    subentry_id: str,
+    sensor_key: str,
     original_name: str,
-    other_subentry_id: str,
+    other_sensor_key: str,
     other_name: str,
 ) -> None:
-    """Test device and sensor subentry renames and resets stay in sync."""
-    subentry = config_entry.subentries[subentry_id]
+    """Test device name customization and reset preserve configured names."""
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, subentry.subentry_id), config_entry.entry_id
+            (DOMAIN, sensor_device_key(config_entry.entry_id, sensor_key)),
+            config_entry.entry_id,
         )
         assert device is not None
-        assert device.name == subentry.title == original_name
+        assert device.name == original_name
 
         device_registry.async_update_device(device.id, name_by_user="Test")
         await hass.async_block_till_done()
-        assert subentry.title == "Test"
-
-        hass.config_entries.async_update_subentry(config_entry, subentry, title="Blub")
-        await hass.async_block_till_done()
-        assert device_registry.async_get(device.id).name_by_user == "Blub"
+        assert device_registry.async_get(device.id).name_by_user == "Test"
 
         device_registry.async_update_device(device.id, name_by_user=None)
         await hass.async_block_till_done()
-        assert subentry.title == original_name
         assert device_registry.async_get(device.id).name_by_user is None
-
-        hass.config_entries.async_update_subentry(config_entry, subentry, title="Other")
-        await hass.async_block_till_done()
-        assert device_registry.async_get(device.id).name_by_user == "Other"
-        hass.config_entries.async_update_subentry(config_entry, subentry, title="")
-        await hass.async_block_till_done()
-        assert subentry.title == original_name
-        assert device_registry.async_get(device.id).name_by_user is None
-        assert config_entry.subentries[other_subentry_id].title == other_name
+        assert device_registry.async_get(device.id).name == original_name
+        assert config_entry.data["sensors"][other_sensor_key]["name"] == other_name
 
 
 @pytest.mark.parametrize(
@@ -386,7 +403,7 @@ async def test_yaml_import_keeps_legacy_entity_id(
     assert entity_registry.async_get(f"sensor.{sensor_type}") is not None
 
 
-async def test_ui_sensors_on_yaml_entry_use_subentry_entity_ids(
+async def test_ui_sensors_on_yaml_entry_use_sensor_keys(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
 ) -> None:
@@ -408,10 +425,11 @@ async def test_ui_sensors_on_yaml_entry_use_subentry_entity_ids(
         )
         entry = result["result"]
         for sensor_id in (2, 3):
-            result = await hass.config_entries.subentries.async_init(
-                (entry.entry_id, "sensor"), context={"source": SOURCE_USER}
+            result = await hass.config_entries.options.async_init(entry.entry_id)
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"next_step_id": "add_sensor"}
             )
-            result = await hass.config_entries.subentries.async_configure(
+            result = await hass.config_entries.options.async_configure(
                 result["flow_id"],
                 {
                     "id": sensor_id,
@@ -422,42 +440,39 @@ async def test_ui_sensors_on_yaml_entry_use_subentry_entity_ids(
             await hass.async_block_till_done()
 
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    sensor_subentry_ids = {
-        subentry.unique_id: subentry.subentry_id
-        for subentry in entry.subentries.values()
-    }
+    sensor_keys = {sensor["id"]: key for key, sensor in entry.data["sensors"].items()}
     expected_entity_ids = {
         (f"{entry.entry_id}_battery", "sensor.battery"),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['1']}_temperature",
+            f"{entry.entry_id}_{sensor_keys[1]}_temperature",
             "sensor.battery_temperature",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['1']}_humidity",
+            f"{entry.entry_id}_{sensor_keys[1]}_humidity",
             "sensor.battery_humidity",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['2']}_temperature",
+            f"{entry.entry_id}_{sensor_keys[2]}_temperature",
             "sensor.outdoor_temperature",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['2']}_humidity",
+            f"{entry.entry_id}_{sensor_keys[2]}_humidity",
             "sensor.outdoor_humidity",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['2']}_battery",
+            f"{entry.entry_id}_{sensor_keys[2]}_battery",
             "sensor.outdoor_battery",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['3']}_temperature",
+            f"{entry.entry_id}_{sensor_keys[3]}_temperature",
             "sensor.outdoor_temperature_2",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['3']}_humidity",
+            f"{entry.entry_id}_{sensor_keys[3]}_humidity",
             "sensor.outdoor_humidity_2",
         ),
         (
-            f"{entry.entry_id}_{sensor_subentry_ids['3']}_battery",
+            f"{entry.entry_id}_{sensor_keys[3]}_battery",
             "sensor.outdoor_battery_2",
         ),
     }
@@ -468,90 +483,143 @@ async def test_ui_sensors_on_yaml_entry_use_subentry_entity_ids(
     assert len(entities) == 9
 
 
-async def test_remove_sensor_subentry(
+async def test_remove_sensor_device(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     device_registry: DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict[str, Any],
 ) -> None:
-    """Test deleting a running sensor subentry removes its device permanently."""
+    """Test removing a sensor device removes its entities and configuration."""
     entry = config_entry
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
     with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "sensor_1"), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
         )
         assert device is not None
-        subentry_id = "sensor_1"
-        assert hass.config_entries.async_remove_subentry(entry, subentry_id)
+        await client.send_json_auto_id(
+            {"type": "config/device_registry/remove", "device_id": device.id}
+        )
+        assert (await client.receive_json())["success"]
         await hass.async_block_till_done()
-        assert set(entry.subentries) == {"sensor_2"}
+        assert set(entry.data["sensors"]) == {"sensor_2"}
         assert device_registry.async_get(device.id) is None
         remaining_device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, "sensor_2"), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, "sensor_2")), entry.entry_id
         )
         assert remaining_device is not None
         temperature_entity_id = entity_registry.async_get_entity_id(
             "sensor",
             DOMAIN,
-            f"{entry.entry_id}_{sensor_entity_key(subentry_id, 'temperature')}",
+            f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
         )
         assert temperature_entity_id is None
         assert entry.state is ConfigEntryState.LOADED
+        freezer.tick(1)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        stored_entry = next(
+            stored_entry
+            for stored_entry in hass_storage["core.config_entries"]["data"]["entries"]
+            if stored_entry["entry_id"] == entry.entry_id
+        )
+        assert stored_entry["data"]["sensors"] == entry.data["sensors"]
         assert await hass.config_entries.async_reload(entry.entry_id)
         assert device_registry.async_get(device.id) is None
-        assert hass.config_entries.async_remove_subentry(entry, "sensor_2")
+        await client.send_json_auto_id(
+            {"type": "config/device_registry/remove", "device_id": remaining_device.id}
+        )
+        assert (await client.receive_json())["success"]
         await hass.async_block_till_done()
-        assert not entry.subentries
+        assert not entry.data["sensors"]
         assert device_registry.async_get(remaining_device.id) is None
         assert entry.state is ConfigEntryState.LOADED
 
 
+async def test_reject_removal_of_unrelated_device(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    device_registry: DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test device removal rejects a device not belonging to a sensor."""
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
+    with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        device = device_registry.async_get_or_create(
+            config_entry_id=config_entry.entry_id,
+            identifiers={("other", "unrelated")},
+        )
+        await client.send_json_auto_id(
+            {"type": "config/device_registry/remove", "device_id": device.id}
+        )
+        assert not (await client.receive_json())["success"]
+        assert device_registry.async_get(device.id) is not None
+        assert set(config_entry.data["sensors"]) == {"sensor_1", "sensor_2"}
+
+
+@pytest.mark.parametrize(
+    ("sensor_input", "stored_name"),
+    [
+        pytest.param({"id": 3}, "LaCrosse sensor 3", id="default-name"),
+        pytest.param({"id": 3, "name": "   "}, "   ", id="whitespace-name"),
+    ],
+)
 async def test_add_sensor_to_running_hub(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     device_registry: DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    sensor_input: dict[str, int | str],
+    stored_name: str,
 ) -> None:
     """Test adding a sensor reloads a running hub and creates its device."""
     entry = config_entry
-    with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse"):
+    with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse") as receiver:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        result = await hass.config_entries.subentries.async_init(
-            (entry.entry_id, "sensor"), context={"source": SOURCE_USER}
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "add_sensor"}
         )
-        result = await hass.config_entries.subentries.async_configure(
+        result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            {"id": 3},
+            sensor_input,
         )
         await hass.async_block_till_done()
-        subentry = next(
-            subentry
-            for subentry in entry.subentries.values()
-            if subentry.unique_id == "3"
+        key = next(
+            key for key, sensor in entry.data["sensors"].items() if sensor["id"] == 3
         )
+        assert entry.data["sensors"][key]["name"] == stored_name
         device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, subentry.subentry_id), entry.entry_id
+            (DOMAIN, sensor_device_key(entry.entry_id, key)), entry.entry_id
         )
         assert device is not None
-        assert device.config_subentry_id == subentry.subentry_id
+        assert device.name == "LaCrosse sensor 3"
+        assert device.config_subentry_id is None
         entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
         assert len(entities) == 9
         assert {
             entity.config_subentry_id
             for entity in entities
             if entity.device_id == device.id
-        } == {subentry.subentry_id}
+        } == {None}
         temperature_entity_id = entity_registry.async_get_entity_id(
             "sensor",
             DOMAIN,
-            f"{entry.entry_id}_{sensor_entity_key(subentry.subentry_id, 'temperature')}",
+            f"{entry.entry_id}_{sensor_entity_key(key, 'temperature')}",
         )
         assert temperature_entity_id is not None
         assert hass.states.get(temperature_entity_id) is not None
         assert entry.state is ConfigEntryState.LOADED
+        assert receiver.call_count == 2
 
 
 async def test_close_receiver_on_home_assistant_stop(

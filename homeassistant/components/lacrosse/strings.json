@@ -32,35 +32,6 @@
       }
     }
   },
-  "config_subentries": {
-    "sensor": {
-      "entry_type": "Sensor",
-      "error": {
-        "sensor_already_configured": "This sensor is already configured."
-      },
-      "initiate_flow": {
-        "user": "Add sensor"
-      },
-      "step": {
-        "reconfigure": {
-          "data": {
-            "id": "Sensor ID"
-          },
-          "data_description": {
-            "id": "The ID the sensor reports now, for example after a battery replacement."
-          },
-          "title": "Update sensor"
-        },
-        "user": {
-          "data": {
-            "id": "Sensor ID",
-            "name": "Name"
-          },
-          "title": "Add sensor"
-        }
-      }
-    }
-  },
   "entity": {
     "sensor": {
       "battery": {
@@ -69,13 +40,47 @@
     }
   },
   "issues": {
-    "deprecated_yaml": {
-      "description": "[%key:component::homeassistant::issues::deprecated_yaml::description%]",
-      "title": "[%key:component::homeassistant::issues::deprecated_yaml::title%]"
-    },
     "deprecated_yaml_import_issue_cannot_connect": {
-      "description": "Your {integration_title} YAML configuration could not be imported because the receiver at {device} could not be opened. YAML configuration is deprecated and will be removed in Home Assistant 2027.4.0. Check that the receiver is connected, the serial device path and baud rate in your YAML configuration are correct, and no other application is using the port. Then restart Home Assistant to retry the import. Alternatively, remove the LaCrosse sensor platform configuration from YAML and set up the integration in Settings > Devices & services.",
+      "description": "Your {integration_title} YAML configuration could not be imported because the receiver at {device} could not be opened. YAML configuration is deprecated and will be removed in Home Assistant 2027.7.0. Check that the receiver is connected, the serial device path and baud rate in your YAML configuration are correct, and no other application is using the port. Then restart Home Assistant to retry the import. Alternatively, remove the LaCrosse sensor platform configuration from YAML and set up the integration in Settings > Devices & services.",
       "title": "Unable to import {integration_title} YAML configuration"
+    }
+  },
+  "options": {
+    "abort": {
+      "sensor_not_found": "The sensor is no longer configured."
+    },
+    "error": {
+      "sensor_already_configured": "This sensor is already configured."
+    },
+    "step": {
+      "add_sensor": {
+        "data": {
+          "id": "Sensor ID",
+          "name": "Name"
+        },
+        "title": "Add sensor"
+      },
+      "init": {
+        "menu_options": {
+          "add_sensor": "Add sensor",
+          "select_sensor": "Update sensor ID"
+        }
+      },
+      "select_sensor": {
+        "data": {
+          "sensor": "Sensor"
+        },
+        "title": "Select sensor"
+      },
+      "update_sensor": {
+        "data": {
+          "id": "Sensor ID"
+        },
+        "data_description": {
+          "id": "The ID the sensor reports now, for example after a battery replacement."
+        },
+        "title": "Update sensor"
+      }
     }
   }
 }

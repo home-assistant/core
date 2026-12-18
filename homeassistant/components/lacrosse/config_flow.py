@@ -9,18 +9,13 @@ import pylacrosse
 from serial import SerialException
 
 from homeassistant.components import usb
-from homeassistant.config_entries import (
-    ConfigFlow,
-    ConfigFlowResult,
-    ConfigSubentryData,
-    ConfigSubentryFlow,
-    SubentryFlowResult,
-)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_DEVICE, CONF_ID, CONF_NAME, CONF_SENSORS, CONF_TYPE
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.selector import SerialPortSelector
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import ulid as ulid_util
 
 from . import LaCrosseConfigEntry
 from .const import (
@@ -35,6 +30,7 @@ from .const import (
     DEFAULT_BAUD,
     DEFAULT_DEVICE,
     DOMAIN,
+    sensor_device_key,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +52,7 @@ STEP_SENSOR_DATA_SCHEMA = probatio.Schema(
 )
 
 EMPTY_VALUES: Final = (None, "")
+CONF_SENSOR: Final = "sensor"
 
 
 def _test_connection(data: dict[str, Any]) -> None:
@@ -84,6 +81,7 @@ def _receiver_data(user_input: dict[str, Any]) -> dict[str, Any]:
     data = {
         CONF_DEVICE: user_input[CONF_DEVICE],
         CONF_BAUD: user_input[CONF_BAUD],
+        CONF_SENSORS: {},
     }
     for key in RECEIVER_OPTION_KEYS:
         if (value := user_input.get(key)) not in EMPTY_VALUES:
@@ -112,40 +110,33 @@ def _step_receiver_data_schema() -> probatio.Schema:
     )
 
 
-def sensor_subentries(
+def _import_sensors(
     sensors: Mapping[str, dict[str, Any]],
-) -> list[ConfigSubentryData]:
-    """Group legacy YAML sensors into physical sensor subentries."""
+) -> dict[str, dict[str, Any]]:
+    """Group legacy YAML entities into physical sensor records."""
     grouped: dict[int, dict[str, Any]] = {}
     for key, sensor in sensors.items():
         sensor_id = sensor[CONF_ID]
-        subentry = grouped.setdefault(
+        grouped_sensor = grouped.setdefault(
             sensor_id,
             {
+                CONF_ID: sensor_id,
                 CONF_NAME: sensor.get(CONF_NAME) or f"LaCrosse sensor {sensor_id}",
                 CONF_LEGACY_CONFIGURED_TYPES: set(),
                 CONF_LEGACY_ENTITY_KEYS: {},
             },
         )
-        subentry[CONF_LEGACY_CONFIGURED_TYPES].add(sensor[CONF_TYPE])
-        entity_keys = subentry[CONF_LEGACY_ENTITY_KEYS]
+        grouped_sensor[CONF_LEGACY_CONFIGURED_TYPES].add(sensor[CONF_TYPE])
+        entity_keys = grouped_sensor[CONF_LEGACY_ENTITY_KEYS]
         entity_keys.setdefault(sensor[CONF_TYPE], []).append(key)
 
-    return [
-        ConfigSubentryData(
-            data={
-                CONF_ID: sensor_id,
-                **subentry,
-                CONF_LEGACY_CONFIGURED_TYPES: sorted(
-                    subentry[CONF_LEGACY_CONFIGURED_TYPES]
-                ),
-            },
-            subentry_type="sensor",
-            title=subentry[CONF_NAME] or f"LaCrosse sensor {sensor_id}",
-            unique_id=str(sensor_id),
-        )
-        for sensor_id, subentry in grouped.items()
-    ]
+    return {
+        ulid_util.ulid_now(): {
+            **sensor,
+            CONF_LEGACY_CONFIGURED_TYPES: sorted(sensor[CONF_LEGACY_CONFIGURED_TYPES]),
+        }
+        for sensor in grouped.values()
+    }
 
 
 class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -153,14 +144,12 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    @classmethod
+    @staticmethod
     @callback
     @override
-    def async_get_supported_subentry_types(
-        cls, config_entry: LaCrosseConfigEntry
-    ) -> dict[str, type[ConfigSubentryFlow]]:
-        """Return the supported sensor subentry flow."""
-        return {"sensor": LaCrosseSensorSubentryFlow}
+    def async_get_options_flow(config_entry: LaCrosseConfigEntry) -> OptionsFlow:
+        """Return the sensor management flow."""
+        return LaCrosseOptionsFlow()
 
     async def async_step_import(self, import_config: ConfigType) -> ConfigFlowResult:
         """Import a config entry from configuration.yaml (sensor platform)."""
@@ -189,8 +178,7 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_create_entry(
             title=entry_input[CONF_DEVICE],
-            data=entry_input,
-            subentries=sensor_subentries(sensors),
+            data={**entry_input, CONF_SENSORS: _import_sensors(sensors)},
         )
 
     @override
@@ -218,67 +206,115 @@ class LaCrosseConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-class LaCrosseSensorSubentryFlow(ConfigSubentryFlow):
-    """Configure a physical sensor independently of its receiver."""
+class LaCrosseOptionsFlow(OptionsFlow):
+    """Manage the physical sensors configured on a receiver."""
 
-    async def async_step_user(
+    config_entry: LaCrosseConfigEntry
+    _sensor_key: str
+
+    async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Add a sensor to the selected receiver."""
+    ) -> ConfigFlowResult:
+        """Choose whether to add or update a sensor."""
+        menu_options = ["add_sensor"]
+        if self.config_entry.data[CONF_SENSORS]:
+            menu_options.append("select_sensor")
+        return self.async_show_menu(step_id="init", menu_options=menu_options)
+
+    async def async_step_add_sensor(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a sensor to the receiver."""
         errors: dict[str, str] = {}
         if user_input is not None:
             sensor_id = user_input[CONF_ID]
-            if any(
-                subentry.data[CONF_ID] == sensor_id
-                for subentry in self._get_entry().subentries.values()
-            ):
+            sensors = self.config_entry.data[CONF_SENSORS]
+            if any(sensor[CONF_ID] == sensor_id for sensor in sensors.values()):
                 errors["base"] = "sensor_already_configured"
             else:
                 name = user_input.get(CONF_NAME) or f"LaCrosse sensor {sensor_id}"
-                return self.async_create_entry(
-                    title=name,
-                    unique_id=str(sensor_id),
-                    data={CONF_ID: sensor_id, CONF_NAME: name},
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry,
+                    data={
+                        **self.config_entry.data,
+                        CONF_SENSORS: {
+                            **sensors,
+                            ulid_util.ulid_now(): {CONF_ID: sensor_id, CONF_NAME: name},
+                        },
+                    },
                 )
+                return self.async_create_entry(data=dict(self.config_entry.options))
         return self.async_show_form(
-            step_id="user",
+            step_id="add_sensor",
             data_schema=STEP_SENSOR_DATA_SCHEMA,
             errors=errors,
         )
 
-    async def async_step_reconfigure(
+    async def async_step_select_sensor(
         self, user_input: dict[str, Any] | None = None
-    ) -> SubentryFlowResult:
-        """Update only the sensor ID, preserving its entities and names."""
-        entry = self._get_entry()
-        reconfigure_subentry = self._get_reconfigure_subentry()
-        sensor_id = reconfigure_subentry.data[CONF_ID]
+    ) -> ConfigFlowResult:
+        """Select a sensor to update."""
+        if user_input is not None:
+            self._sensor_key = user_input[CONF_SENSOR]
+            if self._sensor_key not in self.config_entry.data[CONF_SENSORS]:
+                return self.async_abort(reason="sensor_not_found")
+            return await self.async_step_update_sensor()
+
+        device_registry = dr.async_get(self.hass)
+        choices = {}
+        for key, sensor in self.config_entry.data[CONF_SENSORS].items():
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, sensor_device_key(self.config_entry.entry_id, key)),
+                self.config_entry.entry_id,
+            )
+            name = (
+                device.name_by_user or device.name
+                if device is not None
+                else sensor[CONF_NAME]
+            )
+            choices[key] = f"{name} ({sensor[CONF_ID]})"
+        return self.async_show_form(
+            step_id="select_sensor",
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_SENSOR): probatio.In(choices)}
+            ),
+        )
+
+    async def async_step_update_sensor(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Update a sensor ID without changing its device or entities."""
+        sensors = self.config_entry.data[CONF_SENSORS]
+        if self._sensor_key not in sensors:
+            return self.async_abort(reason="sensor_not_found")
+        sensor = sensors[self._sensor_key]
         errors: dict[str, str] = {}
         if user_input is not None:
             new_id = user_input[CONF_ID]
             if any(
-                other.data[CONF_ID] == new_id
-                for other in entry.subentries.values()
-                if other.subentry_id != reconfigure_subentry.subentry_id
+                other[CONF_ID] == new_id
+                for key, other in sensors.items()
+                if key != self._sensor_key
             ):
                 errors["base"] = "sensor_already_configured"
             else:
-                updated_data = {
-                    **reconfigure_subentry.data,
-                    CONF_ID: new_id,
-                }
-                return self.async_update_and_abort(
-                    entry,
-                    reconfigure_subentry,
-                    unique_id=str(new_id),
-                    data=updated_data,
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry,
+                    data={
+                        **self.config_entry.data,
+                        CONF_SENSORS: {
+                            **sensors,
+                            self._sensor_key: {**sensor, CONF_ID: new_id},
+                        },
+                    },
                 )
+                return self.async_create_entry(data=dict(self.config_entry.options))
 
         return self.async_show_form(
-            step_id="reconfigure",
+            step_id="update_sensor",
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema({probatio.Required(CONF_ID): cv.positive_int}),
-                {CONF_ID: sensor_id},
+                {CONF_ID: sensor[CONF_ID]},
             ),
             errors=errors,
         )
