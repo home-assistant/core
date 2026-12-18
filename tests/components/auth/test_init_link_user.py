@@ -2,7 +2,7 @@
 
 from http import HTTPStatus
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from pytest_homeassistant.common import CLIENT_ID, CLIENT_REDIRECT_URI
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -205,7 +205,7 @@ async def test_link_user_already_linked_other_user(
 async def test_link_user_with_credentials_of_the_same_provider(
     hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
 ) -> None:
-    """Test a user can't link a second credential of the same provider."""
+    """Test a user can't link a second credential of a provider that allows one."""
     info = await async_get_code(hass, aiohttp_client)
     client = info["client"]
     user = info["user"]
@@ -215,11 +215,17 @@ async def test_link_user_with_credentials_of_the_same_provider(
         user, provider.async_create_credentials({"username": "first-user"})
     )
 
-    resp = await client.post(
-        "/auth/link_user",
-        json={"client_id": CLIENT_ID, "code": info["code"]},
-        headers={"authorization": f"Bearer {info['access_token']}"},
-    )
+    with patch.object(
+        type(provider),
+        "support_multiple_credentials",
+        new_callable=PropertyMock,
+        return_value=False,
+    ):
+        resp = await client.post(
+            "/auth/link_user",
+            json={"client_id": CLIENT_ID, "code": info["code"]},
+            headers={"authorization": f"Bearer {info['access_token']}"},
+        )
 
     assert resp.status == HTTPStatus.BAD_REQUEST
     assert await resp.json() == {
