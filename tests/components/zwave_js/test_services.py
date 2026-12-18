@@ -17,12 +17,7 @@ from homeassistant.components.zwave_js.const import (
     ZWaveJSServiceArgument,
 )
 from homeassistant.components.zwave_js.helpers import get_device_id, get_unique_id
-from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    CommonServiceArgument,
-)
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
@@ -171,7 +166,7 @@ async def test_set_config_parameter(
         DOMAIN,
         ZWaveJSService.SET_CONFIG_PARAMETER,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             ZWaveJSServiceArgument.PARAMETER: "Temperature Threshold (Unit)",
             ZWaveJSServiceArgument.VALUE: "Fahrenheit",
         },
@@ -634,7 +629,7 @@ async def test_bulk_set_config_parameters(
         DOMAIN,
         ZWaveJSService.BULK_SET_PARTIAL_CONFIG_PARAMETERS,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             ZWaveJSServiceArgument.PARAMETER: 102,
             ZWaveJSServiceArgument.VALUE: 241,
         },
@@ -1051,7 +1046,7 @@ async def test_set_value(
         DOMAIN,
         ZWaveJSService.SET_VALUE,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             ZWaveJSServiceArgument.COMMAND_CLASS: 117,
             ZWaveJSServiceArgument.PROPERTY: "local",
             ZWaveJSServiceArgument.VALUE: "0x2",
@@ -1375,7 +1370,7 @@ async def test_multicast_set_value(
         DOMAIN,
         ZWaveJSService.MULTICAST_SET_VALUE,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             ZWaveJSServiceArgument.COMMAND_CLASS: 67,
             ZWaveJSServiceArgument.PROPERTY: "setpoint",
             ZWaveJSServiceArgument.PROPERTY_KEY: 1,
@@ -1814,7 +1809,7 @@ async def test_ping(
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.PING,
-        {ATTR_AREA_ID: area.id},
+        {ZWaveJSServiceArgument.AREA_ID: area.id},
         blocking=True,
     )
 
@@ -1977,7 +1972,7 @@ async def test_invoke_cc_api(
         DOMAIN,
         ZWaveJSService.INVOKE_CC_API,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             CommonServiceArgument.DEVICE_ID: [
                 device_radio_thermostat.id,
                 "fake_device_id",
@@ -2178,7 +2173,7 @@ async def test_refresh_notifications(
         DOMAIN,
         ZWaveJSService.REFRESH_NOTIFICATIONS,
         {
-            ATTR_AREA_ID: area.id,
+            ZWaveJSServiceArgument.AREA_ID: area.id,
             CommonServiceArgument.DEVICE_ID: [
                 zen_31_device.id,
                 multisensor_6_device.id,
@@ -2268,7 +2263,9 @@ async def test_refresh_notifications(
     assert len(client.async_send_command_no_wait.call_args_list) == 0
 
 
-@pytest.mark.parametrize("target", [ATTR_ENTITY_ID, ATTR_DEVICE_ID])
+@pytest.mark.parametrize(
+    "target", [CommonServiceArgument.ENTITY_ID, CommonServiceArgument.DEVICE_ID]
+)
 @pytest.mark.parametrize(
     ("service", "service_data"),
     [
@@ -2421,7 +2418,7 @@ async def test_ping_area_with_device_without_node(
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.PING,
-        {ATTR_AREA_ID: area.id},
+        {ZWaveJSServiceArgument.AREA_ID: area.id},
         blocking=True,
     )
 
@@ -2468,7 +2465,7 @@ async def test_ping_area_with_entity_without_node(
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.PING,
-        {ATTR_AREA_ID: area.id},
+        {ZWaveJSServiceArgument.AREA_ID: area.id},
         blocking=True,
     )
 
@@ -2506,7 +2503,7 @@ async def test_ping_area_with_device_of_unloaded_entry(
     await hass.services.async_call(
         DOMAIN,
         ZWaveJSService.PING,
-        {ATTR_AREA_ID: area.id},
+        {ZWaveJSServiceArgument.AREA_ID: area.id},
         blocking=True,
     )
 
