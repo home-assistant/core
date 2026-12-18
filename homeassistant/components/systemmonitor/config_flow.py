@@ -8,7 +8,7 @@ import psutil_home_assistant as ha_psutil
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.schema_config_entry_flow import (
@@ -30,6 +30,11 @@ CONF_RESOURCES = "resources"
 SECTION_LEGACY = "legacy"
 
 
+def _get_disk_mounts(hass: HomeAssistant) -> set[str]:
+    """Return all disk mounts, with psutil loaded outside the event loop."""
+    return get_all_disk_mounts(hass, ha_psutil.PsutilWrapper())
+
+
 async def remove_legacy_resources(
     handler: SchemaCommonFlowHandler, resources: list[str]
 ) -> None:
@@ -43,9 +48,7 @@ async def remove_legacy_resources(
 
     if not (removed_disks := [r for r in removed if r.startswith("disk_")]):
         return
-    disk_mounts = await hass.async_add_executor_job(
-        get_all_disk_mounts, hass, ha_psutil.PsutilWrapper()
-    )
+    disk_mounts = await hass.async_add_executor_job(_get_disk_mounts, hass)
     # Paths can hold underscores, so compare unique IDs instead of parsing
     mounted_ids = {
         slugify(f"{sensor_type}_{mount}")
