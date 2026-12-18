@@ -176,7 +176,9 @@ class KodiNotifyEntity(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send the message via the notify.send_message action."""
         await self._async_send(message, title)
 
