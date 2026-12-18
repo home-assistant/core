@@ -1,5 +1,6 @@
 """Test the VLC media player Telnet integration."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import MagicMock, call
 
@@ -317,3 +318,67 @@ async def test_reconnect_clears_repeat_mode(
     assert state
     assert state.state == "idle"
     assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT) is None
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_repeat_set_serializes_concurrent_calls(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test that overlapping repeat_set calls do not interleave VLC commands."""
+    first_loop_started = asyncio.Event()
+    release_first_loop = asyncio.Event()
+
+    async def loop(state: str) -> None:
+        if not first_loop_started.is_set():
+            first_loop_started.set()
+            await release_first_loop.wait()
+
+    vlc_mock.loop.side_effect = loop
+    vlc_mock.reset_mock()
+
+    first = hass.async_create_task(
+        hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE,
+            },
+            blocking=True,
+        )
+    )
+    await first_loop_started.wait()
+    second = hass.async_create_task(
+        hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+            },
+            blocking=True,
+        )
+    )
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    repeat_calls = [c for c in vlc_mock.method_calls if c[0] in ("loop", "repeat")]
+    assert repeat_calls == [call.loop("off")]
+
+    release_first_loop.set()
+    await first
+    await second
+
+    repeat_calls = [c for c in vlc_mock.method_calls if c[0] in ("loop", "repeat")]
+    assert repeat_calls == [
+        call.loop("off"),
+        call.repeat("on"),
+        call.loop("on"),
+        call.repeat("off"),
+    ]
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
