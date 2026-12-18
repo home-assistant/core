@@ -138,7 +138,7 @@ async def test_login_changed_while_checked(
     def checkpw_until_changed(password: bytes, hashed_password: bytes) -> bool:
         result = checkpw(password, hashed_password)
         checking.set()
-        changed.wait(5)
+        assert changed.wait(5)
         return result
 
     flow = await hass.auth.login_flow.async_init((local_auth.type, local_auth.id))
@@ -148,7 +148,7 @@ async def test_login_changed_while_checked(
                 flow["flow_id"], {"username": "test-user", "password": "test-pass"}
             )
         )
-        await hass.async_add_executor_job(checking.wait, 5)
+        assert await hass.async_add_executor_job(checking.wait, 5)
         await change_login(hass, local_auth, user)
         changed.set()
         result = await configure
@@ -203,12 +203,12 @@ async def test_login_changed_and_restored_while_checked(
     def add_paused_executor_job(target: Callable[..., Any], *args: Any) -> Any:
         def run() -> Any:
             started.set()
-            changed.wait(5)
+            assert changed.wait(5)
             try:
                 return target(*args)
             finally:
                 checked.set()
-                restored.wait(5)
+                assert restored.wait(5)
 
         return add_executor_job(run)
 
@@ -219,10 +219,10 @@ async def test_login_changed_and_restored_while_checked(
                 flow["flow_id"], {"username": username, "password": password}
             )
         )
-        await hass.loop.run_in_executor(None, started.wait, 5)
+        assert await hass.loop.run_in_executor(None, started.wait, 5)
         change_login(local_auth.data)
         changed.set()
-        await hass.loop.run_in_executor(None, checked.wait, 5)
+        assert await hass.loop.run_in_executor(None, checked.wait, 5)
         restore_login(local_auth.data)
         restored.set()
         result = await configure
