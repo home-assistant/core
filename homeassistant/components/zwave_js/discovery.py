@@ -5,11 +5,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from awesomeversion import AwesomeVersion
-from zwave_js_server.const import (
-    CURRENT_VALUE_PROPERTY,
-    TARGET_VALUE_PROPERTY,
-    CommandClass,
-)
+from zwave_js_server.const import CURRENT_VALUE_PROPERTY, CommandClass
 from zwave_js_server.const.command_class.color_switch import CURRENT_COLOR_PROPERTY
 from zwave_js_server.exceptions import UnknownValueData
 from zwave_js_server.model.node import Node as ZwaveNode
@@ -35,7 +31,6 @@ from .const import (
     WINDOW_COVERING_SLAT_CURRENT_VALUE_SCHEMA,
 )
 from .cover import DISCOVERY_SCHEMAS as COVER_SCHEMAS
-from .discovery_data_template import CoverTiltDataTemplate
 from .entity import NewZwaveDiscoveryInfo
 from .event import DISCOVERY_SCHEMAS as EVENT_SCHEMAS
 from .fan import DISCOVERY_SCHEMAS as FAN_SCHEMAS
@@ -48,7 +43,6 @@ from .models import (
     ValueType,
     ZwaveDiscoveryInfo,
     ZWaveValueDiscoverySchema,
-    ZwaveValueID,
 )
 from .number import DISCOVERY_SCHEMAS as NUMBER_SCHEMAS
 from .select import DISCOVERY_SCHEMAS as SELECT_SCHEMAS
@@ -127,9 +121,6 @@ class ZWaveDiscoverySchema:
     entity_registry_enabled_default: bool = True
     # [optional] the entity category for the discovered entity
     entity_category: EntityCategory | None = None
-    # [optional] if True, a value matching this schema is consumed but produces no
-    # entity (used to suppress redundant endpoint values while blocking fallthrough)
-    discovery_suppressed: bool = False
 
 
 SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
@@ -146,167 +137,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # Fibaro Shutter Fibaro FGR223
-    # Combine both switch_multilevel endpoints into blind_tilt
-    # if operating mode (151) is set to venetian blind (2)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind_tilt",
-        manufacturer_id={0x010F},
-        product_type={0x0303},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={1},
-            type={ValueType.NUMBER},
-        ),
-        data_template=CoverTiltDataTemplate(
-            current_tilt_value_id=ZwaveValueID(
-                property_=CURRENT_VALUE_PROPERTY,
-                command_class=CommandClass.SWITCH_MULTILEVEL,
-                endpoint=2,
-            ),
-            target_tilt_value_id=ZwaveValueID(
-                property_=TARGET_VALUE_PROPERTY,
-                command_class=CommandClass.SWITCH_MULTILEVEL,
-                endpoint=2,
-            ),
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={151},
-                endpoint={0},
-                value={2},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR223
-    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
-    # or has no practical function. The value is consumed to block fallthrough to a
-    # generic cover schema, but no entity is created.
-    # CC: Switch_Multilevel
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x010F},
-        product_type={0x0303},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        discovery_suppressed=True,
-    ),
-    # Fibaro Shutter Fibaro FGR223
-    # Operating mode (151) set to roller blind (1, 5, 6)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x010F},
-        product_type={0x0303},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={151},
-                endpoint={0},
-                value={1, 5, 6},
-            )
-        ],
-    ),
-    # Fibaro Shutter Fibaro FGR223
-    # Operating mode (151) set to gate (3, 4)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="gate",
-        manufacturer_id={0x010F},
-        product_type={0x0303},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={151},
-                endpoint={0},
-                value={3, 4},
-            )
-        ],
-    ),
-    # Fibaro Nice BiDi-ZWave (IBT4ZWAVE)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="gate",
-        manufacturer_id={0x0441},
-        product_id={0x1000},
-        product_type={0x2400},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-        required_values=[SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA],
-    ),
-    # Shelly Qubino Wave Shutter QNSH-001P10
-    # Combine both switch_multilevel endpoints into blind_tilt
-    # if operating mode (71) is set to venetian blind (1)
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="blind_tilt",
-        manufacturer_id={0x0460},
-        product_id={0x0082, 0x0083, 0x0085},
-        product_type={0x0003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={1},
-            type={ValueType.NUMBER},
-        ),
-        data_template=CoverTiltDataTemplate(
-            current_tilt_value_id=ZwaveValueID(
-                property_=CURRENT_VALUE_PROPERTY,
-                command_class=CommandClass.SWITCH_MULTILEVEL,
-                endpoint=2,
-            ),
-            target_tilt_value_id=ZwaveValueID(
-                property_=TARGET_VALUE_PROPERTY,
-                command_class=CommandClass.SWITCH_MULTILEVEL,
-                endpoint=2,
-            ),
-        ),
-        required_values=[
-            ZWaveValueDiscoverySchema(
-                command_class={CommandClass.CONFIGURATION},
-                property={71},
-                endpoint={0},
-                value={1},
-            )
-        ],
-    ),
-    # Shelly Qubino Wave Shutter QNSH-001P10
-    # Suppress endpoint 2 (slat): it is either combined with endpoint 1 as blind_tilt
-    # or has no practical function. The value is consumed to block fallthrough to a
-    # generic cover schema, but no entity is created.
-    # CC: Switch_Multilevel
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0460},
-        product_id={0x0082, 0x0083, 0x0085},
-        product_type={0x0003},
-        primary_value=ZWaveValueDiscoverySchema(
-            command_class={CommandClass.SWITCH_MULTILEVEL},
-            property={CURRENT_VALUE_PROPERTY},
-            endpoint={2},
-            type={ValueType.NUMBER},
-        ),
-        discovery_suppressed=True,
-    ),
-    # Shelly Qubino Wave Shutter QNSH-001P10
-    ZWaveDiscoverySchema(
-        platform=Platform.COVER,
-        hint="shutter",
-        manufacturer_id={0x0460},
-        product_id={0x0082, 0x0083, 0x0085},
-        product_type={0x0003},
-        primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
     # Vision Security ZL7432 In Wall Dual Relay Switch
     ZWaveDiscoverySchema(
         platform=Platform.SWITCH,
@@ -633,6 +463,7 @@ def async_discover_single_value(
                 additional_value_ids_to_watch=additional_value_ids_to_watch,
                 entity_class=schema.entity_class,
                 entity_description=schema.entity_description,
+                discovery_suppressed=schema.discovery_suppressed,
             )
 
         else:
@@ -647,7 +478,6 @@ def async_discover_single_value(
                 additional_value_ids_to_watch=additional_value_ids_to_watch,
                 entity_registry_enabled_default=schema.entity_registry_enabled_default,
                 entity_category=schema.entity_category,
-                discovery_suppressed=schema.discovery_suppressed,
             )
 
         yield discovery_info
