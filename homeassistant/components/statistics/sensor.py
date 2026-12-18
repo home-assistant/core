@@ -53,6 +53,7 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.event import (
+    async_track_entity_registry_updated_event,
     async_track_point_in_utc_time,
     async_track_state_change_event,
     async_track_state_report_event,
@@ -871,7 +872,22 @@ class StatisticsSensor(RestoreSensor):
         """Register callbacks."""
         # A rename of the source reloads the helper, its old entity ID is gone by then
         self._source_identity = self._async_source_identity()
+        self.async_on_remove(
+            async_track_entity_registry_updated_event(
+                self.hass,
+                self._source_entity_id,
+                self._async_source_entity_registry_updated,
+            )
+        )
         await self._async_stats_sensor_startup()
+
+    @callback
+    def _async_source_entity_registry_updated(
+        self, event: Event[er.EventEntityRegistryUpdatedData]
+    ) -> None:
+        """Store the registry id of a source that is registered after startup."""
+        if event.data["action"] == "create":
+            self._source_identity = self._async_source_identity()
 
     def _add_state_to_queue(
         self, new_state: State, last_reported_timestamp: float

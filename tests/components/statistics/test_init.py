@@ -383,6 +383,53 @@ async def test_buffer_kept_when_source_renamed(
     assert hass.states.get(statistics_entity.entity_id).state == "15.0"
 
 
+async def test_buffer_kept_when_source_registered_then_renamed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the buffer is kept when the source is registered after setup and renamed."""
+    statistics_config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My statistics",
+            "entity_id": "sensor.source",
+            "state_characteristic": "mean",
+            "keep_last_sample": False,
+            "percentile": 50.0,
+            "precision": 2.0,
+            "sampling_size": 20.0,
+        },
+        title="My statistics",
+        version=StatisticsConfigFlowHandler.VERSION,
+        minor_version=StatisticsConfigFlowHandler.MINOR_VERSION,
+    )
+    statistics_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(statistics_config_entry.entry_id)
+    await hass.async_block_till_done()
+    (statistics_entity,) = er.async_entries_for_config_entry(
+        entity_registry, statistics_config_entry.entry_id
+    )
+    for value in ("10", "20"):
+        hass.states.async_set("sensor.source", value)
+        await hass.async_block_till_done()
+    assert hass.states.get(statistics_entity.entity_id).state == "15.0"
+
+    # The source is removed and added again with a unique ID
+    hass.states.async_remove("sensor.source")
+    entity_registry.async_get_or_create(
+        "sensor", "test", "unique", suggested_object_id="source"
+    )
+    await hass.async_block_till_done()
+    entity_registry.async_update_entity(
+        "sensor.source", new_entity_id="sensor.new_entity_id"
+    )
+    await hass.async_block_till_done()
+
+    assert statistics_config_entry.options["entity_id"] == "sensor.new_entity_id"
+    assert hass.states.get(statistics_entity.entity_id).state == "15.0"
+
+
 async def test_migration_1_1(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
