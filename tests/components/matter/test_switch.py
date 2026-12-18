@@ -13,10 +13,16 @@ from matter_server.common.helpers.util import create_attribute_path_from_attribu
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.labs import async_update_preview_feature
+from homeassistant.components.matter.const import (
+    DOMAIN,
+    PREVIEW_FEATURE_MATTER_OPTIMIZE,
+)
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .common import (
     set_node_attribute,
@@ -87,10 +93,66 @@ async def test_turn_off(
     matter_node: MatterNode,
 ) -> None:
     """Test turning off a switch."""
+    assert await async_setup_component(hass, "labs", {})
+    await hass.async_block_till_done()
+    state = hass.states.get("switch.mock_onoffpluginunit")
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, False
+    )
+    assert state
+    assert state.state == "off"
+
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {
+            "entity_id": "switch.mock_onoffpluginunit",
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.Off(),
+    )
+
+    matter_client.send_device_command.reset_mock()
+    # Test with network optimization preview feature enabled,
+    # which should prevent sending a command when the switch is already off.
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, True
+    )
+    await hass.async_block_till_done()
+    # Test turning off from the off state.
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
     state = hass.states.get("switch.mock_onoffpluginunit")
     assert state
     assert state.state == "off"
 
+    await hass.services.async_call(
+        "switch",
+        "turn_off",
+        {
+            "entity_id": "switch.mock_onoffpluginunit",
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
+
+    # Test turning off from the on state with network optimization preview feature enabled,
+    # which should send a command.
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get("switch.mock_onoffpluginunit")
+    assert state
+    assert state.state == "on"
     await hass.services.async_call(
         "switch",
         "turn_off",

@@ -40,7 +40,7 @@ LABS_PREVIEW_FEATURES = {
         },
     },
     "matter": {
-        "optimize_performance": {
+        "optimize_network_performance": {
             "feedback_url": "https://community.home-assistant.io",
             "learn_more_url": "https://www.home-assistant.io/integrations/matter",
             "report_issue_url": "https://github.com/home-assistant/core/issues/new",

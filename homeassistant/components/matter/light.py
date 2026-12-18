@@ -26,7 +26,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import DOMAIN, LOGGER, MATTER_MAX_MIREDS
+from .const import DOMAIN, LOGGER, MATTER_MAX_MIREDS, PREVIEW_FEATURE_MATTER_OPTIMIZE
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -272,7 +272,9 @@ class MatterLight(MatterEntity, LightEntity):
         # labs - if preview feature is enabled, then
         # if device is already on and at the requested brightness, don't send a MoveToLevelWithOnOff command
         if (
-            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
+            )
             and (level == level_control.currentLevel)
             and self._attr_is_on
         ):
@@ -449,7 +451,9 @@ class MatterLight(MatterEntity, LightEntity):
         # labs - if preview feature is enabled, then
         # if device is already on, don't send another on command
         if (
-            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
+            )
             and self._attr_is_on
         ):
             return
@@ -464,7 +468,9 @@ class MatterLight(MatterEntity, LightEntity):
         # labs - if preview feature is enabled, then
         # if device is already off, don't send another off command
         if (
-            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
+            )
             and not self._attr_is_on
         ):
             return

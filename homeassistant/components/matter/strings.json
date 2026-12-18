@@ -1121,7 +1121,7 @@
     }
   },
   "preview_features": {
-    "optimize_performance": {
+    "optimize_network_performance": {
       "description": "Improve Matter light and switch performance by not transmitting switch and light on / off and level control commands when a device is already in the desired state.",
       "name": "Optimize Matter performance"
     }
