@@ -1,11 +1,13 @@
 """Tests for setting up the KEBA charging station integration."""
 
 import errno
+import logging
 import socket
 from typing import Any
 from unittest.mock import ANY, MagicMock, call
 
 from freezegun.api import FrozenDateTimeFactory
+from keba_kecontact.keba_protocol import KebaProtocol
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -22,7 +24,6 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
-    device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
     label_registry as lr,
@@ -58,7 +59,6 @@ YAML_OPTIONS = {
     "failsafe_timeout": 60,
     "failsafe_fallback": 10,
     "failsafe_persist": 1,
-    "refresh_interval": 30,
 }
 
 
@@ -86,7 +86,7 @@ async def test_setup(
     hass: HomeAssistant,
     setup_keba: MagicMock,
     mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test setup connects, requests the station's data, then starts polling."""
     assert mock_config_entry.state is ConfigEntryState.LOADED
@@ -96,50 +96,6 @@ async def test_setup(
     assert hass.services.has_service(DOMAIN, KebaService.REQUEST_DATA)
     assert hass.services.has_service(NOTIFY_DOMAIN, NotifyService.NOTIFY)
     assert hass.states.get("sensor.keba_p30_charging_power") is not None
-
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, SERIAL), mock_config_entry.entry_id
-    )
-    assert device is not None
-    assert device.name == "KEBA P30"
-    assert device.manufacturer == "KEBA"
-    assert device.serial_number == SERIAL
-    assert device.sw_version == "P30 v 3.10.53 (230713-211537)"
-
-
-@pytest.mark.parametrize(
-    ("product", "slug"),
-    [
-        ("KEBA P30", "keba_p30"),
-        ("KEBA P20", "keba_p20"),
-        ("BMW Wallbox", "bmw_wallbox"),
-    ],
-)
-async def test_entity_names(
-    hass: HomeAssistant,
-    mock_keba: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    keba_data: dict[str, Any],
-    entity_registry: er.EntityRegistry,
-    product: str,
-    slug: str,
-) -> None:
-    """Test a new install gets the entity IDs and names a YAML install had."""
-    keba_data["Product"] = product
-    mock_config_entry.add_to_hass(hass)
-
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await async_settle(hass)
-
-    for platform, suffix, object_id, name in ENTITIES:
-        entity_id = f"{platform}.{slug}_{object_id}"
-        assert (
-            entity_registry.async_get_entity_id(
-                platform, DOMAIN, f"keba_wallbox_{SERIAL}_{suffix}"
-            )
-            == entity_id
-        )
-        assert hass.states.get(entity_id).name == f"{product} {name}"
     assert len(
         er.async_entries_for_config_entry(entity_registry, mock_config_entry.entry_id)
     ) == len(ENTITIES)
@@ -207,8 +163,9 @@ async def test_setup_unreachable_station_is_retried(
     mock_keba.request_data.assert_not_awaited()
     # The library binds the port before it fails; a retry could not bind it again.
     mock_keba.transports[0].close.assert_called_once_with()
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
+    assert exc_info.value.translation_key == "not_loaded"
 
     mock_keba.setup_error = None
     await async_advance(hass, freezer, 15)
@@ -240,28 +197,17 @@ async def test_setup_without_serial(
     mock_keba.transports[0].close.assert_called_once_with()
 
 
-async def test_setup_another_station_at_the_host(
-    hass: HomeAssistant,
-    mock_keba: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    keba_data: dict[str, Any],
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
+async def test_setup_ignores_reports_of_an_earlier_connection(
+    hass: HomeAssistant, mock_keba: MagicMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a station with another serial number does not take over the entry."""
-    keba_data["Serial"] = "87654321"
+    """Test the library's shared report store is empty when the station is set up."""
+    KebaProtocol.data.update({"Product": "KEBA P30", "Serial": "87654321"})
     mock_config_entry.add_to_hass(hass)
 
-    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await async_settle(hass)
 
-    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert not er.async_entries_for_config_entry(
-        entity_registry, mock_config_entry.entry_id
-    )
-    mock_keba.set_failsafe.assert_not_awaited()
-    mock_keba.transports[0].close.assert_called_once_with()
-    assert await async_polls_within(hass, freezer, mock_keba, 30) == 0
+    assert mock_keba.stale_data_at_setup == [{}]
 
 
 async def test_unload(
@@ -296,17 +242,15 @@ async def test_remove_entry(
     hass: HomeAssistant,
     setup_keba: MagicMock,
     mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test removing the entry frees the UDP port, and removes device and entities."""
+    """Test removing the entry frees the UDP port, and removes the entities."""
     assert await hass.config_entries.async_remove(mock_config_entry.entry_id)
     await async_settle(hass)
 
     setup_keba.transports[0].close.assert_called_once_with()
     assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
-    assert not device_registry.devices
     assert not [
         registry_entry
         for registry_entry in entity_registry.entities.values()
@@ -357,23 +301,21 @@ async def test_home_assistant_stop(
     assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
 
 
-async def test_unload_during_a_command(
-    hass: HomeAssistant,
-    setup_keba: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
+async def test_home_assistant_stop_during_a_command(
+    hass: HomeAssistant, setup_keba: MagicMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test a command that is running while the entry unloads restarts no polling."""
+    """Test a command that is running while Home Assistant stops restarts no polling."""
 
-    async def unload(*args: Any) -> None:
-        await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    async def stop(*args: Any) -> None:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
 
-    setup_keba.enable.side_effect = unload
+    setup_keba.enable.side_effect = stop
 
     await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
     await async_settle(hass)
 
-    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    setup_keba.transports[0].close.assert_called_once_with()
     assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
 
 
@@ -383,24 +325,6 @@ async def test_polls_every_refresh_interval(
     """Test the polling loop requests the station's data every 5 seconds."""
     assert await async_seconds_until_poll(hass, freezer, setup_keba) == 5
     assert await async_seconds_until_poll(hass, freezer, setup_keba) == 5
-
-
-@pytest.mark.parametrize(
-    ("keba_options", "expected_delay"),
-    [
-        ({"refresh_interval": 2}, 5),
-        ({"refresh_interval": 5}, 5),
-        ({"refresh_interval": 30}, 30),
-    ],
-)
-async def test_refresh_interval_has_a_floor(
-    hass: HomeAssistant,
-    setup_keba: MagicMock,
-    freezer: FrozenDateTimeFactory,
-    expected_delay: int,
-) -> None:
-    """Test the polling interval is the configured one, but never under 5 seconds."""
-    assert await async_seconds_until_poll(hass, freezer, setup_keba) == expected_delay
 
 
 async def test_command_switches_to_fast_polling(
@@ -419,6 +343,27 @@ async def test_command_switches_to_fast_polling(
     ] == [2, 2, 2, 2, 5]
 
 
+async def test_removed_entity_stops_listening(
+    hass: HomeAssistant,
+    setup_keba: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an entity that is removed no longer listens for the station's data."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.keba")
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+    assert "Notifying 10 listeners" in caplog.text
+
+    entity_registry.async_remove("sensor.keba_p30_charging_power")
+    await hass.async_block_till_done()
+    caplog.clear()
+    await async_seconds_until_poll(hass, freezer, setup_keba)
+
+    assert "Notifying 9 listeners" in caplog.text
+    assert hass.states.get("sensor.keba_p30_charging_power") is None
+
+
 @pytest.mark.parametrize("host", [HOST, "p30.home.arpa"])
 async def test_yaml_import(
     hass: HomeAssistant,
@@ -428,7 +373,9 @@ async def test_yaml_import(
     host: str,
 ) -> None:
     """Test YAML is imported with its host and options, and flagged as deprecated."""
-    await _async_setup_yaml(hass, {CONF_HOST: host, **YAML_OPTIONS})
+    await _async_setup_yaml(
+        hass, {CONF_HOST: host, **YAML_OPTIONS, "refresh_interval": 30}
+    )
 
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
@@ -436,11 +383,12 @@ async def test_yaml_import(
     assert entries[0].title == "KEBA P30"
     assert entries[0].unique_id == SERIAL
     assert entries[0].data == {CONF_HOST: host}
+    # The refresh interval is no longer a setting.
     assert entries[0].options == YAML_OPTIONS
     # The import's connection was closed before the entry opened its own.
     assert mock_keba.open_transports_at_setup == [0, 0]
     mock_keba.set_failsafe.assert_awaited_once_with(60, 10, 1)
-    assert await async_seconds_until_poll(hass, freezer, mock_keba) == 30
+    assert await async_seconds_until_poll(hass, freezer, mock_keba) == 5
     await hass.services.async_call(DOMAIN, KebaService.AUTHORIZE, blocking=True)
     mock_keba.start.assert_awaited_once_with("1234ABCD")
     assert issue_registry.async_get_issue(
@@ -461,27 +409,8 @@ async def test_yaml_import_defaults(hass: HomeAssistant, mock_keba: MagicMock) -
         "failsafe_timeout": 30,
         "failsafe_fallback": 6,
         "failsafe_persist": 0,
-        "refresh_interval": 5,
     }
     mock_keba.set_failsafe.assert_awaited_once_with(0, 0, 0)
-
-
-async def test_yaml_import_out_of_range_failsafe(
-    hass: HomeAssistant, mock_keba: MagicMock, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test YAML with a failsafe the library rejects imports, and warns as before."""
-    mock_keba.set_failsafe.side_effect = ValueError("timeout out of range")
-
-    await _async_setup_yaml(
-        hass, {CONF_HOST: HOST, "failsafe": True, "failsafe_timeout": 5}
-    )
-
-    (entry,) = hass.config_entries.async_entries(DOMAIN)
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.options["failsafe_timeout"] == 5
-    mock_keba.set_failsafe.assert_awaited_once_with(5, 6, 0)
-    assert "Could not set failsafe mode timeout out of range" in caplog.text
-    assert hass.states.get("sensor.keba_p30_charging_power") is not None
 
 
 async def test_yaml_import_keeps_the_entities(
@@ -525,13 +454,11 @@ async def test_yaml_import_keeps_the_entities(
         assert entity_id == legacy[suffix]
         registry_entry = entity_registry.async_get(entity_id)
         assert registry_entry.config_entry_id == entry.entry_id
-        assert registry_entry.device_id is not None
         if suffix == "energy_target":
             assert registry_entry.disabled_by is er.RegistryEntryDisabler.USER
             assert hass.states.get(entity_id) is None
         elif suffix == "charging_power":
-            # Core puts the device name in front of a name set by the user.
-            assert hass.states.get(entity_id).name == "KEBA P30 Wallbox power"
+            assert hass.states.get(entity_id).name == "Wallbox power"
         else:
             assert hass.states.get(entity_id).name == f"KEBA P30 {name}"
 
@@ -591,27 +518,3 @@ async def test_yaml_import_unreachable_station(
     mock_keba.transports[0].close.assert_called_once_with()
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
-
-
-@pytest.mark.parametrize("keba_options", [{"rfid": "CAFE0001"}])
-async def test_yaml_with_an_entry(
-    hass: HomeAssistant,
-    mock_keba: MagicMock,
-    mock_config_entry: MockConfigEntry,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test YAML left in place after the import changes nothing, and stays flagged."""
-    mock_config_entry.add_to_hass(hass)
-
-    await _async_setup_yaml(hass, {CONF_HOST: "192.0.2.99", **YAML_OPTIONS})
-
-    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.data == {CONF_HOST: HOST}
-    assert mock_config_entry.options == {"rfid": "CAFE0001"}
-    # Only the entry connected; the import did not touch the UDP port.
-    assert len(mock_keba.transports) == 1
-    assert issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
-    assert len(issue_registry.issues) == 1

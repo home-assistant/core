@@ -94,6 +94,8 @@ class KebaSensor(KebaEntity, SensorEntity):
         super().__init__(keba, entity_type)
         self.entity_description = description
 
+        self._attr_name = f"{keba.device_name} {description.name}"
+
         self._attributes: dict[str, str] = {}
 
     @property

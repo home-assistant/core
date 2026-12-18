@@ -9,7 +9,7 @@ stay single-sourced in the libraries.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, field as dc_field, fields, is_dataclass
+from dataclasses import asdict, fields, is_dataclass
 from datetime import date, time
 from enum import Enum
 from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
@@ -19,18 +19,19 @@ import probatio
 from probatio.dataclass_schema import constructed_mapping
 from xknx import mcp as xknx_mcp
 from xknx.exceptions import XKNXException
+from xknx.telegram.address import parse_device_group_address
 from xknxproject import mcp as xknxproject_mcp
 from xknxproject.models import KNXProject as KNXProjectModel
 
 from homeassistant.const import CONF_ENTITY_ID, CONF_PLATFORM
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, llm
+from homeassistant.helpers import device_registry as dr, entity_registry as er, llm
 from homeassistant.util.json import JsonObjectType
 
 from .const import DOMAIN, SUPPORTED_PLATFORMS_UI
 from .device import async_create_ui_device, async_remove_ui_entities_of_device
-from .storage.config_store import ConfigStoreException
+from .storage.config_store import ConfigStoreException, EntityRegistryOptions
 from .storage.const import CONF_DATA
 from .storage.entity_store_validation import (
     EntityStoreValidationException,
@@ -62,6 +63,12 @@ API_PROMPT = (
     "Entities created this way are listed by list_entities; update_entity "
     "replaces the configuration get_entity_config returns."
 )
+
+
+_GA_OPTION_KEYS = frozenset({"write", "state", "passive"})
+# A central address is linked to far more objects than say anything about the
+# entity; its links are cut off and left out of the channel overview.
+_MAX_ADDRESS_LINKS = 20
 
 
 type _ToolFunc = Callable[[KNXModule, Any], Awaitable[Any]]
@@ -356,6 +363,54 @@ def _last_values_func() -> _ToolFunc:
     return _call
 
 
+def _exposes_by_address(knx: KNXModule) -> dict[str, list[dict[str, Any]]]:
+    """The entities exposed to each group address, UI and YAML."""
+    exposes: dict[str, list[dict[str, Any]]] = {}
+    for entity_id, group_addresses in sorted(knx.get_expose_groups().items()):
+        for group_address in group_addresses:
+            exposes.setdefault(_normalized_address(group_address["ga"]), []).append(
+                {CONF_ENTITY_ID: entity_id, "ui": group_address["ui"]}
+            )
+    return exposes
+
+
+def _group_address_func(
+    lib_func: Callable, *, positional: tuple[str, ...] = ()
+) -> _ToolFunc:
+    """Add the entities using a group address to what the project says about it."""
+    project_func = _project_func(lib_func, positional=positional)
+
+    async def _call(knx: KNXModule, args: Any) -> Any:
+        result = asdict(await project_func(knx, args))
+        entity_registry = er.async_get(knx.hass)
+        usage = knx.get_group_address_entities()
+        exposes = _exposes_by_address(knx)
+        group_addresses = (
+            result["group_addresses"]
+            if "group_addresses" in result
+            else [result["group_address"]]
+        )
+        for group_address in filter(None, group_addresses):
+            group_address["entity_ids"] = sorted(
+                entity_id
+                for user in usage.get(group_address["address"], ())
+                if (
+                    entity_id := entity_registry.async_get_entity_id(
+                        user["platform"], DOMAIN, user["unique_id"]
+                    )
+                )
+            )
+            group_address["exposed_entity_ids"] = sorted(
+                {
+                    expose[CONF_ENTITY_ID]
+                    for expose in exposes.get(group_address["address"], ())
+                }
+            )
+        return result
+
+    return _call
+
+
 def _topology_func() -> _ToolFunc:
     """Page through the topology by line, which xknxproject returns in full.
 
@@ -462,15 +517,20 @@ async def _entity_schema(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     return {"schema": get_serialized_schema(args[CONF_PLATFORM])}
 
 
-async def _entity_store_data(knx: KNXModule, args: Mapping[str, Any]) -> dict[str, Any]:
-    """Assemble entity store data from tool arguments.
+async def _entity_store_data(
+    knx: KNXModule, args: Mapping[str, Any]
+) -> tuple[dict[str, Any], EntityRegistryOptions]:
+    """Assemble entity store data and registry options from tool arguments.
 
     A suggestion provides the platform and the `knx` options; arguments given
-    next to it take precedence, so a suggestion can be adjusted on the way.
+    next to it take precedence, so a suggestion can be adjusted on the way. An
+    entity without a device is put in the suggested area, which is created if
+    missing - its name leaves out what the area tells apart.
     """
     platform: str | None = args.get(CONF_PLATFORM)
     entity: dict[str, Any] = dict(args.get("entity", {}))
     knx_options: dict[str, Any] = {}
+    registry: EntityRegistryOptions = {}
     if (suggestion_id := args.get("suggestion_id")) is not None:
         result = await async_get_entity_suggestions(knx.hass, knx)
         suggestion = next(
@@ -487,14 +547,17 @@ async def _entity_store_data(knx: KNXModule, args: Mapping[str, Any]) -> dict[st
                 f"use one of {', '.join(suggestion['platform_options'])}"
             )
         knx_options = dict(suggestion["suggestions"][platform]["knx"])
-        if not entity.get("name") and entity.get("device_info") is None:
-            entity["name"] = suggestion["suggested_name"]
+        if entity.get("device_info") is None:
+            if not entity.get("name"):
+                entity["name"] = suggestion["suggested_name"]
+            if suggestion["suggested_area"] is not None and suggestion["space_id"]:
+                registry["area_from_space"] = suggestion["space_id"]
     elif platform is None:
         raise ValueError("One of `platform` or `suggestion_id` is required")
     return {
         CONF_PLATFORM: platform,
         CONF_DATA: {"entity": entity, "knx": knx_options | args.get("knx", {})},
-    }
+    }, registry
 
 
 def _entity_func(*, create: bool) -> _ToolFunc:
@@ -505,15 +568,20 @@ def _entity_func(*, create: bool) -> _ToolFunc:
     """
 
     async def _call(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+        data, registry = await _entity_store_data(knx, args)
         try:
-            validated = validate_entity_data(await _entity_store_data(knx, args))
+            validated = validate_entity_data(data)
+            entity_id: str | None = None
+            if create:
+                entity_id = await knx.config_store.create_entity(
+                    validated[CONF_PLATFORM], validated[CONF_DATA], registry
+                )
+            else:
+                await knx.config_store.validate_registry_options(
+                    registry, validated[CONF_DATA]
+                )
         except EntityStoreValidationException as err:
             return err.validation_error
-        entity_id: str | None = None
-        if create:
-            entity_id = await knx.config_store.create_entity(
-                validated[CONF_PLATFORM], validated[CONF_DATA]
-            )
         return {"success": True, "entity_id": entity_id}
 
     return _call
@@ -610,6 +678,161 @@ async def _delete_device(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     if device_registry.async_get(device_id):
         device_registry.async_remove_device(device_id)
     return {"success": True}
+
+
+def _normalized_address(address: str) -> str:
+    """A group address as the integration spells it, whatever style was given."""
+    return str(parse_device_group_address(address))
+
+
+async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+    """Group addresses with the entities using and exposed to them, UI and YAML."""
+    entity_registry = er.async_get(knx.hass)
+    used = {
+        address: sorted(
+            (
+                {
+                    CONF_ENTITY_ID: entity_registry.async_get_entity_id(
+                        user["platform"], DOMAIN, user["unique_id"]
+                    ),
+                    CONF_PLATFORM: user["platform"],
+                    "ui": user["ui"],
+                    "disabled": user["disabled"],
+                }
+                for user in users
+            ),
+            key=lambda entity: entity[CONF_ENTITY_ID] or "",
+        )
+        for address, users in knx.get_group_address_entities().items()
+    }
+    exposes = _exposes_by_address(knx)
+    addresses = (
+        {*used, *exposes}
+        if args["group_addresses"] is None
+        else {_normalized_address(ga) for ga in args["group_addresses"]}
+    )
+    result = [
+        {
+            "address": address,
+            "name": info.name
+            if (info := knx.project.group_addresses.get(address))
+            else None,
+            "entities": used.get(address, []),
+            "exposes": exposes.get(address, []),
+        }
+        for address in sorted(addresses, key=_address_order)
+    ]
+    return _paginate(result, args, "group_addresses")
+
+
+def _group_address_options(
+    config: Mapping[str, Any], path: str = ""
+) -> dict[str, list[str]]:
+    """The options of a UI entity configuration each group address is set in."""
+    options: dict[str, list[str]] = {}
+    for key, value in config.items():
+        if not isinstance(value, dict):
+            continue
+        if not _GA_OPTION_KEYS.intersection(value):
+            for address, nested in _group_address_options(
+                value, f"{path}{key}."
+            ).items():
+                options.setdefault(address, []).extend(nested)
+            continue
+        configured = [
+            *((role, value.get(role)) for role in ("write", "state")),
+            *(("passive", passive) for passive in value.get("passive") or ()),
+        ]
+        for role, configured_address in configured:
+            if configured_address:
+                options.setdefault(_normalized_address(configured_address), []).append(
+                    f"{path}{key}.{role}"
+                )
+    return options
+
+
+async def _describe_entity_group_addresses(
+    knx: KNXModule, args: Mapping[str, Any]
+) -> Any:
+    """The group addresses of an entity with the devices and channels behind them."""
+    entity_id: str = args[CONF_ENTITY_ID]
+    entry = er.async_get(knx.hass).async_get(entity_id)
+    if entry is None or entry.config_entry_id != knx.entry.entry_id:
+        raise ValueError(f"KNX entity not found: {entity_id}")
+    project = await _require_project(knx)
+
+    addresses: list[str] = []
+    ui = False
+    for address, users in knx.get_group_address_entities().items():
+        for user in users:
+            if (user["platform"], user["unique_id"]) == (entry.domain, entry.unique_id):
+                addresses.append(address)
+                ui = user["ui"]
+    options = (
+        _group_address_options(
+            knx.config_store.get_entity_config(entity_id)[CONF_DATA]["knx"]
+        )
+        if ui
+        else {}
+    )
+
+    project_addresses = {
+        ga["address"]: ga for ga in project["group_addresses"].values()
+    }
+    channels: dict[tuple[str, str | None], dict[str, Any]] = {}
+    group_addresses: list[dict[str, Any]] = []
+    for address in sorted(addresses, key=_address_order):
+        project_address = project_addresses.get(address)
+        links = [
+            project["communication_objects"][co_id]
+            for co_id in (
+                project_address["communication_object_ids"] if project_address else ()
+            )
+        ]
+        linked = []
+        for communication_object in links[:_MAX_ADDRESS_LINKS]:
+            device_address = communication_object["device_address"]
+            device = project["devices"][device_address]
+            channel_id = communication_object["channel"]
+            project_channel = device["channels"].get(channel_id) if channel_id else None
+            channel = {
+                "device_address": device_address,
+                "device_name": device["name"],
+                "channel": channel_id,
+                "channel_name": project_channel["name"] if project_channel else None,
+            }
+            linked.append(
+                {
+                    **channel,
+                    "communication_object": communication_object["name"],
+                    "number": communication_object["number"],
+                }
+            )
+            if len(links) <= _MAX_ADDRESS_LINKS:
+                channels.setdefault(
+                    (device_address, channel_id), {**channel, "group_addresses": []}
+                )["group_addresses"].append(address)
+        group_addresses.append(
+            {
+                "address": address,
+                "options": options.get(address, []),
+                "in_project": project_address is not None,
+                "name": project_address["name"] if project_address else None,
+                "dpt": project_address["dpt"] if project_address else None,
+                "link_count": len(links),
+                "linked": linked,
+            }
+        )
+    return {
+        CONF_ENTITY_ID: entity_id,
+        CONF_PLATFORM: entry.domain,
+        "ui": ui,
+        "disabled": entry.disabled,
+        "group_addresses": group_addresses,
+        "channels": sorted(
+            channels.values(), key=lambda channel: -len(channel["group_addresses"])
+        ),
+    }
 
 
 _PLATFORM_VALIDATOR = probatio.In(sorted(SUPPORTED_PLATFORMS_UI))
@@ -716,15 +939,20 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "list_group_addresses",
             "List group addresses",
-            "List project group addresses. Text matches address/name/description.",
+            "List project group addresses. Text matches address/name/description. "
+            "`entity_ids` are the KNX entities using an address; it is empty for "
+            "an address no entity uses yet. `exposed_entity_ids` are the Home "
+            "Assistant entities whose state is exposed to it.",
             _schema_from_dataclass(xknxproject_mcp.GroupAddressFilter),
-            _project_func(xknxproject_mcp.list_group_addresses),
+            _group_address_func(xknxproject_mcp.list_group_addresses),
             _READ_ONLY,
         ),
         _ToolSpec(
             "describe_group_address",
             "Describe a group address",
-            "Resolve one group address to its communication objects and devices.",
+            "Resolve one group address to its communication objects and devices, "
+            "to the KNX entities using it (`entity_ids`) and to the Home "
+            "Assistant entities exposed to it (`exposed_entity_ids`).",
             probatio.Schema(
                 {
                     probatio.Required(
@@ -732,7 +960,7 @@ def _tool_specs() -> list[_ToolSpec]:
                     ): str
                 }
             ),
-            _project_func(
+            _group_address_func(
                 xknxproject_mcp.describe_group_address, positional=("address",)
             ),
             _READ_ONLY,
@@ -955,8 +1183,9 @@ def _tool_specs() -> list[_ToolSpec]:
             "Create an entity",
             "Create a KNX entity in Home Assistant from a suggestion, from a "
             "configuration, or from a suggestion adjusted by a configuration. "
-            "Returns the entity id, or the invalid options if the configuration "
-            "is not valid.",
+            "An entity from a suggestion without a device is put in the "
+            "suggested area, which is created if missing. Returns the entity id, or the invalid options if "
+            "the configuration is not valid.",
             probatio.Schema(dict(_ENTITY_MARKERS)),
             _entity_func(create=True),
             _CONFIG_ADD,
@@ -1011,6 +1240,52 @@ def _tool_specs() -> list[_ToolSpec]:
                 }
             ),
             _get_entity_config,
+            _READ_ONLY,
+        ),
+        _ToolSpec(
+            "list_group_address_usage",
+            "List group address usage",
+            "Group addresses with the KNX entities using them (`entities`) and "
+            "the Home Assistant entities whose state is exposed to them "
+            "(`exposes`), YAML configuration included. Tells which entity a "
+            "telegram to or from an address belongs to, and whether an address "
+            "is covered by an entity already. Exposes of time and date are not "
+            "included.",
+            probatio.Schema(
+                {
+                    probatio.Optional(
+                        "group_addresses",
+                        description=(
+                            'Only these group addresses, e.g. ["1/2/3"]; one '
+                            "nothing uses is returned without entities and "
+                            "exposes. By default every address in use."
+                        ),
+                        default=None,
+                    ): probatio.Any(None, [str]),
+                    **_PAGINATION_MARKERS,
+                }
+            ),
+            _list_group_address_usage,
+            _READ_ONLY,
+        ),
+        _ToolSpec(
+            "describe_entity_group_addresses",
+            "Describe the group addresses of an entity",
+            "Resolve the group addresses of a KNX entity to the devices and "
+            "channels they are linked to in the project. `channels` groups the "
+            "addresses by channel: an entity whose addresses all sit on one "
+            "channel but one may be misconfigured, while entities such as "
+            "climate legitimately span devices. Addresses linked to more than "
+            f"{_MAX_ADDRESS_LINKS} objects are left out of `channels`.",
+            probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_ENTITY_ID,
+                        description='Entity id, e.g. "light.kitchen".',
+                    ): str
+                }
+            ),
+            _describe_entity_group_addresses,
             _READ_ONLY,
         ),
         _ToolSpec(
@@ -1158,44 +1433,17 @@ def _build_tools(knx: KNXModule) -> list[llm.Tool]:
     return [KNXTool(knx, spec) for spec in _tool_specs()]
 
 
-@dataclass(kw_only=True)
-class KNXLLMAPI(llm.API):
-    """LLM API exposing the KNX tools."""
-
-    knx: KNXModule
-    _tools: list[llm.Tool] = dc_field(init=False)
-
-    def __post_init__(self) -> None:
-        """Build the tools once.
-
-        Nothing about them depends on the request, and compiling the schemas on
-        every conversation turn and every MCP call is wasted work.
-        """
-        self._tools = _build_tools(self.knx)
-
-    @override
-    async def async_get_api_instance(
-        self, llm_context: llm.LLMContext
-    ) -> llm.APIInstance:
-        """Return the instance of the API."""
-        return llm.APIInstance(
-            api=self,
-            api_prompt=API_PROMPT,
-            llm_context=llm_context,
-            tools=self._tools,
-        )
-
-
 @callback
 def async_register_llm_api(hass: HomeAssistant, knx: KNXModule) -> CALLBACK_TYPE:
     """Register the KNX LLM API and return a callback to unregister it."""
     return llm.async_register_api(
         hass,
-        KNXLLMAPI(
+        llm.StaticAPI(
             hass=hass,
             id=LLM_API_ID,
             name=LLM_API_NAME,
             requires_admin=True,
-            knx=knx,
+            api_prompt=API_PROMPT,
+            tools=_build_tools(knx),
         ),
     )

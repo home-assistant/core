@@ -71,7 +71,7 @@ class KebaBinarySensor(KebaEntity, BinarySensorEntity):
         self._attributes: dict[str, Any] = {}
 
         self._attr_device_class = device_class
-        self._attr_name = name
+        self._attr_name = f"{keba.device_name} {name}"
 
     @property
     @override

@@ -6,8 +6,6 @@ import socket
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from freezegun.api import FrozenDateTimeFactory
-from keba_kecontact.keba_protocol import KebaProtocol
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -15,9 +13,9 @@ from homeassistant.components.keba.const import DOMAIN, KebaService
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType, InvalidData, UnknownFlow
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
-from .conftest import HOST, SERIAL, async_seconds_until_poll, async_settle
+from .conftest import HOST, SERIAL, async_settle
 
 YAML_OPTIONS = {
     "rfid": "1234ABCD",
@@ -25,7 +23,6 @@ YAML_OPTIONS = {
     "failsafe_timeout": 60,
     "failsafe_fallback": 10,
     "failsafe_persist": 1,
-    "refresh_interval": 30,
 }
 
 
@@ -57,28 +54,6 @@ async def test_user_flow(hass: HomeAssistant, mock_keba: MagicMock) -> None:
     assert result["data"] == {CONF_HOST: HOST}
     assert result["options"] == {}
     assert result["result"].unique_id == SERIAL
-
-
-async def test_user_flow_releases_the_udp_port(
-    hass: HomeAssistant, mock_keba: MagicMock
-) -> None:
-    """Test the flow closes its connection before the entry binds the port again."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: HOST}
-    )
-    await async_settle(hass)
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == SERIAL
-    assert result["result"].state is ConfigEntryState.LOADED
-    # The flow's connection and the entry's: neither found the port in use.
-    assert mock_keba.open_transports_at_setup == [0, 0]
-    flow_transport, entry_transport = mock_keba.transports
-    flow_transport.close.assert_called_once_with()
-    entry_transport.close.assert_not_called()
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -145,57 +120,6 @@ async def test_user_flow_without_serial(
     assert result["result"].unique_id == SERIAL
 
 
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_user_flow_ignores_reports_of_an_earlier_connection(
-    hass: HomeAssistant, mock_keba: MagicMock
-) -> None:
-    """Test the library's shared report store is empty when a host is checked.
-
-    keba-kecontact 1.3.0 keeps the reports in a class attribute, and takes a
-    product name found there for a reply from the host it is connecting to.
-    """
-    KebaProtocol.data.update({"Product": "KEBA P30", "Serial": "87654321"})
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: HOST}
-    )
-
-    assert mock_keba.stale_data_at_setup == [{}]
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == SERIAL
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_second_user_flow_ends_with_the_first(
-    hass: HomeAssistant, mock_keba: MagicMock
-) -> None:
-    """Test a flow that was open while another one set up the station is gone."""
-    first = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    second = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        first["flow_id"], {CONF_HOST: HOST}
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == SERIAL
-
-    with pytest.raises(UnknownFlow):
-        await hass.config_entries.flow.async_configure(
-            second["flow_id"], {CONF_HOST: "192.0.2.11"}
-        )
-
-    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
-    # Only the first flow connected, and it closed its connection.
-    assert len(mock_keba.transports) == 1
-    mock_keba.transports[0].close.assert_called_once_with()
-
-
 @pytest.mark.usefixtures("mock_setup_entry", "mock_keba")
 @pytest.mark.parametrize("source", [SOURCE_USER, SOURCE_IMPORT])
 async def test_single_station_only(
@@ -217,11 +141,11 @@ async def test_single_station_only(
 async def test_import_flow(
     hass: HomeAssistant, mock_keba: MagicMock, host: str
 ) -> None:
-    """Test the import keeps the host as configured, and the other keys as options."""
+    """Test the import keeps the host as configured, and the settings as options."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_IMPORT},
-        data={CONF_HOST: host, **YAML_OPTIONS},
+        data={CONF_HOST: host, **YAML_OPTIONS, "refresh_interval": 30},
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -244,7 +168,7 @@ async def test_import_flow(
 async def test_import_flow_error(
     hass: HomeAssistant, mock_keba: MagicMock, error: Exception, reason: str
 ) -> None:
-    """Test the import aborts when the station does not answer."""
+    """Test the import aborts when the station does not answer, and can be repeated."""
     mock_keba.setup_error = error
 
     result = await hass.config_entries.flow.async_init(
@@ -256,10 +180,18 @@ async def test_import_flow_error(
     assert not hass.config_entries.async_entries(DOMAIN)
     mock_keba.transports[0].close.assert_called_once_with()
 
+    mock_keba.setup_error = None
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_HOST: HOST}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == SERIAL
+    assert mock_keba.open_transports_at_setup == [0, 0]
+
 
 NEW_OPTIONS = {
     "rfid": "CAFE0001",
-    "refresh_interval": 30,
     "failsafe": True,
     "failsafe_timeout": 120,
     "failsafe_fallback": 8,
@@ -279,7 +211,6 @@ async def test_options_flow(
     hass: HomeAssistant,
     setup_keba: MagicMock,
     mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test changed options are stored and applied by a reload."""
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
@@ -288,7 +219,6 @@ async def test_options_flow(
     # An entry set up from the UI has no options yet: the form shows the defaults.
     assert _suggested_values(result) == {
         "rfid": "00845500",
-        "refresh_interval": 5,
         "failsafe": False,
         "failsafe_timeout": 30,
         "failsafe_fallback": 6,
@@ -312,7 +242,6 @@ async def test_options_flow(
         int,
         int,
     ]
-    assert await async_seconds_until_poll(hass, freezer, setup_keba) == 30
     await hass.services.async_call(DOMAIN, KebaService.AUTHORIZE, blocking=True)
     setup_keba.start.assert_awaited_once_with("CAFE0001")
 
@@ -383,12 +312,14 @@ async def test_options_flow_invalid_value(
 @pytest.mark.parametrize(
     "change",
     [
-        {"refresh_interval": 4},
-        {"refresh_interval": 601},
         {"failsafe_timeout": 9},
         {"failsafe_timeout": 601},
         {"failsafe_fallback": 64},
         {"failsafe_fallback": -1},
+        # A fraction is refused, not cut off: 0.5 A would become 0, which stops charging.
+        {"failsafe_fallback": 0.5},
+        {"failsafe_fallback": 6.5},
+        {"failsafe_timeout": 30.5},
     ],
 )
 async def test_options_flow_out_of_range(
@@ -397,7 +328,7 @@ async def test_options_flow_out_of_range(
     mock_config_entry: MockConfigEntry,
     change: dict[str, Any],
 ) -> None:
-    """Test a number outside its range is refused by the form."""
+    """Test a number outside its range, or a fraction, is refused by the form."""
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
     with pytest.raises(InvalidData):

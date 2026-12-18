@@ -19,32 +19,23 @@ from . import KebaConfigEntry, KebaHandler
 from .const import (
     CONF_FS,
     CONF_FS_FALLBACK,
-    CONF_FS_INTERVAL,
     CONF_FS_PERSIST,
     CONF_FS_TIMEOUT,
     CONF_RFID,
     DEFAULT_FS,
     DEFAULT_FS_FALLBACK,
-    DEFAULT_FS_INTERVAL,
     DEFAULT_FS_PERSIST,
     DEFAULT_FS_TIMEOUT,
     DEFAULT_RFID,
     DOMAIN,
 )
+from .services import whole_number
 
 _LOGGER = logging.getLogger(__name__)
 
 STEP_USER_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
-OPTION_KEYS = (
-    CONF_RFID,
-    CONF_FS,
-    CONF_FS_TIMEOUT,
-    CONF_FS_FALLBACK,
-    CONF_FS_PERSIST,
-    CONF_FS_INTERVAL,
-)
-
+OPTION_KEYS = (CONF_RFID, CONF_FS, CONF_FS_TIMEOUT, CONF_FS_FALLBACK, CONF_FS_PERSIST)
 
 DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_RFID: DEFAULT_RFID,
@@ -52,25 +43,12 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     CONF_FS_TIMEOUT: DEFAULT_FS_TIMEOUT,
     CONF_FS_FALLBACK: DEFAULT_FS_FALLBACK,
     CONF_FS_PERSIST: DEFAULT_FS_PERSIST,
-    CONF_FS_INTERVAL: DEFAULT_FS_INTERVAL,
 }
 
 # The ranges are the ones keba-kecontact checks before sending a command.
 OPTIONS_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_RFID): selector.TextSelector(),
-        probatio.Required(CONF_FS_INTERVAL): probatio.All(
-            selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=5,
-                    max=600,
-                    step=1,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=UnitOfTime.SECONDS,
-                )
-            ),
-            probatio.Coerce(int),
-        ),
         probatio.Required(CONF_FS): selector.BooleanSelector(),
         probatio.Required(CONF_FS_TIMEOUT): probatio.All(
             selector.NumberSelector(
@@ -82,7 +60,7 @@ OPTIONS_SCHEMA = probatio.Schema(
                     unit_of_measurement=UnitOfTime.SECONDS,
                 )
             ),
-            probatio.Coerce(int),
+            whole_number,
         ),
         probatio.Required(CONF_FS_FALLBACK): probatio.All(
             selector.NumberSelector(
@@ -94,7 +72,7 @@ OPTIONS_SCHEMA = probatio.Schema(
                     unit_of_measurement=UnitOfElectricCurrent.AMPERE,
                 )
             ),
-            probatio.Coerce(int),
+            whole_number,
         ),
         # Stored as 0 or 1, as the YAML configuration had it.
         probatio.Required(CONF_FS_PERSIST): probatio.All(
@@ -121,7 +99,7 @@ class KebaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         Raises OSError if the station does not answer.
         """
-        keba = KebaHandler(self.hass, host, DEFAULT_RFID, DEFAULT_FS_INTERVAL)
+        keba = KebaHandler(self.hass, host, DEFAULT_RFID)
         try:
             if not await keba.setup() or keba.serial is None:
                 raise ConnectionError(f"No serial number from {host}")

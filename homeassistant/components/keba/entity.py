@@ -11,14 +11,12 @@ from . import KebaHandler
 class KebaEntity(Entity):
     """Base class for the entities of a KEBA charging station."""
 
-    _attr_has_entity_name = True
     _attr_should_poll = False
 
     def __init__(self, keba: KebaHandler, entity_type: str) -> None:
         """Initialize the entity."""
         self._keba = keba
         self._attr_unique_id = f"{keba.device_id}_{entity_type}"
-        self._attr_device_info = keba.device_info
 
     @callback
     def update_callback(self) -> None:

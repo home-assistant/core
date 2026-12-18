@@ -18,13 +18,12 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
     config_validation as cv,
     discovery,
     issue_registry as ir,
 )
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
@@ -51,11 +50,10 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.LOCK, Platform.SENSOR)
 
-MAX_POLLING_INTERVAL = 5  # in seconds
+POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4
 
 DATA_HASS_CONFIG: HassKey[ConfigType] = HassKey(f"{DOMAIN}_hass_config")
-DATA_NOTIFY_LOADED: HassKey[bool] = HassKey(f"{DOMAIN}_notify_loaded")
 
 CONFIG_SCHEMA = probatio.Schema(
     {
@@ -143,12 +141,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
     """Set up a KEBA charging station from a config entry."""
     host: str = entry.data[CONF_HOST]
     options = entry.options
-    keba = KebaHandler(
-        hass,
-        host,
-        options.get(CONF_RFID, DEFAULT_RFID),
-        options.get(CONF_FS_INTERVAL, DEFAULT_FS_INTERVAL),
-    )
+    keba = KebaHandler(hass, host, options.get(CONF_RFID, DEFAULT_RFID))
+    # Registered before the first await, so that UDP port 7090 is released
+    # however setup ends. It also runs when the entry is unloaded.
+    entry.async_on_unload(keba.close)
 
     # Wait for KebaHandler setup complete (initial values loaded)
     try:
@@ -156,26 +152,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
     except OSError as err:
         # No reply from the station, a host name that does not resolve, or
         # UDP port 7090 in use.
-        keba.close()
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
             translation_placeholders={"host": host},
         ) from err
     if not found:
-        keba.close()
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="cannot_connect",
-            translation_placeholders={"host": host},
-        )
-    if keba.serial != entry.unique_id:
-        # The entities are identified by the serial number, so another station
-        # must not take over the ones of the station this entry was set up for.
-        keba.close()
-        raise ConfigEntryError(
-            translation_domain=DOMAIN,
-            translation_key="wrong_station",
             translation_placeholders={"host": host},
         )
 
@@ -194,16 +179,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # The display is a legacy notify service, kept so that automations using it
-    # keep working. It is loaded once and stays when the entry is unloaded:
-    # without a name it registers as notify.notify only if no other integration
-    # has done so, and removing it on unload would remove theirs.
-    if DATA_NOTIFY_LOADED not in hass.data:
-        hass.data[DATA_NOTIFY_LOADED] = True
-        hass.async_create_task(
-            discovery.async_load_platform(
-                hass, Platform.NOTIFY, DOMAIN, {}, hass.data[DATA_HASS_CONFIG]
-            )
+    # keep working. It stays when the entry is unloaded: without a name it
+    # registers as notify.notify only if no other integration has done so, and
+    # removing it on unload would remove theirs.
+    hass.async_create_task(
+        discovery.async_load_platform(
+            hass, Platform.NOTIFY, DOMAIN, {}, hass.data[DATA_HASS_CONFIG]
         )
+    )
 
     @callback
     def _async_close(event: Event) -> None:
@@ -221,15 +204,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
 async def async_unload_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    entry.runtime_data.close()
 
 
 class KebaHandler(KebaKeContact):
     """Representation of a KEBA charging station connection."""
 
-    def __init__(
-        self, hass: HomeAssistant, host: str, rfid: str, refresh_interval: int
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, host: str, rfid: str) -> None:
         """Initialize charging station connection."""
         super().__init__(host, self.hass_callback)
 
@@ -240,22 +220,9 @@ class KebaHandler(KebaKeContact):
         self.device_name = "keba"  # correct device name will be set in setup()
         self.device_id = "keba_wallbox_"  # correct device id will be set in setup()
 
-        # Ensure at least MAX_POLLING_INTERVAL seconds delay
-        self._refresh_interval = max(MAX_POLLING_INTERVAL, refresh_interval)
         self._fast_polling_count = MAX_FAST_POLLING_COUNT
         self._polling_task: asyncio.Task[None] | None = None
         self._closed = False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return the device the entities of the charging station belong to."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.serial))},
-            manufacturer="KEBA",
-            name=self.device_name,
-            serial_number=self.serial,
-            sw_version=self.get_value("Firmware"),
-        )
 
     def start_periodic_request(self):
         """Start periodic data polling."""
@@ -287,9 +254,9 @@ class KebaHandler(KebaKeContact):
         else:
             _LOGGER.debug(
                 "Periodic data request executed, now wait for %s seconds",
-                self._refresh_interval,
+                POLLING_INTERVAL,
             )
-            await asyncio.sleep(self._refresh_interval)
+            await asyncio.sleep(POLLING_INTERVAL)
 
         _LOGGER.debug("Periodic data request rescheduled")
         self._polling_task = self._hass.loop.create_task(self._periodic_request())
@@ -327,7 +294,7 @@ class KebaHandler(KebaKeContact):
 
     def _set_fast_polling(self):
         if self._closed:
-            # A command that was still running while the entry was unloaded.
+            # A command that was still running while the connection was closed.
             return
         _LOGGER.debug("Fast polling enabled")
         self._fast_polling_count = 0

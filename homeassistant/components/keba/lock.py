@@ -29,7 +29,7 @@ class KebaLock(KebaEntity, LockEntity):
         """Initialize the KEBA switch."""
         super().__init__(keba, entity_type)
         self._attr_is_locked = True
-        self._attr_name = name
+        self._attr_name = f"{keba.device_name} {name}"
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:

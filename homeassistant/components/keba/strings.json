@@ -26,9 +26,6 @@
     },
     "not_loaded": {
       "message": "The charging station is not set up."
-    },
-    "wrong_station": {
-      "message": "The charging station at {host} is not the one that was set up. Remove the integration and set it up again to use this charging station."
     }
   },
   "issues": {
@@ -53,7 +50,6 @@
           "failsafe_fallback": "Failsafe fallback current",
           "failsafe_persist": "Keep failsafe mode after the charging station restarts",
           "failsafe_timeout": "Failsafe timeout",
-          "refresh_interval": "Refresh interval",
           "rfid": "RFID tag"
         },
         "data_description": {
@@ -61,7 +57,6 @@
           "failsafe_fallback": "The current the charging station falls back to after the timeout. 0 stops charging.",
           "failsafe_persist": "Stores the failsafe settings in the charging station, so they survive a restart of it.",
           "failsafe_timeout": "The time without a 'Set current' action after which the charging station falls back to the fallback current.",
-          "refresh_interval": "How often the data of the charging station is fetched.",
           "rfid": "The tag the 'Authorize' and 'Deauthorize' actions and the lock use."
         }
       }

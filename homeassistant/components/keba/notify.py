@@ -26,8 +26,8 @@ async def async_get_service(
 class KebaNotificationService(BaseNotificationService):
     """Notification service for KEBA EV Chargers.
 
-    It is set up once, from the config entry or from a YAML notify platform,
-    and sends to the charging station that is loaded at that moment.
+    It is set up from the config entry or from a YAML notify platform, and
+    sends to the charging station that is loaded at that moment.
     """
 
     @override
