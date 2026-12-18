@@ -54,6 +54,7 @@ POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4
 
 DATA_HASS_CONFIG: HassKey[ConfigType] = HassKey(f"{DOMAIN}_hass_config")
+DATA_NOTIFY_LOADED: HassKey[bool] = HassKey(f"{DOMAIN}_notify_loaded")
 
 CONFIG_SCHEMA = probatio.Schema(
     {
@@ -179,14 +180,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # The display is a legacy notify service, kept so that automations using it
-    # keep working. It stays when the entry is unloaded: without a name it
-    # registers as notify.notify only if no other integration has done so, and
-    # removing it on unload would remove theirs.
-    hass.async_create_task(
-        discovery.async_load_platform(
-            hass, Platform.NOTIFY, DOMAIN, {}, hass.data[DATA_HASS_CONFIG]
+    # keep working. It is loaded once and stays when the entry is unloaded:
+    # without a name it registers as notify.notify only if no other integration
+    # has done so, and removing it on unload would remove theirs.
+    if DATA_NOTIFY_LOADED not in hass.data:
+        hass.data[DATA_NOTIFY_LOADED] = True
+        hass.async_create_task(
+            discovery.async_load_platform(
+                hass, Platform.NOTIFY, DOMAIN, {}, hass.data[DATA_HASS_CONFIG]
+            )
         )
-    )
 
     @callback
     def _async_close(event: Event) -> None:

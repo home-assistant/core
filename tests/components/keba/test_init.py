@@ -4,7 +4,7 @@ import errno
 import logging
 import socket
 from typing import Any
-from unittest.mock import ANY, MagicMock, call
+from unittest.mock import ANY, MagicMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from keba_kecontact.keba_protocol import KebaProtocol
@@ -24,6 +24,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import (
     area_registry as ar,
+    discovery,
     entity_registry as er,
     issue_registry as ir,
     label_registry as lr,
@@ -292,6 +293,27 @@ async def test_reload(
     setup_keba.set_text.assert_awaited_once_with("Hello", 2.0, 10.0)
     await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
     assert setup_keba.enable.await_args_list == [call(True)]
+
+
+async def test_reload_loads_the_notifier_once(
+    hass: HomeAssistant, mock_keba: MagicMock, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the legacy notify platform is not loaded again at each setup."""
+    mock_config_entry.add_to_hass(hass)
+
+    with patch.object(
+        discovery, "async_load_platform", wraps=discovery.async_load_platform
+    ) as load_platform:
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await async_settle(hass)
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await async_settle(hass)
+
+    load_platform.assert_called_once()
+    await hass.services.async_call(
+        NOTIFY_DOMAIN, NotifyService.NOTIFY, {"message": "Hello"}, blocking=True
+    )
+    mock_keba.set_text.assert_awaited_once_with("Hello", 2.0, 10.0)
 
 
 async def test_home_assistant_stop(
