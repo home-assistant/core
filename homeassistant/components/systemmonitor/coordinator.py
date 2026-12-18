@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from psutil import Process
@@ -31,6 +32,9 @@ if TYPE_CHECKING:
     from . import SystemMonitorConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Docker names the bridge of each network after the network ID
+DOCKER_BRIDGE = re.compile(r"br-[0-9a-f]{12}")
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)
@@ -254,7 +258,8 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         network_interfaces = {
             interface
             for interface in addresses or {}
-            if not interface.startswith(("veth", "br-"))
+            if not interface.startswith("veth")
+            and not DOCKER_BRIDGE.fullmatch(interface)
         }
 
         io_counters: dict[str, snetio] = {}

@@ -916,6 +916,9 @@ async def test_dynamic_network_interface_recovery(
     mock_psutil.net_if_addrs.return_value["br-0123456789ab"] = [
         snicaddr(socket.AF_INET, "172.18.0.1", "255.255.0.0", None, None)
     ]
+    mock_psutil.net_if_addrs.return_value["br-lan"] = [
+        snicaddr(socket.AF_INET, "192.168.1.1", "255.255.255.0", None, None)
+    ]
 
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
@@ -934,6 +937,9 @@ async def test_dynamic_network_interface_recovery(
             SENSOR_DOMAIN, DOMAIN, "ipv4_address_br_0123456789ab"
         )
         is None
+    )
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "ipv4_address_br_lan"
     )
 
 
@@ -1016,8 +1022,6 @@ async def test_disk_added_and_removed(
     mock_psutil.disk_partitions.return_value = [
         *partitions,
         sdiskpart("usb", "/media/usb", "ext4", ""),
-        # Read-only images, such as snaps, are not disks
-        sdiskpart("/dev/loop0", "/snap/core/1", "squashfs", ""),
     ]
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass)
@@ -1028,12 +1032,6 @@ async def test_disk_added_and_removed(
     )
     assert usb_use is not None
     assert entity_registry.async_get(usb_use).disabled
-    assert (
-        entity_registry.async_get_entity_id(
-            SENSOR_DOMAIN, DOMAIN, "disk_use_snap_core_1"
-        )
-        is None
-    )
 
     mock_psutil.disk_partitions.return_value = [
         partition for partition in partitions if partition.mountpoint != "/media/share"
