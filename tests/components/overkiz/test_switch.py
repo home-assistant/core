@@ -76,6 +76,11 @@ ZONE_COOLING = FixtureDevice(
     "io://1234-5678-4411/1234567#2",
     "switch.somfy_tahoma_switch_living_room_cooling",
 )
+ZONE_OVERRIDE = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "switch.somfy_tahoma_switch_living_room_temperature_override",
+)
 
 
 SNAPSHOT_FIXTURES = [
@@ -178,6 +183,20 @@ async def test_switch_entities_snapshot(
             "setCoolingOnOffState",
             ["on"],
             id="zone_cooling_turn_on",
+        ),
+        pytest.param(
+            ZONE_OVERRIDE,
+            SwitchService.TURN_ON,
+            "setDerogationOnOffState",
+            ["on"],
+            id="zone_override_turn_on",
+        ),
+        pytest.param(
+            ZONE_OVERRIDE,
+            SwitchService.TURN_OFF,
+            "setDerogationOnOffState",
+            ["off"],
+            id="zone_override_turn_off",
         ),
         pytest.param(OVEN, SwitchService.TURN_ON, "start", None, id="oven_turn_on"),
         pytest.param(OVEN, SwitchService.TURN_OFF, "stop", None, id="oven_turn_off"),

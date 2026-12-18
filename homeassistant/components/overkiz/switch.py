@@ -31,6 +31,8 @@ class OverkizSwitchDescription(SwitchEntityDescription):
     is_on: Callable[[Callable[[str], OverkizStateType]], bool] | None = None
     turn_on_args: OverkizStateType | list[OverkizStateType] | None = None
     turn_off_args: OverkizStateType | list[OverkizStateType] | None = None
+    # Limit a description that is looked up by state to devices with this widget
+    widget: UIWidget | None = None
 
 
 SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
@@ -150,6 +152,19 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
         ),
         entity_category=EntityCategory.CONFIG,
     ),
+    OverkizSwitchDescription(
+        key=OverkizState.CORE_DEROGATION_ON_OFF,
+        name="Temperature override",
+        turn_on=OverkizCommand.SET_DEROGATION_ON_OFF_STATE,
+        turn_on_args=OverkizCommandParam.ON,
+        turn_off=OverkizCommand.SET_DEROGATION_ON_OFF_STATE,
+        turn_off_args=OverkizCommandParam.OFF,
+        is_on=lambda select_state: (
+            select_state(OverkizState.CORE_DEROGATION_ON_OFF) == OverkizCommandParam.ON
+        ),
+        # The state also exists on other devices, where the switch is untested
+        widget=UIWidget.ATLANTIC_PASS_APC_HEATING_AND_COOLING_ZONE,
+    ),
 ]
 
 SUPPORTED_STATES = {
@@ -196,6 +211,7 @@ async def async_setup_entry(
             )
             for state in device.definition.states
             if (description := SUPPORTED_STATES.get(state))
+            and description.widget in (None, device.widget)
         )
 
     async_add_entities(entities)
