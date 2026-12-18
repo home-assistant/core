@@ -60,6 +60,7 @@ PRESET_TO_COMMAND = {
     PRESET_TEMPORARY_HOLD: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
     PRESET_PERMANENT_HOLD: ScheduleMode.PERMANENT_HOLD,
 }
+# Manual runs without a schedule, while Permanent Hold suspends one.
 SETPOINT_MODE = {
     ThermostatState.SCHEDULED: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
     ThermostatState.TIMED_HOLD: ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE,
@@ -229,6 +230,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        """Use the requested HVAC mode or infer a command from thermostat state."""
         if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         requested_mode = kwargs.get(ClimateServiceArgument.HVAC_MODE)
@@ -239,29 +241,32 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
             await self._async_command(ScheduleMode.PERMANENT_HOLD, temperature)
             return
 
-        sample = self.thermostat
-        mode = SETPOINT_MODE.get(sample.state)
+        thermostat = self.thermostat
+        command_mode = SETPOINT_MODE.get(thermostat.state)
         if requested_mode is HVACMode.AUTO:
-            mode = ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE
-        if mode is None:
+            command_mode = ScheduleMode.HOLD_UNTIL_NEXT_SCHEDULE
+        if command_mode is None:
+            # An ambiguous readback cannot tell us which mode to preserve.
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="unsupported_state",
             )
+        # Keep the hold deadline unless AUTO requests the next schedule change.
         hold_until = (
-            sample.hold_until
+            thermostat.hold_until
             if requested_mode is not HVACMode.AUTO
-            and sample.state is ThermostatState.TIMED_HOLD
-            and sample.hold_until is not None
-            and sample.hold_until > dt_util.utcnow()
+            and thermostat.state is ThermostatState.TIMED_HOLD
+            and thermostat.hold_until is not None
+            and thermostat.hold_until > dt_util.utcnow()
             else None
         )
-        await self._async_command(mode, temperature, hold_until)
+        await self._async_command(command_mode, temperature, hold_until)
 
     async def _async_set_mode(self, mode: ScheduleMode) -> None:
         if mode is ScheduleMode.AUTO:
             await self._async_command(mode)
             return
+        # Holds need a valid setpoint, and Standby's frost protection is not one.
         temperature = self.thermostat.target_temperature
         if (
             self.thermostat.state is ThermostatState.STANDBY
@@ -286,7 +291,7 @@ class NuHeatClimateEntity(CoordinatorEntity[NuHeatCoordinator], ClimateEntity):
 
     @override
     async def async_turn_off(self) -> None:
-        """Enter frost-protected Standby."""
+        """Use the Standby API for OFF because Standby is not a schedule mode."""
         await self._async_command(ScheduleMode.MANUAL, standby=True)
 
     @override
