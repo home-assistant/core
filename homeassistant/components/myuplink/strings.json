@@ -43,10 +43,10 @@
         "name": "Smart home mode",
         "state": {
           "default": "Default",
-          "normal": "Normal",
-          "away": "Away",
+          "normal": "[%key:common::state::normal%]",
+          "away": "[%key:common::state::not_home%]",
           "vacation": "Vacation",
-          "home": "Home"
+          "home": "[%key:common::state::home%]"
         }
       }
     }
