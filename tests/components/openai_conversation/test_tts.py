@@ -150,12 +150,21 @@ async def test_tts(
 
 
 @pytest.mark.usefixtures("realtime_connection")
-async def test_cached_speech_after_model_change(
+@pytest.mark.parametrize(
+    "new_options",
+    [
+        pytest.param({CONF_CHAT_MODEL: "gpt-realtime-2.1"}, id="model"),
+        pytest.param({CONF_PROMPT: "Use a happy tone."}, id="prompt"),
+        pytest.param({CONF_TTS_SPEED: 1.25}, id="speed"),
+    ],
+)
+async def test_cached_speech_after_reconfiguration(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_realtime_connect: MagicMock,
+    new_options: dict[str, str | float],
 ) -> None:
-    """Test that each configured model has its own cached audio."""
+    """Test that each combination of speech settings has its own cached audio."""
     subentry = next(
         entry
         for entry in mock_config_entry.subentries.values()
@@ -169,7 +178,7 @@ async def test_cached_speech_after_model_change(
         cache=False,
     )
 
-    async def reconfigure(options: dict[str, str]) -> None:
+    async def reconfigure(options: dict[str, str | float]) -> None:
         flow = await mock_config_entry.start_subentry_reconfigure_flow(
             hass, subentry.subentry_id
         )
@@ -183,14 +192,14 @@ async def test_cached_speech_after_model_change(
     await tts.async_get_media_source_audio(hass, media_source_id)
     mock_realtime_connect.assert_called_once()
 
-    await reconfigure({CONF_CHAT_MODEL: "gpt-realtime-2.1"})
+    await reconfigure(new_options)
     await tts.async_get_media_source_audio(hass, media_source_id)
     assert [call.kwargs["model"] for call in mock_realtime_connect.call_args_list] == [
         "gpt-realtime-2.1-mini",
-        "gpt-realtime-2.1",
+        new_options.get(CONF_CHAT_MODEL, "gpt-realtime-2.1-mini"),
     ]
 
-    await reconfigure({})
+    await reconfigure({CONF_PROMPT: "", CONF_TTS_SPEED: 1.0})
     await tts.async_get_media_source_audio(hass, media_source_id)
     assert mock_realtime_connect.call_count == 2
 

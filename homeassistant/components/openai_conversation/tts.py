@@ -172,10 +172,12 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         """Initialize the entity."""
         super().__init__(entry, subentry)
         self._attr_name = subentry.title
-        self._attr_default_options: dict[str, str] = {
+        self._attr_default_options: dict[str, str | float] = {
             TextToSpeechCommonOption.VOICE: "marin",
             TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
             CONF_CHAT_MODEL: subentry.data.get(CONF_CHAT_MODEL, RECOMMENDED_TTS_MODEL),
+            CONF_PROMPT: subentry.data.get(CONF_PROMPT, ""),
+            CONF_TTS_SPEED: subentry.data.get(CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED),
         }
 
     @callback
@@ -213,7 +215,7 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
         core_converts: bool,
     ) -> TTSAudioResponse:
         """Return native audio or encode it in the requested container."""
-        options = {**self._attr_default_options, **self.subentry.data, **options}
+        options = {**self._attr_default_options, **options}
         extension = options[TextToSpeechCommonOption.PREFERRED_FORMAT]
         pcm = self._async_stream_audio(sentences, options)
         # Core uses the requested extension as the FFmpeg muxer when converting WAV.
@@ -298,7 +300,7 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
             raise HomeAssistantError("OpenAI returned no speech audio")
 
         instructions = _TTS_INSTRUCTIONS
-        if prompt := options.get(CONF_PROMPT):
+        if prompt := options[CONF_PROMPT]:
             instructions += f"\n{prompt}"
 
         client = self.entry.runtime_data
@@ -316,9 +318,7 @@ class OpenAITTSEntity(TextToSpeechEntity, OpenAIBaseLLMEntity):
                             "output": {
                                 "format": {"type": "audio/pcm", "rate": _SAMPLE_RATE},
                                 "voice": options[TextToSpeechCommonOption.VOICE],
-                                "speed": options.get(
-                                    CONF_TTS_SPEED, RECOMMENDED_TTS_SPEED
-                                ),
+                                "speed": options[CONF_TTS_SPEED],
                             }
                         },
                     }
