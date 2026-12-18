@@ -424,8 +424,6 @@ class MatterLight(MatterEntity, LightEntity):
             # The light was turned off with a transition, which left it at the
             # minimum level. Restore the brightness it had before being turned off.
             brightness = self._off_brightness
-        # Any turn_on consumes or supersedes the cached value, so clear it.
-        self._off_brightness = None
 
         if effect not in (None, EFFECT_OFF) and self._supports_aqara_effects:
             await self._set_aqara_effect(effect)
@@ -442,11 +440,14 @@ class MatterLight(MatterEntity, LightEntity):
 
         if brightness is not None and self._supports_brightness:
             await self._set_brightness(brightness, transition)
-            return
+        else:
+            await self.send_device_command(
+                clusters.OnOff.Commands.On(),
+            )
 
-        await self.send_device_command(
-            clusters.OnOff.Commands.On(),
-        )
+        # Any turn_on consumes or supersedes the cached value, so clear it once
+        # the light was turned on. A failed command keeps it for the next try.
+        self._off_brightness = None
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:

@@ -7,13 +7,14 @@ from chip.clusters import Objects as clusters
 from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
+from matter_server.common.errors import MatterError
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import EFFECT_OFF, ColorMode
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
@@ -284,6 +285,68 @@ async def test_dimmable_light_repeated_off_transition_keeps_brightness(
     await trigger_subscription_callback(hass, matter_client)
     matter_client.send_device_command.reset_mock()
 
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+            level=50,
+            transitionTime=0,
+        ),
+    )
+    matter_client.send_device_command.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_dimmable_light", "light.mock_dimmable_light"),
+    ],
+)
+async def test_off_transition_brightness_kept_when_turn_on_fails(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+) -> None:
+    """Test the cached brightness survives a failed turn_on."""
+
+    # The light is on at level 50 (out of 254)
+    set_node_attribute(matter_node, 1, 8, 0, 50)
+    await trigger_subscription_callback(hass, matter_client)
+
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id, "transition": 3},
+        blocking=True,
+    )
+
+    # The device reports it has reached the minimum level and turned off
+    set_node_attribute(matter_node, 1, 8, 0, 1)
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+
+    # The first turn_on fails, for example because the device is unreachable
+    matter_client.send_device_command.side_effect = MatterError("Boom")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "light",
+            "turn_on",
+            {"entity_id": entity_id},
+            blocking=True,
+        )
+    matter_client.send_device_command.side_effect = None
+    matter_client.send_device_command.reset_mock()
+
+    # A retry still restores the previous brightness
     await hass.services.async_call(
         "light",
         "turn_on",
