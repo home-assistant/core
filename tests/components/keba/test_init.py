@@ -2,23 +2,30 @@
 
 import logging
 from typing import Any
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock, call
 
 from freezegun.api import FrozenDateTimeFactory
+from keba_kecontact.keba_protocol import KebaProtocol
 import pytest
 
 from homeassistant.components.keba.const import DOMAIN, KebaService
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from .conftest import HOST, async_advance, async_seconds_until_poll, async_settle
+from .conftest import (
+    HOST,
+    async_advance,
+    async_polls_within,
+    async_seconds_until_poll,
+    async_settle,
+)
 
 
 async def test_setup(hass: HomeAssistant, setup_keba: MagicMock) -> None:
     """Test setup connects, requests the station's data, then starts polling."""
-    setup_keba.setup.assert_awaited_once_with(None)
+    setup_keba.setup.assert_awaited_once_with(ANY, None)
     # The initial request during setup, then the first poll.
     assert setup_keba.request_data.await_count == 2
     assert hass.services.has_service(DOMAIN, KebaService.REQUEST_DATA)
@@ -82,13 +89,15 @@ async def test_setup_unreachable_station(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test an unreachable station fails setup with an error, not a traceback."""
-    mock_keba.setup.side_effect = ConnectionError("no reply")
+    mock_keba.setup_error = ConnectionError("no reply")
 
     assert not await async_setup_component(hass, DOMAIN, keba_config)
     await hass.async_block_till_done()
 
     assert f"Could not find a charging station at {HOST}" in caplog.text
     assert "Error during setup of component keba" not in caplog.text
+    # The library binds the UDP port before it fails.
+    mock_keba.transports[0].close.assert_called_once_with()
     mock_keba.set_failsafe.assert_not_awaited()
     assert not hass.services.has_service(DOMAIN, KebaService.REQUEST_DATA)
     await async_advance(hass, freezer, 60)
@@ -112,8 +121,50 @@ async def test_setup_without_serial(
     assert f"Could not find a charging station at {HOST}" in caplog.text
     mock_keba.set_failsafe.assert_not_awaited()
     assert not hass.services.has_service(DOMAIN, KebaService.REQUEST_DATA)
+    mock_keba.transports[0].close.assert_called_once_with()
     await async_advance(hass, freezer, 60)
     assert mock_keba.request_data.await_count == 1
+
+
+async def test_setup_ignores_reports_of_an_earlier_connection(
+    hass: HomeAssistant, mock_keba: MagicMock, keba_config: dict[str, Any]
+) -> None:
+    """Test the library's shared report store is empty when the station is set up."""
+    KebaProtocol.data.update({"Product": "KEBA P30", "Serial": "87654321"})
+
+    assert await async_setup_component(hass, DOMAIN, keba_config)
+    await async_settle(hass)
+
+    assert mock_keba.stale_data_at_setup == [{}]
+
+
+async def test_home_assistant_stop(
+    hass: HomeAssistant, setup_keba: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test stopping Home Assistant stops polling and frees the UDP port."""
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await async_settle(hass)
+
+    setup_keba.transports[0].close.assert_called_once_with()
+    assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
+
+
+async def test_home_assistant_stop_during_a_command(
+    hass: HomeAssistant, setup_keba: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a command that is running while Home Assistant stops restarts no polling."""
+
+    async def stop(*args: Any) -> None:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+
+    setup_keba.enable.side_effect = stop
+
+    await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
+    await async_settle(hass)
+
+    setup_keba.transports[0].close.assert_called_once_with()
+    assert await async_polls_within(hass, freezer, setup_keba, 30) == 0
 
 
 async def test_polls_every_refresh_interval(

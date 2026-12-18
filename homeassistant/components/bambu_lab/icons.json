@@ -1,5 +1,10 @@
 {
   "entity": {
+    "binary_sensor": {
+      "drying": {
+        "default": "mdi:heat-wave"
+      }
+    },
     "button": {
       "pause_print": {
         "default": "mdi:pause"
@@ -32,6 +37,27 @@
           "pen": "mdi:pen"
         }
       },
+      "job_name": {
+        "default": "mdi:file-outline"
+      },
+      "left_loaded_filament": {
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
+      },
+      "left_loaded_filament_type": {
+        "default": "mdi:palette-swatch-outline"
+      },
+      "loaded_filament": {
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
+      },
+      "loaded_filament_type": {
+        "default": "mdi:palette-swatch-outline"
+      },
       "mounted_hotend": {
         "default": "mdi:printer-3d-nozzle",
         "state": {
@@ -43,6 +69,33 @@
       },
       "print_status": {
         "default": "mdi:printer-3d"
+      },
+      "right_loaded_filament": {
+        "default": "mdi:album",
+        "state": {
+          "none": "mdi:circle-outline"
+        }
+      },
+      "right_loaded_filament_type": {
+        "default": "mdi:palette-swatch-outline"
+      },
+      "single_slot": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "single_slot_remaining": {
+        "default": "mdi:percent-circle-outline"
+      },
+      "slot": {
+        "default": "mdi:album",
+        "state": {
+          "empty": "mdi:circle-outline"
+        }
+      },
+      "slot_remaining": {
+        "default": "mdi:percent-circle-outline"
       },
       "tool": {
         "default": "mdi:printer-3d-nozzle-outline",

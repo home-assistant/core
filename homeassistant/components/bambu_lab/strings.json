@@ -35,6 +35,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "drying": {
+        "name": "Drying"
+      },
       "top_cover": {
         "name": "Top cover"
       }
@@ -92,6 +95,9 @@
       "current_layer": {
         "name": "Current layer"
       },
+      "drying_finish": {
+        "name": "Drying finish"
+      },
       "hotend": {
         "name": "Hotend {number}",
         "state": {
@@ -114,8 +120,45 @@
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
       },
+      "job_name": {
+        "name": "Job name"
+      },
+      "left_loaded_filament": {
+        "name": "Left loaded filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "left_loaded_filament_type": {
+        "name": "Left loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
+      },
       "left_nozzle_temperature": {
         "name": "Left nozzle temperature"
+      },
+      "loaded_filament": {
+        "name": "Loaded filament",
+        "state": {
+          "none": "None"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "loaded_filament_type": {
+        "name": "Loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
       },
       "mounted_hotend": {
         "name": "Mounted hotend",
@@ -151,8 +194,53 @@
           "slicing": "Slicing"
         }
       },
+      "right_loaded_filament": {
+        "name": "Right loaded filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "right_loaded_filament_type": {
+        "name": "Right loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
+      },
       "right_nozzle_temperature": {
         "name": "Right nozzle temperature"
+      },
+      "single_slot": {
+        "name": "Slot",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::slot::state_attributes::color::name%]"
+          }
+        }
+      },
+      "single_slot_remaining": {
+        "name": "Slot remaining"
+      },
+      "slot": {
+        "name": "Slot {slot}",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "slot_remaining": {
+        "name": "Slot {slot} remaining"
       },
       "tool": {
         "name": "Tool {number}",

@@ -1520,6 +1520,8 @@ def validate_slider(data: Any) -> Any:
     if data["mode"] == "slider" and not has_min_max:
         raise probatio.Invalid("min and max are required in slider mode")
 
+    data.setdefault("step", 1.0 if data["mode"] == "slider" else "any")
+
     return data
 
 
@@ -1536,7 +1538,7 @@ class NumberSelector(Selector[NumberSelectorConfig]):
                 probatio.Optional("max"): probatio.Coerce(float),
                 # Controls slider steps, and up/down keyboard binding for the box
                 # user input is not rounded
-                probatio.Optional("step", default=1): probatio.Any(
+                probatio.Optional("step"): probatio.Any(
                     "any",
                     probatio.All(probatio.Coerce(float), probatio.Range(min=1e-3)),
                 ),

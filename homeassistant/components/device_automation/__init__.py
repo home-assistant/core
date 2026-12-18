@@ -397,6 +397,16 @@ def handle_device_errors(
             connection.send_error(
                 msg["id"], websocket_api.ERR_NOT_FOUND, "Device not found"
             )
+        except InvalidDeviceAutomationConfig as err:
+            # Raised when listing fails, which is not a config validation error
+            connection.send_error(
+                msg["id"],
+                websocket_api.ERR_HOME_ASSISTANT_ERROR,
+                str(err) or "Unknown error",
+                translation_key=err.translation_key,
+                translation_domain=err.translation_domain,
+                translation_placeholders=err.translation_placeholders,
+            )
 
     return with_error_handling
 

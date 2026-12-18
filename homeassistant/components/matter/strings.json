@@ -185,6 +185,9 @@
       }
     },
     "button": {
+      "ai_spatial_learning": {
+        "name": "Start AI spatial learning"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -276,7 +279,88 @@
     },
     "light": {
       "light": {
-        "name": "[%key:component::light::title%]"
+        "name": "[%key:component::light::title%]",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "aurora": "Aurora",
+              "autumn": "Autumn",
+              "beach": "Beach",
+              "blue_sky_white_clouds": "Blue sky and white clouds",
+              "blues": "Blues",
+              "breathe": "Breathe",
+              "candlelight": "Candlelight",
+              "candy_cane": "Candy cane",
+              "cheer": "Cheer",
+              "chinese_new_year": "Chinese New Year",
+              "christmas": "Christmas",
+              "clear_sky": "Clear sky",
+              "clouds": "Clouds",
+              "colorful": "Colorful",
+              "companion": "Companion",
+              "dawn": "Dawn",
+              "deep_space": "Deep space",
+              "dopamine": "Dopamine",
+              "dream": "Dream",
+              "dusk": "Dusk",
+              "dynamic": "Dynamic",
+              "early_spring": "Early spring",
+              "easter": "Easter",
+              "euphoria": "Euphoria",
+              "evening_glow": "Evening glow",
+              "fathers_day": "Father's Day",
+              "fireflies": "Fireflies",
+              "flower_sea": "Flower sea",
+              "focus": "Focus",
+              "forest": "Forest",
+              "four_leaf_clover": "Four-leaf clover",
+              "fourth_of_july": "4th of July",
+              "glacier": "Glacier",
+              "golden_beach": "Golden beach",
+              "halloween": "Halloween",
+              "healing": "Healing",
+              "high_summer": "High summer",
+              "highlight": "Highlight",
+              "holiday": "Holiday",
+              "joy": "Joy",
+              "lava": "Lava",
+              "manor": "Manor",
+              "mindful_breathing": "Mindful breathing",
+              "morning_fog": "Morning fog",
+              "mothers_day": "Mother's Day",
+              "natural_sunset": "Natural sunset",
+              "nebula": "Nebula",
+              "neon": "Neon",
+              "new_years_eve": "New Year's Eve",
+              "night": "Night",
+              "nighttime": "Nighttime",
+              "ocean": "Ocean",
+              "read": "Read",
+              "relax": "Relax",
+              "relax_white": "Relax (white)",
+              "ripples": "Ripples",
+              "sand_dune": "Sand dune",
+              "secret_garden": "Secret garden",
+              "security": "Security",
+              "sleep": "Sleep",
+              "stream": "Stream",
+              "sunrise": "Sunrise",
+              "sunrise_glow": "Sunrise glow",
+              "sunset": "Sunset",
+              "sunset_glow": "Sunset glow",
+              "sunset_sleep": "Sunset sleep",
+              "sweet": "Sweet",
+              "thanksgiving": "Thanksgiving",
+              "valentines_day": "Valentine's Day",
+              "wake": "Wake",
+              "warm": "Warm",
+              "welcome": "Welcome",
+              "window_covering_wake_up": "Window covering wake-up",
+              "winter_snow": "Winter snow",
+              "work": "Work"
+            }
+          }
+        }
       }
     },
     "lock": {
@@ -300,14 +384,26 @@
       "detection_threshold": {
         "name": "Detection threshold"
       },
+      "dimming_range_max": {
+        "name": "Maximum dimming level"
+      },
+      "dimming_range_min": {
+        "name": "Minimum dimming level"
+      },
       "hold_time": {
         "name": "Hold time"
+      },
+      "initial_brightness": {
+        "name": "Initial brightness"
       },
       "led_indicator_intensity_off": {
         "name": "LED off intensity"
       },
       "led_indicator_intensity_on": {
         "name": "LED on intensity"
+      },
+      "mounting_height": {
+        "name": "Mounting height"
       },
       "music_sync_sensitivity": {
         "name": "Music sync sensitivity"
@@ -351,6 +447,9 @@
       "temperature_setpoint": {
         "name": "Temperature setpoint"
       },
+      "transition_curvature": {
+        "name": "Transition curvature"
+      },
       "travel_time_down": {
         "name": "Travel time down"
       },
@@ -368,6 +467,14 @@
       }
     },
     "select": {
+      "approach_distance": {
+        "name": "Approach distance",
+        "state": {
+          "far": "Far",
+          "medium": "[%key:common::state::medium%]",
+          "near": "Near"
+        }
+      },
       "blind_type": {
         "name": "Blind type",
         "state": {
@@ -380,6 +487,13 @@
       },
       "device_energy_management_mode": {
         "name": "Energy management mode"
+      },
+      "direction_detection": {
+        "name": "Direction detection",
+        "state": {
+          "left_right": "Left/right",
+          "omnidirectional": "[%key:common::state::off%]"
+        }
       },
       "door_lock_operating_mode": {
         "name": "Operating mode",
@@ -400,6 +514,14 @@
           "silent": "Silent"
         }
       },
+      "invert_coordinates": {
+        "name": "Invert coordinates",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "disabled": "[%key:common::state::disabled%]",
+          "enabled": "[%key:common::state::enabled%]"
+        }
+      },
       "laundry_washer_number_of_rinses": {
         "name": "Number of rinses",
         "state": {
@@ -414,6 +536,13 @@
       },
       "mode": {
         "name": "Mode"
+      },
+      "mounting_location": {
+        "name": "Mounting location",
+        "state": {
+          "ceiling": "Ceiling",
+          "wall": "Wall"
+        }
       },
       "music_sync_effect": {
         "name": "Music sync effect",
@@ -489,6 +618,14 @@
         "state": {
           "automatic": "Automatic",
           "manual": "Manual"
+        }
+      },
+      "wall_mounting_position": {
+        "name": "Wall mounting position",
+        "state": {
+          "left_corner": "Left corner",
+          "right_corner": "Right corner",
+          "wall": "Flat wall"
         }
       },
       "water_heater_mode": {
@@ -568,6 +705,9 @@
       },
       "current_phase": {
         "name": "Current phase"
+      },
+      "detection_zones": {
+        "name": "Detection zones"
       },
       "door_closed_events": {
         "name": "Door closed events"
@@ -671,6 +811,9 @@
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
       },
+      "human_count": {
+        "name": "Human count"
+      },
       "local_carbon_intensity": {
         "name": "Local carbon intensity"
       },
@@ -694,6 +837,23 @@
           "generic": "Generic",
           "private": "Private",
           "utility": "Utility"
+        }
+      },
+      "mounting_angle": {
+        "name": "Mounting angle"
+      },
+      "mounting_orientation": {
+        "name": "Mounting orientation",
+        "state": {
+          "invalid": "Invalid",
+          "level_facing_up": "Flat, facing up",
+          "level_reverse_tilted_facing_up": "Angled up (inverted)",
+          "level_tilted_facing_up": "Angled up",
+          "reverse_tilted_facing_down": "Angled down (inverted)",
+          "side_facing_forward": "Vertical, facing forward",
+          "side_reverse_facing_forward": "Vertical, facing forward (inverted)",
+          "tilted_facing_down": "Angled down",
+          "top_facing_down": "Ceiling, facing down"
         }
       },
       "nitrogen_dioxide": {
@@ -931,10 +1091,16 @@
       "message": "The lock does not support credential type `{credential_type}`."
     },
     "evse_circuit_capacity_unknown": {
-      "message": "Can't enable charging on {name}: the EVSE does not report a circuit capacity."
+      "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
     },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "invalid_effect": {
+      "message": "Invalid effect `{effect}`."
+    },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
