@@ -324,6 +324,9 @@ async def test_evse_charging_switch_without_circuit_capacity(
             blocking=True,
         )
     assert exc_info.value.translation_key == "evse_circuit_capacity_unknown"
+    assert str(exc_info.value) == (
+        "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)"
+    )
     assert matter_client.send_device_command.call_count == 0
 
 
@@ -801,7 +804,7 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         value=False,
     )
