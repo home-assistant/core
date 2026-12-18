@@ -187,7 +187,7 @@ class ImouBulbLight(ImouEntity, LightEntity):
         )
         try:
             if preview:
-                payload = {REF_SWITCH: 1, REF_MODE: MODE_COLOR}
+                payload: dict[str, int | str] = {REF_SWITCH: 1, REF_MODE: MODE_COLOR}
             else:
                 payload = properties_for_turn_on(
                     self._state,
@@ -206,10 +206,10 @@ class ImouBulbLight(ImouEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the bulb off. Color is left as it was."""
-        await self._async_write(properties_for_turn_off())
+        await self._async_write(dict(properties_for_turn_off()))
 
     @async_wrap_imou_command("set_bulb_light_failed")
-    async def _async_write(self, payload: dict[str, int]) -> None:
+    async def _async_write(self, payload: dict[str, int | str]) -> None:
         """Send one property map and refresh the light card."""
         await self.coordinator.device_manager.async_set_bulb_light(self.device, payload)
         self.async_write_ha_state()
