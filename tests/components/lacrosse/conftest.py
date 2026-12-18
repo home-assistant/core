@@ -1,7 +1,7 @@
 """Fixtures for LaCrosse integration tests."""
 
 from collections.abc import Generator
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -60,7 +60,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_lacrosse() -> Generator[None]:
-    """Prevent config-flow tests from opening a serial receiver."""
-    with patch("homeassistant.components.lacrosse.config_flow.pylacrosse.LaCrosse"):
-        yield
+def mock_lacrosse() -> Generator[MagicMock]:
+    """Mock the LaCrosse receiver constructor."""
+    with patch("homeassistant.components.lacrosse.pylacrosse.LaCrosse") as mock:
+        yield mock

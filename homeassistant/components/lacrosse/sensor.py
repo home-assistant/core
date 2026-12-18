@@ -121,17 +121,20 @@ async def async_setup_entry(
                     legacy_entities.append(sensor)
             else:
                 entity_key = sensor_entity_key(sensor_key, description.key)
-                new_entities.append(
-                    sensor_class(
-                        entry.entry_id,
-                        sensor_key,
-                        sensor_config,
-                        entity_key,
-                        description,
-                        enabled_default,
-                        expire_after=None,
-                    )
+                sensor = sensor_class(
+                    entry.entry_id,
+                    sensor_key,
+                    sensor_config,
+                    entity_key,
+                    description,
+                    enabled_default,
+                    expire_after=None,
                 )
+                if legacy_configured_types is not None:
+                    sensor.entity_id = async_generate_entity_id(
+                        ENTITY_ID_FORMAT, f"{DOMAIN}_{entity_key}", hass=hass
+                    )
+                new_entities.append(sensor)
 
     async_add_entities(legacy_entities + new_entities)
 

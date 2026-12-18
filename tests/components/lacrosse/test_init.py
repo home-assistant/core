@@ -148,56 +148,53 @@ async def test_setup_and_unload(
     config_entry: MockConfigEntry,
     device_registry: DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    mock_lacrosse: MagicMock,
 ) -> None:
     """Test setting up and unloading a config entry."""
     entry = config_entry
     receiver = MagicMock()
+    mock_lacrosse.return_value = receiver
 
-    with patch(
-        "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
-        return_value=receiver,
-    ) as mock_lacrosse:
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
-        assert entry.state is ConfigEntryState.LOADED
-        mock_lacrosse.assert_called_once_with("/dev/ttyUSB0", 57600)
-        receiver.open.assert_called_once()
-        receiver.led_mode_state.assert_called_once_with(True)
-        receiver.set_frequency.assert_called_once_with(868300)
-        assert type(receiver.set_frequency.call_args.args[0]) is int
-        receiver.set_datarate.assert_called_once_with(57600)
-        receiver.set_toggle_interval.assert_called_once_with(5)
-        receiver.set_toggle_mask.assert_called_once_with(255)
-        receiver.start_scan.assert_called_once()
-        receiver.register_all.assert_called_once()
-        receiver.register_callback.assert_not_called()
+    assert entry.state is ConfigEntryState.LOADED
+    mock_lacrosse.assert_called_once_with("/dev/ttyUSB0", 57600)
+    receiver.open.assert_called_once()
+    receiver.led_mode_state.assert_called_once_with(True)
+    receiver.set_frequency.assert_called_once_with(868300)
+    assert type(receiver.set_frequency.call_args.args[0]) is int
+    receiver.set_datarate.assert_called_once_with(57600)
+    receiver.set_toggle_interval.assert_called_once_with(5)
+    receiver.set_toggle_mask.assert_called_once_with(255)
+    receiver.start_scan.assert_called_once()
+    receiver.register_all.assert_called_once()
+    receiver.register_callback.assert_not_called()
 
-        entity_id = entity_registry.async_get_entity_id(
-            "sensor",
-            DOMAIN,
-            f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
-        )
-        assert entity_id is not None
-        entity_entry = entity_registry.async_get(entity_id)
-        assert entity_entry is not None
-        assert entity_entry.unique_id == (
-            f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}"
-        )
+    entity_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}",
+    )
+    assert entity_id is not None
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.unique_id == (
+        f"{entry.entry_id}_{sensor_entity_key('sensor_1', 'temperature')}"
+    )
 
-        device = device_registry.async_get_device_by_identifier(
-            (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
-        )
-        assert device is not None
-        assert entity_entry.device_id == device.id
-        assert device.config_subentry_id == entity_entry.config_subentry_id
-        assert device.config_subentry_id is None
-        assert not entry.subentries
-        assert hass.states.get(entity_id) is not None
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, sensor_device_key(entry.entry_id, "sensor_1")), entry.entry_id
+    )
+    assert device is not None
+    assert entity_entry.device_id == device.id
+    assert device.config_subentry_id == entity_entry.config_subentry_id
+    assert device.config_subentry_id is None
+    assert not entry.subentries
+    assert hass.states.get(entity_id) is not None
 
-        assert await hass.config_entries.async_unload(entry.entry_id)
-        await hass.async_block_till_done()
-
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
     assert receiver.close.call_count == 1
 
 
@@ -445,11 +442,11 @@ async def test_ui_sensors_on_yaml_entry_use_sensor_keys(
         (f"{entry.entry_id}_battery", "sensor.battery"),
         (
             f"{entry.entry_id}_{sensor_keys[1]}_temperature",
-            "sensor.battery_temperature",
+            f"sensor.lacrosse_{sensor_keys[1].lower()}_temperature",
         ),
         (
             f"{entry.entry_id}_{sensor_keys[1]}_humidity",
-            "sensor.battery_humidity",
+            f"sensor.lacrosse_{sensor_keys[1].lower()}_humidity",
         ),
         (
             f"{entry.entry_id}_{sensor_keys[2]}_temperature",
@@ -743,17 +740,16 @@ async def test_cancel_setup_again_during_cleanup(
 
 
 async def test_setup_serial_error(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_lacrosse: MagicMock,
 ) -> None:
     """Test that an unavailable receiver retries setup."""
     entry = config_entry
 
-    with patch(
-        "homeassistant.components.lacrosse.pylacrosse.LaCrosse"
-    ) as mock_lacrosse:
-        mock_lacrosse.side_effect = SerialException("unavailable")
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+    mock_lacrosse.side_effect = SerialException("unavailable")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
