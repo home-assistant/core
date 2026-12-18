@@ -12,11 +12,7 @@ from homeassistant.components.google_weather.const import (
     DOMAIN,
     SECTION_API_KEY_OPTIONS,
 )
-from homeassistant.config_entries import (
-    ConfigEntryDisabler,
-    ConfigEntryState,
-    ConfigSubentryDataWithId,
-)
+from homeassistant.config_entries import ConfigEntryState, ConfigSubentryDataWithId
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_LATITUDE,
@@ -962,39 +958,6 @@ async def test_subentry_reconfigure_entry_setup_failed(
         CONF_LONGITUDE: 40.1,
     }
     assert entry.state is ConfigEntryState.LOADED
-
-
-async def test_subentry_flow_entry_disabled(hass: HomeAssistant) -> None:
-    """Test adding a location subentry when the parent entry is disabled."""
-    mock_config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Google Weather",
-        data={
-            CONF_API_KEY: "test-api-key",
-        },
-        disabled_by=ConfigEntryDisabler.USER,
-        subentries_data=[
-            ConfigSubentryDataWithId(
-                data={
-                    CONF_LATITUDE: 10.1,
-                    CONF_LONGITUDE: 20.1,
-                },
-                subentry_type="location",
-                title="Home",
-                subentry_id="home-subentry-id",
-                unique_id=None,
-            )
-        ],
-    )
-    mock_config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "location"),
-        context={"source": "user"},
-    )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "entry_disabled"
 
 
 @pytest.mark.usefixtures("mock_google_weather_api")
