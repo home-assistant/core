@@ -38,6 +38,12 @@
       "drying": {
         "name": "Drying"
       },
+      "single_slot_loaded": {
+        "name": "Slot loaded"
+      },
+      "slot_loaded": {
+        "name": "Slot {slot} loaded"
+      },
       "top_cover": {
         "name": "Top cover"
       }

@@ -3,7 +3,7 @@
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
-from aiobambulab import AmsFeature, PrinterFeature
+from aiobambulab import AmsFeature, PrinterFeature, TrayState
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -19,6 +19,9 @@ DOOR = "binary_sensor.x1_carbon_door"
 TOP_COVER = "binary_sensor.x1_carbon_top_cover"
 AMS_DRYING = "binary_sensor.ams_a_drying"
 AMS_HT_DRYING = "binary_sensor.ht_a_drying"
+AMS_SLOT_1_LOADED = "binary_sensor.ams_a_slot_1_loaded"
+AMS_SLOT_2_LOADED = "binary_sensor.ams_a_slot_2_loaded"
+AMS_HT_SLOT_LOADED = "binary_sensor.ht_a_slot_loaded"
 
 
 @pytest.fixture
@@ -115,7 +118,7 @@ async def test_unknown(hass: HomeAssistant, mock_config_entry: MockConfigEntry) 
     assert state.state == STATE_UNKNOWN
 
 
-@pytest.mark.usefixtures("mock_ams")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ams")
 async def test_ams_binary_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -181,3 +184,66 @@ async def test_ams_drying_update(
 
     assert (state := hass.states.get(AMS_DRYING)) is not None
     assert state.state == expected
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("loaded", "slot_1", "slot_2"),
+    [
+        pytest.param(1, STATE_OFF, STATE_ON, id="another_slot"),
+        pytest.param(None, STATE_OFF, STATE_OFF, id="no_slot"),
+    ],
+)
+async def test_ams_slot_loaded_update(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    loaded: int | None,
+    slot_1: str,
+    slot_2: str,
+) -> None:
+    """Test each slot of an AMS tells whether its filament is loaded."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(AMS_SLOT_1_LOADED)) is not None
+    assert state.state == STATE_ON
+    assert (state := hass.states.get(AMS_SLOT_2_LOADED)) is not None
+    assert state.state == STATE_OFF
+    assert (state := hass.states.get(AMS_HT_SLOT_LOADED)) is not None
+    assert state.state == STATE_OFF
+
+    ams = mock_ams.state.ams
+    trays = {
+        tray_id: replace(
+            tray, state=TrayState.LOADED if tray_id == loaded else TrayState.READY
+        )
+        for tray_id, tray in ams[0].trays.items()
+    }
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], trays=trays)}
+    )
+    push_update(mock_ams)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(AMS_SLOT_1_LOADED)) is not None
+    assert state.state == slot_1
+    assert (state := hass.states.get(AMS_SLOT_2_LOADED)) is not None
+    assert state.state == slot_2
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_ams_unknown_model_without_slot_loaded(
+    hass: HomeAssistant,
+    mock_ams: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the slots of an AMS of an unknown model do not tell if they are loaded."""
+    ams = mock_ams.state.ams
+    mock_ams.state = replace(
+        mock_ams.state, ams={**ams, 0: replace(ams[0], model=None)}
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(AMS_SLOT_1_LOADED) is None
+    assert hass.states.get(AMS_HT_SLOT_LOADED) is not None
