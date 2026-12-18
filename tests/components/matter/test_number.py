@@ -1190,3 +1190,11 @@ async def test_evse_user_max_charge_current(
         ),
         value=10500,
     )
+
+    # a circuit capacity below the minimum caps the minimum
+    set_node_attribute(matter_node, 1, 153, 5, 0)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["min"] == 0.0
+    assert state.attributes["max"] == 0.0

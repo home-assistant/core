@@ -184,6 +184,9 @@ class MatterRangeNumber(MatterEntity, NumberEntity):
         elif self.entity_description.native_max_value is not None:
             self._attr_native_max_value = self.entity_description.native_max_value
 
+        # an inverted range would reject every value
+        self._attr_native_min_value = min(self.native_min_value, self.native_max_value)
+
         # step is optional on the cluster, the NumberEntity default of 1 applies otherwise
         if self.entity_description.step_attribute:
             step_value = self.get_matter_attribute_value(
