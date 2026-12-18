@@ -15,7 +15,6 @@ from homeassistant.components.device_automation import async_validate_entity_sch
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_DOMAIN,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
     CONF_ENTITY_ID,
@@ -274,7 +273,7 @@ async def async_call_action_from_config(
     service_data = {
         k: v
         for k, v in config.items()
-        if k not in (ATTR_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
+        if k not in (CONF_DOMAIN, CONF_TYPE, CONF_SUBTYPE) and v not in (None, "")
     }
 
     # Entity services (including refresh value which is a fake entity service) expect
