@@ -20,7 +20,7 @@ from homeassistant.components.homematic.const import (
 from homeassistant.components.homematic.entity import HMHub
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_NAME
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.setup import async_setup_component
 
 DOMAIN = "homematic"
@@ -243,7 +243,7 @@ async def test_set_device_value_unknown_device(
     "extra_data",
     [
         pytest.param({}, id="all_hubs"),
-        pytest.param({ATTR_ENTITY_ID: "homematic.ccu2"}, id="entity_id"),
+        pytest.param({ATTR_ENTITY_ID: "sensor.ccu2_service_messages"}, id="entity_id"),
     ],
 )
 @pytest.mark.usefixtures("setup_homematic")
@@ -261,21 +261,31 @@ async def test_set_variable_value(
     mock_set_variable.assert_called_once_with("my_variable", 1)
 
 
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param("sensor.other", id="unknown_sensor"),
+        pytest.param("homematic.ccu2", id="removed_hub_entity"),
+    ],
+)
 @pytest.mark.usefixtures("setup_homematic")
 async def test_set_variable_value_unknown_hub(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, entity_id: str
 ) -> None:
-    """Test the set_variable_value action logs an error without a matching hub."""
-    with patch.object(HMHub, "hm_set_variable") as mock_set_variable:
+    """Test the set_variable_value action fails without a matching hub sensor."""
+    with (
+        patch.object(HMHub, "hm_set_variable") as mock_set_variable,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
         await hass.services.async_call(
             DOMAIN,
             HomematicService.SET_VARIABLE_VALUE,
             {
                 ATTR_NAME: "my_variable",
                 ATTR_VALUE: 1,
-                ATTR_ENTITY_ID: "homematic.other",
+                ATTR_ENTITY_ID: entity_id,
             },
             blocking=True,
         )
-    assert "No HomeMatic hubs available" in caplog.text
+    assert exc_info.value.translation_key == "hub_not_found"
     mock_set_variable.assert_not_called()

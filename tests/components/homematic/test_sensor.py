@@ -44,6 +44,8 @@ async def test_hub_sensor(
     assert entry is not None
     assert entry.unique_id == "ccu2_service_messages"
 
+    assert hass.states.get("homematic.ccu2") is None
+
 
 async def test_hub_sensor_update(
     hass: HomeAssistant,
