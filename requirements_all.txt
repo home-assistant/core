@@ -2118,7 +2118,7 @@ pyEmby==1.11
 pyHik==0.5.1
 
 # homeassistant.components.homee
-pyHomee==1.4.8
+pyHomee==1.4.9
 
 # homeassistant.components.rfxtrx
 pyRFXtrx==0.34.0
