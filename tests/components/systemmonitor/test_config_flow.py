@@ -165,3 +165,81 @@ async def test_add_and_remove_processes(
         entity_registry.async_get("binary_sensor.systemmonitor_process_octave_cli")
         is None
     )
+
+
+async def test_remove_legacy_resources(
+    hass: HomeAssistant,
+    mock_added_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing resources imported from YAML."""
+    not_mounted = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "disk_use_percent_home_notexist"
+    )
+    mounted = entity_registry.async_get_entity_id("sensor", DOMAIN, "disk_use_percent")
+    assert not_mounted
+    assert mounted
+
+    result = await hass.config_entries.options.async_init(
+        mock_added_config_entry.entry_id
+    )
+    assert "legacy" in result["data_schema"].schema
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROCESS: ["python3", "pip"],
+            "legacy": {
+                "resources": [
+                    "disk_use_percent_/",
+                    "disk_use_percent_/home/notexist/",
+                    "network_out_eth0",
+                ]
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["resources"] == [
+        "disk_use_percent_/",
+        "disk_use_percent_/home/notexist/",
+        "network_out_eth0",
+    ]
+    assert entity_registry.async_get(not_mounted)
+
+    result = await hass.config_entries.options.async_init(
+        mock_added_config_entry.entry_id
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_PROCESS: ["python3", "pip"],
+            "legacy": {"resources": ["disk_use_percent_/", "network_out_eth0"]},
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["resources"] == ["disk_use_percent_/", "network_out_eth0"]
+    # The disk that is not mounted is only created from the resource
+    assert entity_registry.async_get(not_mounted) is None
+    assert entity_registry.async_get(mounted)
+
+    result = await hass.config_entries.options.async_init(
+        mock_added_config_entry.entry_id
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={CONF_PROCESS: ["python3", "pip"], "legacy": {"resources": []}},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "resources" not in result["data"]
+    assert entity_registry.async_get(mounted)
+
+    result = await hass.config_entries.options.async_init(
+        mock_added_config_entry.entry_id
+    )
+    assert "legacy" not in result["data_schema"].schema
