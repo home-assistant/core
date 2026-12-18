@@ -106,6 +106,16 @@ async def async_resolve_attachments(
                     translation_key="local_attachments_only",
                     translation_placeholders={"media_content_id": media_content_id},
                 )
+            # Apply the same checks as the media source HTTP view for local files.
+            if (
+                media.mime_type.split("/")[0] not in media_source.MEDIA_MIME_TYPES
+                or not await hass.async_add_executor_job(media.path.is_file)
+            ):
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="invalid_attachment",
+                    translation_placeholders={"media_content_id": media_content_id},
+                )
             resolved.append(
                 Attachment(
                     media_content_id,

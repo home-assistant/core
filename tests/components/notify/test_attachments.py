@@ -203,7 +203,7 @@ async def test_media_content_type_overrides_mime_type(
             "homeassistant.components.media_source.async_resolve_media",
             return_value=media_source.PlayMedia(
                 url="/media/local/video.mp4",
-                mime_type="application/octet-stream",
+                mime_type="video/mp4",
                 path=local_file,
             ),
         ),
@@ -213,13 +213,13 @@ async def test_media_content_type_overrides_mime_type(
             [
                 {
                     "media_content_id": LOCAL_ATTACHMENT_ID,
-                    "media_content_type": "video/mp4",
+                    "media_content_type": "video/webm",
                 }
             ],
         )
 
     assert entity.received_attachments == [
-        Attachment(LOCAL_ATTACHMENT_ID, "video/mp4", local_file)
+        Attachment(LOCAL_ATTACHMENT_ID, "video/webm", local_file)
     ]
 
 
@@ -285,6 +285,52 @@ async def test_empty_attachments_not_passed(hass: HomeAssistant) -> None:
     entity.send_message_mock.assert_awaited_once_with(
         "Test message", title=None, attachments=None
     )
+
+
+@pytest.mark.parametrize(
+    ("file_name", "mime_type"),
+    [
+        pytest.param("missing.mp4", "video/mp4", id="missing_file"),
+        pytest.param("notes.txt", "text/plain", id="not_media"),
+    ],
+)
+async def test_invalid_local_attachment(
+    hass: HomeAssistant,
+    entity: MockNotifyEntityAttachments,
+    tmp_path: Path,
+    file_name: str,
+    mime_type: str,
+) -> None:
+    """Test local files that are missing or not media are rejected."""
+    (tmp_path / "notes.txt").write_text("secret")
+    path = tmp_path / file_name
+    with (
+        patch(
+            "homeassistant.components.media_source.async_get_media_image",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            return_value=media_source.PlayMedia(
+                url=f"/media/local/{file_name}", mime_type=mime_type, path=path
+            ),
+        ),
+        pytest.raises(
+            ServiceValidationError,
+            match="is not an existing audio, video, or image file",
+        ),
+    ):
+        await _send(
+            hass,
+            [
+                {
+                    "media_content_id": f"media-source://media_source/local/{file_name}",
+                    "media_content_type": mime_type,
+                }
+            ],
+        )
+
+    entity.send_message_mock.assert_not_awaited()
 
 
 async def test_attachment_without_local_path(

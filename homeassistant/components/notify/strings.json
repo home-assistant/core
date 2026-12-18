@@ -8,6 +8,9 @@
     "attachments_not_supported": {
       "message": "Notify entity {entity_id} does not support attachments."
     },
+    "invalid_attachment": {
+      "message": "Attachment {media_content_id} is not an existing audio, video, or image file."
+    },
     "local_attachments_only": {
       "message": "Attachment {media_content_id} is not a local file. Only media sources that provide a local file are supported as attachments."
     }
