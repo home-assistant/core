@@ -1,5 +1,6 @@
 """Integration tests for the auth component."""
 
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from http import HTTPStatus
 import logging
@@ -150,10 +151,31 @@ async def test_auth_code_of_removed_credentials(
     assert user.refresh_tokens == {}
 
 
+async def _async_keep_user(hass: HomeAssistant, user_id: str) -> None:
+    """Keep the user that the first code created."""
+
+
+async def _async_remove_user(hass: HomeAssistant, user_id: str) -> None:
+    """Remove the user that the first code created."""
+    user = await hass.auth.async_get_user(user_id)
+    assert user is not None
+    await hass.auth.async_remove_user(user)
+
+
+@pytest.mark.parametrize(
+    ("after_first", "new_users"),
+    [
+        pytest.param(_async_keep_user, 1, id="user_kept"),
+        pytest.param(_async_remove_user, 0, id="user_removed"),
+    ],
+)
 async def test_auth_code_of_first_sign_in_redeemed_twice(
-    hass: HomeAssistant, aiohttp_client: ClientSessionGenerator
+    hass: HomeAssistant,
+    aiohttp_client: ClientSessionGenerator,
+    after_first: Callable[[HomeAssistant, str], Awaitable[None]],
+    new_users: int,
 ) -> None:
-    """Test the codes of two first sign ins of one account create one user."""
+    """Test only one of the codes of two first sign ins of one account is good."""
     client = await async_setup_auth(hass, aiohttp_client)
     codes = []
     for _ in range(2):
@@ -186,6 +208,12 @@ async def test_auth_code_of_first_sign_in_redeemed_twice(
         },
     )
     assert resp.status == HTTPStatus.OK
+    refresh_token = hass.auth.async_validate_access_token(
+        (await resp.json())["access_token"]
+    )
+    assert refresh_token is not None
+    await after_first(hass, refresh_token.user.id)
+
     resp = await client.post(
         "/auth/token",
         data={
@@ -197,10 +225,10 @@ async def test_auth_code_of_first_sign_in_redeemed_twice(
 
     assert resp.status == HTTPStatus.BAD_REQUEST
     assert await resp.json() == {
-        "error": "invalid_grant",
-        "error_description": "Sign in again",
+        "error": "invalid_request",
+        "error_description": "Invalid code",
     }
-    assert len(await hass.auth.async_get_users()) == len(users) + 1
+    assert len(await hass.auth.async_get_users()) == len(users) + new_users
 
 
 async def test_auth_code_checks_local_only_user(
@@ -255,7 +283,7 @@ def test_auth_code_store_expiration(
     mock_credential, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test that the auth code store will not return expired tokens."""
-    store, retrieve = auth._create_auth_code_store()
+    store, retrieve, _invalidate = auth._create_auth_code_store()
     client_id = "bla"
     now = utcnow()
 
@@ -278,7 +306,7 @@ def test_auth_code_store_prunes_expired(
     mock_credential, freezer: FrozenDateTimeFactory
 ) -> None:
     """Test that storing a code removes expired codes."""
-    store, retrieve = auth._create_auth_code_store()
+    store, retrieve, _invalidate = auth._create_auth_code_store()
     client_id = "bla"
     now = utcnow()
 
@@ -295,7 +323,7 @@ def test_auth_code_store_prunes_expired(
 
 def test_auth_code_store_requires_credentials(mock_credential) -> None:
     """Test we require credentials."""
-    store, _retrieve = auth._create_auth_code_store()
+    store, _retrieve, _invalidate = auth._create_auth_code_store()
 
     with pytest.raises(TypeError):
         store(None, MockUser())

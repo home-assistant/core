@@ -196,6 +196,7 @@ class StoreResultType(Protocol):
 
 
 type RetrieveResultType = Callable[[str, str], AuthCodeEntry | None]
+type InvalidateSiblingsType = Callable[[Credentials], None]
 DATA_STORE: HassKey[StoreResultType] = HassKey(DOMAIN)
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
@@ -211,13 +212,13 @@ def create_auth_code(
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Component to allow users to login."""
-    store_result, retrieve_result = _create_auth_code_store()
+    store_result, retrieve_result, invalidate_siblings = _create_auth_code_store()
 
     hass.data[DATA_STORE] = store_result
 
-    hass.http.register_view(TokenView(retrieve_result))
+    hass.http.register_view(TokenView(retrieve_result, invalidate_siblings))
     hass.http.register_view(RevokeTokenView())
-    hass.http.register_view(LinkUserView(retrieve_result))
+    hass.http.register_view(LinkUserView(retrieve_result, invalidate_siblings))
     hass.http.register_view(OAuth2AuthorizeCallbackView())
 
     websocket_api.async_register_command(hass, websocket_current_user)
@@ -286,9 +287,14 @@ class TokenView(HomeAssistantView):
     cors_allowed = True
     max_body_size = MAX_UNAUTHENTICATED_BODY_SIZE
 
-    def __init__(self, retrieve_auth: RetrieveResultType) -> None:
+    def __init__(
+        self,
+        retrieve_auth: RetrieveResultType,
+        invalidate_siblings: InvalidateSiblingsType,
+    ) -> None:
         """Initialize the token view."""
         self._retrieve_auth = retrieve_auth
+        self._invalidate_siblings = invalidate_siblings
 
     @log_invalid_auth
     async def post(self, request: web.Request) -> web.Response:
@@ -391,6 +397,7 @@ class TokenView(HomeAssistantView):
                 {"error": "invalid_grant", "error_description": "Sign in again"},
                 status_code=HTTPStatus.BAD_REQUEST,
             )
+        self._invalidate_siblings(credential)
 
         if user_access_error := async_user_not_allowed_do_auth(hass, user):
             return self.json(
@@ -508,9 +515,14 @@ class LinkUserView(HomeAssistantView):
     url = "/auth/link_user"
     name = "api:auth:link_user"
 
-    def __init__(self, retrieve_credentials: RetrieveResultType) -> None:
+    def __init__(
+        self,
+        retrieve_credentials: RetrieveResultType,
+        invalidate_siblings: InvalidateSiblingsType,
+    ) -> None:
         """Initialize the link user view."""
         self._retrieve_credentials = retrieve_credentials
+        self._invalidate_siblings = invalidate_siblings
 
     @RequestDataValidator(probatio.Schema({"code": str, "client_id": str}))
     async def post(self, request: web.Request, data: dict[str, Any]) -> web.Response:
@@ -536,6 +548,7 @@ class LinkUserView(HomeAssistantView):
         # No-op if credential is already linked to the user it will be linked to
         if linked_user != user:
             await hass.auth.async_link_user(user, entry.credentials)
+            self._invalidate_siblings(entry.credentials)
         return self.json_message("User linked")
 
 
@@ -550,7 +563,9 @@ async def _async_credentials_removed(
 
 
 @callback
-def _create_auth_code_store() -> tuple[StoreResultType, RetrieveResultType]:
+def _create_auth_code_store() -> tuple[
+    StoreResultType, RetrieveResultType, InvalidateSiblingsType
+]:
     """Create an in memory store."""
     temp_results: dict[tuple[str, str], AuthCodeEntry] = {}
 
@@ -598,7 +613,24 @@ def _create_auth_code_store() -> tuple[StoreResultType, RetrieveResultType]:
 
         return None
 
-    return store_result, retrieve_result
+    @callback
+    def invalidate_siblings(credentials: Credentials) -> None:
+        """Remove the codes of other first sign ins of the same login.
+
+        Their new credentials are for a login that now has stored credentials.
+        Removing those later must not make the codes redeemable again.
+        """
+        for key, entry in list(temp_results.items()):
+            if (
+                entry.credentials.is_new
+                and entry.credentials.auth_provider_type
+                == credentials.auth_provider_type
+                and entry.credentials.auth_provider_id == credentials.auth_provider_id
+                and entry.credentials.data == credentials.data
+            ):
+                del temp_results[key]
+
+    return store_result, retrieve_result, invalidate_siblings
 
 
 @websocket_api.websocket_command({probatio.Required("type"): "auth/current_user"})
