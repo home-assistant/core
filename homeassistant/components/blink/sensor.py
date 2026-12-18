@@ -64,7 +64,13 @@ async def async_setup_entry(
     entities = []
     for name, camera in coordinator.api.cameras.items():
         for description in SENSOR_TYPES:
-            if camera.attributes.get(_attribute_key(description)) is not None:
+            if camera.attributes.get(_attribute_key(description)) is not None or (
+                not camera.online
+                and entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{camera.serial}-{description.key}"
+                )
+                is not None
+            ):
                 entities.append(BlinkSensor(coordinator, name, description))
             elif camera.online and (
                 entity_id := entity_registry.async_get_entity_id(
