@@ -37,6 +37,7 @@ from .const import (
     ATTR_TIMESTAMP,
     ATTR_VAPID_EMAIL,
     ATTR_VAPID_PRV_KEY,
+    DATA_REGISTRATIONS,
     DOMAIN,
     REGISTRATIONS_FILE,
 )
@@ -91,7 +92,7 @@ async def async_setup_entry(
     """Set up the notification entity platform."""
 
     json_path = hass.config.path(REGISTRATIONS_FILE)
-    registrations = await hass.async_add_executor_job(_load_config, json_path)
+    registrations = hass.data[DATA_REGISTRATIONS]
 
     session = async_get_clientsession(hass)
     async_add_entities(
