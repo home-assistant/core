@@ -56,12 +56,13 @@ class RpcMediaPlayerDescription(RpcEntityDescription, MediaPlayerEntityDescripti
     """Class to describe a Shelly RPC media player entity."""
 
 
-RPC_MEDIA_PLAYER_ENTITIES: Final = {
-    "media": RpcMediaPlayerDescription(
+RPC_MEDIA_PLAYER_ENTITIES: Final = (
+    RpcMediaPlayerDescription(
         key="media",
+        components=("media",),
         device_class=MediaPlayerDeviceClass.SPEAKER,
     ),
-}
+)
 
 
 async def async_setup_entry(
@@ -384,6 +385,7 @@ class ShellyRpcMediaPlayer(ShellyRpcAttributeEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Audio files",
+            thumbnail="/api/brands/integration/shelly/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_type=CONTENT_TYPE_AUDIO,
             media_content_id=CONTENT_TYPE_AUDIO,
@@ -414,6 +416,7 @@ class ShellyRpcMediaPlayer(ShellyRpcAttributeEntity, MediaPlayerEntity):
 
         return BrowseMedia(
             title="Radio stations",
+            thumbnail="/api/brands/integration/shelly/logo.png",
             media_class=MediaClass.DIRECTORY,
             media_content_type=CONTENT_TYPE_RADIO,
             media_content_id=CONTENT_TYPE_RADIO,

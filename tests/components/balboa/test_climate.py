@@ -9,23 +9,17 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     FAN_OFF,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -74,10 +68,10 @@ async def test_spa_defaults_fake_tscale(
         | ClimateEntityFeature.TURN_ON
     )
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_MIN_TEMP] == 10.0
-    assert state.attributes[ATTR_MAX_TEMP] == 40.0
-    assert state.attributes[ATTR_PRESET_MODE] == "ready"
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 10.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 40.0
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "ready"
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
 
 
 async def test_spa_temperature(
@@ -89,7 +83,7 @@ async def test_spa_temperature(
     # flip the spa into F
     # set temp to a valid number
     state = await _patch_spa_settemp(hass, client, 0, 100)
-    assert state.attributes.get(ATTR_TEMPERATURE) == 38.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 38.0
 
 
 async def test_spa_temperature_unit(
@@ -99,7 +93,7 @@ async def test_spa_temperature_unit(
     hass.config.units = US_CUSTOMARY_SYSTEM
 
     state = await _patch_spa_settemp(hass, client, 0, 15.4)
-    assert state.attributes.get(ATTR_TEMPERATURE) == 15.0
+    assert state.attributes.get(ClimateEntityStateAttribute.TARGET_TEMPERATURE) == 15.0
 
 
 async def test_spa_hvac_modes(
@@ -109,7 +103,7 @@ async def test_spa_hvac_modes(
     # try out the different heat modes
     for heat_mode in list(HeatMode)[:2]:
         state = await _patch_spa_heatmode(hass, client, heat_mode)
-        modes = state.attributes.get(ATTR_HVAC_MODES)
+        modes = state.attributes.get(ClimateEntityCapabilityAttribute.HVAC_MODES)
         assert modes == [HVACMode.HEAT, HVACMode.OFF]
         assert state.state == HVAC_SETTINGS[heat_mode]
 
@@ -120,10 +114,12 @@ async def test_spa_hvac_action(
     """Test setting of the HVAC action."""
     # try out the different heat states
     state = await _patch_spa_heatstate(hass, client, 0)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.OFF
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.OFF
 
     state = await _patch_spa_heatstate(hass, client, 1)
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.HEATING
+    assert (
+        state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.HEATING
+    )
 
 
 async def test_spa_preset_modes(
@@ -132,7 +128,7 @@ async def test_spa_preset_modes(
     """Test the various preset modes."""
     state = hass.states.get(ENTITY_CLIMATE)
     assert state
-    modes = state.attributes.get(ATTR_PRESET_MODES)
+    modes = state.attributes.get(ClimateEntityCapabilityAttribute.PRESET_MODES)
     assert modes == ["ready", "rest"]
 
     # Put it in Ready and Rest
@@ -143,7 +139,7 @@ async def test_spa_preset_modes(
 
         state = await client_update(hass, client, ENTITY_CLIMATE)
         assert state
-        assert state.attributes[ATTR_PRESET_MODE] == mode
+        assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == mode
 
     with pytest.raises(ServiceValidationError):
         await common.async_set_preset_mode(hass, 2, ENTITY_CLIMATE)
@@ -152,7 +148,7 @@ async def test_spa_preset_modes(
     client.heat_mode.state = HeatMode.READY_IN_REST
     state = await client_update(hass, client, ENTITY_CLIMATE)
     assert state
-    assert state.attributes[ATTR_PRESET_MODE] == "ready_in_rest"
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "ready_in_rest"
 
 
 async def test_spa_with_blower(hass: HomeAssistant, client: MagicMock) -> None:
@@ -176,17 +172,22 @@ async def test_spa_with_blower(hass: HomeAssistant, client: MagicMock) -> None:
         | ClimateEntityFeature.TURN_ON
     )
     assert state.state == HVACMode.HEAT
-    assert state.attributes[ATTR_MIN_TEMP] == 10.0
-    assert state.attributes[ATTR_MAX_TEMP] == 40.0
-    assert state.attributes[ATTR_PRESET_MODE] == "ready"
-    assert state.attributes[ATTR_HVAC_ACTION] == HVACAction.IDLE
-    assert state.attributes[ATTR_FAN_MODES] == ["off", "low", "medium", "high"]
-    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+    assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == 10.0
+    assert state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP] == 40.0
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "ready"
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    assert state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES] == [
+        "off",
+        "low",
+        "medium",
+        "high",
+    ]
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_OFF
 
     for fan_mode in (FAN_LOW, FAN_MEDIUM, FAN_HIGH):
         client.blowers[0].set_state.reset_mock()
         state = await _patch_blower(hass, client, fan_mode)
-        assert state.attributes[ATTR_FAN_MODE] == fan_mode
+        assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == fan_mode
         client.blowers[0].set_state.assert_called_once()
 
 

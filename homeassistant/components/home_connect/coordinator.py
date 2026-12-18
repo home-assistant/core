@@ -40,7 +40,11 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import (
     API_DEFAULT_RETRY_AFTER,
@@ -150,25 +154,24 @@ class HomeConnectRuntimeData:
                             # We want to refresh all appliances' data if it isn't the first time
                             # we connect to the event stream (i.e. after a stream error)
                             retry_time = 10
-                            for (
-                                appliance_coordinator
-                            ) in self.appliance_coordinators.values():
-                                await appliance_coordinator.attempt_refresh_and_call_listeners()
+                            await self._refresh_all_appliances()
                         continue
                     event_message_ha_id = event_message.ha_id
-                    if event_message_ha_id in self.appliance_coordinators:
-                        if event_message.type == EventType.DEPAIRED:
-                            appliance_coordinator = self.appliance_coordinators.pop(
-                                event_message.ha_id
-                            )
-                            await appliance_coordinator.async_shutdown()
-                        else:
-                            appliance_coordinator = self.appliance_coordinators[
-                                event_message.ha_id
-                            ]
-                            if not appliance_coordinator.data.info.connected:
-                                appliance_coordinator.data.info.connected = True
-                                appliance_coordinator.call_all_event_listeners()
+                    if (
+                        event_message_ha_id in self.appliance_coordinators
+                        and event_message.type == EventType.DEPAIRED
+                    ):
+                        appliance_coordinator = self.appliance_coordinators.pop(
+                            event_message.ha_id
+                        )
+                        await appliance_coordinator.async_shutdown()
+                    elif event_message_ha_id in self.appliance_coordinators:
+                        appliance_coordinator = self.appliance_coordinators[
+                            event_message.ha_id
+                        ]
+                        if not appliance_coordinator.data.info.connected:
+                            appliance_coordinator.data.info.connected = True
+                            appliance_coordinator.call_all_event_listeners()
 
                     elif event_message.type == EventType.PAIRED:
                         appliance_coordinator = HomeConnectApplianceCoordinator(
@@ -185,7 +188,6 @@ class HomeConnectRuntimeData:
                             appliance_coordinator
                         )
 
-                    assert appliance_coordinator
                     await appliance_coordinator.event_listener(event_message)
 
             except (HomeConnectApiError, OAuth2TokenRequestReauthError) as error:
@@ -209,6 +211,19 @@ class HomeConnectRuntimeData:
                 )
                 await asyncio_sleep(retry_time)
                 retry_time = min(retry_time * 2, 3600)
+            except Exception:
+                _LOGGER.exception(
+                    "Unexpected error while listening for events,"
+                    " continuing in %s seconds",
+                    retry_time,
+                )
+                await asyncio_sleep(retry_time)
+                retry_time = min(retry_time * 2, 3600)
+
+    async def _refresh_all_appliances(self) -> None:
+        """Refresh all appliances' data and call their listeners."""
+        for appliance_coordinator in self.appliance_coordinators.values():
+            await appliance_coordinator.attempt_refresh_and_call_listeners()
 
     @callback
     def async_add_global_listener(
@@ -665,7 +680,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         )
         if not appliance.connected:
             self.data.update(HomeConnectApplianceData.empty(appliance))
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="appliance_disconnected",
                 translation_placeholders={

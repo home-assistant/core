@@ -14,9 +14,7 @@ import probatio
 from homeassistant.auth.permissions.const import CAT_ENTITIES, POLICY_CONTROL
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ACTION,
-    CONF_ENTITY_ID,
     CONF_EXCLUDE,
     CONF_SELECTOR,
     CONF_SERVICE_DATA,
@@ -25,6 +23,7 @@ from homeassistant.const import (
     CONF_TARGET,
     ENTITY_MATCH_ALL,
     ENTITY_MATCH_NONE,
+    TargetKey,
 )
 from homeassistant.core import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
@@ -60,6 +59,7 @@ from . import (
     target as target_helpers,
     template,
 )
+from .field_visibility import VISIBLE_SCHEMA
 from .selector import TargetSelector
 from .typing import ConfigType, TemplateVarsType, VolDictType, VolSchemaType
 
@@ -176,23 +176,32 @@ _FIELD_SCHEMA = probatio.Schema(
                 probatio.All(str, validate_supported_feature)
             ],
         },
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
 _SECTION_SCHEMA = probatio.Schema(
     {
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
         probatio.Required("fields"): probatio.Schema({str: _FIELD_SCHEMA}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
+
+def _validate_field_or_section(value: Any) -> Any:
+    """Validate a section if the value has fields, otherwise a field."""
+    # An invalid section must not fall back to the field schema, which allows extra keys
+    if isinstance(value, dict) and "fields" in value:
+        return _SECTION_SCHEMA(value)
+    return _FIELD_SCHEMA(value)
+
+
 _SERVICE_SCHEMA = probatio.Schema(
     {
         probatio.Optional("target"): TargetSelector.CONFIG_SCHEMA,
-        probatio.Optional("fields"): probatio.Schema(
-            {str: probatio.Any(_SECTION_SCHEMA, _FIELD_SCHEMA)}
-        ),
+        probatio.Optional("fields"): probatio.Schema({str: _validate_field_or_section}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
@@ -302,21 +311,21 @@ def async_prepare_call_from_config(
             else:
                 target.update(template.render_complex(conf, variables))
 
-            if CONF_ENTITY_ID in target:
+            if TargetKey.ENTITY_ID in target:
                 registry = entity_registry.async_get(hass)
-                entity_ids = cv.comp_entity_ids_or_uuids(target[CONF_ENTITY_ID])
+                entity_ids = cv.comp_entity_ids_or_uuids(target[TargetKey.ENTITY_ID])
                 if entity_ids not in (ENTITY_MATCH_ALL, ENTITY_MATCH_NONE):
                     entity_ids = entity_registry.async_validate_entity_ids(
                         registry, entity_ids
                     )
-                target[CONF_ENTITY_ID] = entity_ids
+                target[TargetKey.ENTITY_ID] = entity_ids
         except TemplateError as ex:
             raise HomeAssistantError(
                 f"Error rendering service target template: {ex}"
             ) from ex
         except probatio.Invalid as ex:
             raise HomeAssistantError(
-                f"Template rendered invalid entity IDs: {target[CONF_ENTITY_ID]}"
+                f"Template rendered invalid entity IDs: {target[TargetKey.ENTITY_ID]}"
             ) from ex
 
         if exclude := target.get(CONF_EXCLUDE):
@@ -349,9 +358,9 @@ def async_prepare_call_from_config(
 
     if CONF_SERVICE_ENTITY_ID in config:
         if target:
-            target[ATTR_ENTITY_ID] = config[CONF_SERVICE_ENTITY_ID]
+            target[TargetKey.ENTITY_ID] = config[CONF_SERVICE_ENTITY_ID]
         else:
-            target = {ATTR_ENTITY_ID: config[CONF_SERVICE_ENTITY_ID]}
+            target = {TargetKey.ENTITY_ID: config[CONF_SERVICE_ENTITY_ID]}
 
     return {
         "domain": domain,
@@ -382,7 +391,7 @@ async def async_extract_entities[_EntityT: Entity](
 
     Will convert group entity ids to the entity ids it represents.
     """
-    data_ent_id = service_call.data.get(ATTR_ENTITY_ID)
+    data_ent_id = service_call.data.get(TargetKey.ENTITY_ID)
 
     target_selection = target_helpers.TargetSelection(service_call.data)
 
@@ -718,7 +727,7 @@ async def _resolve_entity_service_call_entities(
                 raise Unauthorized(context=call.context)
             entity_perms = user.permissions.check_entity
 
-    target_all_entities = call.data.get(ATTR_ENTITY_ID) == ENTITY_MATCH_ALL
+    target_all_entities = call.data.get(TargetKey.ENTITY_ID) == ENTITY_MATCH_ALL
 
     if target_all_entities:
         referenced: target_helpers.SelectedEntities | None = None
@@ -1112,6 +1121,7 @@ class ReloadServiceHelper[_T]:
     The helper has the following purposes:
     - Make sure reloads do not happen in parallel
     - Avoid redundant reloads of the same target
+    - Keep reloads running if the caller is cancelled
     """
 
     def __init__(
@@ -1127,6 +1137,17 @@ class ReloadServiceHelper[_T]:
         self._reload_targets_func = reload_targets_func
 
     async def execute_service(self, service_call: ServiceCall) -> None:
+        """Execute the reload independently of caller cancellation."""
+        # Reloading may remove and stop the automation that called the service.
+        await asyncio.shield(
+            service_call.hass.async_create_task(
+                self._execute_service(service_call),
+                f"reload {service_call.domain}.{service_call.service}",
+                eager_start=True,
+            )
+        )
+
+    async def _execute_service(self, service_call: ServiceCall) -> None:
         """Execute the service.
 
         If a previous reload task is currently in progress, wait for it to finish first.

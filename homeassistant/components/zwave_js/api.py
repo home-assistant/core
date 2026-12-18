@@ -73,7 +73,11 @@ from homeassistant.components.websocket_api import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import (
+    area_registry as ar,
+    config_validation as cv,
+    device_registry as dr,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
@@ -476,8 +480,6 @@ def async_register_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(
         hass, websocket_is_any_ota_firmware_update_in_progress
     )
-    websocket_api.async_register_command(hass, websocket_check_for_config_updates)
-    websocket_api.async_register_command(hass, websocket_install_config_update)
     websocket_api.async_register_command(
         hass, websocket_subscribe_controller_statistics
     )
@@ -1237,6 +1239,12 @@ async def websocket_provision_smart_start_node(
                 config_entry_id=entry.entry_id,
             )
 
+        # Checked after the awaits, so a deleted area cannot slip through
+        area_id = msg.get(AREA_ID) or None
+        if area_id and ar.async_get(hass).async_get_area(area_id) is None:
+            connection.send_error(msg[ID], ERR_NOT_FOUND, f"Area {area_id} not found")
+            return
+
         # Create an empty device
         device = dev_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
@@ -1247,16 +1255,15 @@ async def websocket_provision_smart_start_node(
             via_device_id=via_device_id,
         )
         dev_reg.async_update_device(
-            device.id, area_id=msg.get(AREA_ID), name_by_user=device_name
+            device.id, area_id=area_id, name_by_user=device_name
         )
         additional_properties["device_id"] = device.id
 
     await driver.controller.async_provision_smart_start_node(
-        ProvisioningEntry(
-            dsk=qr_info.dsk,
-            security_classes=qr_info.security_classes,
-            requested_security_classes=qr_info.requested_security_classes,
-            protocol=msg.get(PROTOCOL),
+        # Keep the full information from the QR code, and select the protocol the user picked
+        dataclasses.replace(
+            qr_info,
+            protocol=msg.get(PROTOCOL, qr_info.protocol),
             additional_properties=additional_properties,
         )
     )
@@ -2411,7 +2418,6 @@ async def websocket_get_log_config(
     driver: Driver,
 ) -> None:
     """Get log configuration for the Z-Wave JS driver."""
-    assert client and client.driver
     connection.send_result(
         msg[ID],
         dataclasses.asdict(driver.log_config),
@@ -2473,7 +2479,6 @@ async def websocket_data_collection_status(
     driver: Driver,
 ) -> None:
     """Return data collection preference and status."""
-    assert client and client.driver
     result = {
         OPTED_IN: entry.data.get(CONF_DATA_COLLECTION_OPTED_IN),
         ENABLED: await driver.async_is_statistics_enabled(),
@@ -2776,58 +2781,6 @@ class FirmwareUploadView(HomeAssistantView):
             raise web_exceptions.HTTPBadRequest(reason=str(err)) from err
 
         return self.json(None)
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command(
-    {
-        probatio.Required(TYPE): "zwave_js/check_for_config_updates",
-        probatio.Required(ENTRY_ID): str,
-    }
-)
-@websocket_api.async_response
-@async_handle_failed_command
-@async_get_entry
-async def websocket_check_for_config_updates(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-    entry: ZwaveJSConfigEntry,
-    client: Client,
-    driver: Driver,
-) -> None:
-    """Check for config updates."""
-    config_update = await driver.async_check_for_config_updates()
-    connection.send_result(
-        msg[ID],
-        {
-            "update_available": config_update.update_available,
-            "new_version": config_update.new_version,
-        },
-    )
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command(
-    {
-        probatio.Required(TYPE): "zwave_js/install_config_update",
-        probatio.Required(ENTRY_ID): str,
-    }
-)
-@websocket_api.async_response
-@async_handle_failed_command
-@async_get_entry
-async def websocket_install_config_update(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-    entry: ZwaveJSConfigEntry,
-    client: Client,
-    driver: Driver,
-) -> None:
-    """Check for config updates."""
-    success = await driver.async_install_config_update()
-    connection.send_result(msg[ID], success)
 
 
 def _get_controller_statistics_dict(
