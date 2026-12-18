@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from enum import IntEnum
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 
 class StatisticResult(TypedDict):
@@ -61,8 +61,6 @@ class StatisticMeanType(IntEnum):
 class StatisticMetaData(TypedDict):
     """Statistic meta data class."""
 
-    # has_mean is deprecated, use mean_type instead. has_mean will be removed in 2026.4
-    has_mean: NotRequired[bool]
     mean_type: StatisticMeanType
     has_sum: bool
     name: str | None

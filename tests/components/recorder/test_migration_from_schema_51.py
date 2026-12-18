@@ -282,7 +282,6 @@ async def test_migrate_statistics_meta(
         [
             {
                 "display_unit_of_measurement": "kWh",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 1",
@@ -293,7 +292,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "cats",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 2",
@@ -304,7 +302,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "ppm",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 3",
@@ -315,7 +312,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "l/min",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 4",
@@ -326,7 +322,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "㎡",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 5",
@@ -398,7 +393,6 @@ async def test_migrate_statistics_meta(
         [
             {
                 "display_unit_of_measurement": "kWh",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 1",
@@ -409,7 +403,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "cats",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 2",
@@ -420,7 +413,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "ppm",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 3",
@@ -431,7 +423,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "l/min",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 4",
@@ -442,7 +433,6 @@ async def test_migrate_statistics_meta(
             },
             {
                 "display_unit_of_measurement": "㎡",
-                "has_mean": False,
                 "has_sum": True,
                 "mean_type": StatisticMeanType.NONE,
                 "name": "Test 5",
