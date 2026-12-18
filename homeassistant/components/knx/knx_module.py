@@ -49,6 +49,7 @@ from .const import (
     CONF_KNX_TUNNELING_TCP,
     CONF_KNX_TUNNELING_TCP_SECURE,
     KNX_ADDRESS,
+    ExposeGroupAddress,
     GroupAddressEntity,
     KNXConfigEntryOptions,
     KnxEntityIdentifier,
@@ -81,7 +82,6 @@ class KNXModule:
         self.ui_time_server_controller = TimeServerController()
         self.entry = entry
 
-        self.project = KNXProject(hass=hass, entry=entry)
         self.config_store = KNXConfigStore(hass=hass, config_entry=entry)
 
         default_state_updater = (
@@ -91,8 +91,8 @@ class KNXModule:
                 tracker_type=StateTrackerType.INIT, update_interval_min=60
             )
         )
+        # loading the project data sets the address format
         self.xknx = XKNX(
-            address_format=self.project.get_address_format(),
             connection_config=self.connection_config(),
             rate_limit=self.entry.options[CONF_KNX_RATE_LIMIT],
             state_updater=default_state_updater,
@@ -100,6 +100,7 @@ class KNXModule:
         self.xknx.connection_manager.register_connection_state_changed_cb(
             self.connection_state_changed_cb
         )
+        self.project = KNXProject(hass=hass, entry=entry, xknx=self.xknx)
         self.telegrams = Telegrams(
             hass=hass,
             config_entry_id=entry.entry_id,
@@ -127,12 +128,15 @@ class KNXModule:
         self.entry.async_on_unload(
             self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
         )
+        # A setup that fails after the store started initializing in the
+        # background is not unloaded, so the entry tears the store down itself.
+        self.entry.async_on_unload(self.telegrams.stop)
 
     async def start(self) -> None:
         """Start XKNX object. Connect to tunneling or Routing device."""
-        await self.project.load_project(self.xknx)
+        await self.project.load_project()
         await self.config_store.load_data()
-        await self.telegrams.load_history()
+        self.telegrams.async_start()
         await self.xknx.start()
 
     async def stop(self, event: Event | None = None) -> None:
@@ -301,6 +305,23 @@ class KNXModule:
                 _add(ga, identifier, disabled=True)
         for entities in result.values():
             entities.sort(key=lambda entity: (entity["platform"], entity["unique_id"]))
+        return result
+
+    def get_expose_groups(self) -> dict[str, list[ExposeGroupAddress]]:
+        """Return the group addresses of each exposed entity, UI and YAML."""
+        result: dict[str, list[ExposeGroupAddress]] = {
+            entity_id: [ExposeGroupAddress(ga=ga, ui=True) for ga in group_addresses]
+            for entity_id, group_addresses in (
+                self.config_store.get_expose_groups().items()
+            )
+        }
+        for exposure in self.yaml_exposures:
+            if not isinstance(exposure, KnxExposeEntity):
+                # time, date and datetime exposes have no entity_id
+                continue
+            result.setdefault(exposure.entity_id, []).extend(
+                ExposeGroupAddress(ga=ga, ui=False) for ga in exposure.group_addresses
+            )
         return result
 
     def connection_state_changed_cb(self, state: XknxConnectionState) -> None:

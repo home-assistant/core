@@ -12,7 +12,7 @@ from pytest_homeassistant.common import async_capture_events
 
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, frame
 from homeassistant.util.decorator import Registry
 
 
@@ -260,6 +260,31 @@ async def test_abort_removes_instance(manager: MockFlowManager) -> None:
     assert form["reason"] == "True"
     assert len(manager.async_progress()) == 0
     assert len(manager.mock_created_entries) == 0
+
+
+@pytest.mark.parametrize("result_type", ["create_entry", "form", "abort"])
+async def test_string_result_type_raises(
+    manager: MockFlowManager, result_type: str
+) -> None:
+    """Test a step result with a plain string type is rejected."""
+
+    @manager.mock_reg_handler("test")
+    class TestFlow(data_entry_flow.FlowHandler):
+        async def async_step_init(self, user_input=None):
+            return {
+                "type": result_type,
+                "flow_id": self.flow_id,
+                "handler": self.handler,
+                "step_id": "init",
+                "title": "Test",
+                "data": {"password": "secret"},
+                "reason": "test",
+            }
+
+    with pytest.raises(TypeError, match="which is not a FlowResultType"):
+        await manager.async_init("test")
+    assert len(manager.mock_created_entries) == 0
+    assert manager.async_progress(include_uninitialized=True) == []
 
 
 @pytest.mark.parametrize(
@@ -590,6 +615,7 @@ async def test_show_progress(hass: HomeAssistant, manager: MockFlowManager) -> N
             if uncompleted_task:
                 assert progress_action
                 return self.async_show_progress(
+                    step_id="init",
                     progress_action=progress_action,
                     progress_task=uncompleted_task,
                 )
@@ -656,6 +682,38 @@ async def test_show_progress(hass: HomeAssistant, manager: MockFlowManager) -> N
     assert result["title"] == "Hello"
 
 
+@pytest.mark.parametrize(
+    "translation_domain",
+    [None, "homeassistant"],
+    ids=["own_domain", "shared_domain"],
+)
+async def test_show_progress_translation_domain(
+    hass: HomeAssistant, manager: MockFlowManager, translation_domain: str | None
+) -> None:
+    """Test the progress action can be translated by another integration."""
+    manager.hass = hass
+    task = hass.async_create_task(asyncio.Event().wait())
+
+    @manager.mock_reg_handler("test")
+    class TestFlow(data_entry_flow.FlowHandler):
+        async def async_step_init(self, user_input=None):
+            return self.async_show_progress(
+                step_id="init",
+                progress_action="task_one",
+                progress_task=task,
+                translation_domain=translation_domain,
+            )
+
+    result = await manager.async_init("test")
+
+    assert result["type"] is data_entry_flow.FlowResultType.SHOW_PROGRESS
+    assert result["progress_action"] == "task_one"
+    assert result.get("translation_domain") == translation_domain
+
+    # Cancels the pending progress task
+    manager.async_abort(result["flow_id"])
+
+
 async def test_show_progress_error(
     hass: HomeAssistant, manager: MockFlowManager
 ) -> None:
@@ -687,7 +745,7 @@ async def test_show_progress_error(
                     return self.async_show_progress_done(next_step_id="error")
                 return self.async_show_progress_done(next_step_id="no_error")
             return self.async_show_progress(
-                progress_action="task", progress_task=self.progress_task
+                step_id="init", progress_action="task", progress_task=self.progress_task
             )
 
         async def async_step_error(self, user_input=None):
@@ -1056,16 +1114,6 @@ async def test_abort_flow_exception_finish_flow_translation_domain(
     assert form["translation_domain"] == "homeassistant"
 
 
-async def test_init_unknown_flow(manager: MockFlowManager) -> None:
-    """Test that UnknownFlow is raised when async_create_flow returns None."""
-
-    with (
-        pytest.raises(data_entry_flow.UnknownFlow),
-        patch.object(manager, "async_create_flow", return_value=None),
-    ):
-        await manager.async_init("test")
-
-
 async def test_async_get_unknown_flow(manager: MockFlowManager) -> None:
     """Test UnknownFlow raised when async_get gets unknown flow_id."""
 
@@ -1086,6 +1134,24 @@ async def test_move_to_unknown_step_raises_and_removes_from_in_progress(
         await manager.async_init("test", context={"init_step": "does_not_exist"})
 
     assert manager.async_progress() == []
+
+
+async def test_first_step_exception_removes_flow_from_in_progress(
+    manager: MockFlowManager,
+) -> None:
+    """Test an exception in the first step removes the flow from in progress."""
+
+    @manager.mock_reg_handler("test")
+    class TestFlow(data_entry_flow.FlowHandler):
+        VERSION = 1
+
+        async def async_step_init(self, user_input=None):
+            raise ValueError("Boom")
+
+    with pytest.raises(ValueError, match="Boom"):
+        await manager.async_init("test")
+
+    assert manager.async_progress(include_uninitialized=True) == []
 
 
 @pytest.mark.parametrize(
@@ -1713,3 +1779,93 @@ def test_invalid_visible(visible: Any) -> None:
         data_entry_flow.Required("a", visible=visible)
     with pytest.raises(probatio.Invalid):
         data_entry_flow.Optional("a", visible=visible)
+
+
+MISSING_STEP_ID_PARAMS = pytest.mark.parametrize(
+    ("method", "kwargs", "result_type"),
+    [
+        pytest.param(
+            "async_show_form", {}, data_entry_flow.FlowResultType.FORM, id="form"
+        ),
+        pytest.param(
+            "async_external_step",
+            {"url": "https://example.com"},
+            data_entry_flow.FlowResultType.EXTERNAL_STEP,
+            id="external_step",
+        ),
+        pytest.param(
+            "async_show_progress",
+            {"progress_action": "task"},
+            data_entry_flow.FlowResultType.SHOW_PROGRESS,
+            id="show_progress",
+        ),
+        pytest.param(
+            "async_show_menu",
+            {"menu_options": ["init"]},
+            data_entry_flow.FlowResultType.MENU,
+            id="menu",
+        ),
+    ],
+)
+
+
+@pytest.mark.parametrize(
+    "integration_frame_path",
+    [
+        pytest.param("homeassistant/components/hue", id="core_integration"),
+        pytest.param("homeassistant.core", id="core"),
+    ],
+)
+@pytest.mark.usefixtures("mock_integration_frame")
+@MISSING_STEP_ID_PARAMS
+async def test_missing_step_id_core(
+    hass: HomeAssistant,
+    manager: MockFlowManager,
+    method: str,
+    kwargs: dict[str, str | list[str]],
+    result_type: data_entry_flow.FlowResultType,
+) -> None:
+    """Test a missing step_id raises for core and core integrations."""
+    manager.hass = hass
+
+    @manager.mock_reg_handler("test")
+    class TestFlow(data_entry_flow.FlowHandler):
+        async def async_step_init(self, user_input=None):
+            return getattr(self, method)(**kwargs)
+
+    with (
+        patch.object(frame, "_REPORTED_INTEGRATIONS", set()),
+        pytest.raises(RuntimeError, match=f"calls {method} without passing a step_id"),
+    ):
+        await manager.async_init("test")
+
+
+@pytest.mark.parametrize("integration_frame_path", ["custom_components/my_integration"])
+@pytest.mark.usefixtures("mock_integration_frame")
+@MISSING_STEP_ID_PARAMS
+async def test_missing_step_id_custom_integration(
+    hass: HomeAssistant,
+    manager: MockFlowManager,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+    kwargs: dict[str, str | list[str]],
+    result_type: data_entry_flow.FlowResultType,
+) -> None:
+    """Test a missing step_id is logged and defaults to the step for custom integrations."""
+    manager.hass = hass
+
+    @manager.mock_reg_handler("test")
+    class TestFlow(data_entry_flow.FlowHandler):
+        async def async_step_init(self, user_input=None):
+            return getattr(self, method)(**kwargs)
+
+    with patch.object(frame, "_REPORTED_INTEGRATIONS", set()):
+        result = await manager.async_init("test")
+
+    assert result["type"] is result_type
+    assert result["step_id"] == "init"
+    assert (
+        f"Detected that custom integration 'my_integration' calls {method} without "
+        "passing a step_id at custom_components/my_integration/light.py, line 23: "
+        "self.light.is_on. This will stop working in Home Assistant 2027.5.0"
+    ) in caplog.text

@@ -45,7 +45,9 @@ from homeassistant.components.openai_conversation.const import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_EVALUATION_OPTIONS,
     RECOMMENDED_MAX_TOKENS,
+    RECOMMENDED_REASONING_EFFORT,
     RECOMMENDED_REASONING_SUMMARY,
+    RECOMMENDED_SERVICE_TIER,
     RECOMMENDED_STT_OPTIONS,
     RECOMMENDED_TOP_P,
     RECOMMENDED_TTS_OPTIONS,
@@ -53,6 +55,24 @@ from homeassistant.components.openai_conversation.const import (
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+
+ALL_SERVICE_TIERS = ["auto", "flex", "default", "priority", "ultrafast"]
+DEFAULT_MODEL_OPTIONS = {
+    CONF_RECOMMENDED: False,
+    CONF_MAX_TOKENS: RECOMMENDED_MAX_TOKENS,
+    CONF_TOP_P: RECOMMENDED_TOP_P,
+    CONF_TEMPERATURE: 1.0,
+    CONF_STORE_RESPONSES: False,
+    CONF_CODE_INTERPRETER: False,
+    CONF_REASONING_EFFORT: RECOMMENDED_REASONING_EFFORT,
+    CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+    CONF_VERBOSITY: "medium",
+    CONF_SERVICE_TIER: RECOMMENDED_SERVICE_TIER,
+    CONF_WEB_SEARCH: False,
+    CONF_WEB_SEARCH_CONTEXT_SIZE: "medium",
+    CONF_WEB_SEARCH_USER_LOCATION: False,
+    CONF_WEB_SEARCH_INLINE_CITATIONS: False,
+}
 
 
 async def test_form(hass: HomeAssistant) -> None:
@@ -126,7 +146,7 @@ async def test_form(hass: HomeAssistant) -> None:
         },
     ]
     assert result2["version"] == 2
-    assert result2["minor_version"] == 8
+    assert result2["minor_version"] == 9
     assert len(mock_setup_entry.mock_calls) == 1
 
 
@@ -229,66 +249,55 @@ async def test_subentry_recommended(
     await hass.async_block_till_done()
     assert options["type"] is FlowResultType.ABORT
     assert options["reason"] == "reconfigure_successful"
-    assert subentry.data["prompt"] == "Speak like a pirate"
+    assert subentry.data == {
+        CONF_PROMPT: "Speak like a pirate",
+        CONF_RECOMMENDED: True,
+    }
 
 
 @pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize("subentry_type", ["conversation", "ai_task_data"])
 async def test_subentry_unsupported_model(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
-    """Test the subentry form giving error about models not supported."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+    """Test correcting an unsupported model in the subentry form."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == subentry_type
+    )
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-        },
+    options = {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "chat-latest"}
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], options
     )
-    await hass.async_block_till_done()
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert result["errors"] == {CONF_CHAT_MODEL: "model_not_supported"}
+    assert {
+        key.schema: key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.schema in options
+    } == options
 
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_CHAT_MODEL: "o1-mini",
-        },
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: RECOMMENDED_CHAT_MODEL},
     )
-    await hass.async_block_till_done()
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["errors"] == {"chat_model": "model_not_supported"}
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_CHAT_MODEL: "gpt-5",
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"], {}
-    )
-    assert subentry_flow["type"] is FlowResultType.ABORT
-    assert subentry_flow["reason"] == "reconfigure_successful"
+    assert result["step_id"] == "model"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    assert subentry.data[CONF_CHAT_MODEL] == RECOMMENDED_CHAT_MODEL
 
 
+@pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
     ("model", "reasoning_effort_options"),
     [
-        ("o4-mini", ["low", "medium", "high"]),
-        ("gpt-5", ["minimal", "low", "medium", "high"]),
         ("gpt-5.1", ["none", "low", "medium", "high"]),
         ("gpt-5.2", ["none", "low", "medium", "high", "xhigh"]),
         ("gpt-5.2-pro", ["medium", "high", "xhigh"]),
@@ -297,19 +306,28 @@ async def test_subentry_unsupported_model(
         ("gpt-5.4-pro", ["medium", "high", "xhigh"]),
         ("gpt-5.5", ["none", "low", "medium", "high", "xhigh"]),
         ("gpt-5.5-pro", ["medium", "high", "xhigh"]),
-        ("gpt-5.6", ["none", "low", "medium", "high", "xhigh", "max"]),
+        ("gpt-5.6-sol", ["none", "low", "medium", "high", "xhigh", "max"]),
         ("gpt-6-luna", ["none", "low", "medium", "high", "xhigh", "max"]),
+        pytest.param(
+            "gpt-6.1-terra",
+            ["none", "low", "medium", "high", "xhigh", "max"],
+            id="terra",
+        ),
         ("gpt-6-astra", ["low", "medium", "high", "xhigh", "max"]),
+        pytest.param(
+            "gpt-6.3-astra",
+            ["low", "medium", "high", "xhigh", "max"],
+            id="gpt-6.3-astra",
+        ),
     ],
 )
-async def test_subentry_reasoning_effort_list(
+async def test_subentry_reasoning_options(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
     model: str,
     reasoning_effort_options: list[str],
 ) -> None:
-    """Test the list reasoning effort options."""
+    """Test reasoning effort and summary choices for each model."""
     subentry = next(iter(mock_config_entry.subentries.values()))
     subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
@@ -324,36 +342,39 @@ async def test_subentry_reasoning_effort_list(
             CONF_RECOMMENDED: False,
             CONF_PROMPT: "Speak like a pirate",
             CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
             CONF_CHAT_MODEL: model,
         },
     )
     assert subentry_flow["type"] is FlowResultType.FORM
     assert subentry_flow["step_id"] == "model"
-    assert (
-        subentry_flow["data_schema"].schema[CONF_REASONING_EFFORT].config["options"]
-        == reasoning_effort_options
-    )
+    schema = subentry_flow["data_schema"].schema
+    assert schema[CONF_REASONING_EFFORT].config["options"] == reasoning_effort_options
+    assert schema[CONF_REASONING_SUMMARY].config["options"] == [
+        "off",
+        "auto",
+        "concise",
+        "detailed",
+    ]
 
 
 @pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param("gpt-6-luna", id="luna"),
+        pytest.param("gpt-6.1-terra", id="terra"),
+    ],
+)
 @pytest.mark.parametrize("subentry_type", ["conversation", "ai_task_data"])
 @pytest.mark.parametrize("reasoning_effort", ["none", "low"])
-async def test_subentry_luna_reasoning_effort(
+async def test_subentry_reasoning_effort(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    model: str,
     subentry_type: str,
     reasoning_effort: str,
 ) -> None:
-    """Test that Luna reasoning effort can be selected and saved."""
+    """Test that reasoning effort can be selected and saved."""
     subentry = next(
         entry
         for entry in mock_config_entry.subentries.values()
@@ -363,10 +384,7 @@ async def test_subentry_luna_reasoning_effort(
         hass, subentry.subentry_id
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_CHAT_MODEL: "gpt-6-luna"}
+        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
     )
     assert result["step_id"] == "model"
 
@@ -376,193 +394,78 @@ async def test_subentry_luna_reasoning_effort(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     saved = mock_config_entry.subentries[subentry.subentry_id].data
-    assert saved[CONF_CHAT_MODEL] == "gpt-6-luna"
+    assert saved[CONF_CHAT_MODEL] == model
     assert saved[CONF_REASONING_EFFORT] == reasoning_effort
 
 
-@pytest.mark.parametrize(
-    ("model", "has_reasoning_summary"),
-    [
-        ("o3", True),
-        ("o4-mini", True),
-        ("gpt-5", True),
-        ("gpt-5-mini", True),
-        ("gpt-5-pro", True),
-        ("gpt-6-astra", True),
-        ("gpt-4o", False),
-        ("gpt-4.1", False),
-    ],
-)
-async def test_subentry_reasoning_summary_visibility(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
-    model: str,
-    has_reasoning_summary: bool,
+@pytest.mark.usefixtures("mock_init_component")
+@pytest.mark.parametrize("model", ["gpt-4o", "gpt-4.1"])
+async def test_subentry_non_reasoning_model(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, model: str
 ) -> None:
-    """Test that reasoning_summary option is shown for all reasoning models."""
+    """Test that non-reasoning models have no reasoning options."""
     subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
+    result = await mock_config_entry.start_subentry_reconfigure_flow(
         hass, subentry.subentry_id
     )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-        },
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
     )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
-    assert (CONF_REASONING_SUMMARY in subentry_flow["data_schema"].schema) == (
-        has_reasoning_summary
-    )
-
-
-@pytest.mark.parametrize(
-    ("model", "reasoning_summary_options"),
-    [
-        ("o3", ["off", "auto", "detailed"]),
-        ("o4-mini", ["off", "auto", "detailed"]),
-        ("gpt-5", ["off", "auto", "concise", "detailed"]),
-        ("gpt-5-mini", ["off", "auto", "concise", "detailed"]),
-        ("gpt-6-astra", ["off", "auto", "concise", "detailed"]),
-    ],
-)
-async def test_subentry_reasoning_summary_options(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
-    model: str,
-    reasoning_summary_options: list[str],
-) -> None:
-    """Test the list of reasoning summary options for reasoning models."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_CHAT_MODEL: model,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
-    assert (
-        subentry_flow["data_schema"].schema[CONF_REASONING_SUMMARY].config["options"]
-        == reasoning_summary_options
-    )
-
-
-async def test_subentry_reasoning_summary_default_sanitized_on_model_switch(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_init_component: None,
-) -> None:
-    """Test that a stored 'concise' default is sanitized to 'auto' for o* models."""
-    subentry = next(
-        s
-        for s in mock_config_entry.subentries.values()
-        if s.subentry_type == "conversation"
-    )
-    hass.config_entries.async_update_subentry(
-        mock_config_entry,
-        subentry,
-        data={**subentry.data, CONF_REASONING_SUMMARY: "concise"},
-    )
-    await hass.async_block_till_done()
-
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["step_id"] == "init"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert subentry_flow["step_id"] == "additional"
-
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {CONF_CHAT_MODEL: "o3"},
-    )
-    assert subentry_flow["step_id"] == "model"
-
-    schema = subentry_flow["data_schema"].schema
-    summary_key = next(k for k in schema if k == CONF_REASONING_SUMMARY)
-    assert summary_key.default() == RECOMMENDED_REASONING_SUMMARY
+    assert result["step_id"] == "model"
+    assert CONF_REASONING_EFFORT not in result["data_schema"].schema
+    assert CONF_REASONING_SUMMARY not in result["data_schema"].schema
 
 
 @pytest.mark.parametrize(
     ("model", "service_tier_options"),
     [
-        ("gpt-5.6", ["auto", "flex", "default", "priority"]),
+        pytest.param(
+            "gpt-6.3-astra", ["auto", "default", "priority"], id="gpt-6.3-astra"
+        ),
+        pytest.param(
+            "gpt-6.2-astra",
+            ["auto", "default", "priority", "ultrafast"],
+            id="gpt-6.2-astra",
+        ),
+        pytest.param(
+            "gpt-6.2-sol",
+            ["auto", "default", "priority", "ultrafast"],
+            id="gpt-6.2-sol",
+        ),
+        pytest.param("gpt-6-astra", ALL_SERVICE_TIERS, id="gpt-6-astra"),
+        pytest.param("gpt-6.1-sol", ALL_SERVICE_TIERS, id="gpt-6.1-sol"),
+        pytest.param(
+            "gpt-6.1-terra", ["auto", "flex", "default", "priority"], id="terra"
+        ),
+        pytest.param("gpt-6-luna", ["auto", "flex", "default", "priority"], id="luna"),
+        pytest.param(
+            "gpt-5.6-sol", ["auto", "flex", "default", "priority"], id="gpt-5.6-sol"
+        ),
         ("gpt-5.5", ["auto", "flex", "default", "priority"]),
         ("gpt-5.4", ["auto", "flex", "default", "priority"]),
         ("gpt-5.4-pro", ["auto", "flex", "default", "priority"]),
+        pytest.param(
+            "gpt-5.4-mini-2026-03-17",
+            ["auto", "flex", "default", "priority"],
+            id="dated-snapshot",
+        ),
         ("gpt-5.2", ["auto", "flex", "default", "priority"]),
         ("gpt-5.1", ["auto", "flex", "default", "priority"]),
-        ("gpt-5", ["auto", "flex", "default", "priority"]),
-        ("gpt-5-mini", ["auto", "flex", "default", "priority"]),
-        ("gpt-5-nano", ["auto", "flex", "default"]),
-        ("o3", ["auto", "flex", "default", "priority"]),
-        ("o4-mini", ["auto", "flex", "default", "priority"]),
+        pytest.param("custom-model", ["auto", "default", "priority"], id="unknown"),
         ("gpt-5.3-codex", ["auto", "default", "priority"]),
-        ("gpt-5.2-codex", ["auto", "default", "priority"]),
-        ("gpt-5.1-codex-max", ["auto", "default", "priority"]),
-        ("gpt-5-codex", ["auto", "default", "priority"]),
         ("gpt-4.1", ["auto", "default", "priority"]),
         ("gpt-4.1-mini", ["auto", "default", "priority"]),
-        ("gpt-4.1-nano", ["auto", "default", "priority"]),
         ("gpt-4o", ["auto", "default", "priority"]),
-        ("gpt-4o-2024-05-13", ["auto", "default", "priority"]),
         ("gpt-4o-mini", ["auto", "default", "priority"]),
-        ("gpt-5-chat-latest", []),
         ("gpt-5.2-pro", []),
-        ("o3-mini", []),
     ],
 )
+@pytest.mark.usefixtures("mock_init_component")
 async def test_subentry_service_tier_list(
     hass: HomeAssistant,
-    mock_config_entry,
-    mock_init_component,
-    model,
-    service_tier_options,
+    mock_config_entry: MockConfigEntry,
+    model: str,
+    service_tier_options: list[str],
 ) -> None:
     """Test the list of service tier options."""
     subentry = next(iter(mock_config_entry.subentries.values()))
@@ -579,15 +482,6 @@ async def test_subentry_service_tier_list(
             CONF_RECOMMENDED: False,
             CONF_PROMPT: "Speak like a pirate",
             CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
             CONF_CHAT_MODEL: model,
         },
     )
@@ -601,85 +495,33 @@ async def test_subentry_service_tier_list(
 
 
 @pytest.mark.parametrize(
-    ("parameter", "error"),
-    [
-        (CONF_WEB_SEARCH, "web_search_minimal_reasoning"),
-        (CONF_CODE_INTERPRETER, "code_interpreter_minimal_reasoning"),
-    ],
-)
-async def test_subentry_unsupported_reasoning_effort(
-    hass: HomeAssistant, mock_config_entry, mock_init_component, parameter, error
-) -> None:
-    """Test subentry form error on unsupported reasoning effort."""
-    subentry = next(iter(mock_config_entry.subentries.values()))
-    subentry_flow = await mock_config_entry.start_subentry_reconfigure_flow(
-        hass, subentry.subentry_id
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "init"
-
-    # Configure initial step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_PROMPT: "Speak like a pirate",
-            CONF_LLM_HASS_API: ["assist"],
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_CHAT_MODEL: "gpt-5",
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "model"
-
-    # Configure model step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_REASONING_EFFORT: "minimal",
-            parameter: True,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["errors"] == {parameter: error}
-
-    # Reconfigure model step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
-            CONF_REASONING_EFFORT: "low",
-            parameter: True,
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.ABORT
-    assert subentry_flow["reason"] == "reconfigure_successful"
-
-
-@pytest.mark.parametrize(
     ("side_effect", "error"),
     [
-        (APIConnectionError(request=None), "cannot_connect"),
+        (
+            APIConnectionError(
+                request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
+            "cannot_connect",
+        ),
         (
             AuthenticationError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    401,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Invalid API key",
             ),
             "invalid_auth",
         ),
         (
             BadRequestError(
-                response=httpx2.Response(status_code=None, request=""),
+                response=httpx2.Response(
+                    400,
+                    request=httpx2.Request("GET", "https://api.openai.com/v1/models"),
+                ),
                 body=None,
-                message=None,
+                message="Bad request",
             ),
             "unknown",
         ),
@@ -776,10 +618,8 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pro",
-                },
-                {
                     CONF_TEMPERATURE: 1.0,
-                    CONF_CHAT_MODEL: "o1-pro",
+                    CONF_CHAT_MODEL: "gpt-5.2",
                     CONF_TOP_P: RECOMMENDED_TOP_P,
                     CONF_MAX_TOKENS: 10000,
                 },
@@ -789,15 +629,11 @@ async def test_form_invalid_auth(
                 },
             ),
             {
-                CONF_RECOMMENDED: False,
+                **DEFAULT_MODEL_OPTIONS,
                 CONF_PROMPT: "Speak like a pro",
-                CONF_TEMPERATURE: 1.0,
-                CONF_CHAT_MODEL: "o1-pro",
-                CONF_TOP_P: RECOMMENDED_TOP_P,
+                CONF_CHAT_MODEL: "gpt-5.2",
                 CONF_MAX_TOKENS: 10000,
-                CONF_STORE_RESPONSES: False,
                 CONF_REASONING_EFFORT: "high",
-                CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
                 CONF_CODE_INTERPRETER: True,
             },
         ),
@@ -810,8 +646,6 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pirate",
-                },
-                {
                     CONF_TEMPERATURE: 0.3,
                     CONF_CHAT_MODEL: RECOMMENDED_CHAT_MODEL,
                     CONF_TOP_P: RECOMMENDED_TOP_P,
@@ -834,6 +668,10 @@ async def test_form_invalid_auth(
                 CONF_TOP_P: RECOMMENDED_TOP_P,
                 CONF_MAX_TOKENS: RECOMMENDED_MAX_TOKENS,
                 CONF_STORE_RESPONSES: False,
+                CONF_REASONING_EFFORT: "low",
+                CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+                CONF_PRO_MODE: False,
+                CONF_VERBOSITY: "medium",
                 CONF_SERVICE_TIER: "auto",
                 CONF_WEB_SEARCH: True,
                 CONF_WEB_SEARCH_CONTEXT_SIZE: "low",
@@ -867,8 +705,6 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like super Mario",
-                },
-                {
                     CONF_TEMPERATURE: 0.8,
                     CONF_CHAT_MODEL: "gpt-4o",
                     CONF_TOP_P: 0.9,
@@ -905,7 +741,7 @@ async def test_form_invalid_auth(
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5",
+                CONF_CHAT_MODEL: "gpt-5.2",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_REASONING_EFFORT: "low",
@@ -922,10 +758,8 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pirate",
-                },
-                {
                     CONF_TEMPERATURE: 0.8,
-                    CONF_CHAT_MODEL: "gpt-5.6",
+                    CONF_CHAT_MODEL: "gpt-5.6-sol",
                     CONF_TOP_P: 0.9,
                     CONF_MAX_TOKENS: 1000,
                 },
@@ -946,7 +780,7 @@ async def test_form_invalid_auth(
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5.6",
+                CONF_CHAT_MODEL: "gpt-5.6-sol",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_STORE_RESPONSES: False,
@@ -1001,7 +835,7 @@ async def test_form_invalid_auth(
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_LLM_HASS_API: ["assist"],
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5",
+                CONF_CHAT_MODEL: "gpt-5.2",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_REASONING_EFFORT: "high",
@@ -1021,62 +855,13 @@ async def test_form_invalid_auth(
                 CONF_PROMPT: "Speak like a pirate",
             },
         ),
-        (  # Case 3: web search to reasoning
+        (  # Case 3: reasoning to non-reasoning
             {
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_LLM_HASS_API: ["assist"],
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-4o",
-                CONF_TOP_P: 0.9,
-                CONF_MAX_TOKENS: 1000,
-                CONF_SERVICE_TIER: "auto",
-                CONF_WEB_SEARCH: True,
-                CONF_WEB_SEARCH_CONTEXT_SIZE: "low",
-                CONF_WEB_SEARCH_USER_LOCATION: True,
-                CONF_WEB_SEARCH_CITY: "San Francisco",
-                CONF_WEB_SEARCH_REGION: "California",
-                CONF_WEB_SEARCH_COUNTRY: "US",
-                CONF_WEB_SEARCH_TIMEZONE: "America/Los_Angeles",
-                CONF_WEB_SEARCH_INLINE_CITATIONS: True,
-                CONF_CODE_INTERPRETER: True,
-            },
-            (
-                {
-                    CONF_RECOMMENDED: False,
-                    CONF_PROMPT: "Speak like a pirate",
-                },
-                {
-                    CONF_TEMPERATURE: 0.8,
-                    CONF_CHAT_MODEL: "o3-mini",
-                    CONF_TOP_P: 0.9,
-                    CONF_MAX_TOKENS: 1000,
-                },
-                {
-                    CONF_REASONING_EFFORT: "low",
-                    CONF_CODE_INTERPRETER: True,
-                },
-            ),
-            {
-                CONF_RECOMMENDED: False,
-                CONF_PROMPT: "Speak like a pirate",
-                CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "o3-mini",
-                CONF_TOP_P: 0.9,
-                CONF_MAX_TOKENS: 1000,
-                CONF_STORE_RESPONSES: False,
-                CONF_REASONING_EFFORT: "low",
-                CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
-                CONF_CODE_INTERPRETER: True,
-            },
-        ),
-        (  # Case 4: reasoning to web search
-            {
-                CONF_RECOMMENDED: False,
-                CONF_PROMPT: "Speak like a pirate",
-                CONF_LLM_HASS_API: ["assist"],
-                CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5.6",
+                CONF_CHAT_MODEL: "gpt-5.6-sol",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_REASONING_EFFORT: "low",
@@ -1090,8 +875,6 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pirate",
-                },
-                {
                     CONF_TEMPERATURE: 0.8,
                     CONF_CHAT_MODEL: "gpt-4o",
                     CONF_TOP_P: 0.9,
@@ -1122,17 +905,17 @@ async def test_form_invalid_auth(
                 CONF_CODE_INTERPRETER: False,
             },
         ),
-        (  # Case 5: code interpreter supported to not supported model
+        (  # Case 4: code interpreter supported to not supported model
             {
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_LLM_HASS_API: ["assist"],
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5",
+                CONF_CHAT_MODEL: "gpt-5.2",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_REASONING_EFFORT: "low",
-                CONF_REASONING_SUMMARY: "auto",
+                CONF_REASONING_SUMMARY: "concise",
                 CONF_CODE_INTERPRETER: True,
                 CONF_VERBOSITY: "medium",
                 CONF_SERVICE_TIER: "auto",
@@ -1145,10 +928,8 @@ async def test_form_invalid_auth(
                 {
                     CONF_RECOMMENDED: False,
                     CONF_PROMPT: "Speak like a pirate",
-                },
-                {
                     CONF_TEMPERATURE: 0.8,
-                    CONF_CHAT_MODEL: "gpt-5-pro",
+                    CONF_CHAT_MODEL: "gpt-5.2-pro",
                     CONF_TOP_P: 0.9,
                     CONF_MAX_TOKENS: 1000,
                 },
@@ -1163,11 +944,12 @@ async def test_form_invalid_auth(
                 CONF_RECOMMENDED: False,
                 CONF_PROMPT: "Speak like a pirate",
                 CONF_TEMPERATURE: 0.8,
-                CONF_CHAT_MODEL: "gpt-5-pro",
+                CONF_CHAT_MODEL: "gpt-5.2-pro",
                 CONF_TOP_P: 0.9,
                 CONF_MAX_TOKENS: 1000,
                 CONF_STORE_RESPONSES: False,
-                CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+                CONF_REASONING_EFFORT: "medium",
+                CONF_REASONING_SUMMARY: "concise",
                 CONF_VERBOSITY: "medium",
                 CONF_WEB_SEARCH: True,
                 CONF_WEB_SEARCH_CONTEXT_SIZE: "high",
@@ -1178,33 +960,46 @@ async def test_form_invalid_auth(
         (
             {},
             (
-                {CONF_RECOMMENDED: False},
-                {CONF_CHAT_MODEL: "gpt-6-astra"},
+                {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-6-astra"},
                 {
                     CONF_REASONING_EFFORT: "max",
                     CONF_REASONING_SUMMARY: "detailed",
                     CONF_PRO_MODE: True,
                     CONF_VERBOSITY: "low",
+                    CONF_SERVICE_TIER: "ultrafast",
                 },
             ),
             {
-                CONF_RECOMMENDED: False,
+                **DEFAULT_MODEL_OPTIONS,
                 CONF_CHAT_MODEL: "gpt-6-astra",
-                CONF_MAX_TOKENS: RECOMMENDED_MAX_TOKENS,
-                CONF_TOP_P: RECOMMENDED_TOP_P,
-                CONF_TEMPERATURE: 1.0,
-                CONF_STORE_RESPONSES: False,
-                CONF_CODE_INTERPRETER: False,
                 CONF_REASONING_EFFORT: "max",
                 CONF_REASONING_SUMMARY: "detailed",
                 CONF_PRO_MODE: True,
                 CONF_VERBOSITY: "low",
-                CONF_SERVICE_TIER: "auto",
-                CONF_WEB_SEARCH: False,
-                CONF_WEB_SEARCH_CONTEXT_SIZE: "medium",
-                CONF_WEB_SEARCH_USER_LOCATION: False,
-                CONF_WEB_SEARCH_INLINE_CITATIONS: False,
+                CONF_SERVICE_TIER: "ultrafast",
             },
+        ),
+        pytest.param(
+            {
+                CONF_CHAT_MODEL: "gpt-6.2-astra",
+                CONF_PRO_MODE: True,
+                CONF_REASONING_EFFORT: "max",
+                CONF_SERVICE_TIER: "ultrafast",
+            },
+            ({CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-5.4"}, {}),
+            {**DEFAULT_MODEL_OPTIONS, CONF_CHAT_MODEL: "gpt-5.4"},
+            id="reset-max-and-ultrafast",
+        ),
+        pytest.param(
+            {
+                CONF_CHAT_MODEL: "gpt-6-luna",
+                CONF_PRO_MODE: True,
+                CONF_REASONING_EFFORT: "none",
+                CONF_SERVICE_TIER: "flex",
+            },
+            ({CONF_RECOMMENDED: False, CONF_CHAT_MODEL: "gpt-6.3-astra"}, {}),
+            {**DEFAULT_MODEL_OPTIONS, CONF_CHAT_MODEL: "gpt-6.3-astra"},
+            id="reset-none-and-flex",
         ),
     ],
 )
@@ -1234,17 +1029,21 @@ async def test_subentry_switching(
     for step_options in new_options:
         assert subentry_flow["type"] is FlowResultType.FORM
 
-        # Test that current options are showed as suggested values:
-        for key in subentry_flow["data_schema"].schema:
-            if (
-                isinstance(key.description, dict)
-                and "suggested_value" in key.description
-                and key in current_options
-            ):
-                current_option = current_options[key]
-                if key == CONF_LLM_HASS_API and isinstance(current_option, str):
-                    current_option = [current_option]
-                assert key.description["suggested_value"] == current_option
+        # Test that current options are showed as suggested values when supported:
+        schema = subentry_flow["data_schema"]
+        suggested = {
+            key.schema: key.description["suggested_value"]
+            for key in schema.schema
+            if isinstance(key.description, dict)
+            and "suggested_value" in key.description
+        }
+        # Suggested values must be valid for the selected model.
+        schema(suggested)
+        for key in suggested.keys() & current_options.keys():
+            current_option = current_options[key]
+            if key == CONF_LLM_HASS_API and isinstance(current_option, str):
+                current_option = [current_option]
+            assert suggested[key] == current_option
 
         # Configure current step
         subentry_flow = await hass.config_entries.subentries.async_configure(
@@ -1283,15 +1082,6 @@ async def test_subentry_web_search_user_location(
         {
             CONF_RECOMMENDED: False,
             CONF_PROMPT: "Speak like a pirate",
-        },
-    )
-    assert subentry_flow["type"] is FlowResultType.FORM
-    assert subentry_flow["step_id"] == "additional"
-
-    # Configure additional step
-    subentry_flow = await hass.config_entries.subentries.async_configure(
-        subentry_flow["flow_id"],
-        {
             CONF_TEMPERATURE: 1.0,
             CONF_CHAT_MODEL: RECOMMENDED_CHAT_MODEL,
             CONF_TOP_P: RECOMMENDED_TOP_P,
@@ -1372,6 +1162,10 @@ async def test_subentry_web_search_user_location(
         CONF_WEB_SEARCH_TIMEZONE: "America/Los_Angeles",
         CONF_WEB_SEARCH_INLINE_CITATIONS: False,
         CONF_CODE_INTERPRETER: False,
+        CONF_REASONING_EFFORT: "low",
+        CONF_REASONING_SUMMARY: RECOMMENDED_REASONING_SUMMARY,
+        CONF_PRO_MODE: False,
+        CONF_VERBOSITY: "medium",
     }
 
 
@@ -1436,7 +1230,17 @@ async def test_ai_task_subentry_not_loaded(
 @pytest.mark.parametrize(
     ("image_options", "image_model"),
     [
-        ({}, "gpt-image-2.5-flare"),
+        ({}, "gpt-image-2.6-flare"),
+        pytest.param(
+            {CONF_IMAGE_MODEL: "gpt-image-2.6-sunburst"},
+            "gpt-image-2.6-sunburst",
+            id="gpt-image-2.6-sunburst",
+        ),
+        pytest.param(
+            {CONF_IMAGE_MODEL: "gpt-image-2.6-flare"},
+            "gpt-image-2.6-flare",
+            id="gpt-image-2.6-flare",
+        ),
         (
             {CONF_IMAGE_MODEL: "gpt-image-2.5-sunburst"},
             "gpt-image-2.5-sunburst",
@@ -1463,22 +1267,11 @@ async def test_creating_ai_task_subentry_additional(
     assert result.get("type") is FlowResultType.FORM
     assert result.get("step_id") == "init"
 
-    # Go to additional settings
     result2 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
             "name": "Advanced AI Task",
             CONF_RECOMMENDED: False,
-        },
-    )
-
-    assert result2.get("type") is FlowResultType.FORM
-    assert result2.get("step_id") == "additional"
-
-    # Configure additional settings
-    result3 = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {
             CONF_CHAT_MODEL: "gpt-4o",
             CONF_MAX_TOKENS: 200,
             CONF_STORE_RESPONSES: True,
@@ -1487,8 +1280,15 @@ async def test_creating_ai_task_subentry_additional(
         },
     )
 
-    assert result3.get("type") is FlowResultType.FORM
-    assert result3.get("step_id") == "model"
+    assert result2.get("type") is FlowResultType.FORM
+    assert result2.get("step_id") == "model"
+    assert result2["data_schema"].schema[CONF_IMAGE_MODEL].config["options"] == [
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare",
+        "gpt-image-2.5-sunburst",
+        "gpt-image-2.5-flare",
+        "gpt-image-2",
+    ]
 
     # Configure model settings
     result4 = await hass.config_entries.subentries.async_configure(
@@ -1520,28 +1320,22 @@ async def test_creating_ai_task_subentry_additional(
 
 @pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.parametrize(
-    ("model", "has_web_search"),
+    ("model", "has_code_interpreter", "has_image_generation"),
     [
-        ("gpt-4o", True),
-        ("gpt-5.6", True),
-        ("gpt-6-luna", True),
-        ("gpt-6-astra", True),
-        ("gpt-6.1-sol", True),
-        ("o3", True),
-        ("gpt-3.5-turbo", False),
-        ("gpt-4-turbo", False),
-        ("gpt-4.1-nano-2025-04-14", False),
-        ("o1", False),
-        ("o3-mini", False),
+        pytest.param("gpt-6-luna", True, True, id="luna"),
+        pytest.param("gpt-5.2-pro", False, True, id="5.2-pro"),
+        pytest.param("gpt-5.4-pro", False, True, id="5.4-pro"),
+        pytest.param("gpt-5.3-codex", False, False, id="codex"),
     ],
 )
-async def test_ai_task_web_search_supported_models(
+async def test_ai_task_model_tools(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     model: str,
-    has_web_search: bool,
+    has_code_interpreter: bool,
+    has_image_generation: bool,
 ) -> None:
-    """Expose task search for models outside the existing exclusion list."""
+    """Test which tools are offered for each AI task model."""
     subentry = next(
         entry
         for entry in mock_config_entry.subentries.values()
@@ -1551,19 +1345,13 @@ async def test_ai_task_web_search_supported_models(
         hass, subentry.subentry_id
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_CHAT_MODEL: model}
+        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
     )
     assert result["step_id"] == "model"
-    assert (CONF_WEB_SEARCH in result["data_schema"].schema) == has_web_search
-    assert (
-        CONF_WEB_SEARCH_CONTEXT_SIZE in result["data_schema"].schema
-    ) == has_web_search
-    assert (
-        CONF_WEB_SEARCH_USER_LOCATION in result["data_schema"].schema
-    ) == has_web_search
+    schema = result["data_schema"].schema
+    assert CONF_WEB_SEARCH in schema
+    assert (CONF_CODE_INTERPRETER in schema) == has_code_interpreter
+    assert (CONF_IMAGE_MODEL in schema) == has_image_generation
 
 
 @pytest.mark.usefixtures("mock_init_component")
@@ -1585,10 +1373,7 @@ async def test_ai_task_gpt6_saved_search_options(
         hass, subentry.subentry_id
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_RECOMMENDED: False}
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_CHAT_MODEL: model}
+        result["flow_id"], {CONF_RECOMMENDED: False, CONF_CHAT_MODEL: model}
     )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
@@ -1784,6 +1569,8 @@ async def test_reauth(hass: HomeAssistant) -> None:
     hass.config.components.add("openai_conversation")
     mock_config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
+        minor_version=8,
         state=config_entries.ConfigEntryState.LOADED,
     )
 
@@ -1856,9 +1643,11 @@ async def test_reconfigure_invalid_auth(
         "homeassistant.components.openai_conversation.config_flow.openai.resources.models.AsyncModels.list",
         new_callable=AsyncMock,
         side_effect=AuthenticationError(
-            response=httpx2.Response(status_code=None, request=""),
+            response=httpx2.Response(
+                401, request=httpx2.Request("GET", "https://api.openai.com/v1/models")
+            ),
             body=None,
-            message=None,
+            message="Invalid API key",
         ),
     ):
         result = await hass.config_entries.flow.async_configure(

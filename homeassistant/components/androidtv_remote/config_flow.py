@@ -29,6 +29,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from homeassistant.util.network import is_ipv4_address
 
 from .const import CONF_APP_ICON, CONF_APP_NAME, CONF_APPS, CONF_ENABLE_IME, DOMAIN
 from .helpers import AndroidTVRemoteConfigEntry, create_api, get_enable_ime
@@ -55,6 +56,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Android TV Remote."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     api: AndroidTVRemote
     host: str
@@ -162,7 +164,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="pair",
             data_schema=STEP_PAIR_DATA_SCHEMA,
-            description_placeholders={CONF_NAME: self.name},
+            description_placeholders={"name": self.name},
             errors=errors,
         )
 
@@ -194,11 +196,21 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                     str(ip_address) for ip_address in discovery_info.ip_addresses
                 ]:
                     self.host = existing_host
+        # Right after a reboot, a device can announce only its IPv6 address. Don't
+        # replace a configured IPv4 host with it, since IPv6 may not be reachable
+        # from Home Assistant.
+        if (
+            existing_config_entry
+            and CONF_HOST in existing_config_entry.data
+            and discovery_info.ip_address.version == 6
+            and is_ipv4_address(existing_config_entry.data[CONF_HOST])
+        ):
+            self.host = existing_config_entry.data[CONF_HOST]
         self._abort_if_unique_id_configured(
             updates={CONF_HOST: self.host, CONF_NAME: self.name}
         )
         _LOGGER.debug("New Android TV device found via zeroconf: %s", self.name)
-        self.context.update({"title_placeholders": {CONF_NAME: self.name}})
+        self.context.update({"title_placeholders": {"name": self.name}})
         return await self.async_step_zeroconf_confirm()
 
     async def async_step_zeroconf_confirm(
@@ -214,7 +226,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="cannot_connect")
         return self.async_show_form(
             step_id="zeroconf_confirm",
-            description_placeholders={CONF_NAME: self.name},
+            description_placeholders={"name": self.name},
         )
 
     async def async_step_reauth(
@@ -239,7 +251,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
         return self.async_show_form(
             step_id="reauth_confirm",
-            description_placeholders={CONF_NAME: self.name},
+            description_placeholders={"name": self.name},
             errors=errors,
         )
 

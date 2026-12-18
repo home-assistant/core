@@ -9,34 +9,15 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     SCAN_INTERVAL,
-    SERVICE_CLEAR_PLAYLIST,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
     RepeatMode,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_VOLUME_MUTE,
-    SERVICE_VOLUME_SET,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -47,83 +28,83 @@ ENTITY_ID = "media_player.vlc_telnet"
     ("service", "service_data", "vlc_method"),
     [
         pytest.param(
-            SERVICE_MEDIA_SEEK,
-            {ATTR_MEDIA_SEEK_POSITION: 100.0},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 100.0},
             "seek",
             id="media_seek",
         ),
         pytest.param(
-            SERVICE_VOLUME_MUTE,
-            {ATTR_MEDIA_VOLUME_MUTED: True},
+            MediaPlayerService.VOLUME_MUTE,
+            {MediaPlayerServiceArgument.IS_VOLUME_MUTED: True},
             "set_volume",
             id="volume_mute",
         ),
         pytest.param(
-            SERVICE_VOLUME_SET,
-            {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            MediaPlayerService.VOLUME_SET,
+            {MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
             "set_volume",
             id="volume_set",
         ),
         pytest.param(
-            SERVICE_MEDIA_PLAY,
+            MediaPlayerService.MEDIA_PLAY,
             {},
             "status",
             id="media_play",
         ),
         pytest.param(
-            SERVICE_MEDIA_PAUSE,
+            MediaPlayerService.MEDIA_PAUSE,
             {},
             "status",
             id="media_pause",
         ),
         pytest.param(
-            SERVICE_MEDIA_STOP,
+            MediaPlayerService.MEDIA_STOP,
             {},
             "stop",
             id="media_stop",
         ),
         pytest.param(
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_MEDIA_CONTENT_ID: "test.mp3",
-                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "test.mp3",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
             },
             "add",
             id="play_media",
         ),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK,
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
             {},
             "prev",
             id="media_previous_track",
         ),
         pytest.param(
-            SERVICE_MEDIA_NEXT_TRACK,
+            MediaPlayerService.MEDIA_NEXT_TRACK,
             {},
             "next",
             id="media_next_track",
         ),
         pytest.param(
-            SERVICE_CLEAR_PLAYLIST,
+            MediaPlayerService.CLEAR_PLAYLIST,
             {},
             "clear",
             id="clear_playlist",
         ),
         pytest.param(
-            SERVICE_SHUFFLE_SET,
-            {ATTR_MEDIA_SHUFFLE: True},
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
             "random",
             id="shuffle_set",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE},
             "repeat",
             id="repeat_set_repeat",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
             "loop",
             id="repeat_set_loop",
         ),
@@ -153,7 +134,7 @@ async def test_action_handler_raises_homeassistant_error(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
             blocking=True,
         )
     assert exc_info.value.translation_key == translation_key
@@ -216,15 +197,15 @@ async def test_repeat_set(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: repeat},
+        MediaPlayerService.REPEAT_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.REPEAT: repeat},
         blocking=True,
     )
 
     assert vlc_mock.method_calls == [*expected_calls, call.status(), call.info()]
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_MEDIA_REPEAT] == repeat
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
 
 
 @pytest.mark.parametrize(
@@ -260,8 +241,8 @@ async def test_repeat_set_failure_keeps_confirmed_mode(
     """Test that a failed VLC command leaves only the mode VLC has confirmed."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: previous},
+        MediaPlayerService.REPEAT_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.REPEAT: previous},
         blocking=True,
     )
     getattr(vlc_mock, failing_method).side_effect = CommandError("test error")
@@ -269,14 +250,16 @@ async def test_repeat_set_failure_keeps_confirmed_mode(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_REPEAT_SET,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: repeat},
+            MediaPlayerService.REPEAT_SET,
+            {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.REPEAT: repeat},
             blocking=True,
         )
 
     state = hass.states.get(ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_MEDIA_REPEAT) == expected
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT) == expected
+    )
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -290,8 +273,11 @@ async def test_repeat_set_connect_error_makes_unavailable(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_REPEAT_SET,
-            {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.ONE},
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.REPEAT: RepeatMode.ONE,
+            },
             blocking=True,
         )
 
@@ -309,8 +295,11 @@ async def test_reconnect_clears_repeat_mode(
     """Test that reconnecting to VLC forgets the repeat mode it confirmed before."""
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
         blocking=True,
     )
     vlc_mock.status.side_effect = ConnectError("test error")
@@ -327,4 +316,4 @@ async def test_reconnect_clears_repeat_mode(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == "idle"
-    assert state.attributes.get(ATTR_MEDIA_REPEAT) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT) is None

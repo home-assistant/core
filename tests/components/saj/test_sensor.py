@@ -3,7 +3,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
-import pysaj
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -12,13 +11,11 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.saj.const import DOMAIN
 from homeassistant.components.saj.coordinator import SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
-from homeassistant.setup import async_setup_component
+from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 
@@ -29,7 +26,7 @@ def platforms() -> list[Platform]:
     return [Platform.SENSOR]
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_pysaj_saj")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_aiosaj_saj")
 async def test_sensors(
     hass: HomeAssistant,
     snapshot: SnapshotAssertion,
@@ -44,7 +41,7 @@ async def test_sensors(
 async def test_sensor_update_failure(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_pysaj_saj: MagicMock,
+    mock_aiosaj_saj: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test sensors become unavailable when an update fails."""
@@ -55,7 +52,7 @@ async def test_sensor_update_failure(
     assert state is not None
     assert state.state == "5000.0"
 
-    mock_pysaj_saj.read = AsyncMock(return_value=False)
+    mock_aiosaj_saj.read = AsyncMock(return_value=False)
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -65,39 +62,23 @@ async def test_sensor_update_failure(
     assert state.state == STATE_UNAVAILABLE
 
 
-async def test_yaml_import_creates_deprecated_issue(
+@pytest.mark.usefixtures("mock_aiosaj_saj")
+async def test_sensor_without_unit_mapping_is_skipped(
     hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_pysaj_saj: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    mock_aiosaj_sensors: list[MagicMock],
 ) -> None:
-    """YAML platform triggers import; successful import creates remove-YAML issue."""
-    assert await async_setup_component(
-        hass,
-        "sensor",
-        {"sensor": {"platform": DOMAIN, CONF_HOST: "192.168.1.10"}},
-    )
-    await hass.async_block_till_done()
+    """A channel with a unit the integration does not map gets no entity."""
+    sensor = MagicMock()
+    sensor.name = "pv1_voltage"
+    sensor.key = "PV1vol"
+    sensor.value = 350.0
+    sensor.unit = "V"
+    sensor.enabled = True
+    mock_aiosaj_sensors.append(sensor)
 
-    issue = issue_registry.async_get_issue("homeassistant", f"deprecated_yaml_{DOMAIN}")
-    assert issue is not None
-    assert issue.issue_domain == DOMAIN
+    entry = await setup_integration(hass, mock_config_entry)
 
-
-async def test_yaml_import_failure_creates_domain_issue(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-    mock_pysaj_saj: MagicMock,
-) -> None:
-    """YAML import failure creates an integration issue explaining the error."""
-    mock_pysaj_saj.read.side_effect = pysaj.UnexpectedResponseException("bad")
-    assert await async_setup_component(
-        hass,
-        "sensor",
-        {"sensor": {"platform": DOMAIN, CONF_HOST: "192.168.1.10"}},
-    )
-    await hass.async_block_till_done()
-
-    issue = issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_cannot_connect"
-    )
-    assert issue is not None
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("sensor.saj_current_power") is not None
+    assert hass.states.get("sensor.saj_pv1_voltage") is None

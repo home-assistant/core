@@ -1,8 +1,10 @@
 """The tests for the Number component."""
 
 from collections.abc import Generator
+from enum import StrEnum
+from types import ModuleType
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import (
@@ -11,6 +13,7 @@ from pytest_homeassistant.common import (
     MockModule,
     MockPlatform,
     async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
     mock_config_flow,
     mock_integration,
     mock_platform,
@@ -18,19 +21,17 @@ from pytest_homeassistant.common import (
     setup_test_component_platform,
 )
 
+from homeassistant.components import number as number_module
 from homeassistant.components.number import (
     AMBIGUOUS_UNITS,
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_MODE,
-    ATTR_STEP,
-    ATTR_VALUE,
     DOMAIN,
-    SERVICE_SET_VALUE,
     NumberDeviceClass,
     NumberEntity,
+    NumberEntityCapabilityAttribute,
     NumberEntityDescription,
     NumberMode,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.number.const import (
     DEVICE_CLASS_UNITS as NUMBER_DEVICE_CLASS_UNITS,
@@ -42,10 +43,12 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_PLATFORM,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
+    UnitOfElectricPotential,
+    UnitOfRatio,
     UnitOfTemperature,
     UnitOfVolumeFlowRate,
 )
@@ -55,7 +58,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from . import common
 
@@ -183,83 +190,6 @@ class MockNumberEntityAttrWithDescription(NumberEntity):
     _attr_native_value = 500.0
 
 
-class MockDefaultNumberEntityDeprecated(NumberEntity):
-    """Mock NumberEntity device to use in tests.
-
-    This class falls back on defaults for min_value, max_value, step.
-    """
-
-    @property
-    def native_value(self):
-        """Return the current value."""
-        return 0.5
-
-
-class MockNumberEntityDeprecated(NumberEntity):
-    """Mock NumberEntity device to use in tests.
-
-    This class customizes min_value, max_value as overridden methods.
-    Step is calculated based on the smaller max_value and min_value.
-    """
-
-    @property
-    def max_value(self) -> float:
-        """Return the max value."""
-        return 0.5
-
-    @property
-    def min_value(self) -> float:
-        """Return the min value."""
-        return -0.5
-
-    @property
-    def unit_of_measurement(self):
-        """Return the current value."""
-        return "cats"
-
-    @property
-    def value(self):
-        """Return the current value."""
-        return 0.5
-
-
-class MockNumberEntityAttrDeprecated(NumberEntity):
-    """Mock NumberEntity device to use in tests.
-
-    This class customizes min_value, max_value by setting _attr members.
-    Step is calculated based on the smaller max_value and min_value.
-    """
-
-    _attr_max_value = 1000.0
-    _attr_min_value = -1000.0
-    _attr_step = 100.0
-    _attr_unit_of_measurement = "dogs"
-    _attr_value = 500.0
-
-
-class MockNumberEntityDescrDeprecated(NumberEntity):
-    """Mock NumberEntity device to use in tests.
-
-    This class customizes min_value, max_value by entity description.
-    Step is calculated based on the smaller max_value and min_value.
-    """
-
-    def __init__(self) -> None:
-        """Initialize the clas instance."""
-        self.entity_description = NumberEntityDescription(
-            "test",
-            max_value=10.0,
-            min_value=-10.0,
-            step=2.0,
-            unit_of_measurement="rabbits",
-        )
-
-    @property
-    def value(self):
-        """Return the current value."""
-        return 0.5
-
-
 async def test_step(hass: HomeAssistant) -> None:
     """Test the step calculation."""
     number = MockDefaultNumberEntity()
@@ -281,10 +211,10 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert number.unit_of_measurement is None
     assert number.value == 0.5
     assert number.capability_attributes == {
-        ATTR_MAX: 100.0,
-        ATTR_MIN: 0.0,
-        ATTR_MODE: NumberMode.AUTO,
-        ATTR_STEP: 1.0,
+        NumberEntityCapabilityAttribute.MAX: 100.0,
+        NumberEntityCapabilityAttribute.MIN: 0.0,
+        NumberEntityCapabilityAttribute.MODE: NumberMode.AUTO,
+        NumberEntityCapabilityAttribute.STEP: 1.0,
     }
 
     number_2 = MockNumberEntity()
@@ -295,10 +225,10 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert number_2.unit_of_measurement == "native_cats"
     assert number_2.value == 0.5
     assert number_2.capability_attributes == {
-        ATTR_MAX: 0.5,
-        ATTR_MIN: -0.5,
-        ATTR_MODE: NumberMode.AUTO,
-        ATTR_STEP: 0.1,
+        NumberEntityCapabilityAttribute.MAX: 0.5,
+        NumberEntityCapabilityAttribute.MIN: -0.5,
+        NumberEntityCapabilityAttribute.MODE: NumberMode.AUTO,
+        NumberEntityCapabilityAttribute.STEP: 0.1,
     }
 
     number_3 = MockNumberEntityAttr()
@@ -309,10 +239,10 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert number_3.unit_of_measurement == "native_dogs"
     assert number_3.value == 500.0
     assert number_3.capability_attributes == {
-        ATTR_MAX: 1000.0,
-        ATTR_MIN: -1000.0,
-        ATTR_MODE: NumberMode.AUTO,
-        ATTR_STEP: 100.0,
+        NumberEntityCapabilityAttribute.MAX: 1000.0,
+        NumberEntityCapabilityAttribute.MIN: -1000.0,
+        NumberEntityCapabilityAttribute.MODE: NumberMode.AUTO,
+        NumberEntityCapabilityAttribute.STEP: 100.0,
     }
 
     number_4 = MockNumberEntityDescr()
@@ -323,10 +253,10 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert number_4.unit_of_measurement == "native_rabbits"
     assert number_4.value is None
     assert number_4.capability_attributes == {
-        ATTR_MAX: 10.0,
-        ATTR_MIN: -10.0,
-        ATTR_MODE: NumberMode.AUTO,
-        ATTR_STEP: 2.0,
+        NumberEntityCapabilityAttribute.MAX: 10.0,
+        NumberEntityCapabilityAttribute.MIN: -10.0,
+        NumberEntityCapabilityAttribute.MODE: NumberMode.AUTO,
+        NumberEntityCapabilityAttribute.STEP: 2.0,
     }
 
     number_5 = MockNumberEntityAttrWithDescription()
@@ -338,23 +268,11 @@ async def test_attributes(hass: HomeAssistant) -> None:
     assert number_5.unit_of_measurement == "native_dogs"
     assert number_5.value == 500.0
     assert number_5.capability_attributes == {
-        ATTR_MAX: 1000.0,
-        ATTR_MIN: -1000.0,
-        ATTR_MODE: NumberMode.AUTO,
-        ATTR_STEP: 100.0,
+        NumberEntityCapabilityAttribute.MAX: 1000.0,
+        NumberEntityCapabilityAttribute.MIN: -1000.0,
+        NumberEntityCapabilityAttribute.MODE: NumberMode.AUTO,
+        NumberEntityCapabilityAttribute.STEP: 100.0,
     }
-
-
-async def test_sync_set_value(hass: HomeAssistant) -> None:
-    """Test if async set_value calls sync set_value."""
-    number = MockDefaultNumberEntity()
-    number.hass = hass
-
-    number.set_value = MagicMock()
-    await number.async_set_value(42)
-
-    assert number.set_value.called
-    assert number.set_value.call_args[0][0] == 42
 
 
 async def test_set_value(
@@ -369,12 +287,12 @@ async def test_set_value(
 
     state = hass.states.get("number.test")
     assert state.state == "50.0"
-    assert state.attributes.get(ATTR_STEP) == 1.0
+    assert state.attributes.get(NumberEntityCapabilityAttribute.STEP) == 1.0
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_VALUE: 60.0, ATTR_ENTITY_ID: "number.test"},
+        NumberService.SET_VALUE,
+        {NumberServiceArgument.VALUE: 60.0, TargetKey.ENTITY_ID: "number.test"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -386,8 +304,8 @@ async def test_set_value(
     with pytest.raises(ServiceValidationError) as exc:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_SET_VALUE,
-            {ATTR_VALUE: 110.0, ATTR_ENTITY_ID: "number.test"},
+            NumberService.SET_VALUE,
+            {NumberServiceArgument.VALUE: 110.0, TargetKey.ENTITY_ID: "number.test"},
             blocking=True,
         )
     assert exc.value.translation_domain == DOMAIN
@@ -515,15 +433,18 @@ async def test_temperature_conversion(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(initial_state_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == state_unit
-    assert state.attributes[ATTR_MAX] == state_max_value
-    assert state.attributes[ATTR_MIN] == state_min_value
-    assert state.attributes[ATTR_STEP] == state_step
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == state_max_value
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == state_min_value
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == state_step
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_VALUE: updated_state_value, ATTR_ENTITY_ID: entity0.entity_id},
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: updated_state_value,
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
         blocking=True,
     )
 
@@ -536,8 +457,11 @@ async def test_temperature_conversion(
     # Set to the minimum value
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_VALUE: state_min_value, ATTR_ENTITY_ID: entity0.entity_id},
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: state_min_value,
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
         blocking=True,
     )
 
@@ -549,8 +473,11 @@ async def test_temperature_conversion(
     # Set to the maximum value
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_VALUE: state_max_value, ATTR_ENTITY_ID: entity0.entity_id},
+        NumberService.SET_VALUE,
+        {
+            NumberServiceArgument.VALUE: state_max_value,
+            TargetKey.ENTITY_ID: entity0.entity_id,
+        },
         blocking=True,
     )
 
@@ -755,7 +682,7 @@ async def test_custom_unit(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(custom_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == state_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
 
 
 @pytest.mark.parametrize(
@@ -826,7 +753,7 @@ async def test_custom_unit_change(
     # Default unit conversion according to unit system
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(default_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == default_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == default_unit
 
     entity_registry.async_update_entity_options(
         "number.test", "number", {"unit_of_measurement": custom_unit}
@@ -836,7 +763,9 @@ async def test_custom_unit_change(
     # Unit conversion to the custom unit
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(custom_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == used_custom_unit
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == used_custom_unit
+    )
 
     entity_registry.async_update_entity_options(
         "number.test", "number", {"unit_of_measurement": native_unit}
@@ -846,7 +775,7 @@ async def test_custom_unit_change(
     # Unit conversion to another custom unit
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(native_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == native_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == native_unit
 
     entity_registry.async_update_entity_options("number.test", "number", None)
     await hass.async_block_till_done()
@@ -854,11 +783,12 @@ async def test_custom_unit_change(
     # Default unit conversion according to unit system
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(default_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == default_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == default_unit
 
 
 async def test_translated_unit(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test translated unit."""
 
@@ -887,7 +817,92 @@ async def test_translated_unit(
 
         entity_id = entity0.entity_id
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "Tests"
+        assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "Tests"
+        entry = entity_registry.async_get(entity_id)
+        assert entry.original_unit_of_measurement == "Tests"
+
+
+@pytest.mark.parametrize(
+    (
+        "unit_system",
+        "device_class",
+        "native_unit",
+        "number_options",
+        "state_unit",
+        "original_unit",
+    ),
+    [
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            None,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="temperature_conversion",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            {"unit_of_measurement": UnitOfTemperature.FAHRENHEIT},
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="user_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.POWER_FACTOR,
+            None,
+            {"unit_of_measurement": UnitOfRatio.PERCENTAGE},
+            UnitOfRatio.PERCENTAGE,
+            None,
+            id="no_native_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            NumberDeviceClass.VOLTAGE,
+            "\u00b5V",
+            None,
+            UnitOfElectricPotential.MICROVOLT,
+            UnitOfElectricPotential.MICROVOLT,
+            id="ambiguous_unit",
+        ),
+    ],
+)
+async def test_original_unit_of_measurement(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    unit_system: UnitSystem,
+    device_class: NumberDeviceClass,
+    native_unit: str | None,
+    number_options: dict[str, str] | None,
+    state_unit: str,
+    original_unit: str | None,
+) -> None:
+    """Test the unit before conversion is stored in the entity registry."""
+    hass.config.units = unit_system
+    entry = entity_registry.async_get_or_create("number", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "number", number_options
+    )
+
+    entity0 = common.MockNumberEntity(
+        name="Test",
+        native_value=1,
+        native_unit_of_measurement=native_unit,
+        device_class=device_class,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"number": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == original_unit
 
 
 async def test_translated_unit_with_native_unit_raises(
@@ -946,7 +961,7 @@ async def test_ambiguous_unit_of_measurement_compat(
     # Check compatible unit is applied
     state = hass.states.get(entity0.entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == normalized_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == normalized_unit
 
 
 def test_device_classes_aligned() -> None:
@@ -983,12 +998,11 @@ async def test_name(hass: HomeAssistant) -> None:
 
     async def async_setup_entry_init(
         hass: HomeAssistant, config_entry: ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Set up test config entry."""
         await hass.config_entries.async_forward_entry_setups(
             config_entry, [Platform.NUMBER]
         )
-        return True
 
     mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
     mock_integration(
@@ -1172,3 +1186,39 @@ async def test_valid_unit_for_device_class(
     await hass.async_block_till_done()
 
     assert "is not a valid unit for the device class" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(number_module, id="number"),
+        pytest.param(number_module.const, id="number.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(NumberEntityCapabilityAttribute.MAX, "ATTR_", id="ATTR_MAX"),
+        pytest.param(NumberEntityCapabilityAttribute.MIN, "ATTR_", id="ATTR_MIN"),
+        pytest.param(NumberEntityCapabilityAttribute.STEP, "ATTR_", id="ATTR_STEP"),
+        pytest.param(NumberServiceArgument.VALUE, "ATTR_", id="ATTR_VALUE"),
+        pytest.param(NumberService.SET_VALUE, "SERVICE_", id="SERVICE_SET_VALUE"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+def test_deprecated_core_constant_reexports(caplog: pytest.LogCaptureFixture) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, number_module, NumberEntityCapabilityAttribute.MODE, "ATTR_", "2028.2.0"
+    )

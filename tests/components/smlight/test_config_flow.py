@@ -138,7 +138,6 @@ async def test_zeroconf_flow(
     ]
     assert len(progress) == 1
     assert progress[0]["flow_id"] == result["flow_id"]
-    assert progress[0]["context"]["confirm_only"] is True
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={}
@@ -153,7 +152,7 @@ async def test_zeroconf_flow(
     }
 
     assert len(mock_setup_entry.mock_calls) == 1
-    assert len(mock_smlight_client.get_info.mock_calls) == 2
+    assert len(mock_smlight_client.get_info.mock_calls) == 1
 
 
 async def test_zeroconf_flow_auth(
@@ -179,7 +178,6 @@ async def test_zeroconf_flow_auth(
     ]
     assert len(progress) == 1
     assert progress[0]["flow_id"] == result["flow_id"]
-    assert progress[0]["context"]["confirm_only"] is True
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={}
@@ -215,7 +213,7 @@ async def test_zeroconf_flow_auth(
     }
 
     assert len(mock_setup_entry.mock_calls) == 1
-    assert len(mock_smlight_client.get_info.mock_calls) == 2
+    assert len(mock_smlight_client.get_info.mock_calls) == 1
 
 
 async def test_zeroconf_unsupported_abort(
@@ -450,7 +448,7 @@ async def test_user_invalid_auth(
     }
 
     assert len(mock_setup_entry.mock_calls) == 1
-    assert len(mock_smlight_client.get_info.mock_calls) == 2
+    assert len(mock_smlight_client.get_info.mock_calls) == 1
 
 
 async def test_user_cannot_connect(
@@ -487,7 +485,7 @@ async def test_user_cannot_connect(
     assert result["title"] == "SLZB-06p7"
 
     assert len(mock_setup_entry.mock_calls) == 1
-    assert len(mock_smlight_client.get_info.mock_calls) == 2
+    assert len(mock_smlight_client.get_info.mock_calls) == 1
 
 
 async def test_auth_cannot_connect(
@@ -589,7 +587,7 @@ async def test_zeroconf_legacy_mac(
     }
 
     assert len(mock_setup_entry.mock_calls) == 1
-    assert len(mock_smlight_client.get_info.mock_calls) == 3
+    assert len(mock_smlight_client.get_info.mock_calls) == 2
 
 
 @pytest.mark.usefixtures("mock_smlight_client", "mock_setup_entry")

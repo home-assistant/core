@@ -7,7 +7,6 @@ import probatio
 
 from homeassistant.components.cover import (
     DOMAIN as PLATFORM_DOMAIN,
-    PLATFORM_SCHEMA as COVER_PLATFORM_SCHEMA,
     CoverEntity,
     CoverState,
 )
@@ -29,7 +28,7 @@ from .const import (
     DEVICE_DEFAULTS_SCHEMA,
 )
 from .entity import RflinkCommand
-from .utils import create_issue_yaml_migration
+from .utils import create_issue_platform
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,11 +64,6 @@ RFLINK_PLATFORM = {
         }
     ),
 }
-
-PLATFORM_SCHEMA = COVER_PLATFORM_SCHEMA.extend(
-    RFLINK_PLATFORM,
-    extra=probatio.ALLOW_EXTRA,
-)
 
 
 def entity_type_for_device_id(device_id):
@@ -130,10 +124,9 @@ async def async_setup_platform(
 ) -> None:
     """Set up the Rflink cover platform."""
     if discovery_info is None:
-        create_issue_yaml_migration(hass, PLATFORM_DOMAIN)
-        async_add_entities(devices_from_config(config))
-    else:
-        async_add_entities(devices_from_config(discovery_info))
+        create_issue_platform(hass, PLATFORM_DOMAIN)
+        return
+    async_add_entities(devices_from_config(discovery_info))
 
 
 class RflinkCover(RflinkCommand, CoverEntity, RestoreEntity):

@@ -43,6 +43,7 @@ EVENT_TYPES_BY_EVENT_CLASS = {
         "long_double_press",
         "long_triple_press",
         "hold_press",
+        "hold_release",
     },
     EVENT_CLASS_DIMMER: {"rotate_left", "rotate_right"},
     EVENT_CLASS_COMMAND: {"off", "on", "toggle", "step_up", "step_down"},
@@ -98,7 +99,7 @@ async def async_validate_trigger_config(
             f"BTHome trigger {event_type} is not valid for device_id '{device_id}'"
         )
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_get_triggers(

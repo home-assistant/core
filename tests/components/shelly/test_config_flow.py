@@ -56,6 +56,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import SelectSelectorMode
 from homeassistant.helpers.service_info.zeroconf import (
     ATTR_PROPERTIES_ID,
     ZeroconfServiceInfo,
@@ -1098,7 +1099,10 @@ async def test_form_already_configured(hass: HomeAssistant) -> None:
     """Test we get the form."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0"}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0"},
     )
     entry.add_to_hass(hass)
 
@@ -1132,6 +1136,7 @@ async def test_user_setup_ignored_device(
 
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0"},
         source=config_entries.SOURCE_IGNORE,
@@ -2421,7 +2426,6 @@ async def test_zeroconf(
             if flow["flow_id"] == result["flow_id"]
         )
         assert context["title_placeholders"]["name"] == "shelly1pm-12345"
-        assert context["confirm_only"] is True
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -2440,6 +2444,32 @@ async def test_zeroconf(
     assert result["result"].unique_id == "test-mac"
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_zeroconf_xmod_device(hass: HomeAssistant) -> None:
+    """Test zeroconf discovery of an XMOD device shows the XMOD model name."""
+    with patch(
+        "homeassistant.components.shelly.config_flow.get_info",
+        return_value={
+            "mac": "AABBCCDDEEFF",
+            "model": "S3XT-0S",
+            "auth": False,
+            "gen": 3,
+            "jwt": {"n": "Irrigation controller FK-06X"},
+        },
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            data=DISCOVERY_INFO,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm_discovery"
+    assert result["description_placeholders"]["model"] == (
+        "Irrigation controller FK-06X"
+    )
 
 
 @pytest.mark.parametrize(
@@ -2484,7 +2514,6 @@ async def test_zeroconf_enhanced_security(
             if flow["flow_id"] == result["flow_id"]
         )
         assert context["title_placeholders"]["name"] == "shelly1pm-12345"
-        assert context["confirm_only"] is True
         assert context["configuration_url"] == "http://1.1.1.1"
         assert result["step_id"] == "confirm_discovery"
 
@@ -2537,7 +2566,6 @@ async def test_zeroconf_enhanced_security_with_https_port(
             if flow["flow_id"] == result["flow_id"]
         )
         assert context["title_placeholders"]["name"] == "shelly1pm-12345"
-        assert context["confirm_only"] is True
         assert context["configuration_url"] == "https://1.1.1.1"
         assert result["step_id"] == "confirm_discovery"
 
@@ -2701,7 +2729,10 @@ async def test_zeroconf_already_configured(
     """Test zeroconf updates a configured IP but keeps a configured hostname."""
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: configured_host}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: configured_host},
     )
     entry.add_to_hass(hass)
 
@@ -2849,6 +2880,7 @@ async def test_reauth_successful(
     """Test starting a reauthentication flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -2958,6 +2990,7 @@ async def test_reauth_enhanced_security(
     """Test reauth flow with enhanced_security does not upgrade port from 80."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: 2, CONF_PORT: DEFAULT_HTTP_PORT},
     )
@@ -3063,6 +3096,10 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
     assert result["errors"] is None
+    assert (
+        result["data_schema"].schema[CONF_BLE_SCANNER_MODE].config["mode"]
+        == SelectSelectorMode.DROPDOWN
+    )
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
@@ -3073,6 +3110,7 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_BLE_SCANNER_MODE] is BLEScannerMode.DISABLED
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -3088,6 +3126,7 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_BLE_SCANNER_MODE] is BLEScannerMode.ACTIVE
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -3103,6 +3142,7 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_BLE_SCANNER_MODE] is BLEScannerMode.PASSIVE
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
@@ -3118,6 +3158,7 @@ async def test_options_flow_ble(hass: HomeAssistant, mock_rpc_device: Mock) -> N
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_BLE_SCANNER_MODE] is BLEScannerMode.AUTO
+    await hass.async_block_till_done()
 
     # Initial setup plus one reload per options change
     await hass.async_block_till_done()
@@ -3568,6 +3609,7 @@ async def test_reconfigure_successful(
     """Test starting a reconfiguration flow."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3602,6 +3644,7 @@ async def test_reconfigure_unsuccessful(
     """Test reconfiguration flow failed."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_GEN: gen},
     )
@@ -3645,7 +3688,10 @@ async def test_reconfigure_with_exception(
 ) -> None:
     """Test reconfiguration flow when an exception is raised."""
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="test-mac", data={CONF_HOST: "0.0.0.0", CONF_GEN: 2}
+        domain=DOMAIN,
+        minor_version=3,
+        unique_id="test-mac",
+        data={CONF_HOST: "0.0.0.0", CONF_GEN: 2},
     )
     entry.add_to_hass(hass)
 
@@ -3707,6 +3753,7 @@ async def test_reconfigure_enhanced_security(
     """Test reconfigure flow with enhanced_security does not upgrade port from 80 or 443."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="test-mac",
         data={CONF_HOST: "0.0.0.0", CONF_PORT: port, CONF_GEN: 2},
     )
@@ -3786,7 +3833,6 @@ async def test_zeroconf_wrong_device_name(
             if flow["flow_id"] == result["flow_id"]
         )
         assert context["title_placeholders"]["name"] == "Shelly Plus 2PM [DDEEFF]"
-        assert context["confirm_only"] is True
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -5257,10 +5303,10 @@ async def test_bluetooth_provision_timeout_ble_exception(
 
 
 @pytest.mark.usefixtures("mock_ble_rpc_device_class", "mock_setup_entry")
-async def test_bluetooth_provision_secure_device_both_enabled(
+async def test_bluetooth_provision_secure_device(
     hass: HomeAssistant, mock_setup: AsyncMock, mock_ble_rpc_device: AsyncMock
 ) -> None:
-    """Test provisioning with both AP and BLE disable enabled (default)."""
+    """Test provisioning disables AP and BLE RPC."""
     # Configure mock BLE device
     mock_ble_rpc_device.wifi_scan.return_value = [
         {"ssid": "MyNetwork", "rssi": -50, "auth": 2}
@@ -5274,11 +5320,7 @@ async def test_bluetooth_provision_secure_device_both_enabled(
         context={"source": config_entries.SOURCE_BLUETOOTH},
     )
 
-    # Confirm with both switches enabled (default)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": True, "disable_ble_rpc": True},
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
     # Provision and verify security calls
     mock_device = create_mock_rpc_device()
@@ -5315,167 +5357,6 @@ async def test_bluetooth_provision_secure_device_both_enabled(
 
 
 @pytest.mark.usefixtures("mock_ble_rpc_device_class", "mock_setup_entry")
-async def test_bluetooth_provision_secure_device_both_disabled(
-    hass: HomeAssistant, mock_setup: AsyncMock, mock_ble_rpc_device: AsyncMock
-) -> None:
-    """Test provisioning with both AP and BLE disable disabled."""
-    # Configure mock BLE device
-    mock_ble_rpc_device.wifi_scan.return_value = [
-        {"ssid": "MyNetwork", "rssi": -50, "auth": 2}
-    ]
-
-    await _async_inject_ble_discovery(hass, BLE_DISCOVERY_INFO)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        data=BLE_DISCOVERY_INFO,
-        context={"source": config_entries.SOURCE_BLUETOOTH},
-    )
-
-    # Confirm with both switches disabled
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": False, "disable_ble_rpc": False},
-    )
-
-    # Provision - with both disabled, secure device method should not create device
-    with (
-        patch(
-            "homeassistant.components.shelly.config_flow.async_lookup_device_by_name",
-            return_value=("1.1.1.1", 80),
-        ),
-        patch(
-            "homeassistant.components.shelly.config_flow.get_info",
-            return_value=MOCK_DEVICE_INFO,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_SSID: "MyNetwork", CONF_PASSWORD: "my_password"},
-        )
-        await hass.async_block_till_done()
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-
-    # Verify entry created (secure device call is skipped when both disabled)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "C049EF8873E8"
-
-
-@pytest.mark.usefixtures("mock_ble_rpc_device_class", "mock_setup_entry")
-async def test_bluetooth_provision_secure_device_only_ap_disabled(
-    hass: HomeAssistant, mock_setup: AsyncMock, mock_ble_rpc_device: AsyncMock
-) -> None:
-    """Test provisioning with only AP disable enabled."""
-    # Configure mock BLE device
-    mock_ble_rpc_device.wifi_scan.return_value = [
-        {"ssid": "MyNetwork", "rssi": -50, "auth": 2}
-    ]
-
-    await _async_inject_ble_discovery(hass, BLE_DISCOVERY_INFO)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        data=BLE_DISCOVERY_INFO,
-        context={"source": config_entries.SOURCE_BLUETOOTH},
-    )
-
-    # Confirm with only AP disable
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": True, "disable_ble_rpc": False},
-    )
-
-    # Provision and verify only AP disabled
-    mock_device = create_mock_rpc_device()
-
-    with (
-        patch(
-            "homeassistant.components.shelly.config_flow.async_lookup_device_by_name",
-            return_value=("1.1.1.1", 80),
-        ),
-        patch(
-            "homeassistant.components.shelly.config_flow.get_info",
-            return_value=MOCK_DEVICE_INFO,
-        ),
-        patch(
-            "homeassistant.components.shelly.config_flow.RpcDevice.create",
-            return_value=mock_device,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_SSID: "MyNetwork", CONF_PASSWORD: "my_password"},
-        )
-        await hass.async_block_till_done()
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-
-    # Verify entry created
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "C049EF8873E8"
-
-    # Verify only wifi_setconfig was called
-    mock_device.wifi_setconfig.assert_called_once_with(ap_enable=False)
-    assert mock_device.shutdown.called
-
-
-@pytest.mark.usefixtures("mock_ble_rpc_device_class", "mock_setup_entry")
-async def test_bluetooth_provision_secure_device_only_ble_disabled(
-    hass: HomeAssistant, mock_setup: AsyncMock, mock_ble_rpc_device: AsyncMock
-) -> None:
-    """Test provisioning with only BLE disable enabled."""
-    # Configure mock BLE device
-    mock_ble_rpc_device.wifi_scan.return_value = [
-        {"ssid": "MyNetwork", "rssi": -50, "auth": 2}
-    ]
-
-    await _async_inject_ble_discovery(hass, BLE_DISCOVERY_INFO)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        data=BLE_DISCOVERY_INFO,
-        context={"source": config_entries.SOURCE_BLUETOOTH},
-    )
-
-    # Confirm with only BLE disable
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": False, "disable_ble_rpc": True},
-    )
-
-    # Provision and verify only BLE disabled
-    mock_device = create_mock_rpc_device()
-
-    with (
-        patch(
-            "homeassistant.components.shelly.config_flow.async_lookup_device_by_name",
-            return_value=("1.1.1.1", 80),
-        ),
-        patch(
-            "homeassistant.components.shelly.config_flow.get_info",
-            return_value=MOCK_DEVICE_INFO,
-        ),
-        patch(
-            "homeassistant.components.shelly.config_flow.RpcDevice.create",
-            return_value=mock_device,
-        ),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {CONF_SSID: "MyNetwork", CONF_PASSWORD: "my_password"},
-        )
-        await hass.async_block_till_done()
-        result = await hass.config_entries.flow.async_configure(result["flow_id"])
-
-    # Verify entry created
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["result"].unique_id == "C049EF8873E8"
-
-    # Verify only ble_setconfig was called
-    mock_device.ble_setconfig.assert_called_once_with(enable=True, enable_rpc=False)
-    assert mock_device.shutdown.called
-
-
-@pytest.mark.usefixtures("mock_ble_rpc_device_class", "mock_setup_entry")
 async def test_bluetooth_provision_secure_device_with_restart_required(
     hass: HomeAssistant, mock_setup: AsyncMock, mock_ble_rpc_device: AsyncMock
 ) -> None:
@@ -5493,11 +5374,7 @@ async def test_bluetooth_provision_secure_device_with_restart_required(
         context={"source": config_entries.SOURCE_BLUETOOTH},
     )
 
-    # Confirm with both enabled
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": True, "disable_ble_rpc": True},
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
     # Provision and verify restart is triggered
     mock_device = create_mock_rpc_device()
@@ -5551,11 +5428,7 @@ async def test_bluetooth_provision_secure_device_fails_gracefully(
         context={"source": config_entries.SOURCE_BLUETOOTH},
     )
 
-    # Confirm with both enabled
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"disable_ap": True, "disable_ble_rpc": True},
-    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
     # Provision with security calls failing - wifi_setconfig will fail
     mock_device = create_mock_rpc_device()

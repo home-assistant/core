@@ -24,10 +24,10 @@ from homeassistant.components.ibeacon.const import (
     UPDATE_INTERVAL,
 )
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_HOME,
     STATE_NOT_HOME,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -62,7 +62,10 @@ async def test_device_tracker_fixed_address(hass: HomeAssistant) -> None:
     tracker = hass.states.get("device_tracker.bluecharm_177999_8105")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "BlueCharm_177999 8105"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "BlueCharm_177999 8105"
+    )
 
     with patch_all_discovered_devices([]):
         await hass.async_block_till_done()
@@ -100,7 +103,9 @@ async def test_device_tracker_random_address(hass: HomeAssistant) -> None:
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
     await hass.async_block_till_done()
     with (
@@ -126,7 +131,9 @@ async def test_device_tracker_random_address(hass: HomeAssistant) -> None:
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -141,7 +148,9 @@ async def test_device_tracker_random_address(hass: HomeAssistant) -> None:
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
 
 async def test_device_tracker_random_address_infrequent_changes(
@@ -168,7 +177,9 @@ async def test_device_tracker_random_address_infrequent_changes(
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
     await hass.async_block_till_done()
     with (
@@ -194,7 +205,9 @@ async def test_device_tracker_random_address_infrequent_changes(
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
     inject_bluetooth_service_info(
         hass, replace(BEACON_RANDOM_ADDRESS_SERVICE_INFO, address="AA:BB:CC:DD:EE:14")
@@ -214,7 +227,9 @@ async def test_device_tracker_random_address_infrequent_changes(
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )
 
     one_day_future = start_time + 86400
     previous_service_info = async_last_service_info(
@@ -258,4 +273,6 @@ async def test_device_tracker_random_address_infrequent_changes(
     tracker = hass.states.get("device_tracker.randomaddress_1234")
     tracker_attributes = tracker.attributes
     assert tracker.state == STATE_HOME
-    assert tracker_attributes[ATTR_FRIENDLY_NAME] == "RandomAddress_1234"
+    assert (
+        tracker_attributes[EntityStateAttribute.FRIENDLY_NAME] == "RandomAddress_1234"
+    )

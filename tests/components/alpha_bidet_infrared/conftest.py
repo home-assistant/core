@@ -30,7 +30,6 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_INFRARED_EMITTER_ENTITY_ID: MOCK_INFRARED_EMITTER_ENTITY_ID,
             CONF_MODEL: AlphaBidetModel.JX2.value,
         },
-        unique_id=MOCK_INFRARED_EMITTER_ENTITY_ID,
     )
 
 

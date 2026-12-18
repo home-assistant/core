@@ -51,7 +51,7 @@ from .const import (
 from .helpers import _categorize_nodes, _categorize_programs
 from .models import IsyConfigEntry, IsyData
 from .services import async_setup_services
-from .util import _async_cleanup_registry_entries
+from .util import _async_cleanup_registry_entries, _current_device_identifiers
 
 CONFIG_SCHEMA = probatio.Schema(
     cv.deprecated(DOMAIN),
@@ -202,17 +202,15 @@ def _async_get_or_create_isy_device_in_registry(
     hass: HomeAssistant, entry: IsyConfigEntry, isy: ISY
 ) -> None:
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create_device(
+    device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        device_info=dr.DeviceInfo(
-            connections={(dr.CONNECTION_NETWORK_MAC, isy.uuid)},
-            identifiers={(DOMAIN, isy.uuid)},
-            manufacturer=MANUFACTURER,
-            name=isy.conf[ISY_CONF_NAME],
-            model=isy.conf[ISY_CONF_MODEL],
-            sw_version=isy.conf[ISY_CONF_FIRMWARE],
-            configuration_url=isy.conn.url,
-        ),
+        connections={(dr.CONNECTION_NETWORK_MAC, isy.uuid)},
+        identifiers={(DOMAIN, isy.uuid)},
+        manufacturer=MANUFACTURER,
+        name=isy.conf[ISY_CONF_NAME],
+        model=isy.conf[ISY_CONF_MODEL],
+        sw_version=isy.conf[ISY_CONF_FIRMWARE],
+        configuration_url=isy.conn.url,
     )
 
 
@@ -254,6 +252,4 @@ async def async_remove_config_entry_device(
     device_entry: dr.AnyDeviceEntry,
 ) -> bool:
     """Remove ISY config entry from a device."""
-    return not device_entry.identifiers.intersection(
-        (DOMAIN, unique_id) for unique_id in config_entry.runtime_data.devices
-    )
+    return not device_entry.identifiers & _current_device_identifiers(config_entry)

@@ -42,9 +42,39 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "heating": {
+        "name": "[%key:component::climate::entity_component::_::state_attributes::hvac_action::state::heating%]"
+      },
+      "purifier_online": {
+        "name": "Purifier online"
+      }
+    },
+    "fan": {
+      "lifaair": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "anti_allergy": "Anti-allergy",
+              "auto": "Auto",
+              "night": "Night",
+              "turbo": "Turbo"
+            }
+          }
+        }
+      }
+    },
     "infrared": {
       "infrared_emitter": {
         "name": "IR emitter"
+      }
+    },
+    "number": {
+      "max_temp": {
+        "name": "Maximum setpoint"
+      },
+      "min_temp": {
+        "name": "Minimum setpoint"
       }
     },
     "radio_frequency": {
@@ -67,6 +97,9 @@
       }
     },
     "sensor": {
+      "formaldehyde": {
+        "name": "Formaldehyde"
+      },
       "light": {
         "name": "[%key:component::sensor::entity_component::illuminance::name%]"
       },
@@ -100,6 +133,9 @@
     "invalid_command": {
       "message": "Invalid command: {error}"
     },
+    "invalid_rf_timings": {
+      "message": "Broadlink devices cannot transmit these RF timings"
+    },
     "learn_command_failed": {
       "message": "Failed to learn command {command}: {error}"
     },
@@ -112,14 +148,23 @@
     "send_command_failed": {
       "message": "Failed to send command: {error}"
     },
+    "setpoint_limits_inverted": {
+      "message": "The minimum setpoint ({min_temp} °C) cannot be higher than the maximum setpoint ({max_temp} °C)"
+    },
     "setup_failed": {
       "message": "Failed to set up the device at {host}"
+    },
+    "timing_too_long": {
+      "message": "Broadlink devices cannot transmit an RF timing of {duration} s; the maximum is about 2 s"
     },
     "transmit_failed": {
       "message": "Failed to transmit RF command: {error}"
     },
     "unload_failed": {
       "message": "Failed to unload the device"
+    },
+    "update_failed": {
+      "message": "Failed to update the device"
     }
   }
 }

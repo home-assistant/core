@@ -3,6 +3,7 @@
 from melnor_bluetooth.device import Device
 
 from homeassistant.components import bluetooth
+from homeassistant.components.bluetooth import BluetoothReachabilityIntent
 from homeassistant.components.bluetooth.match import BluetoothCallbackMatcher
 from homeassistant.const import CONF_ADDRESS, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -23,11 +24,21 @@ PLATFORMS: list[Platform] = [
 
 async def async_setup_entry(hass: HomeAssistant, entry: MelnorConfigEntry) -> None:
     """Set up melnor from a config entry."""
-    ble_device = bluetooth.async_ble_device_from_address(hass, entry.data[CONF_ADDRESS])
+    address: str = entry.data[CONF_ADDRESS]
+    ble_device = bluetooth.async_ble_device_from_address(hass, address)
 
     if not ble_device:
         raise ConfigEntryNotReady(
-            f"Couldn't find a nearby device for address: {entry.data[CONF_ADDRESS]}"
+            translation_domain=DOMAIN,
+            translation_key="device_not_found",
+            translation_placeholders={
+                "address": address,
+                "reason": bluetooth.async_address_reachability_diagnostics(
+                    hass,
+                    address.upper(),
+                    BluetoothReachabilityIntent.CONNECTION,
+                ),
+            },
         )
 
     # Create the device and connect immediately so we can pull down
@@ -60,15 +71,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: MelnorConfigEntry) -> No
 
     # Register the parent device up front so zone entities can deterministically
     # resolve its via_device_id, regardless of platform setup order.
-    dr.async_get(hass).async_get_or_create_device(
+    dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
-        device_info=dr.DeviceInfo(
-            identifiers={(DOMAIN, device.mac)},
-            connections={(CONNECTION_BLUETOOTH, device.mac)},
-            manufacturer="Melnor",
-            model=device.model,
-            name=device.name,
-        ),
+        identifiers={(DOMAIN, device.mac)},
+        connections={(CONNECTION_BLUETOOTH, device.mac)},
+        manufacturer="Melnor",
+        model=device.model,
+        name=device.name,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

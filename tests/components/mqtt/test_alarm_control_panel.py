@@ -45,28 +45,21 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 from homeassistant.components import alarm_control_panel
 from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelEntityFeature,
+    AlarmControlPanelEntityStateAttribute,
+    AlarmControlPanelService,
+    AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
+from homeassistant.components.mqtt import MqttService
 from homeassistant.components.mqtt.alarm_control_panel import (
     MQTT_ALARM_ATTRIBUTES_BLOCKED,
 )
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.mqtt.models import PublishPayloadType
-from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_CUSTOM_BYPASS,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_ARM_NIGHT,
-    SERVICE_ALARM_ARM_VACATION,
-    SERVICE_ALARM_DISARM,
-    SERVICE_ALARM_TRIGGER,
-    SERVICE_RELOAD,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 
 from tests.components.alarm_control_panel import common
 
@@ -329,17 +322,33 @@ async def test_supported_features(
 @pytest.mark.parametrize(
     ("hass_config", "service", "payload"),
     [
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_HOME, "ARM_HOME"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_AWAY, "ARM_AWAY"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_NIGHT, "ARM_NIGHT"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_ARM_VACATION, "ARM_VACATION"),
         (
             DEFAULT_CONFIG_CODE_NOT_REQUIRED,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_HOME,
+            "ARM_HOME",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_AWAY,
+            "ARM_AWAY",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_NIGHT,
+            "ARM_NIGHT",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_VACATION,
+            "ARM_VACATION",
+        ),
+        (
+            DEFAULT_CONFIG_CODE_NOT_REQUIRED,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
         ),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_DISARM, "DISARM"),
-        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, SERVICE_ALARM_TRIGGER, "TRIGGER"),
+        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, AlarmControlPanelService.DISARM, "DISARM"),
+        (DEFAULT_CONFIG_CODE_NOT_REQUIRED, AlarmControlPanelService.TRIGGER, "TRIGGER"),
     ],
 )
 async def test_publish_mqtt_no_code(
@@ -354,7 +363,7 @@ async def test_publish_mqtt_no_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test"},
+        {TargetKey.ENTITY_ID: "alarm_control_panel.test"},
         blocking=True,
     )
 
@@ -368,36 +377,46 @@ async def test_publish_mqtt_no_code(
     [
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_CODE,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
-        (DEFAULT_CONFIG_CODE, SERVICE_ALARM_DISARM, "DISARM", does_not_raise()),
-        (DEFAULT_CONFIG_CODE, SERVICE_ALARM_TRIGGER, "TRIGGER", does_not_raise()),
+        (
+            DEFAULT_CONFIG_CODE,
+            AlarmControlPanelService.DISARM,
+            "DISARM",
+            does_not_raise(),
+        ),
+        (
+            DEFAULT_CONFIG_CODE,
+            AlarmControlPanelService.TRIGGER,
+            "TRIGGER",
+            does_not_raise(),
+        ),
     ],
 )
 async def test_publish_mqtt_with_code(
@@ -416,7 +435,7 @@ async def test_publish_mqtt_with_code(
         await hass.services.async_call(
             alarm_control_panel.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "alarm_control_panel.test"},
+            {TargetKey.ENTITY_ID: "alarm_control_panel.test"},
             blocking=True,
         )
     assert mqtt_mock.async_publish.call_count == call_count
@@ -425,7 +444,10 @@ async def test_publish_mqtt_with_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "abcd"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "abcd",
+        },
         blocking=True,
     )
     assert mqtt_mock.async_publish.call_count == call_count
@@ -434,7 +456,10 @@ async def test_publish_mqtt_with_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "0123"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "0123",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -447,38 +472,43 @@ async def test_publish_mqtt_with_code(
     [
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
-        (DEFAULT_CONFIG_REMOTE_CODE, SERVICE_ALARM_DISARM, "DISARM", does_not_raise()),
         (
             DEFAULT_CONFIG_REMOTE_CODE,
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.DISARM,
+            "DISARM",
+            does_not_raise(),
+        ),
+        (
+            DEFAULT_CONFIG_REMOTE_CODE,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
             does_not_raise(),
         ),
@@ -500,7 +530,7 @@ async def test_publish_mqtt_with_remote_code(
         await hass.services.async_call(
             alarm_control_panel.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "alarm_control_panel.test"},
+            {TargetKey.ENTITY_ID: "alarm_control_panel.test"},
             blocking=True,
         )
     assert mqtt_mock.async_publish.call_count == call_count
@@ -509,7 +539,10 @@ async def test_publish_mqtt_with_remote_code(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "1234"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "1234",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -522,43 +555,43 @@ async def test_publish_mqtt_with_remote_code(
     [
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
             pytest.raises(ServiceValidationError),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_DISARM,
+            AlarmControlPanelService.DISARM,
             "DISARM",
             does_not_raise(),
         ),
         (
             DEFAULT_CONFIG_REMOTE_CODE_TEXT,
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
             does_not_raise(),
         ),
@@ -580,7 +613,7 @@ async def test_publish_mqtt_with_remote_code_text(
         await hass.services.async_call(
             alarm_control_panel.DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "alarm_control_panel.test"},
+            {TargetKey.ENTITY_ID: "alarm_control_panel.test"},
             blocking=True,
         )
     assert mqtt_mock.async_publish.call_count == call_count
@@ -589,7 +622,10 @@ async def test_publish_mqtt_with_remote_code_text(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "any_code"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "any_code",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -606,7 +642,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_HOME,
+            AlarmControlPanelService.ARM_HOME,
             "ARM_HOME",
         ),
         (
@@ -615,7 +651,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "ARM_AWAY",
         ),
         (
@@ -624,7 +660,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_NIGHT,
+            AlarmControlPanelService.ARM_NIGHT,
             "ARM_NIGHT",
         ),
         (
@@ -633,7 +669,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_VACATION,
+            AlarmControlPanelService.ARM_VACATION,
             "ARM_VACATION",
         ),
         (
@@ -642,7 +678,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_arm_required": False},),
             ),
-            SERVICE_ALARM_ARM_CUSTOM_BYPASS,
+            AlarmControlPanelService.ARM_CUSTOM_BYPASS,
             "ARM_CUSTOM_BYPASS",
         ),
         (
@@ -651,7 +687,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_disarm_required": False},),
             ),
-            SERVICE_ALARM_DISARM,
+            AlarmControlPanelService.DISARM,
             "DISARM",
         ),
         (
@@ -660,7 +696,7 @@ async def test_publish_mqtt_with_remote_code_text(
                 DEFAULT_CONFIG_CODE,
                 ({"code_trigger_required": False},),
             ),
-            SERVICE_ALARM_TRIGGER,
+            AlarmControlPanelService.TRIGGER,
             "TRIGGER",
         ),
     ],
@@ -682,7 +718,7 @@ async def test_publish_mqtt_with_code_required_false(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test"},
+        {TargetKey.ENTITY_ID: "alarm_control_panel.test"},
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -694,7 +730,10 @@ async def test_publish_mqtt_with_code_required_false(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "abcd"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "abcd",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -706,7 +745,10 @@ async def test_publish_mqtt_with_code_required_false(
     await hass.services.async_call(
         alarm_control_panel.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test", ATTR_CODE: "0123"},
+        {
+            TargetKey.ENTITY_ID: "alarm_control_panel.test",
+            AlarmControlPanelServiceArgument.CODE: "0123",
+        },
         blocking=True,
     )
     mqtt_mock.async_publish.assert_called_once_with(
@@ -800,7 +842,7 @@ async def test_attributes_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -823,7 +865,7 @@ async def test_attributes_remote_code_number(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.NUMBER
     )
 
@@ -844,7 +886,7 @@ async def test_attributes_code_text(
 
     state = hass.states.get("alarm_control_panel.test")
     assert (
-        state.attributes.get(alarm_control_panel.ATTR_CODE_FORMAT)
+        state.attributes.get(AlarmControlPanelEntityStateAttribute.CODE_FORMAT)
         == alarm_control_panel.CodeFormat.TEXT
     )
 
@@ -1187,7 +1229,7 @@ async def test_entity_debug_info_message(
         mqtt_mock_entry,
         alarm_control_panel.DOMAIN,
         DEFAULT_CONFIG,
-        alarm_control_panel.SERVICE_ALARM_DISARM,
+        AlarmControlPanelService.DISARM,
         command_payload="DISARM",
     )
 
@@ -1196,7 +1238,7 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template", "tpl_par", "tpl_output"),
     [
         (
-            alarm_control_panel.SERVICE_ALARM_ARM_AWAY,
+            AlarmControlPanelService.ARM_AWAY,
             "command_topic",
             {"code": "secret"},
             "ARM_AWAY",
@@ -1205,7 +1247,7 @@ async def test_entity_debug_info_message(
             b"s",
         ),
         (
-            alarm_control_panel.SERVICE_ALARM_DISARM,
+            AlarmControlPanelService.DISARM,
             "command_topic",
             {"code": "secret"},
             "DISARM",
@@ -1370,82 +1412,76 @@ async def test_reload_after_invalid_config(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,
     caplog: pytest.LogCaptureFixture,
+    issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test reloading yaml config fails."""
-    with patch(
-        "homeassistant.components.mqtt.ir.async_delete_issue"
-    ) as mock_async_remove_issue:
-        assert await mqtt_mock_entry()
-        assert hass.states.get("alarm_control_panel.test") is None
-        assert (
-            "not a valid option at 'invalid_topic' for "
-            "manually configured MQTT alarm_control_panel item, "
-            "in ?, line ? Got {'name': 'test', 'invalid_topic': 'test-topic'}"
-            in caplog.text
+    assert await mqtt_mock_entry()
+    assert hass.states.get("alarm_control_panel.test") is None
+    assert (
+        "not a valid option at 'invalid_topic' for "
+        "manually configured MQTT alarm_control_panel item, "
+        "in ?, line ? Got {'name': 'test', 'invalid_topic': 'test-topic'}"
+        in caplog.text
+    )
+    assert [
+        issue.translation_key
+        for (domain, _), issue in issue_registry.issues.items()
+        if domain == DOMAIN
+    ] == ["invalid_platform_config"]
+
+    # Reload with an valid config
+    valid_config = {
+        "mqtt": [
+            {
+                "alarm_control_panel": {
+                    "name": "test",
+                    "command_topic": "test-topic",
+                    "state_topic": "alarm/state",
+                }
+            },
+        ]
+    }
+    with patch("homeassistant.config.load_yaml_config_file", return_value=valid_config):
+        await hass.services.async_call(
+            "mqtt",
+            MqttService.RELOAD,
+            {},
+            blocking=True,
+        )
+        await hass.async_block_till_done()
+
+    # Test the config is loaded now and that the existing issue is removed.
+    assert hass.states.get("alarm_control_panel.test") is not None
+    assert not any(domain == DOMAIN for domain, _ in issue_registry.issues)
+
+    # Reload with an invalid config
+    invalid_config = {
+        "mqtt": [
+            {
+                "alarm_control_panel": {
+                    "name": "test",
+                    "command_topic": "test-topic",
+                    "invalid_option": "should_fail",
+                }
+            },
+        ]
+    }
+    with (
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            return_value=invalid_config,
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await hass.services.async_call(
+            "mqtt",
+            MqttService.RELOAD,
+            {},
+            blocking=True,
         )
 
-        # Reload with an valid config
-        valid_config = {
-            "mqtt": [
-                {
-                    "alarm_control_panel": {
-                        "name": "test",
-                        "command_topic": "test-topic",
-                        "state_topic": "alarm/state",
-                    }
-                },
-            ]
-        }
-        with patch(
-            "homeassistant.config.load_yaml_config_file", return_value=valid_config
-        ):
-            await hass.services.async_call(
-                "mqtt",
-                SERVICE_RELOAD,
-                {},
-                blocking=True,
-            )
-            await hass.async_block_till_done()
-
-        # Test the config is loaded now and that the existing issue is removed.
-        # The patch is module wide, so other integrations (e.g. http) may
-        # remove their own issues too; only count the MQTT one.
-        assert hass.states.get("alarm_control_panel.test") is not None
-        mqtt_issue_removals = [
-            mock_call
-            for mock_call in mock_async_remove_issue.mock_calls
-            if mock_call.args[1] == "mqtt"
-        ]
-        assert len(mqtt_issue_removals) == 1
-
-        # Reload with an invalid config
-        invalid_config = {
-            "mqtt": [
-                {
-                    "alarm_control_panel": {
-                        "name": "test",
-                        "command_topic": "test-topic",
-                        "invalid_option": "should_fail",
-                    }
-                },
-            ]
-        }
-        with (
-            patch(
-                "homeassistant.config.load_yaml_config_file",
-                return_value=invalid_config,
-            ),
-            pytest.raises(HomeAssistantError),
-        ):
-            await hass.services.async_call(
-                "mqtt",
-                SERVICE_RELOAD,
-                {},
-                blocking=True,
-            )
-
-        # Make sure the config is loaded now
-        assert hass.states.get("alarm_control_panel.test") is not None
+    # Make sure the config is loaded now
+    assert hass.states.get("alarm_control_panel.test") is not None
 
 
 @pytest.mark.parametrize(

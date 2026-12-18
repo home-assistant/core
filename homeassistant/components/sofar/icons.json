@@ -8,6 +8,16 @@
         "default": "mdi:home-clock"
       }
     },
+    "event": {
+      "fault": {
+        "default": "mdi:alert-circle-outline"
+      }
+    },
+    "number": {
+      "battery_priority_cutoff_soc": {
+        "default": "mdi:battery-lock"
+      }
+    },
     "sensor": {
       "bat_config_capacity": {
         "default": "mdi:battery-check-outline"
@@ -42,11 +52,22 @@
       "state_of_health": {
         "default": "mdi:battery-heart"
       }
+    },
+    "switch": {
+      "battery_priority": {
+        "default": "mdi:battery-lock"
+      },
+      "grid_charging": {
+        "default": "mdi:transmission-tower-import"
+      }
     }
   },
   "services": {
     "set_active_power_limit": {
       "service": "mdi:speedometer-slow"
+    },
+    "set_battery_cutoffs": {
+      "service": "mdi:battery-sync"
     },
     "set_feed_in_limit": {
       "service": "mdi:transmission-tower-export"

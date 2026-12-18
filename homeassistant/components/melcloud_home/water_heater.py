@@ -8,8 +8,9 @@ from homeassistant.components.water_heater import (
     WaterHeaterEntity,
     WaterHeaterEntityDescription,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -110,7 +111,10 @@ class ATWWaterHeater(MelCloudHomeATWUnitEntity, WaterHeaterEntity):
         await perform_action(
             self.coordinator,
             self.coordinator.client.control_atw_unit(
-                self._unit_id, set_tank_water_temperature=kwargs[ATTR_TEMPERATURE]
+                self._unit_id,
+                set_tank_water_temperature=kwargs[
+                    WaterHeaterServiceArgument.TEMPERATURE
+                ],
             ),
         )
 

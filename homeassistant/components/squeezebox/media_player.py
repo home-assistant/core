@@ -11,13 +11,12 @@ from pysqueezebox import Server, async_discover
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
     BrowseError,
     BrowseMedia,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
@@ -156,21 +155,17 @@ async def async_setup_entry(
             # the server device itself; don't link it to itself.
             via_device_id = None
 
-        device = device_registry.async_get_or_create_device(
+        device = device_registry.async_get_or_create(
             config_entry_id=entry.entry_id,
-            device_info=dr.DeviceInfo(
-                identifiers={(DOMAIN, player.player_id)},
-                connections={(CONNECTION_NETWORK_MAC, player.player_id)},
-                name=name,
-                model=model,
-                manufacturer=manufacturer,
-                model_id=model_id,
-                hw_version=str(player.firmware)
-                if player.firmware is not None
-                else None,
-                sw_version=sw_version,
-                via_device_id=via_device_id,
-            ),
+            identifiers={(DOMAIN, player.player_id)},
+            connections={(CONNECTION_NETWORK_MAC, player.player_id)},
+            name=name,
+            model=model,
+            manufacturer=manufacturer,
+            model_id=model_id,
+            hw_version=str(player.firmware) if player.firmware is not None else None,
+            sw_version=sw_version,
+            via_device_id=via_device_id,
         )
         _LOGGER.debug("Creating / Updating player device %s", device)
         async_add_entities([SqueezeBoxMediaPlayerEntity(coordinator)])
@@ -558,7 +553,9 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
         if media_type:
             media_type = media_type.lower()
 
-        enqueue: MediaPlayerEnqueue | None = kwargs.get(ATTR_MEDIA_ENQUEUE)
+        enqueue: MediaPlayerEnqueue | None = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE
+        )
 
         if enqueue == MediaPlayerEnqueue.ADD:
             cmd = "add"
@@ -584,7 +581,7 @@ class SqueezeBoxMediaPlayerEntity(SqueezeboxEntity, MediaPlayerEntity):
                     translation_placeholders={"media_type": str(media_type)},
                 )
 
-            extra = kwargs.get(ATTR_MEDIA_EXTRA, {})
+            extra = kwargs.get(MediaPlayerServiceArgument.EXTRA, {})
             cmd = "announce"
             try:
                 announce_volume = get_announce_volume(extra)

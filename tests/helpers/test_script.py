@@ -1,7 +1,7 @@
 """The tests for the Script component."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from functools import reduce
 import logging
@@ -27,12 +27,8 @@ from pytest_homeassistant.common import (
 # Otherwise can't test just this file (import order issue)
 from homeassistant import config_entries, exceptions
 from homeassistant.components import scene
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_DEVICE_ID,
-    CONF_DOMAIN,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.device_automation import InvalidDeviceAutomationConfig
+from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CommonServiceArgument
 from homeassistant.core import (
     Context,
     CoreState,
@@ -53,7 +49,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.condition import Condition
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -635,7 +631,7 @@ async def test_activating_scene(
 ) -> None:
     """Test the activation of a scene."""
     context = Context()
-    calls = async_mock_service(hass, scene.DOMAIN, SERVICE_TURN_ON)
+    calls = async_mock_service(hass, scene.DOMAIN, scene.SceneService.TURN_ON)
 
     alias = "scene step"
     sequence = cv.SCRIPT_SCHEMA({"alias": alias, "scene": "scene.hello"})
@@ -646,7 +642,7 @@ async def test_activating_scene(
 
     assert len(calls) == 1
     assert calls[0].context is context
-    assert calls[0].data.get(ATTR_ENTITY_ID) == "scene.hello"
+    assert calls[0].data.get(CommonServiceArgument.ENTITY_ID) == "scene.hello"
     assert f"Executing step {alias}" in caplog.text
 
     assert_action_trace(
@@ -1084,6 +1080,53 @@ async def test_wait_for_trigger_variables(hass: HomeAssistant) -> None:
         assert script_obj.last_action is None
 
 
+async def test_wait_for_trigger_trigger_defined_variables(
+    hass: HomeAssistant,
+) -> None:
+    """Test variables defined on a wait_for_trigger trigger are available after the wait."""
+    context = Context()
+    wait_alias = "wait step"
+    event = "test_event"
+    events = async_capture_events(hass, event)
+    actions = [
+        {
+            "alias": wait_alias,
+            "wait_for_trigger": {
+                "platform": "state",
+                "entity_id": "switch.test",
+                "to": "off",
+                "variables": {"trigger_var": "triggered_value"},
+            },
+        },
+        {
+            "event": event,
+            "event_data": {"value": "{{ trigger_var }}"},
+        },
+    ]
+    sequence = cv.SCRIPT_SCHEMA(actions)
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, wait_alias)
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=context))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        assert script_obj.last_action == wait_alias
+        hass.states.async_set("switch.test", "off")
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+    else:
+        assert not script_obj.is_running
+        assert script_obj.last_action is None
+
+    assert len(events) == 1
+    assert events[0].data["value"] == "triggered_value"
+
+
 @pytest.mark.parametrize("action_type", ["template", "trigger"])
 async def test_wait_basic_times_out(hass: HomeAssistant, action_type) -> None:
     """Test wait actions times out when the action does not happen."""
@@ -1450,6 +1493,351 @@ async def test_wait_trigger_matches_with_zero_timeout(
         "1": [{"result": {"event": "test_event", "event_data": {}}}],
     }
     assert_action_trace(expected_trace)
+
+
+_WAIT_TRIGGER_SWITCH_OFF = {
+    "alias": None,
+    "attribute": None,
+    "description": "state of switch.test",
+    "entity_id": "switch.test",
+    "for": None,
+    "from_state": ANY,
+    "id": "0",
+    "idx": "0",
+    "platform": "state",
+    "to_state": ANY,
+}
+
+
+def _wait_for_trigger_branches_action(timeout: int) -> dict[str, Any]:
+    """Return a wait_for_trigger action with on_complete and on_timeout."""
+    return {
+        "wait_for_trigger": {
+            "platform": "state",
+            "entity_id": "switch.test",
+            "to": "off",
+        },
+        "timeout": timeout,
+        "on_complete": {
+            "event": "test_event",
+            "event_data": {
+                "branch": "complete",
+                "remaining": "{{ wait.remaining }}",
+                "to_state": "{{ wait.trigger.to_state.state }}",
+            },
+        },
+        "on_timeout": {"event": "test_event", "event_data": {"branch": "timeout"}},
+    }
+
+
+async def test_wait_for_trigger_on_complete(hass: HomeAssistant) -> None:
+    """Test on_complete actions run when the wait trigger fires."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            _wait_for_trigger_branches_action(5),
+            {"event": "test_event", "event_data": {"branch": "after"}},
+        ]
+    )
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        hass.states.async_set("switch.test", "off")
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["complete", "after"]
+    remaining = events[0].data["remaining"]
+    assert 0.0 < remaining < 5
+    assert events[0].data["to_state"] == "off"
+    variable_wait = {
+        "wait": {
+            "completed": True,
+            "remaining": remaining,
+            "trigger": _WAIT_TRIGGER_SWITCH_OFF,
+        }
+    }
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {
+                        "branch": "complete",
+                        "remaining": remaining,
+                        "to_state": "off",
+                    },
+                },
+                "variables": variable_wait,
+            }
+        ],
+        "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_for_trigger_on_timeout(hass: HomeAssistant) -> None:
+    """Test on_timeout actions run when the wait trigger times out."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            _wait_for_trigger_branches_action(5),
+            {"event": "test_event", "event_data": {"branch": "after"}},
+        ]
+    )
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["timeout", "after"]
+    variable_wait = {"wait": {"completed": False, "trigger": None, "remaining": 0.0}}
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_timeout/0": [
+            {
+                "result": {"event": "test_event", "event_data": {"branch": "timeout"}},
+                "variables": variable_wait,
+            }
+        ],
+        "1": [{"result": {"event": "test_event", "event_data": {"branch": "after"}}}],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_for_trigger_on_complete_when_timeout_fires_too(
+    hass: HomeAssistant,
+) -> None:
+    """Test on_complete runs when the trigger and timeout fire before the step resumes."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(5)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    try:
+        hass.states.async_set("switch.test", "on")
+        hass.async_create_task(script_obj.async_run(context=Context()))
+        await asyncio.wait_for(wait_started_flag.wait(), 1)
+        assert script_obj.is_running
+        # No await in between, so both fire before the wait step resumes.
+        hass.states.async_set("switch.test", "off")
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=5))
+        await hass.async_block_till_done()
+    except AssertionError, TimeoutError:
+        await script_obj.async_stop()
+        raise
+
+    assert not script_obj.is_running
+    assert [event.data["branch"] for event in events] == ["complete"]
+    # remaining 0.0 shows the timeout was handled as well.
+    variable_wait = {
+        "wait": {
+            "completed": True,
+            "remaining": 0.0,
+            "trigger": _WAIT_TRIGGER_SWITCH_OFF,
+        }
+    }
+    expected_trace = {
+        "0": [{"result": variable_wait, "variables": variable_wait}],
+        "0/on_complete/0": [
+            {
+                "result": {
+                    "event": "test_event",
+                    "event_data": {
+                        "branch": "complete",
+                        "remaining": 0.0,
+                        "to_state": "off",
+                    },
+                },
+                "variables": variable_wait,
+            }
+        ],
+    }
+    assert_action_trace(expected_trace)
+
+
+async def test_wait_for_trigger_on_timeout_zero_timeout(hass: HomeAssistant) -> None:
+    """Test on_timeout actions run when the wait trigger has a zero timeout."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(0)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    assert [event.data["branch"] for event in events] == ["timeout"]
+    assert list(trace.trace_get(clear=False)) == ["0", "0/on_timeout/0"]
+
+
+async def test_wait_for_trigger_branches_skipped_when_triggers_disabled(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test neither branch runs when every trigger is disabled."""
+    events = async_capture_events(hass, "test_event")
+    action = _wait_for_trigger_branches_action(5)
+    action["wait_for_trigger"]["enabled"] = False
+    sequence = cv.SCRIPT_SCHEMA([action])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    assert events == []
+    assert "No triggers attached, skipping wait for trigger" in caplog.text
+    assert_action_trace(
+        {
+            "0": [
+                {
+                    "result": {
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": 5.0,
+                        },
+                        "triggers_attached": False,
+                    },
+                    "variables": {
+                        "wait": {"completed": False, "remaining": 5.0, "trigger": None}
+                    },
+                }
+            ],
+        }
+    )
+
+
+async def test_wait_for_trigger_branches_not_run_when_stopped(
+    hass: HomeAssistant,
+) -> None:
+    """Test neither branch runs when the script is stopped while waiting."""
+    events = async_capture_events(hass, "test_event")
+    sequence = cv.SCRIPT_SCHEMA([_wait_for_trigger_branches_action(5)])
+    sequence = await script.async_validate_actions_config(hass, sequence)
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+    wait_started_flag = async_watch_for_action(script_obj, "wait")
+
+    hass.states.async_set("switch.test", "on")
+    hass.async_create_task(script_obj.async_run(context=Context()))
+    await asyncio.wait_for(wait_started_flag.wait(), 1)
+    await script_obj.async_stop()
+    await hass.async_block_till_done()
+
+    assert not script_obj.is_running
+    assert events == []
+
+
+@pytest.mark.parametrize("branch", ["on_complete", "on_timeout"])
+@pytest.mark.parametrize(
+    ("options", "expected_error"),
+    [
+        pytest.param({}, "requires timeout to be set", id="no_timeout"),
+        pytest.param(
+            {"continue_on_timeout": True},
+            "requires timeout to be set",
+            id="no_timeout_continue",
+        ),
+        pytest.param(
+            {"timeout": 5, "continue_on_timeout": False},
+            "cannot be used when continue_on_timeout is false",
+            id="no_continue",
+        ),
+    ],
+)
+def test_wait_for_trigger_branches_invalid(
+    branch: str, options: dict[str, Any], expected_error: str
+) -> None:
+    """Test branches are rejected unless the wait can time out and continue."""
+    action = {
+        "wait_for_trigger": {
+            "platform": "state",
+            "entity_id": "switch.test",
+            "to": "off",
+        },
+        **options,
+        branch: {"event": "test_event"},
+    }
+    with pytest.raises(probatio.Invalid, match=f"{branch} {expected_error}"):
+        cv.SCRIPT_SCHEMA([action])
+
+
+@pytest.mark.parametrize("branch", ["on_complete", "on_timeout"])
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({"timeout": 5}, id="timeout"),
+        pytest.param({"timeout": 0}, id="zero_timeout"),
+        pytest.param({"timeout": 5, "continue_on_timeout": True}, id="continue"),
+    ],
+)
+def test_wait_for_trigger_branches_valid(branch: str, options: dict[str, Any]) -> None:
+    """Test branches are accepted when the wait can time out and continue."""
+    action = {
+        "wait_for_trigger": {
+            "platform": "state",
+            "entity_id": "switch.test",
+            "to": "off",
+        },
+        **options,
+        branch: {"event": "test_event"},
+    }
+    cv.SCRIPT_SCHEMA([action])
+
+
+async def test_wait_for_trigger_branches_referenced(hass: HomeAssistant) -> None:
+    """Test references in on_complete and on_timeout are found."""
+    sequence = cv.SCRIPT_SCHEMA(
+        {
+            "wait_for_trigger": {
+                "platform": "state",
+                "entity_id": ["switch.test"],
+                "to": "off",
+            },
+            "timeout": 5,
+            "on_complete": {
+                "action": "test.script",
+                "target": {
+                    "entity_id": ["light.on_complete"],
+                    "area_id": ["trigger_area"],
+                },
+            },
+            "on_timeout": {
+                "action": "test.script",
+                "target": {
+                    "device_id": ["timeout_device"],
+                    "label_id": ["timeout_label"],
+                },
+            },
+        }
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    assert script_obj.referenced_entities == {"switch.test", "light.on_complete"}
+    assert script_obj.referenced_devices == {"timeout_device"}
+    assert script_obj.referenced_areas == {"trigger_area"}
+    assert script_obj.referenced_labels == {"timeout_label"}
 
 
 @pytest.mark.parametrize(
@@ -1896,7 +2284,12 @@ async def test_wait_for_trigger_bad(
             "0": [
                 {
                     "result": {
-                        "wait": {"completed": False, "trigger": None, "remaining": None}
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": None,
+                        },
+                        "triggers_attached": False,
                     },
                     "variables": {
                         "wait": {"completed": False, "remaining": None, "trigger": None}
@@ -1941,7 +2334,12 @@ async def test_wait_for_trigger_generated_exception(
             "0": [
                 {
                     "result": {
-                        "wait": {"completed": False, "trigger": None, "remaining": None}
+                        "wait": {
+                            "completed": False,
+                            "trigger": None,
+                            "remaining": None,
+                        },
+                        "triggers_attached": False,
                     },
                     "variables": {
                         "wait": {"completed": False, "remaining": None, "trigger": None}
@@ -5714,7 +6112,17 @@ async def test_update_logger(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test updating logger."""
-    sequence = cv.SCRIPT_SCHEMA({"event": "test_event"})
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            {"event": "test_event"},
+            {
+                "wait_for_trigger": {"platform": "event", "event_type": "test_event"},
+                "timeout": 0,
+                "on_complete": {"event": "test_event"},
+                "on_timeout": {"event": "test_event"},
+            },
+        ]
+    )
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
     await script_obj.async_run(context=Context())
@@ -5724,6 +6132,9 @@ async def test_update_logger(
 
     log_name = "testing.123"
     script_obj.update_logger(logging.getLogger(log_name))
+    wait_data = script_obj._wait_for_trigger_data[1]
+    assert wait_data["on_complete"]._logger.name == log_name
+    assert wait_data["on_timeout"]._logger.name == log_name
 
     await script_obj.async_run(context=Context())
     await hass.async_block_till_done()
@@ -5931,7 +6342,10 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: {
             "wait_for_trigger": [
                 {"platform": "event", "event_type": "wait_for_trigger_event"}
-            ]
+            ],
+            "timeout": 5,
+            "on_complete": [templated_device_action("on_complete_event")],
+            "on_timeout": [templated_device_action("on_timeout_event")],
         },
         cv.SCRIPT_ACTION_VARIABLES: {"variables": {"hello": "world"}},
         cv.SCRIPT_ACTION_STOP: {"stop": "Stop it right there buddy..."},
@@ -5961,7 +6375,7 @@ async def test_validate_action_config(
         cv.SCRIPT_ACTION_DEVICE_AUTOMATION: [[]],
         cv.SCRIPT_ACTION_REPEAT: [["repeat", "sequence", 0]],
         cv.SCRIPT_ACTION_CHOOSE: [["choose", 0, "sequence", 0], ["default", 0]],
-        cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: None,
+        cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER: [["on_complete", 0], ["on_timeout", 0]],
         cv.SCRIPT_ACTION_IF: None,
         cv.SCRIPT_ACTION_PARALLEL: None,
         cv.SCRIPT_ACTION_SEQUENCE: None,
@@ -6234,6 +6648,440 @@ async def test_platform_async_validate_action_config(hass: HomeAssistant) -> Non
     ) as device_automation_validate_action_mock:
         await script.async_validate_action_config(hass, config)
         device_automation_validate_action_mock.assert_awaited()
+
+
+_VALID_ACTION = {"event": "test_event"}
+_VALID_CONDITION = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+_VALID_TRIGGER = {"trigger": "event", "event_type": "test_event"}
+_INVALID_CONDITION = {
+    "condition": "state",
+    "entity_id": "0123456789abcdef0123456789abcdef",
+    "state": "on",
+}
+_INVALID_CONDITION_ERROR = (
+    "Unknown entity registry entry 0123456789abcdef0123456789abcdef"
+)
+_INVALID_TRIGGER = {"trigger": "non_existing"}
+_INVALID_TRIGGER_ERROR = "Invalid trigger 'non_existing' specified"
+_INVALID_DEVICE_ACTION = {"device_id": "abc", "domain": "light", "type": "turn_on"}
+_INVALID_DEVICE_ACTION_ERROR = "Unknown device 'abc'"
+_NESTED_INVALID_TRIGGER = {
+    "if": [],
+    "then": {
+        "choose": {
+            "conditions": [],
+            "sequence": {
+                "repeat": {
+                    "count": 2,
+                    "sequence": {
+                        "parallel": [
+                            [
+                                {
+                                    "sequence": {
+                                        "if": [],
+                                        "then": [],
+                                        "else": {"wait_for_trigger": _INVALID_TRIGGER},
+                                    }
+                                }
+                            ]
+                        ]
+                    },
+                }
+            },
+        }
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("actions", "expected_exception", "expected_error", "expected_path"),
+    [
+        pytest.param(
+            [_VALID_ACTION, _INVALID_CONDITION],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [1],
+            id="action_list",
+        ),
+        pytest.param(
+            [{"if": [_VALID_CONDITION, _INVALID_CONDITION], "then": []}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "if", 1],
+            id="if",
+        ),
+        pytest.param(
+            [{"if": [], "then": [_VALID_ACTION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "then", 1],
+            id="then",
+        ),
+        pytest.param(
+            [{"if": [], "then": [], "else": [_VALID_ACTION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "else", 1],
+            id="else",
+        ),
+        pytest.param(
+            [
+                {
+                    "choose": [
+                        {"conditions": [], "sequence": []},
+                        {"conditions": [_INVALID_CONDITION], "sequence": []},
+                    ]
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "choose", 1, "conditions", 0],
+            id="choose_list_conditions",
+        ),
+        pytest.param(
+            [
+                {
+                    "choose": [
+                        {"conditions": [], "sequence": []},
+                        {"conditions": [], "sequence": [_INVALID_CONDITION]},
+                    ]
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "choose", 1, "sequence", 0],
+            id="choose_list_sequence",
+        ),
+        pytest.param(
+            [{"choose": {"conditions": _INVALID_CONDITION, "sequence": []}}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "choose", 0, "conditions", 0],
+            id="choose_single_conditions",
+        ),
+        pytest.param(
+            [{"choose": {"conditions": [], "sequence": _INVALID_CONDITION}}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "choose", 0, "sequence", 0],
+            id="choose_single_sequence",
+        ),
+        pytest.param(
+            [{"choose": [], "default": [_VALID_ACTION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "default", 1],
+            id="choose_default",
+        ),
+        pytest.param(
+            [{"repeat": {"while": [_INVALID_CONDITION], "sequence": []}}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "repeat", "while", 0],
+            id="repeat_while",
+        ),
+        pytest.param(
+            [{"repeat": {"until": [_INVALID_CONDITION], "sequence": []}}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "repeat", "until", 0],
+            id="repeat_until",
+        ),
+        pytest.param(
+            [{"repeat": {"count": 2, "sequence": [_INVALID_CONDITION]}}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "repeat", "sequence", 0],
+            id="repeat_sequence",
+        ),
+        pytest.param(
+            [{"parallel": [_VALID_ACTION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "parallel", 1, "sequence", 0],
+            id="parallel_action",
+        ),
+        pytest.param(
+            [{"parallel": [[_VALID_ACTION, _INVALID_CONDITION]]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "parallel", 0, "sequence", 1],
+            id="parallel_action_list",
+        ),
+        pytest.param(
+            [{"parallel": [{"sequence": [_VALID_ACTION, _INVALID_CONDITION]}]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "parallel", 0, "sequence", 1],
+            id="parallel_sequence",
+        ),
+        pytest.param(
+            [{"sequence": [_VALID_ACTION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "sequence", 1],
+            id="sequence",
+        ),
+        pytest.param(
+            [{"wait_for_trigger": [_VALID_TRIGGER, _INVALID_TRIGGER]}],
+            probatio.Invalid,
+            _INVALID_TRIGGER_ERROR,
+            [0, "wait_for_trigger", 1],
+            id="wait_for_trigger",
+        ),
+        pytest.param(
+            [{"wait_for_trigger": [{"trigger": "numeric_state", "above": 1}]}],
+            probatio.MultipleInvalid,
+            "required key not provided",
+            [0, "wait_for_trigger", 0, "entity_id"],
+            id="wait_for_trigger_platform_path",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [_VALID_CONDITION, _INVALID_CONDITION],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="condition_and",
+        ),
+        pytest.param(
+            [{"or": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="condition_or_shorthand",
+        ),
+        pytest.param(
+            [_NESTED_INVALID_TRIGGER],
+            probatio.Invalid,
+            _INVALID_TRIGGER_ERROR,
+            [
+                *(0, "then"),
+                *(0, "choose", 0, "sequence"),
+                *(0, "repeat", "sequence"),
+                *(0, "parallel", 0, "sequence"),
+                *(0, "sequence"),
+                *(0, "else"),
+                *(0, "wait_for_trigger"),
+                0,
+            ],
+            id="nested_7_levels",
+        ),
+        pytest.param(
+            [_VALID_ACTION, _INVALID_DEVICE_ACTION],
+            InvalidDeviceAutomationConfig,
+            _INVALID_DEVICE_ACTION_ERROR,
+            [1],
+            id="device_action",
+        ),
+        pytest.param(
+            [{"if": [], "then": [{"parallel": [_INVALID_DEVICE_ACTION]}]}],
+            InvalidDeviceAutomationConfig,
+            _INVALID_DEVICE_ACTION_ERROR,
+            [0, "then", 0, "parallel", 0, "sequence", 0],
+            id="nested_device_action",
+        ),
+    ],
+)
+async def test_validate_actions_config_error_path(
+    hass: HomeAssistant,
+    actions: list[dict[str, Any]],
+    expected_exception: type[probatio.Invalid],
+    expected_error: str,
+    expected_path: list[str | int],
+) -> None:
+    """Test a probatio.Invalid error is located in the validated actions."""
+    config = cv.SCRIPT_SCHEMA(actions)
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await script.async_validate_actions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert exc_info.value.error_message == expected_error
+    assert exc_info.value.path == expected_path
+
+
+@pytest.mark.parametrize(
+    ("actions", "expected_exception", "expected_error"),
+    [
+        pytest.param(
+            [{"repeat": {"while": [{"condition": "non_existing"}], "sequence": []}}],
+            HomeAssistantError,
+            'Invalid condition "non_existing" specified',
+            id="nested_condition",
+        ),
+    ],
+)
+async def test_validate_actions_config_homeassistant_error(
+    hass: HomeAssistant,
+    actions: list[dict[str, Any]],
+    expected_exception: type[HomeAssistantError],
+    expected_error: str,
+) -> None:
+    """Test a HomeAssistantError keeps its type and message."""
+    config = cv.SCRIPT_SCHEMA(actions)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await script.async_validate_actions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert str(exc_info.value) == expected_error
+
+
+@pytest.mark.parametrize(
+    ("action_type", "action", "expected_key"),
+    [
+        pytest.param(cv.SCRIPT_ACTION_IF, {"then": []}, "if", id="if"),
+        pytest.param(cv.SCRIPT_ACTION_IF, {"if": []}, "then", id="then"),
+        pytest.param(
+            cv.SCRIPT_ACTION_CHOOSE,
+            {"choose": [{"sequence": []}]},
+            "conditions",
+            id="choose_conditions",
+        ),
+        pytest.param(
+            cv.SCRIPT_ACTION_CHOOSE,
+            {"choose": [{"conditions": []}]},
+            "sequence",
+            id="choose_sequence",
+        ),
+        pytest.param(
+            cv.SCRIPT_ACTION_PARALLEL,
+            {"parallel": [{"sequence": []}, {}]},
+            "sequence",
+            id="parallel_sequence",
+        ),
+        pytest.param(
+            cv.SCRIPT_ACTION_REPEAT,
+            {"repeat": {"count": 2}},
+            "sequence",
+            id="repeat_sequence",
+        ),
+        pytest.param(cv.SCRIPT_ACTION_SEQUENCE, {}, "sequence", id="sequence"),
+        pytest.param(
+            cv.SCRIPT_ACTION_WAIT_FOR_TRIGGER,
+            {},
+            "wait_for_trigger",
+            id="wait_for_trigger",
+        ),
+    ],
+)
+async def test_validate_action_config_missing_required_block(
+    hass: HomeAssistant, action_type: str, action: dict[str, Any], expected_key: str
+) -> None:
+    """Test a block required by the schema is not skipped when it is missing."""
+    with (
+        patch(
+            "homeassistant.helpers.config_validation.determine_script_action",
+            return_value=action_type,
+        ),
+        pytest.raises(KeyError) as exc_info,
+    ):
+        await script.async_validate_action_config(hass, action)
+
+    assert exc_info.value.args == (expected_key,)
+
+
+@pytest.mark.parametrize(
+    ("action", "expected_exception", "expected_error"),
+    [
+        pytest.param(
+            {
+                "if": [_INVALID_CONDITION],
+                "then": [_INVALID_DEVICE_ACTION],
+                "else": [{"wait_for_trigger": [_INVALID_TRIGGER]}],
+            },
+            probatio.Invalid,
+            f"{_INVALID_CONDITION_ERROR} at '[0].if[0]'",
+            id="if_before_then",
+        ),
+        pytest.param(
+            {
+                "if": [],
+                "then": [_INVALID_DEVICE_ACTION],
+                "else": [{"wait_for_trigger": [_INVALID_TRIGGER]}],
+            },
+            InvalidDeviceAutomationConfig,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].then[0]'",
+            id="then_before_else",
+        ),
+        pytest.param(
+            {
+                "choose": [
+                    {"conditions": [_INVALID_CONDITION], "sequence": []},
+                ],
+                "default": [_INVALID_DEVICE_ACTION],
+            },
+            InvalidDeviceAutomationConfig,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].default[0]'",
+            id="choose_default_before_options",
+        ),
+        pytest.param(
+            {
+                "choose": [
+                    {
+                        "conditions": [_INVALID_CONDITION],
+                        "sequence": [_INVALID_DEVICE_ACTION],
+                    },
+                ],
+            },
+            probatio.Invalid,
+            f"{_INVALID_CONDITION_ERROR} at '[0].choose[0].conditions[0]'",
+            id="choose_conditions_before_sequence",
+        ),
+        pytest.param(
+            {
+                "choose": [
+                    {"conditions": [], "sequence": [_INVALID_DEVICE_ACTION]},
+                    {"conditions": [_INVALID_CONDITION], "sequence": []},
+                ],
+            },
+            InvalidDeviceAutomationConfig,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].choose[0].sequence[0]'",
+            id="choose_option_sequence_before_next_option_conditions",
+        ),
+        pytest.param(
+            {
+                "repeat": {
+                    "until": [_INVALID_CONDITION],
+                    "sequence": [_INVALID_DEVICE_ACTION],
+                }
+            },
+            probatio.Invalid,
+            f"{_INVALID_CONDITION_ERROR} at '[0].repeat.until[0]'",
+            id="repeat_until_before_sequence",
+        ),
+        pytest.param(
+            {
+                "parallel": [
+                    {"sequence": [_INVALID_DEVICE_ACTION]},
+                    {"sequence": [{"wait_for_trigger": [_INVALID_TRIGGER]}]},
+                ]
+            },
+            InvalidDeviceAutomationConfig,
+            f"{_INVALID_DEVICE_ACTION_ERROR} at '[0].parallel[0].sequence[0]'",
+            id="parallel_branches_in_order",
+        ),
+    ],
+)
+async def test_validate_action_config_first_error(
+    hass: HomeAssistant,
+    action: dict[str, Any],
+    expected_exception: type[Exception],
+    expected_error: str,
+) -> None:
+    """Test which error is raised when several nested blocks are invalid."""
+    config = cv.SCRIPT_SCHEMA([action])
+
+    with pytest.raises(expected_exception) as exc_info:
+        await script.async_validate_actions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert str(exc_info.value) == expected_error
 
 
 async def test_stop_action(
@@ -7021,7 +7869,7 @@ async def test_conversation_response_not_set(
     script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
 
     result = await script_obj.async_run(context=Context())
-    assert result.conversation_response is UNDEFINED
+    assert result.conversation_response is Undefined
 
     assert_action_trace({})
 
@@ -7479,6 +8327,46 @@ async def test_async_unload_clears_if_data(hass: HomeAssistant) -> None:
     else_unload.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("present", "absent"),
+    [
+        pytest.param(["on_complete", "on_timeout"], [], id="both"),
+        pytest.param(["on_complete"], ["on_timeout"], id="on_complete_only"),
+        pytest.param(["on_timeout"], ["on_complete"], id="on_timeout_only"),
+    ],
+)
+async def test_async_unload_clears_wait_for_trigger_data(
+    hass: HomeAssistant, present: list[str], absent: list[str]
+) -> None:
+    """Test that async_unload unloads wait_for_trigger branch sub-scripts."""
+    sequence = cv.SCRIPT_SCHEMA(
+        [
+            {
+                "wait_for_trigger": {"trigger": "event", "event_type": "never"},
+                "timeout": 0,
+                **{branch: [{"event": f"{branch}_event"}] for branch in present},
+            },
+        ]
+    )
+    script_obj = script.Script(hass, sequence, "Test Name", "test_domain")
+
+    wait_data = await script_obj._async_get_wait_for_trigger_data(0)
+
+    assert len(script_obj._wait_for_trigger_data) == 1
+    assert all(wait_data[branch] is None for branch in absent)
+
+    with ExitStack() as stack:
+        unload_mocks = [
+            stack.enter_context(mock.patch.object(wait_data[branch], "_async_unload"))
+            for branch in present
+        ]
+        await script_obj.async_unload()
+
+    assert len(script_obj._wait_for_trigger_data) == 0
+    for unload_mock in unload_mocks:
+        unload_mock.assert_called_once()
+
+
 async def test_async_unload_clears_parallel_scripts(hass: HomeAssistant) -> None:
     """Test that async_unload unloads parallel sub-scripts."""
     sequence = cv.SCRIPT_SCHEMA(
@@ -7658,3 +8546,37 @@ async def test_async_unload_blocks_new_runs_during_stop(
 
     assert not script_obj.is_running
     assert script_id not in hass.data[script.DATA_SCRIPTS]
+
+
+async def test_validate_action_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated nested blocks are in the result, not in the action given."""
+    condition = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+    config = {
+        "choose": [
+            {
+                "conditions": [condition],
+                "sequence": [{"if": [condition], "then": [{"delay": 1}]}],
+            }
+        ],
+        "default": [{"delay": 1}],
+    }
+
+    validated = await script.async_validate_action_config(hass, config)
+
+    validated_condition = {**condition, "entity_id": ["light.kitchen"]}
+    assert validated == {
+        "choose": [
+            {
+                "conditions": [validated_condition],
+                "sequence": [{"if": [validated_condition], "then": [{"delay": 1}]}],
+            }
+        ],
+        "default": [{"delay": 1}],
+    }
+    assert list(validated) == ["choose", "default"]
+    assert config["choose"][0]["conditions"] == [condition]
+    assert config["choose"][0]["sequence"] == [
+        {"if": [condition], "then": [{"delay": 1}]}
+    ]

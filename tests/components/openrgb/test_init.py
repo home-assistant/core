@@ -1,6 +1,7 @@
 """Tests for the OpenRGB integration init."""
 
 import copy
+import errno
 import socket
 from unittest.mock import MagicMock
 
@@ -196,6 +197,10 @@ async def test_remove_config_entry_device_with_multiple_identifiers(
         (ControllerParsingError, ConfigEntryState.SETUP_RETRY),
         (TimeoutError, ConfigEntryState.SETUP_RETRY),
         (socket.gaierror, ConfigEntryState.SETUP_RETRY),
+        (
+            OSError(errno.EHOSTUNREACH, "Host is unreachable"),
+            ConfigEntryState.SETUP_RETRY,
+        ),
         (SDKVersionError, ConfigEntryState.SETUP_RETRY),
         (RuntimeError("Test error"), ConfigEntryState.SETUP_RETRY),
     ],
@@ -263,11 +268,22 @@ async def test_reconnection_on_update_failure(
     assert state.state == STATE_ON
 
 
+@pytest.mark.parametrize(
+    "connect_exception",
+    [
+        pytest.param(ConnectionRefusedError(), id="connection_refused"),
+        pytest.param(
+            OSError(errno.EHOSTUNREACH, "Host is unreachable"), id="host_unreachable"
+        ),
+    ],
+)
 async def test_reconnection_fails_second_attempt(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_openrgb_client: MagicMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    connect_exception: Exception,
 ) -> None:
     """Test that coordinator fails when reconnection also fails."""
     mock_config_entry.add_to_hass(hass)
@@ -292,7 +308,7 @@ async def test_reconnection_fails_second_attempt(
     ]
 
     # Simulate connect raising an exception to mimic failed reconnection
-    mock_openrgb_client.connect.side_effect = ConnectionRefusedError()
+    mock_openrgb_client.connect.side_effect = connect_exception
 
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -302,6 +318,8 @@ async def test_reconnection_fails_second_attempt(
     state = hass.states.get("light.ene_dram")
     assert state
     assert state.state == STATE_UNAVAILABLE
+    # A connection failure is expected, not an unexpected error with a traceback
+    assert "Unexpected error fetching" not in caplog.text
 
     # Verify that disconnect and connect were called (reconnection was attempted)
     mock_openrgb_client.disconnect.assert_called_once()
@@ -571,6 +589,7 @@ async def test_migrate_hid_device_key(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     # Registered by version 1, on a path that has since changed
     legacy_key = _key(mock_config_entry, "IO2105F28204577       ", "HID: /dev/hidraw14")
@@ -622,6 +641,7 @@ async def test_migrate_i2c_device_key(
 ) -> None:
     """Test that a version 1 I2C key has its bus replaced and its address kept."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     legacy_key = _key(mock_config_entry, "SERIAL123", "I2C: i2c-1, address 0x70")
     legacy_entity = entity_registry.async_get_or_create(
@@ -671,6 +691,7 @@ async def test_migrate_leaves_other_keys_alone(
 ) -> None:
     """Test that a key is only rewritten when it has both a serial and an unstable part."""
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     legacy_key = _key(mock_config_entry, legacy_serial, legacy_location)
     legacy_entity = entity_registry.async_get_or_create(
@@ -704,6 +725,7 @@ async def test_migrate_keeps_existing_duplicate(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     stable_key = _key(mock_config_entry, "IO2105F28204577", "hid_0")
     legacy_key = _key(mock_config_entry, "IO2105F28204577       ", "HID: /dev/hidraw14")
@@ -748,6 +770,7 @@ async def test_migrate_ignores_non_device_keys(
     location, so they are not in the six part device shape.
     """
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     profile_key = UID_SEPARATOR.join([mock_config_entry.entry_id, "profile"])
     profile_entity = entity_registry.async_get_or_create(
@@ -802,6 +825,7 @@ async def test_migrate_device_with_two_openrgb_identifiers(
     ]
 
     mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=1)
 
     first = _key(mock_config_entry, "IO2105F28204577", "HID: /dev/hidraw14")
     second = _key(mock_config_entry, "382042V02105657", "USB: 1-8.2.2.1.1")

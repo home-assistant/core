@@ -1491,6 +1491,78 @@ async def test_update_supervisor_progress(
     assert hass.states.get(entity_id).attributes.get("in_progress") is False
 
 
+async def test_update_supervisor_progress_failed_update(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+) -> None:
+    """Test in_progress ends when a Supervisor self-update fails.
+
+    Supervisor does not restart after a failed update, so the installed
+    version never changes.
+    """
+    config_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    config_entry.add_to_hass(hass)
+
+    with patch.dict(os.environ, MOCK_ENVIRON):
+        assert await async_setup_component(
+            hass,
+            DOMAIN,
+            {"hassio": {}},
+        )
+    await hass.async_block_till_done()
+
+    client = await hass_supervisor_ws_client()
+    message_id = 0
+    job_uuid = uuid4().hex
+    entity_id = "update.home_assistant_supervisor_update"
+
+    def make_job_message(done: bool, errors: list[dict[str, Any]]) -> dict[str, Any]:
+        nonlocal message_id
+        message_id += 1
+        return {
+            "id": message_id,
+            "type": "supervisor/event",
+            "data": {
+                "event": "job",
+                "data": {
+                    "uuid": job_uuid,
+                    "created": "2025-09-29T00:00:00.000000+00:00",
+                    "name": "supervisor_update",
+                    "reference": None,
+                    "progress": 5,
+                    "done": done,
+                    "stage": None,
+                    "extra": None,
+                    "errors": errors,
+                },
+            },
+        }
+
+    await client.send_json(make_job_message(done=False, errors=[]))
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes.get("in_progress") is True
+
+    await client.send_json(
+        make_job_message(
+            done=True,
+            errors=[
+                {
+                    "type": "SupervisorUpdateError",
+                    "message": "Update of Supervisor failed",
+                    "stage": None,
+                }
+            ],
+        )
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes.get("in_progress") is False
+    assert hass.states.get(entity_id).state == "on"
+
+
 async def test_update_supervisor_stays_in_progress_until_restart(
     hass: HomeAssistant,
     hass_supervisor_ws_client: WebSocketGenerator,
@@ -1870,8 +1942,8 @@ async def test_release_notes_between_versions(
         }
     )
     result = await client.receive_json()
-    assert "Old updates" not in result["result"]
-    assert "New updates" in result["result"]
+    assert "Old updates" not in result["result"]["release_notes"]
+    assert "New updates" in result["result"]["release_notes"]
 
 
 async def test_release_notes_full(
@@ -1906,8 +1978,8 @@ async def test_release_notes_full(
         }
     )
     result = await client.receive_json()
-    assert "Old updates" in result["result"]
-    assert "New updates" in result["result"]
+    assert "Old updates" in result["result"]["release_notes"]
+    assert "New updates" in result["result"]["release_notes"]
 
     # Update entity without update should returns full changelog
     await client.send_json(
@@ -1918,7 +1990,7 @@ async def test_release_notes_full(
         }
     )
     result = await client.receive_json()
-    assert result["result"] == full_changelog
+    assert result["result"]["release_notes"] == full_changelog
 
 
 async def test_os_release_notes(
@@ -1949,7 +2021,7 @@ async def test_os_release_notes(
     )
     result = await client.receive_json()
     assert (
-        result["result"] == "<ha-alert alert-type='info'>"
+        result["result"]["release_notes"] == "<ha-alert alert-type='info'>"
         "A reboot is required after install for the update to take effect."
         "</ha-alert>\n"
     )
@@ -1986,7 +2058,7 @@ async def test_not_release_notes(
         }
     )
     result = await client.receive_json()
-    assert result["result"] is None
+    assert result["result"]["release_notes"] is None
 
 
 async def test_no_os_entity(
@@ -2031,7 +2103,7 @@ async def test_setting_up_core_update_when_addon_fails(
 
     # There is a REQUEST_REFRESH_DELAYs cooldown on the debouncer
     async_fire_time_changed(
-        hass, dt_util.now() + timedelta(seconds=REQUEST_REFRESH_DELAY)
+        hass, dt_util.utcnow() + timedelta(seconds=REQUEST_REFRESH_DELAY)
     )
     await hass.async_block_till_done()
 

@@ -32,9 +32,10 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -71,6 +72,7 @@ AC_FAN_SPEED_TO_FAN_SPEED = {
     AcFanSpeed.HIGH: FAN_HIGH,
     AcFanSpeed.POWERFUL: FAN_FOCUS,
     AcFanSpeed.TURBO: FAN_TURBO,
+    AcFanSpeed.INTELLIGENT_AUTO_0: FAN_INTELLIGENT_AUTO,
     AcFanSpeed.INTELLIGENT_AUTO_1: FAN_INTELLIGENT_AUTO,
     AcFanSpeed.INTELLIGENT_AUTO_2: FAN_INTELLIGENT_AUTO,
     AcFanSpeed.INTELLIGENT_AUTO_3: FAN_INTELLIGENT_AUTO,
@@ -263,7 +265,7 @@ class Airtouch5AC(Airtouch5ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             _LOGGER.debug("Argument `temperature` is missing in set_temperature")
             return
 
@@ -376,7 +378,7 @@ class Airtouch5Zone(Airtouch5ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
 
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             _LOGGER.debug("Argument `temperature` is missing in set_temperature")
             return
 

@@ -23,16 +23,17 @@ from pytest_homeassistant.common import (
 from pytest_unordered import unordered
 
 from homeassistant.components import automation
-from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
+from homeassistant.components.device_automation import (
+    DEVICE_TRIGGER_BASE_SCHEMA,
+    InvalidDeviceAutomationConfig,
+)
 from homeassistant.components.sun import DOMAIN as SUN_DOMAIN
 from homeassistant.components.system_health import DOMAIN as SYSTEM_HEALTH_DOMAIN
 from homeassistant.components.tag import DOMAIN as TAG_DOMAIN
 from homeassistant.components.text import DOMAIN as TEXT_DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_LABEL_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_ENTITY_ID,
+    CONF_EXCLUDE,
     CONF_FOR,
     CONF_OPTIONS,
     CONF_PLATFORM,
@@ -42,6 +43,8 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
     UnitOfTemperature,
 )
 from homeassistant.core import (
@@ -67,6 +70,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.template import Template
@@ -138,7 +142,7 @@ async def _arm_numerical_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.numerical",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_id},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_id},
         CONF_OPTIONS: options,
     }
     log = logging.getLogger(__name__)
@@ -191,6 +195,77 @@ async def test_bad_trigger_platform(hass: HomeAssistant) -> None:
     with pytest.raises(probatio.Invalid) as ex:
         await async_validate_trigger_config(hass, [{"platform": "not_a_platform"}])
     assert "Invalid trigger 'not_a_platform' specified" in str(ex)
+
+
+@pytest.mark.parametrize(
+    ("trigger_config", "expected_exception", "expected_error", "expected_path"),
+    [
+        pytest.param(
+            [{"platform": "not_a_platform"}],
+            probatio.Invalid,
+            "Invalid trigger 'not_a_platform' specified",
+            [0],
+            id="unknown_platform",
+        ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "automation"},
+            ],
+            probatio.Invalid,
+            "Integration 'automation' does not provide trigger support",
+            [2],
+            id="no_trigger_support",
+        ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "state", "entity_id": "0123456789abcdef0123456789abcdef"},
+            ],
+            probatio.Invalid,
+            "Unknown entity registry entry 0123456789abcdef0123456789abcdef",
+            [1],
+            id="platform_validator",
+        ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "numeric_state", "above": 1},
+            ],
+            probatio.MultipleInvalid,
+            "required key not provided",
+            [1, "entity_id"],
+            id="platform_schema_path",
+        ),
+        pytest.param(
+            [
+                {"platform": "event", "event_type": "test_event"},
+                {"platform": "device", "domain": "light", "device_id": "abc"},
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [1],
+            id="device_automation",
+        ),
+    ],
+)
+async def test_validate_trigger_config_error_path(
+    hass: HomeAssistant,
+    trigger_config: list[ConfigType],
+    expected_exception: type[probatio.Invalid],
+    expected_error: str,
+    expected_path: list[str | int],
+) -> None:
+    """Test a probatio.Invalid error is located in the validated triggers."""
+    config = cv.TRIGGER_SCHEMA(trigger_config)
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await async_validate_trigger_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert exc_info.value.error_message == expected_error
+    assert exc_info.value.path == expected_path
 
 
 async def test_trigger_subtype(hass: HomeAssistant) -> None:
@@ -1105,6 +1180,398 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
     assert result == config_old_style
 
 
+def _fire_state_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire a state trigger."""
+    hass.states.async_set("light.test", "on")
+
+
+def _fire_event_trigger(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Fire an event trigger."""
+    hass.bus.async_fire("test_event")
+
+
+def _fire_time_pattern_trigger(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Fire a time pattern trigger."""
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+
+
+@pytest.mark.parametrize(
+    ("trigger", "fire_trigger"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}},
+            _fire_state_trigger,
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "event", "options": {"event_type": "test_event"}},
+            _fire_event_trigger,
+            id="event",
+        ),
+        pytest.param(
+            {"trigger": "time_pattern", "options": {"minutes": "*"}},
+            _fire_time_pattern_trigger,
+            id="time_pattern",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("base_keys", "expected_data"),
+    [
+        pytest.param({}, [{"name": "not set"}], id="no_base_keys"),
+        pytest.param(
+            {"variables": {"name": "from_trigger"}},
+            [{"name": "from_trigger"}],
+            id="variables",
+        ),
+        pytest.param({"enabled": True}, [{"name": "not set"}], id="enabled"),
+        pytest.param({"enabled": False}, [], id="disabled"),
+        pytest.param(
+            {"enabled": "{{ 3 == 3 }}"}, [{"name": "not set"}], id="enabled_template"
+        ),
+        pytest.param({"enabled": "{{ 3 == 4 }}"}, [], id="disabled_template"),
+        pytest.param(
+            {
+                "alias": "Test trigger",
+                "id": "test_id",
+                "variables": {"name": "{{ trigger.id }}"},
+                "enabled": "{{ 3 == 3 }}",
+            },
+            [{"name": "test_id"}],
+            id="all_base_keys",
+        ),
+    ],
+)
+async def test_legacy_trigger_new_style_config_base_keys(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    service_calls: list[ServiceCall],
+    trigger: ConfigType,
+    fire_trigger: Callable[[HomeAssistant, FrozenDateTimeFactory], None],
+    base_keys: ConfigType,
+    expected_data: list[dict[str, Any]],
+) -> None:
+    """Test the base keys of old-style triggers with new-style configs."""
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "test",
+                "triggers": {**trigger, **base_keys},
+                "actions": {
+                    "action": "test.automation",
+                    "data": {"name": "{{ name | default('not set') }}"},
+                },
+            }
+        },
+    )
+    assert hass.states.get("automation.test").state == STATE_ON
+
+    fire_trigger(hass, freezer)
+    await hass.async_block_till_done()
+
+    assert [service_call.data for service_call in service_calls] == expected_data
+
+    # Detach the trigger, the time pattern trigger would leave a timer behind
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "automation.test"}, blocking=True
+    )
+
+
+@pytest.mark.parametrize(
+    "trigger_config",
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"entity_id": "light.test"}}, id="state"
+        ),
+        pytest.param({"trigger": "time", "options": {"at": "10:00:00"}}, id="time"),
+        pytest.param({"trigger": "sun", "options": {"event": "sunset"}}, id="sun"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("top_level", "options", "expected_paths"),
+    [
+        pytest.param({}, {"alias": "inner"}, [[0, "options", "alias"]], id="alias"),
+        pytest.param({}, {"enabled": False}, [[0, "options", "enabled"]], id="enabled"),
+        pytest.param({}, {"id": "inner"}, [[0, "options", "id"]], id="id"),
+        pytest.param(
+            {},
+            {"variables": {"name": "inner"}},
+            [[0, "options", "variables"]],
+            id="variables",
+        ),
+        pytest.param({}, {"note": "inner"}, [[0, "options", "note"]], id="note"),
+        pytest.param({}, {"alias": 5}, [[0, "options", "alias"]], id="invalid_alias"),
+        pytest.param(
+            {"alias": "outer", "id": "outer", "enabled": True},
+            {"alias": "inner", "id": "inner", "enabled": False},
+            [[0, "options", "alias"], [0, "options", "id"], [0, "options", "enabled"]],
+            id="also_at_top_level",
+        ),
+    ],
+)
+async def test_base_key_not_valid_in_options(
+    hass: HomeAssistant,
+    trigger_config: ConfigType,
+    top_level: ConfigType,
+    options: ConfigType,
+    expected_paths: list[list[str | int]],
+) -> None:
+    """Test old-style and new-style triggers reject the base keys in options."""
+    config = {
+        **trigger_config,
+        **top_level,
+        "options": {**trigger_config["options"], **options},
+    }
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == [
+        (probatio.ExtraKeysInvalid, path, "not a valid option")
+        for path in expected_paths
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"trigger": "state", "options": {"platform": "time", "at": "10:00:00"}},
+            [
+                (probatio.ExtraKeysInvalid, [0, "options", "at"], "not a valid option"),
+                (
+                    probatio.RequiredFieldInvalid,
+                    [0, "options", "entity_id"],
+                    "required key not provided",
+                ),
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                ),
+            ],
+            id="state_with_fields_of_time",
+        ),
+        pytest.param(
+            {
+                "trigger": "state",
+                "options": {"platform": "time", "entity_id": "light.test"},
+            },
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="state",
+        ),
+        pytest.param(
+            {"trigger": "sun", "options": {"platform": "time", "event": "sunset"}},
+            [
+                (
+                    probatio.ExtraKeysInvalid,
+                    [0, "options", "platform"],
+                    "not a valid option",
+                )
+            ],
+            id="sun",
+        ),
+    ],
+)
+async def test_platform_not_valid_in_options(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[type[probatio.Invalid], list[str | int], str]],
+) -> None:
+    """Test platform in options does not change the trigger which is validated."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA([config]))
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == expected_errors
+
+
+class _MockLegacySchemaTriggerPlatform:
+    """Mock legacy trigger platform with a schema."""
+
+    TRIGGER_SCHEMA = cv.TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("option_1"): str,
+            probatio.Optional("option_2"): int,
+        }
+    )
+
+
+class _MockLegacyValidatorTriggerPlatform:
+    """Mock legacy trigger platform with a validator."""
+
+    @staticmethod
+    async def async_validate_trigger_config(
+        hass: HomeAssistant, config: ConfigType
+    ) -> ConfigType:
+        """Validate config."""
+        return _MockLegacySchemaTriggerPlatform.TRIGGER_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    "platform",
+    [
+        pytest.param(_MockLegacySchemaTriggerPlatform, id="schema"),
+        pytest.param(_MockLegacyValidatorTriggerPlatform, id="validator"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": 1, "option_2": "x"}},
+            [
+                ([0, "options", "option_1"], "expected str at '[0].options.option_1'"),
+                ([0, "options", "option_2"], "expected int at '[0].options.option_2'"),
+            ],
+            id="multiple_fields_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "unknown": 1}},
+            [
+                (
+                    [0, "options", "unknown"],
+                    "not a valid option at '[0].options.unknown'",
+                )
+            ],
+            id="unknown_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+    ],
+)
+async def test_legacy_platform_new_style_config_error_paths(
+    hass: HomeAssistant,
+    platform: type,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of old-style triggers are reported where the fields were set."""
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", platform())
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "test", "option_1": "value_1", "option_2": "x"},
+            [([0, "option_2"], "expected int at '[0].option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_1": 1, "option_2": "x"},
+            [
+                ([0, "option_1"], "expected str at '[0].option_1'"),
+                ([0, "option_2"], "expected int at '[0].option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"platform": "test", "option_2": 2},
+            [([0, "option_1"], "required key not provided at '[0].option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_2": 2}},
+            [
+                (
+                    [0, "options", "option_1"],
+                    "required key not provided at '[0].options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"platform": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [([0, "options", "option_2"], "expected int at '[0].options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_trigger_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated triggers are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockTrigger(Trigger):
+        """Mock trigger."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_triggers(hass: HomeAssistant) -> dict[str, type[Trigger]]:
+        return {
+            "_": MockTrigger,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", Mock(async_get_triggers=async_get_triggers))
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
 async def test_get_trigger_platform_registers_triggers(
     hass: HomeAssistant,
 ) -> None:
@@ -1654,7 +2121,7 @@ async def test_numerical_state_attribute_changed_trigger_config_validation(
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -1857,7 +2324,7 @@ async def test_numerical_state_attribute_changed_with_unit_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -2177,7 +2644,7 @@ async def test_numerical_state_attribute_changed_trigger_thresholds(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.attribute_changed",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 },
                 "action": {
@@ -2241,7 +2708,7 @@ async def test_numerical_state_trigger_threshold_entity_same_loop_iteration(
         automation.DOMAIN: {
             "trigger": {
                 CONF_PLATFORM: "test.attribute_changed",
-                CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 CONF_OPTIONS: {
                     "threshold": {
                         "type": "above",
@@ -2308,7 +2775,7 @@ async def test_numerical_state_attribute_changed_entity_limit_unit_validation(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.attribute_changed",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 }
                 | options,
                 "action": {
@@ -2322,15 +2789,21 @@ async def test_numerical_state_attribute_changed_entity_limit_unit_validation(
     assert len(service_calls) == 0
 
     # Test the trigger works with correct unit on limit entities
-    hass.states.async_set("sensor.above", "10", {ATTR_UNIT_OF_MEASUREMENT: "%"})
-    hass.states.async_set("sensor.below", "90", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "sensor.above", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
+    hass.states.async_set(
+        "sensor.below", "90", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
     assert len(service_calls) == 1
     service_calls.clear()
 
     # Test the trigger does not fire when the above sensor has wrong unit
-    hass.states.async_set("sensor.above", "10", {ATTR_UNIT_OF_MEASUREMENT: "°C"})
+    hass.states.async_set(
+        "sensor.above", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "°C"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": None})
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
@@ -2344,10 +2817,14 @@ async def test_numerical_state_attribute_changed_entity_limit_unit_validation(
     assert len(service_calls) == 0
 
     # Reset the above sensor to correct unit
-    hass.states.async_set("sensor.above", "10", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "sensor.above", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
 
     # Test the trigger does not fire when the below sensor has wrong unit
-    hass.states.async_set("sensor.below", "90", {ATTR_UNIT_OF_MEASUREMENT: "°C"})
+    hass.states.async_set(
+        "sensor.below", "90", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "°C"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": None})
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
@@ -2373,7 +2850,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 68,  # 68°F = 20°C
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -2426,7 +2903,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 77,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -2446,7 +2923,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 59,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -2463,7 +2940,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 95,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -2478,12 +2955,12 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
     hass.states.async_set(
         "sensor.above",
         "68",  # 68°F = 20°C
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     hass.states.async_set(
         "sensor.below",
         "86",  # 86°F = 30°C
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
 
     # 77°F = 25°C, between 20°C and 30°C - should trigger both automations
@@ -2492,7 +2969,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 77,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -2518,7 +2995,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
             "on",
             {
                 "test_attribute": value,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
             },
         )
         await hass.async_block_till_done()
@@ -2544,7 +3021,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": 50,
-            ATTR_UNIT_OF_MEASUREMENT: "invalid_unit",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit",
         },
     )
     await hass.async_block_till_done()
@@ -2571,13 +3048,16 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": None,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
-        {"test_attribute": 50, ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {
+            "test_attribute": 50,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+        },
     )
     await hass.async_block_till_done()
     assert numeric_calls == entity_calls == []
@@ -2596,14 +3076,14 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         hass.states.async_set(
             "sensor.above",
             invalid_value,
-            {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
         )
         hass.states.async_set(
             "test.test_entity",
             "on",
             {
                 "test_attribute": None,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
             },
         )
         hass.states.async_set(
@@ -2611,7 +3091,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
             "on",
             {
                 "test_attribute": 50,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
             },
         )
         await hass.async_block_till_done()
@@ -2633,20 +3113,23 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
     hass.states.async_set(
         "sensor.above",
         "68",  # 68°F = 20°C
-        {ATTR_UNIT_OF_MEASUREMENT: "invalid_unit"},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit"},
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
         {
             "test_attribute": None,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
-        {"test_attribute": 50, ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {
+            "test_attribute": 50,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+        },
     )
     await hass.async_block_till_done()
     assert numeric_calls == entity_calls == []
@@ -2665,7 +3148,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
     hass.states.async_set(
         "sensor.above",
         "68",  # 68°F = 20°C
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
 
     # Test the trigger does not fire when the below sensor does not exist
@@ -2675,13 +3158,16 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
         "on",
         {
             "test_attribute": None,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
-        {"test_attribute": 50, ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {
+            "test_attribute": 50,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+        },
     )
     await hass.async_block_till_done()
     assert numeric_calls == entity_calls == []
@@ -2701,7 +3187,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
             "on",
             {
                 "test_attribute": None,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
             },
         )
         hass.states.async_set(
@@ -2709,7 +3195,7 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
             "on",
             {
                 "test_attribute": 50,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
             },
         )
         await hass.async_block_till_done()
@@ -2731,20 +3217,23 @@ async def test_numerical_state_attribute_changed_with_unit_error_handling(
     hass.states.async_set(
         "sensor.below",
         "68",  # 68°F = 20°C
-        {ATTR_UNIT_OF_MEASUREMENT: "invalid_unit"},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit"},
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
         {
             "test_attribute": None,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     hass.states.async_set(
         "test.test_entity",
         "on",
-        {"test_attribute": 50, ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {
+            "test_attribute": 50,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+        },
     )
     await hass.async_block_till_done()
     assert numeric_calls == entity_calls == []
@@ -2834,7 +3323,7 @@ async def test_numerical_trigger_reports_invalid_tracked_value(
     calls: list[dict[str, Any]] = []
     did_not_trigger_reports: list[NotTriggeredInfo] = []
     hass.states.async_set(
-        "test.test_entity", "10", {ATTR_UNIT_OF_MEASUREMENT: good_unit}
+        "test.test_entity", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: good_unit}
     )
     await hass.async_block_till_done()
 
@@ -2847,7 +3336,9 @@ async def test_numerical_trigger_reports_invalid_tracked_value(
     )
 
     hass.states.async_set(
-        "test.test_entity", bad_state, {ATTR_UNIT_OF_MEASUREMENT: bad_unit}
+        "test.test_entity",
+        bad_state,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: bad_unit},
     )
     await hass.async_block_till_done()
 
@@ -2920,10 +3411,12 @@ async def test_numerical_trigger_reports_invalid_threshold_entity(
     calls: list[dict[str, Any]] = []
     did_not_trigger_reports: list[NotTriggeredInfo] = []
     hass.states.async_set(
-        "sensor.limit", threshold_state, {ATTR_UNIT_OF_MEASUREMENT: threshold_unit}
+        "sensor.limit",
+        threshold_state,
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: threshold_unit},
     )
     hass.states.async_set(
-        "test.test_entity", "10", {ATTR_UNIT_OF_MEASUREMENT: good_unit}
+        "test.test_entity", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: good_unit}
     )
     await hass.async_block_till_done()
 
@@ -2936,7 +3429,7 @@ async def test_numerical_trigger_reports_invalid_threshold_entity(
     )
 
     hass.states.async_set(
-        "test.test_entity", "20", {ATTR_UNIT_OF_MEASUREMENT: good_unit}
+        "test.test_entity", "20", {EntityStateAttribute.UNIT_OF_MEASUREMENT: good_unit}
     )
     await hass.async_block_till_done()
 
@@ -2954,9 +3447,15 @@ async def test_numerical_trigger_reports_single_reason_for_between(
     """Two invalid between-thresholds yield a single diagnostic for the lower one."""
     calls: list[dict[str, Any]] = []
     did_not_trigger_reports: list[NotTriggeredInfo] = []
-    hass.states.async_set("sensor.low", "cat", {ATTR_UNIT_OF_MEASUREMENT: "%"})
-    hass.states.async_set("sensor.high", "dog", {ATTR_UNIT_OF_MEASUREMENT: "%"})
-    hass.states.async_set("test.test_entity", "10", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "sensor.low", "cat", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
+    hass.states.async_set(
+        "sensor.high", "dog", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
+    hass.states.async_set(
+        "test.test_entity", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
     await hass.async_block_till_done()
 
     unsub = await _arm_numerical_trigger(
@@ -2973,7 +3472,9 @@ async def test_numerical_trigger_reports_single_reason_for_between(
         did_not_trigger_reports,
     )
 
-    hass.states.async_set("test.test_entity", "20", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "test.test_entity", "20", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
     await hass.async_block_till_done()
 
     assert calls == []
@@ -3210,7 +3711,7 @@ async def test_numerical_state_attribute_crossed_threshold_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -3364,7 +3865,7 @@ async def test_numerical_state_attr_crossed_threshold_unit_trigger_config_valida
             [
                 {
                     "platform": "test.test_trigger",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 }
             ],
@@ -3700,7 +4201,7 @@ async def test_numerical_state_attribute_crossed_threshold_trigger_thresholds(
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.crossed_threshold",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                     CONF_OPTIONS: trigger_options,
                 },
                 "action": {
@@ -3752,7 +4253,7 @@ async def test_numerical_state_attribute_crossed_threshold_entity_limit_unit_val
             automation.DOMAIN: {
                 "trigger": {
                     CONF_PLATFORM: "test.crossed_threshold",
-                    CONF_TARGET: {CONF_ENTITY_ID: "test.test_entity"},
+                    CONF_TARGET: {TargetKey.ENTITY_ID: "test.test_entity"},
                 }
                 | options,
                 "action": {
@@ -3766,15 +4267,21 @@ async def test_numerical_state_attribute_crossed_threshold_entity_limit_unit_val
     assert len(service_calls) == 0
 
     # Test the trigger works with correct unit on limit entities
-    hass.states.async_set("sensor.lower", "10", {ATTR_UNIT_OF_MEASUREMENT: "%"})
-    hass.states.async_set("sensor.upper", "90", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "sensor.lower", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
+    hass.states.async_set(
+        "sensor.upper", "90", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
     assert len(service_calls) == 1
     service_calls.clear()
 
     # Test the trigger does not fire when the lower sensor has wrong unit
-    hass.states.async_set("sensor.lower", "10", {ATTR_UNIT_OF_MEASUREMENT: "°C"})
+    hass.states.async_set(
+        "sensor.lower", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "°C"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 0})
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
@@ -3788,10 +4295,14 @@ async def test_numerical_state_attribute_crossed_threshold_entity_limit_unit_val
     assert len(service_calls) == 0
 
     # Reset the lower sensor to correct unit
-    hass.states.async_set("sensor.lower", "10", {ATTR_UNIT_OF_MEASUREMENT: "%"})
+    hass.states.async_set(
+        "sensor.lower", "10", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
+    )
 
     # Test the trigger does not fire when the upper sensor has wrong unit
-    hass.states.async_set("sensor.upper", "90", {ATTR_UNIT_OF_MEASUREMENT: "°C"})
+    hass.states.async_set(
+        "sensor.upper", "90", {EntityStateAttribute.UNIT_OF_MEASUREMENT: "°C"}
+    )
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 0})
     hass.states.async_set("test.test_entity", "on", {"test_attribute": 50})
     await hass.async_block_till_done()
@@ -3817,7 +4328,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 68,  # 68°F = 20°C, below threshold
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -3846,7 +4357,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 80.6,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -3860,7 +4371,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 82,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -3873,7 +4384,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 68,  # 20°C, below 25°C
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -3885,7 +4396,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 80.6,  # 27°C, above 25°C again
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT,
         },
     )
     await hass.async_block_till_done()
@@ -3899,7 +4410,7 @@ async def test_numerical_state_attribute_crossed_threshold_with_unit_error_handl
         "on",
         {
             "test_attribute": 50,
-            ATTR_UNIT_OF_MEASUREMENT: "invalid_unit",
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: "invalid_unit",
         },
     )
     await hass.async_block_till_done()
@@ -3937,7 +4448,7 @@ def _make_trigger(
             """Accept any state."""
             return True
 
-    config = TriggerConfig(key="test.test_trigger", target={CONF_ENTITY_ID: []})
+    config = TriggerConfig(key="test.test_trigger", target={TargetKey.ENTITY_ID: []})
     return _SimpleTrigger(hass, config)
 
 
@@ -3961,9 +4472,11 @@ async def test_entity_filter_by_device_class(hass: HomeAssistant) -> None:
     trig = _make_trigger(hass, {"sensor": DomainSpec(device_class="humidity")})
 
     # Set states with device_class attributes
-    hass.states.async_set("sensor.humidity_1", "50", {ATTR_DEVICE_CLASS: "humidity"})
     hass.states.async_set(
-        "sensor.temperature_1", "22", {ATTR_DEVICE_CLASS: "temperature"}
+        "sensor.humidity_1", "50", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature_1", "22", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
     )
     hass.states.async_set("sensor.no_class", "10", {})
 
@@ -3978,7 +4491,7 @@ async def test_entity_filter_device_class_unknown_entity(
     """Test entity_filter excludes entities not in state machine or registry."""
     trig = _make_trigger(hass, {"sensor": DomainSpec(device_class="humidity")})
 
-    # Entity not in state machine and not in entity registry -> UNDEFINED
+    # Entity not in state machine and not in entity registry -> Undefined
     entities = {"sensor.nonexistent"}
     result = trig.entity_filter(entities)
     assert result == set()
@@ -3997,9 +4510,11 @@ async def test_entity_filter_multiple_domains_with_device_class(
         },
     )
 
-    hass.states.async_set("sensor.humidity", "60", {ATTR_DEVICE_CLASS: "humidity"})
     hass.states.async_set(
-        "sensor.temperature", "20", {ATTR_DEVICE_CLASS: "temperature"}
+        "sensor.humidity", "60", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature", "20", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
     )
     hass.states.async_set("climate.hvac", "heat", {})
     hass.states.async_set("weather.home", "sunny", {})
@@ -4024,8 +4539,12 @@ async def test_entity_filter_no_device_class_means_match_all_in_domain(
     """Test that DomainSpec without device_class matches all entities in the domain."""
     trig = _make_trigger(hass, {"cover": DomainSpec()})
 
-    hass.states.async_set("cover.door", "open", {ATTR_DEVICE_CLASS: "door"})
-    hass.states.async_set("cover.garage", "closed", {ATTR_DEVICE_CLASS: "garage"})
+    hass.states.async_set(
+        "cover.door", "open", {EntityStateAttribute.DEVICE_CLASS: "door"}
+    )
+    hass.states.async_set(
+        "cover.garage", "closed", {EntityStateAttribute.DEVICE_CLASS: "garage"}
+    )
     hass.states.async_set("cover.plain", "open", {})
 
     entities = {"cover.door", "cover.garage", "cover.plain"}
@@ -4228,7 +4747,7 @@ async def _arm_activated_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.activated",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
     }
 
     log = logging.getLogger(__name__)
@@ -4335,7 +4854,9 @@ async def _arm_off_to_on_trigger(
 
     trigger_config = {
         CONF_PLATFORM: "test.off_to_on",
-        CONF_TARGET: target if target is not None else {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: target
+        if target is not None
+        else {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: options,
     }
 
@@ -5180,7 +5701,7 @@ async def test_entity_trigger_duration_each_cancelled_when_entity_leaves_target(
         BEHAVIOR_EACH,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry.entity_id, STATE_ON)
@@ -5194,6 +5715,186 @@ async def test_entity_trigger_duration_each_cancelled_when_entity_leaves_target(
     await hass.async_block_till_done()
 
     # Advance past the original duration — should NOT fire
+    freezer.tick(dt.timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    unsub()
+
+
+async def test_trigger_target_exclude_only_invalid(hass: HomeAssistant) -> None:
+    """Test a trigger target consisting of only an exclude block is rejected."""
+
+    class MockTrigger(Trigger):
+        """Mock trigger."""
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return config
+
+    async def async_get_triggers(hass: HomeAssistant) -> dict[str, type[Trigger]]:
+        return {"_": MockTrigger}
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(hass, "test.trigger", Mock(async_get_triggers=async_get_triggers))
+
+    with pytest.raises(
+        probatio.Invalid, match="an exclude block requires a target to exclude from"
+    ):
+        await async_validate_trigger_config(
+            hass,
+            [
+                {
+                    CONF_PLATFORM: "test",
+                    CONF_TARGET: {CONF_EXCLUDE: {TargetKey.ENTITY_ID: "test.excluded"}},
+                }
+            ],
+        )
+
+
+_INCLUDED_ENTITY_ID = "test.included"
+_EXCLUDED_ENTITY_ID = "test.excluded"
+
+
+@pytest.mark.parametrize("behavior", [BEHAVIOR_EACH, BEHAVIOR_FIRST, BEHAVIOR_ALL])
+async def test_entity_trigger_target_exclude(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+    behavior: str,
+) -> None:
+    """Test entities matched by the exclude block are ignored by the trigger."""
+    label = label_registry.async_create("Targeted")
+    for object_id in ("included", "excluded"):
+        entry = entity_registry.async_get_or_create(
+            "test", "test", object_id, suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(entry.entity_id, labels={label.label_id})
+        hass.states.async_set(entry.entity_id, STATE_OFF)
+    await hass.async_block_till_done()
+
+    calls: list[dict[str, Any]] = []
+    unsub = await _arm_off_to_on_trigger(
+        hass,
+        [],
+        behavior,
+        calls,
+        duration=None,
+        target={
+            TargetKey.LABEL_ID: label.label_id,
+            CONF_EXCLUDE: {TargetKey.ENTITY_ID: _EXCLUDED_ENTITY_ID},
+        },
+    )
+
+    hass.states.async_set(_EXCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    # The excluded entity being off doesn't prevent behavior all from firing
+    hass.states.async_set(_EXCLUDED_ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0]["entity_id"] == _INCLUDED_ENTITY_ID
+
+    unsub()
+
+
+async def test_entity_trigger_target_exclude_registry_update(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test a registry change of the excluded entities is taken into account."""
+    excluded_label = label_registry.async_create("Excluded")
+    entity_registry.async_get_or_create(
+        "test", "test", "included", suggested_object_id="included"
+    )
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+
+    calls: list[dict[str, Any]] = []
+    unsub = await _arm_off_to_on_trigger(
+        hass,
+        [],
+        BEHAVIOR_EACH,
+        calls,
+        duration=None,
+        target={
+            TargetKey.ENTITY_ID: _INCLUDED_ENTITY_ID,
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
+        },
+    )
+
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    # Adding the excluded label removes the entity from the target
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_OFF)
+    entity_registry.async_update_entity(
+        _INCLUDED_ENTITY_ID, labels={excluded_label.label_id}
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+
+    # Removing the excluded label adds it back
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_OFF)
+    entity_registry.async_update_entity(_INCLUDED_ENTITY_ID, labels=set())
+    await hass.async_block_till_done()
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 2
+
+    unsub()
+
+
+async def test_entity_trigger_duration_each_cancelled_when_entity_excluded(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test an each duration timer is cancelled when its entity gets excluded."""
+    excluded_label = label_registry.async_create("Excluded")
+    entity_registry.async_get_or_create(
+        "test", "test", "included", suggested_object_id="included"
+    )
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+
+    calls: list[dict[str, Any]] = []
+    unsub = await _arm_off_to_on_trigger(
+        hass,
+        [],
+        BEHAVIOR_EACH,
+        calls,
+        duration={"seconds": 5},
+        target={
+            TargetKey.ENTITY_ID: _INCLUDED_ENTITY_ID,
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
+        },
+    )
+
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    await hass.async_block_till_done()
+    assert len(calls) == 0
+
+    freezer.tick(dt.timedelta(seconds=2))
+    async_fire_time_changed(hass)
+    entity_registry.async_update_entity(
+        _INCLUDED_ENTITY_ID, labels={excluded_label.label_id}
+    )
+    await hass.async_block_till_done()
+
+    # Advance past the original duration, the timer was cancelled
     freezer.tick(dt.timedelta(seconds=10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -5229,7 +5930,7 @@ async def test_entity_trigger_duration_each_cancelled_on_entity_rename(
         BEHAVIOR_EACH,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry.entity_id, STATE_ON)
@@ -5286,7 +5987,7 @@ async def test_entity_trigger_duration_all_survives_entity_leaving_target(
         BEHAVIOR_ALL,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5351,7 +6052,7 @@ async def test_entity_trigger_duration_all_revalidated_when_entity_joins_target(
         BEHAVIOR_ALL,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5406,7 +6107,7 @@ async def test_entity_trigger_duration_first_cancelled_when_match_leaves_target(
         BEHAVIOR_FIRST,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -5452,7 +6153,7 @@ async def test_entity_trigger_duration_first_survives_entity_joining_target(
         BEHAVIOR_FIRST,
         calls,
         duration={"seconds": 5},
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
     )
 
     hass.states.async_set(entry_a.entity_id, STATE_ON)
@@ -6083,6 +6784,33 @@ def mock_test_modern_trigger(hass: HomeAssistant) -> None:
             id="modern-target-empty",
         ),
         pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"entity_id": ["sensor.x", "sensor.y"]},
+            },
+            ["sensor.x", "sensor.y"],
+            id="modern-options-list",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {"entity_id": "sensor.x"}},
+            ["sensor.x"],
+            id="modern-options-single",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {}},
+            [],
+            id="modern-options-empty",
+        ),
+        pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"entity_id": ["sensor.x", "sensor.y"]},
+                "target": {"entity_id": "sensor.z"},
+            },
+            ["sensor.x", "sensor.y", "sensor.z"],
+            id="modern-options-and-target",
+        ),
+        pytest.param(
             {"platform": "test.modern"},
             [],
             id="no-match",
@@ -6239,6 +6967,33 @@ def _substitute(obj: Any, placeholder: str, value: str) -> Any:
             id="modern-target-list",
         ),
         pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"device_id": ["abc123", "def456"]},
+            },
+            ["abc123", "def456"],
+            id="modern-options-list",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {"device_id": "abc123"}},
+            ["abc123"],
+            id="modern-options-single",
+        ),
+        pytest.param(
+            {"platform": "test.modern", "options": {}},
+            [],
+            id="modern-options-empty",
+        ),
+        pytest.param(
+            {
+                "platform": "test.modern",
+                "options": {"device_id": ["abc123", "def456"]},
+                "target": {"device_id": "ghi789"},
+            },
+            ["abc123", "def456", "ghi789"],
+            id="modern-options-and-target",
+        ),
+        pytest.param(
             {"platform": "test.modern"},
             [],
             id="no-match",
@@ -6276,7 +7031,7 @@ def test_entity_state_trigger_schema_behavior_backwards_compatible(
 ) -> None:
     """Test legacy behavior values are converted to their new equivalents."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6297,7 +7052,7 @@ async def test_entity_state_trigger_legacy_behavior_creates_repair_issue(
 ) -> None:
     """Test a repair issue is raised when a legacy behavior value is used."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6321,7 +7076,7 @@ async def test_entity_state_trigger_new_behavior_no_repair_issue(
 ) -> None:
     """Test no repair issue is raised when a current behavior value is used."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6332,7 +7087,7 @@ async def test_entity_state_trigger_new_behavior_no_repair_issue(
 def test_entity_state_trigger_schema_behavior_default() -> None:
     """Test the behavior defaults to 'each' when omitted."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {},
     }
     validated = ENTITY_STATE_TRIGGER_SCHEMA_WITH_BEHAVIOR(config)
@@ -6343,7 +7098,7 @@ def test_entity_state_trigger_schema_behavior_default() -> None:
 def test_entity_state_trigger_schema_behavior_invalid(behavior: str) -> None:
     """Test invalid behavior values are rejected."""
     config = {
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity"},
         CONF_OPTIONS: {ATTR_BEHAVIOR: behavior},
     }
     with pytest.raises(probatio.Invalid):

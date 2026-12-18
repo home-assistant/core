@@ -1,21 +1,25 @@
 """Tests for the Mitsubishi Comfort integration setup."""
 
+from collections.abc import Generator
+from dataclasses import replace
 import logging
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from mitsubishi_comfort import DeviceInfo
+from freezegun.api import FrozenDateTimeFactory
+from mitsubishi_comfort import DeviceInfo, DeviceStatus
 from mitsubishi_comfort.exceptions import AuthenticationError, DeviceConnectionError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.mitsubishi_comfort.const import (
     CONF_ADDRESSES,
     CONF_CREDENTIALS,
+    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -24,7 +28,133 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .conftest import MOCK_ADDRESS, MOCK_MAC, MOCK_PASSWORD, MOCK_SERIAL, MOCK_USERNAME
+from .conftest import (
+    MOCK_ADDRESS,
+    MOCK_MAC,
+    MOCK_PASSWORD,
+    MOCK_SERIAL,
+    MOCK_USERNAME,
+    create_mock_indoor_unit,
+)
+
+LIVING_ROOM = "climate.living_room"
+BEDROOM = "climate.bedroom"
+
+
+@pytest.fixture
+def mock_two_devices(
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_account: AsyncMock,
+    mock_device_info: DeviceInfo,
+) -> Generator[tuple[MagicMock, MagicMock]]:
+    """Discover two units with known local addresses."""
+    second_info = replace(
+        mock_device_info, serial="SECOND", label="Bedroom", mac="11:22:33:44:55:66"
+    )
+    mock_cloud_account.discover_devices.return_value["SECOND"] = second_info
+    mock_config_entry.data[CONF_ADDRESSES][second_info.mac] = "192.168.1.101"
+    first = create_mock_indoor_unit()
+    second = create_mock_indoor_unit()
+    second.serial = "SECOND"
+    second.name = "Bedroom"
+    with patch(
+        "homeassistant.components.mitsubishi_comfort._make_device",
+        side_effect=[first, second],
+    ):
+        yield first, second
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(False, id="no-data"),
+        pytest.param(DeviceConnectionError("offline"), id="connection-error"),
+    ],
+)
+async def test_setup_partial_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_two_devices: tuple[MagicMock, MagicMock],
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    failure: bool | DeviceConnectionError,
+) -> None:
+    """An initially offline unit recovers through polling without blocking others."""
+    healthy, offline = mock_two_devices
+    recovered_status = offline.status
+    offline.status = DeviceStatus()
+    offline.update_status.side_effect = [failure, failure, True]
+    mock_config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(LIVING_ROOM).state == "cool"
+    assert hass.states.get(BEDROOM).state == STATE_UNAVAILABLE
+    assert caplog.text.count("Error fetching initial data for Bedroom:") == 1
+    healthy.update_status.assert_awaited_once()
+    offline.update_status.assert_awaited_once()
+
+    caplog.clear()
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert offline.update_status.await_count == 2
+    assert hass.states.get(LIVING_ROOM).state == "cool"
+    assert hass.states.get(BEDROOM).state == STATE_UNAVAILABLE
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+    offline.status = recovered_status
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert offline.update_status.await_count == 3
+    assert hass.states.get(BEDROOM).state == "cool"
+    assert hass.states.get(BEDROOM).attributes["current_temperature"] == 23.5
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(False, id="no-data"),
+        pytest.param(DeviceConnectionError("offline"), id="connection-error"),
+    ],
+)
+async def test_setup_all_devices_offline(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_two_devices: tuple[MagicMock, MagicMock],
+    failure: bool | DeviceConnectionError,
+) -> None:
+    """Retry setup when none of the units can be reached."""
+    first, second = mock_two_devices
+    first.update_status.side_effect = [failure]
+    second.update_status.side_effect = [failure]
+    mock_config_entry.add_to_hass(hass)
+
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    first.update_status.assert_awaited_once()
+    second.update_status.assert_awaited_once()
+    assert hass.states.get(LIVING_ROOM) is None
+    assert hass.states.get(BEDROOM) is None
+
+
+@pytest.mark.usefixtures("mock_two_devices")
+async def test_setup_unexpected_refresh_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Partial setup must not suppress unexpected coordinator errors."""
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.mitsubishi_comfort.coordinator.MitsubishiComfortCoordinator.async_config_entry_first_refresh",
+        side_effect=[None, RuntimeError("unexpected")],
+    ):
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
 def _cache_entry(ip: str, mac: str = MOCK_MAC) -> DhcpServiceInfo:
@@ -48,6 +178,29 @@ async def test_setup_entry_success(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert entity_registry.async_get_entity_id("climate", DOMAIN, "SERIAL001")
+
+
+async def test_setup_entry_device_owns_session(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_cloud_account: AsyncMock,
+    mock_indoor_unit: MagicMock,
+) -> None:
+    """Test LAN devices get no shared session.
+
+    The adapters have room for very few connections; only a session the
+    library owns is closed after each poll.
+    """
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.mitsubishi_comfort.IndoorUnit",
+        return_value=mock_indoor_unit,
+    ) as mock_indoor_unit_cls:
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_indoor_unit_cls.call_args.kwargs.get("session") is None
 
 
 @pytest.mark.parametrize(
@@ -616,3 +769,192 @@ async def test_reload_keeps_ignored_missing_address_issue(
     issue = issue_registry.async_get_issue(DOMAIN, issue_id)
     assert issue
     assert issue.dismissed_version is not None
+
+
+REMOTE_SERIAL = "REMOTE001"
+REMOTE_MAC = "11:22:33:44:55:66"
+
+
+@pytest.fixture
+def mock_remote_device(
+    mock_cloud_account: AsyncMock, mock_device_info: DeviceInfo
+) -> DeviceInfo:
+    """Discover a second unit at another site, which DHCP never sees."""
+    remote = replace(
+        mock_device_info, serial=REMOTE_SERIAL, label="Cabin", mac=REMOTE_MAC
+    )
+    mock_cloud_account.discover_devices.return_value[REMOTE_SERIAL] = remote
+    return remote
+
+
+def _register_device(
+    device_registry: dr.DeviceRegistry,
+    entry: MockConfigEntry,
+    serial: str,
+    disabled_by: dr.DeviceEntryDisabler | None,
+) -> dr.DeviceEntry:
+    """Register a device for the entry, as an earlier setup would have."""
+    return device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, serial)},
+        disabled_by=disabled_by,
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_integration", "mock_remote_device")
+async def test_setup_entry_skips_disabled_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a disabled addressless device is neither set up nor reported.
+
+    An account can hold units at several sites; units at another site never
+    get a LAN address here, so disabling them must clear the repair issue.
+    """
+    mock_config_entry.add_to_hass(hass)
+    _register_device(
+        device_registry, mock_config_entry, REMOTE_SERIAL, dr.DeviceEntryDisabler.USER
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.runtime_data.keys() == {MOCK_SERIAL}
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"missing_address_{mock_config_entry.entry_id}"
+    )
+    remote = device_registry.async_get_device_by_identifier(
+        (DOMAIN, REMOTE_SERIAL), mock_config_entry.entry_id
+    )
+    assert remote
+    assert remote.disabled_by is dr.DeviceEntryDisabler.USER
+    # Credentials stay cached so re-enabling the device needs no extra fetch.
+    assert REMOTE_SERIAL in mock_config_entry.data[CONF_CREDENTIALS]
+
+
+@pytest.mark.usefixtures("mock_setup_integration", "mock_remote_device")
+async def test_toggling_addressless_device_reloads(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_cloud_account: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test disabling and re-enabling an entity-less device reloads the entry.
+
+    The entity registry's disabled handler only reloads for devices that have
+    entities; an addressless device has none.
+    """
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    issue_id = f"missing_address_{mock_config_entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert mock_cloud_account.discover_devices.call_count == 1
+
+    remote = device_registry.async_get_device_by_identifier(
+        (DOMAIN, REMOTE_SERIAL), mock_config_entry.entry_id
+    )
+    assert remote
+    device_registry.async_update_device(
+        remote.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_cloud_account.discover_devices.call_count == 2
+    assert not issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    device_registry.async_update_device(remote.id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert mock_cloud_account.discover_devices.call_count == 3
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+@pytest.mark.usefixtures("mock_setup_integration")
+async def test_disabling_device_with_entities_does_not_reload(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_cloud_account: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the entity registry, not this listener, handles devices with entities."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL), mock_config_entry.entry_id
+    )
+    assert device
+    device_registry.async_update_device(
+        device.id, disabled_by=dr.DeviceEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert mock_cloud_account.discover_devices.call_count == 1
+
+
+@pytest.mark.usefixtures("mock_setup_integration", "mock_remote_device")
+async def test_disabling_entry_does_not_reload_via_devices(
+    hass: HomeAssistant,
+    mock_cloud_account: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test disabling the config entry, which disables its devices, stays unloaded."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.config_entries.async_set_disabled_by(
+        mock_config_entry.entry_id, ConfigEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert mock_cloud_account.discover_devices.call_count == 1
+
+
+async def test_setup_retry_ignores_disabled_devices_for_issue(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_cloud_account: AsyncMock,
+) -> None:
+    """Test a cloud-down setup does not report a disabled device as addressless."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_USERNAME: MOCK_USERNAME,
+            CONF_PASSWORD: MOCK_PASSWORD,
+            CONF_ADDRESSES: {dr.format_mac(MOCK_MAC): MOCK_ADDRESS},
+            CONF_CREDENTIALS: {
+                MOCK_SERIAL: {
+                    "password": "dGVzdHBhc3M=",
+                    "crypto_serial": "0102030405060708090a",
+                    "mac": MOCK_MAC,
+                },
+                REMOTE_SERIAL: {
+                    "password": "dGVzdHBhc3M=",
+                    "crypto_serial": "0102030405060708090a",
+                    "mac": REMOTE_MAC,
+                },
+            },
+        },
+        unique_id="user-12345",
+    )
+    entry.add_to_hass(hass)
+    _register_device(device_registry, entry, REMOTE_SERIAL, dr.DeviceEntryDisabler.USER)
+    mock_cloud_account.login.side_effect = DeviceConnectionError("cloud down")
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"missing_address_{entry.entry_id}"
+    )

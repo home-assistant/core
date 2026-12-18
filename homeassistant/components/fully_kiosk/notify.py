@@ -3,15 +3,13 @@
 from dataclasses import dataclass
 from typing import override
 
-from fullykiosk import FullyKioskError
-
 from homeassistant.components.notify import NotifyEntity, NotifyEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -64,11 +62,9 @@ class FullyNotifyEntity(FullyKioskEntity, NotifyEntity):
         self._attr_unique_id = f"{coordinator.data['deviceID']}-{description.key}"
 
     @override
+    @fully_kiosk_exception_handler
     async def async_send_message(self, message: str, title: str | None = None) -> None:
         """Send a message."""
-        try:
-            await self.coordinator.fully.sendCommand(
-                self.entity_description.cmd, text=message
-            )
-        except FullyKioskError as err:
-            raise HomeAssistantError(err) from err
+        await self.coordinator.fully.sendCommand(
+            self.entity_description.cmd, text=message
+        )

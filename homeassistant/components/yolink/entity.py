@@ -30,7 +30,7 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     @property
     def device_id(self) -> str:
         """Return the device id of the YoLink device."""
-        return self.coordinator.device.device_id
+        return self.coordinator.device.id
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -51,11 +51,11 @@ class YoLinkEntity(CoordinatorEntity[YoLinkCoordinator]):
     def device_info(self) -> DeviceInfo:
         """Return the device info for HA."""
         return DeviceInfo(
-            identifiers={(DOMAIN, self.coordinator.device.device_id)},
+            identifiers={(DOMAIN, self.coordinator.device.id)},
             manufacturer=MANUFACTURER,
-            model=self.coordinator.device.device_type,
-            model_id=self.coordinator.device.device_model_name,
-            name=self.coordinator.device.device_name,
+            model=self.coordinator.device.type,
+            model_id=self.coordinator.device.model_name,
+            name=self.coordinator.device.name,
         )
 
     @callback
