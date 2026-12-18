@@ -9,6 +9,7 @@ import os
 from typing import Any
 
 from aiohasupervisor import SupervisorError
+from aiohttp import WSMessageTypeError
 from awesomeversion import AwesomeVersion
 from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
@@ -57,7 +58,7 @@ from homeassistant.const import (
     EVENT_LOGGING_CHANGED,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryError,
     ConfigEntryNotReady,
@@ -147,9 +148,11 @@ from .const import (
 )
 from .discovery import async_discover_node_values, async_discover_single_value
 from .helpers import (
+    CannotConnect,
     async_disable_server_logging_if_needed,
     async_enable_server_logging_if_needed,
     async_enable_statistics,
+    async_get_version_info,
     endpoint_device_for_late_value,
     endpoint_devices,
     format_home_id_for_display,
@@ -165,6 +168,8 @@ from .services import async_setup_services
 
 CONNECT_TIMEOUT = 10
 DRIVER_READY_TIMEOUT = 60
+RECONNECT_PROBE_INTERVAL = 2
+RECONNECT_PROBE_WINDOW = 600
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -192,6 +197,13 @@ PLATFORMS = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Z-Wave JS component."""
     async_setup_services(hass)
+
+    if hass.state in (CoreState.not_running, CoreState.starting):
+        # The server may start together with Home Assistant
+        for entry in hass.config_entries.async_entries(
+            DOMAIN, include_ignore=False, include_disabled=False
+        ):
+            _async_start_reconnect_probe(hass, entry, None)
 
     return True
 
@@ -1355,12 +1367,54 @@ async def client_listen(
     # All model instances will be replaced when the new state is acquired.
     if entry.state.recoverable:
         LOGGER.debug("Disconnected from server. Reloading integration")
+        if entry.state is ConfigEntryState.LOADED:
+            _async_start_reconnect_probe(hass, entry, entry.runtime_data)
         hass.config_entries.async_schedule_reload(entry.entry_id)
     else:
         LOGGER.error(
             "Disconnected from server. Cannot recover entry %s",
             entry.title,
         )
+
+
+@callback
+def _async_start_reconnect_probe(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, lost_data: ZwaveJSData | None
+) -> None:
+    """Start a probe that outlives unloading the entry."""
+    hass.async_create_background_task(
+        _async_reload_when_server_answers(hass, entry, lost_data),
+        f"{DOMAIN}_{entry.title}_reconnect_probe",
+    )
+
+
+async def _async_reload_when_server_answers(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, lost_data: ZwaveJSData | None
+) -> None:
+    """Reload the entry once the server answers while setup waits for a retry.
+
+    The setup retry backoff can wait long after the server is back.
+    """
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(RECONNECT_PROBE_WINDOW):
+            while hass.config_entries.async_get_entry(entry.entry_id) is entry:
+                await asyncio.sleep(RECONNECT_PROBE_INTERVAL)
+                if (
+                    entry.state is ConfigEntryState.LOADED
+                    and entry.runtime_data is not lost_data
+                ):
+                    return
+                if entry.state is not ConfigEntryState.SETUP_RETRY:
+                    continue
+                try:
+                    await async_get_version_info(hass, entry.data[CONF_URL])
+                except CannotConnect, WSMessageTypeError:
+                    # The server closes new connections while the driver is not ready
+                    continue
+                # A retry may have started while the probe waited for the server
+                if entry.state is ConfigEntryState.SETUP_RETRY:
+                    hass.config_entries.async_schedule_reload(entry.entry_id)
+                return
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
