@@ -57,12 +57,24 @@ TOWEL_DRYER_DRYING_DURATION = FixtureDevice(
     "io://1234-5678-5643/5237136#1",
     "number.my_home_bathroom_towel_dryer_drying_duration",
 )
+# Atlantic Zone Control 2.0 zone (io:AtlanticPassAPCZoneControlZoneComponent)
+ZONE_COMFORT_HEATING_TEMPERATURE = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "number.somfy_tahoma_switch_living_room_comfort_heating_temperature",
+)
+ZONE_ECO_COOLING_TEMPERATURE = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "number.somfy_tahoma_switch_living_room_eco_cooling_temperature",
+)
 
 SNAPSHOT_FIXTURES = [
     MEMORIZED_POSITION,
     OFFICE_BLINDS_MEMORIZED_POSITION,
     EXPECTED_NUMBER_OF_SHOWER,
     COMFORT_ROOM_TEMPERATURE,
+    ZONE_COMFORT_HEATING_TEMPERATURE,
 ]
 
 
@@ -109,6 +121,18 @@ async def test_number_entities_snapshot(
             90,
             "setDryingDuration",
             id="towel_dryer_drying_duration",
+        ),
+        pytest.param(
+            ZONE_COMFORT_HEATING_TEMPERATURE,
+            21,
+            "setComfortHeatingTargetTemperature",
+            id="zone_comfort_heating_temperature",
+        ),
+        pytest.param(
+            ZONE_ECO_COOLING_TEMPERATURE,
+            26,
+            "setEcoCoolingTargetTemperature",
+            id="zone_eco_cooling_temperature",
         ),
     ],
 )
