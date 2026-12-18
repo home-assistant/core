@@ -1,5 +1,6 @@
 """The tests for evohome storage load & save."""
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any, Final, TypedDict
 from unittest.mock import MagicMock, patch
@@ -13,14 +14,26 @@ from evohomeasync2.auth import (
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 
-from homeassistant.components.evohome.const import DOMAIN, STORAGE_KEY, STORAGE_VER
-from homeassistant.components.evohome.storage import TokenManager, _TokenStoreT
+from homeassistant.components.evohome.const import STORAGE_VER
+from homeassistant.components.evohome.storage import (
+    TokenManager,
+    _TokenStoreT,
+    token_store,
+)
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .conftest import mock_post_request, setup_evohome
-from .const import ACCESS_TOKEN, REFRESH_TOKEN, SESSION_ID, USERNAME
+from .const import (
+    ACCESS_TOKEN,
+    REFRESH_TOKEN,
+    SESSION_ID,
+    TOKEN_STORE_KEY,
+    USER_ID,
+    USERNAME,
+)
 
 
 class _EmptyStoreT(TypedDict):
@@ -62,7 +75,7 @@ TEST_STORAGE_NULL: Final[dict[str, _EmptyStoreT | None]] = {
 DOMAIN_STORAGE_ROOT: Final = {
     "version": STORAGE_VER,
     "minor_version": 1,
-    "key": STORAGE_KEY,
+    "key": TOKEN_STORE_KEY,
 }
 
 
@@ -77,12 +90,14 @@ async def test_auth_tokens_null(
 ) -> None:
     """Test credentials manager when cache is empty."""
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_NULL[idx]}
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {
+        "data": TEST_STORAGE_NULL[idx]
+    }
 
     async for _ in setup_evohome(hass, config, install=install):
         pass
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
+    data: _TokenStoreT = hass_storage[TOKEN_STORE_KEY]["data"]
 
     # Confirm the expected tokens were cached to storage...
     assert data[CONF_USERNAME] == USERNAME
@@ -104,12 +119,14 @@ async def test_auth_tokens_same(
 ) -> None:
     """Test credentials manager when cache contains valid data for this user."""
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_DATA[idx]}
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {
+        "data": TEST_STORAGE_DATA[idx]
+    }
 
     async for _ in setup_evohome(hass, config, install=install):
         pass
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
+    data: _TokenStoreT = hass_storage[TOKEN_STORE_KEY]["data"]
 
     # Confirm the expected tokens were cached to storage...
     assert data[CONF_USERNAME] == USERNAME
@@ -137,12 +154,12 @@ async def test_auth_tokens_past(
     test_data = TEST_STORAGE_DATA[idx].copy()  # shallow copy is OK here
     test_data[SZ_ACCESS_TOKEN_EXPIRES] = dt_str
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": test_data}
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {"data": test_data}
 
     async for _ in setup_evohome(hass, config, install=install):
         pass
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
+    data: _TokenStoreT = hass_storage[TOKEN_STORE_KEY]["data"]
 
     # Confirm the expected tokens were cached to storage...
     assert data[CONF_USERNAME] == USERNAME
@@ -165,13 +182,15 @@ async def test_auth_tokens_diff(
     """Test credentials manager when cache contains data for a different user."""
 
     # Make this access token be for a different user...
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {"data": TEST_STORAGE_DATA[idx]}
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {
+        "data": TEST_STORAGE_DATA[idx]
+    }
     config[CONF_USERNAME] = f"new_{USERNAME}"
 
     async for _ in setup_evohome(hass, config, install=install):
         pass
 
-    data: _TokenStoreT = hass_storage[DOMAIN]["data"]
+    data: _TokenStoreT = hass_storage[TOKEN_STORE_KEY]["data"]
 
     # Confirm the expected tokens were cached to storage...
     assert data[CONF_USERNAME] == f"new_{USERNAME}"
@@ -191,37 +210,39 @@ async def test_session_id_sans_expires(
 
     freezer.move_to("2024-07-10T12:00:00+00:00")
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {
         "data": TEST_STORAGE_DATA["with_session_id_sans_expires"]
     }
 
-    token_manager = TokenManager(hass, USERNAME, "password", MagicMock())
+    token_manager = TokenManager(
+        USERNAME, "password", MagicMock(), store=token_store(hass, USER_ID)
+    )
 
     assert await token_manager.get_session_id() == SESSION_ID
     assert token_manager.session_id_expires == dt_util.utcnow() + timedelta(minutes=15)
 
 
 @pytest.mark.parametrize(
-    ("use_cache", "saved"),
+    ("get_store", "saved"),
     [
-        pytest.param(True, True, id="with_cache"),
-        pytest.param(False, False, id="without_cache"),
+        pytest.param(lambda hass: token_store(hass, USER_ID), True, id="with_cache"),
+        pytest.param(lambda hass: None, False, id="without_cache"),
     ],
 )
 async def test_session_id_saved(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
-    use_cache: bool,
+    get_store: Callable[[HomeAssistant], Store[_TokenStoreT] | None],
     saved: bool,
 ) -> None:
     """Test a new session id is saved to the cache, only if the cache is used."""
 
-    hass_storage[DOMAIN] = DOMAIN_STORAGE_ROOT | {
+    hass_storage[TOKEN_STORE_KEY] = DOMAIN_STORAGE_ROOT | {
         "data": TEST_STORAGE_DATA["sans_session_id"]
     }
 
     token_manager = TokenManager(
-        hass, USERNAME, "password", MagicMock(), use_cache=use_cache
+        USERNAME, "password", MagicMock(), store=get_store(hass)
     )
 
     with patch(
@@ -231,4 +252,4 @@ async def test_session_id_saved(
         assert await token_manager.get_session_id() == f"new_{SESSION_ID}"
     await hass.async_block_till_done()
 
-    assert (SZ_SESSION_ID in hass_storage[DOMAIN]["data"]) is saved
+    assert (SZ_SESSION_ID in hass_storage[TOKEN_STORE_KEY]["data"]) is saved

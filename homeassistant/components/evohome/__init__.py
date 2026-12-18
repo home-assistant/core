@@ -7,7 +7,7 @@ Note that the API used by this integration's client does not support cooling.
 """
 
 import logging
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import evohomeasync as ec1
 import evohomeasync2 as ec2
@@ -33,7 +33,6 @@ from .const import (
     DOMAIN,
     SCAN_INTERVAL_DEFAULT,
     SCAN_INTERVAL_MINIMUM,
-    STORAGE_KEY,
     STORAGE_VER,
 )
 from .coordinator import (
@@ -43,7 +42,7 @@ from .coordinator import (
     EvoLocationCoordinator,
 )
 from .services import async_setup_services
-from .storage import TokenManager
+from .storage import TokenManager, token_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +82,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "deprecated_set_system_mode_service",
     ):
         ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+    # Remove the token cache that was shared by every account (drop this in 2027.7.0)
+    await Store(hass, STORAGE_VER, DOMAIN).async_remove()
 
     async_setup_services(hass)
 
@@ -133,11 +135,14 @@ async def _async_import_yaml(hass: HomeAssistant, data: ConfigType) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Set up evohome from a config entry."""
 
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
+
     token_manager = TokenManager(
-        hass,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
         async_get_clientsession(hass),
+        store=token_store(hass, entry.unique_id),
     )
     account_coord = EvoAccountCoordinator(
         hass,
@@ -183,4 +188,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None
 
 async def async_remove_entry(hass: HomeAssistant, entry: EvoConfigEntry) -> None:
     """Remove the cached tokens of a deleted evohome config entry."""
-    await Store(hass, STORAGE_VER, STORAGE_KEY).async_remove()
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
+    await token_store(hass, entry.unique_id).async_remove()
