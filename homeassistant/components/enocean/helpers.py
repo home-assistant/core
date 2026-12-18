@@ -42,14 +42,11 @@ def async_import_yaml_device(
     name: str,
     device_type_id: str,
     options: dict[str, Any],
-) -> bool:
+) -> None:
     """Add a device configured in YAML to the config entry.
 
     A repair issue tells the user to remove the YAML, or why the device could
     not be imported.
-
-    Return True if the YAML entry has to keep its own entity: a device with its
-    ID is already stored with other settings, so the entry was not imported.
     """
     try:
         address = str(Address(dev_id))
@@ -61,7 +58,7 @@ def async_import_yaml_device(
             "deprecated_yaml_import_issue_invalid_id",
             {"platform": platform, "name": name},
         )
-        return False
+        return
 
     entries = hass.config_entries.async_entries(DOMAIN, include_ignore=False)
     if not entries:
@@ -71,7 +68,7 @@ def async_import_yaml_device(
             "deprecated_yaml_import_issue_no_gateway",
             {"platform": platform},
         )
-        return False
+        return
 
     entry = entries[0]
     data = {CONF_ID: address, CONF_DEVICE_TYPE_ID: device_type_id, **options}
@@ -107,9 +104,8 @@ def async_import_yaml_device(
                 "device_class": options.get(CONF_DEVICE_CLASS, "none"),
             },
         )
-        return True
+        return
 
     _async_create_issue(
         hass, f"deprecated_yaml_{platform}", "deprecated_yaml", {"platform": platform}
     )
-    return False
