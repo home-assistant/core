@@ -237,15 +237,8 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
                 probatio.Required(
                     CONF_NAME, default=self.hass.config.location_name
                 ): str,
-                probatio.Required(
-                    CONF_LOCATION,
-                    default={
-                        CONF_LATITUDE: self.hass.config.latitude,
-                        CONF_LONGITUDE: self.hass.config.longitude,
-                    },
-                ): LocationSelector(LocationSelectorConfig(radius=False)),
             }
-        )
+        ).extend(_location_schema(self.hass))
 
     async def async_step_location(
         self,

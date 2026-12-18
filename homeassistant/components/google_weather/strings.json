@@ -15,9 +15,9 @@
         },
         "data_description": {
           "api_key": "A unique alphanumeric string that associates your Google billing account with Google Weather API",
-          "location": "Select the location for which to fetch the weather."
+          "location": "Your home location is suggested as the first location, but you can select a different one. You can add more locations after setup."
         },
-        "description": "Get your API key from [here]({api_key_url}). Your home location is suggested as the first location, but you can select a different one. You can add more locations after setup.",
+        "description": "Get your API key from [here]({api_key_url}).",
         "sections": {
           "api_key_options": {
             "data": {

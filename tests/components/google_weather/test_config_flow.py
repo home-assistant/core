@@ -1,6 +1,6 @@
 """Test the Google Weather config flow."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 from google_weather_api import GoogleWeatherApiAuthError, GoogleWeatherApiError
 import pytest
@@ -23,6 +23,7 @@ from homeassistant.const import (
     CONF_LOCATION,
     CONF_LONGITUDE,
     CONF_NAME,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -146,8 +147,8 @@ async def test_form_exceptions(
         {
             CONF_API_KEY: "test-api-key",
             CONF_LOCATION: {
-                CONF_LATITUDE: hass.config.latitude,
-                CONF_LONGITUDE: hass.config.longitude,
+                CONF_LATITUDE: 30.1,
+                CONF_LONGITUDE: 40.1,
             },
         },
     )
@@ -157,6 +158,10 @@ async def test_form_exceptions(
     # On error, the form should have the previous user input
     data_schema = result["data_schema"].schema
     assert get_schema_suggested_value(data_schema, CONF_API_KEY) == "test-api-key"
+    assert get_schema_suggested_value(data_schema, CONF_LOCATION) == {
+        CONF_LATITUDE: 30.1,
+        CONF_LONGITUDE: 40.1,
+    }
 
     # Make sure the config flow tests finish with either an
     # FlowResultType.CREATE_ENTRY or FlowResultType.ABORT so
@@ -204,9 +209,9 @@ async def test_form_api_key_already_configured(
     assert mock_google_weather_api.async_get_current_conditions.call_count == 0
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_form_home_location_in_other_entry(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
     mock_google_weather_api: AsyncMock,
 ) -> None:
     """Test a second entry can be created when the home location is already configured."""
@@ -350,18 +355,10 @@ async def test_create_entry_home_fails_change_location(
     mock_google_weather_api: AsyncMock,
 ) -> None:
     """Test the user can pick a different location when the home location fails."""
-
-    async def _get_current_conditions(latitude, longitude, **kwargs):
-        if (
-            abs(latitude - hass.config.latitude) <= 1e-4
-            and abs(longitude - hass.config.longitude) <= 1e-4
-        ):
-            raise GoogleWeatherApiError
-        return mock_google_weather_api.async_get_current_conditions.return_value
-
-    mock_google_weather_api.async_get_current_conditions.side_effect = (
-        _get_current_conditions
-    )
+    mock_google_weather_api.async_get_current_conditions.side_effect = [
+        GoogleWeatherApiError(),
+        mock_google_weather_api.async_get_current_conditions.return_value,
+    ]
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -401,6 +398,10 @@ async def test_create_entry_home_fails_change_location(
         CONF_LONGITUDE: 40.1,
     }
     assert len(mock_setup_entry.mock_calls) == 1
+    assert mock_google_weather_api.async_get_current_conditions.mock_calls == [
+        call(latitude=hass.config.latitude, longitude=hass.config.longitude),
+        call(latitude=30.1, longitude=40.1),
+    ]
 
 
 async def test_subentry_flow(
@@ -489,10 +490,10 @@ async def test_subentry_flow_location_already_configured(
     assert len(entry.subentries) == 1
 
 
+@pytest.mark.usefixtures("mock_google_weather_api")
 async def test_subentry_flow_location_in_other_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_google_weather_api: AsyncMock,
 ) -> None:
     """Test adding a location that is only configured in another entry."""
     other_entry = MockConfigEntry(
@@ -850,10 +851,10 @@ async def test_subentry_reconfigure(
     }
 
 
+@pytest.mark.usefixtures("mock_google_weather_api")
 async def test_subentry_reconfigure_location_in_other_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_google_weather_api: AsyncMock,
 ) -> None:
     """Test reconfiguring a location to one that is only configured in another entry."""
     other_entry = MockConfigEntry(
@@ -963,11 +964,29 @@ async def test_subentry_reconfigure_entry_setup_failed(
     assert entry.state is ConfigEntryState.LOADED
 
 
-async def test_subentry_flow_entry_disabled(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
+async def test_subentry_flow_entry_disabled(hass: HomeAssistant) -> None:
     """Test adding a location subentry when the parent entry is disabled."""
-    mock_config_entry.disabled_by = ConfigEntryDisabler.USER
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Google Weather",
+        data={
+            CONF_API_KEY: "test-api-key",
+        },
+        disabled_by=ConfigEntryDisabler.USER,
+        subentries_data=[
+            ConfigSubentryDataWithId(
+                data={
+                    CONF_LATITUDE: 10.1,
+                    CONF_LONGITUDE: 20.1,
+                },
+                subentry_type="location",
+                title="Home",
+                subentry_id="home-subentry-id",
+                unique_id=None,
+            )
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
 
     result = await hass.config_entries.subentries.async_init(
         (mock_config_entry.entry_id, "location"),
@@ -978,10 +997,10 @@ async def test_subentry_flow_entry_disabled(
     assert result["reason"] == "entry_disabled"
 
 
+@pytest.mark.usefixtures("mock_google_weather_api")
 async def test_subentry_flow_entry_not_loaded(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    mock_google_weather_api: AsyncMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test adding a location subentry when the parent entry is not loaded."""
@@ -1023,7 +1042,7 @@ async def test_subentry_flow_entry_not_loaded(
     )
     assert (
         entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{work_subentry.subentry_id}_temperature"
+            Platform.SENSOR, DOMAIN, f"{work_subentry.subentry_id}_temperature"
         )
         is not None
     )
