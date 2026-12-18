@@ -19,7 +19,7 @@ from homeassistant.components.media_player import (
     MediaType,
     RepeatMode,
 )
-from homeassistant.components.vlc_telnet.const import DOMAIN as VLC_DOMAIN
+from homeassistant.components.vlc_telnet.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
@@ -437,6 +437,7 @@ async def test_repeat_set_cancelled_publishes_confirmed_mode(
 async def test_repeat_set_publishes_mode_when_other_player_fails(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
     vlc_mock: MagicMock,
 ) -> None:
     """Test that a player publishes its new mode when another player fails."""
@@ -447,7 +448,7 @@ async def test_repeat_set_publishes_mode_when_other_player_fails(
     failing_mock.info.return_value = vlc_mock.info.return_value
     failing_mock.loop.side_effect = CommandError("test error")
     failing_entry = MockConfigEntry(
-        domain=VLC_DOMAIN, data={**ENTRY_CONFIG, CONF_HOST: "2.2.2.2"}
+        domain=DOMAIN, data={**ENTRY_CONFIG, CONF_HOST: "2.2.2.2"}
     )
     failing_entry.add_to_hass(hass)
     with patch(
@@ -460,7 +461,7 @@ async def test_repeat_set_publishes_mode_when_other_player_fails(
         await hass.async_block_till_done()
     assert failing_entry.state is ConfigEntryState.LOADED
     [failing_entity] = er.async_entries_for_config_entry(
-        er.async_get(hass), failing_entry.entry_id
+        entity_registry, failing_entry.entry_id
     )
     failing_entity_id = failing_entity.entity_id
     assert hass.states.get(failing_entity_id)
