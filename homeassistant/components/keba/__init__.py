@@ -177,6 +177,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
 
     entry.runtime_data = keba
 
+    # Polling starts before the entities are set up: a lock that is used in the
+    # meantime switches to fast polling, which needs the polling task.
+    keba.start_periodic_request()
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # The display is a legacy notify service, kept so that automations using it
@@ -199,9 +203,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
     entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
     )
-
-    # Start periodic polling of charging station data
-    keba.start_periodic_request()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None:
