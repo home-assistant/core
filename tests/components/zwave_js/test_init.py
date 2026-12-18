@@ -3309,13 +3309,15 @@ async def test_replace_node_without_firmware_update_support(
     climate_heatit_z_trm3_state: NodeDataType,
     integration: MockConfigEntry,
 ) -> None:
-    """Test the firmware update entity is removed with the old device.
+    """Test the firmware entities are removed with the old device.
 
-    The new hardware doesn't support firmware updates, so the entity isn't created
-    for it.
+    The new hardware doesn't support firmware updates, so the firmware update entity
+    and the beta firmware switch aren't created for it.
     """
     firmware_update_entity_id = "update.floor_thermostat_firmware"
+    beta_firmware_switch_entity_id = "switch.floor_thermostat_beta_firmware_updates"
     assert entity_registry.async_get(firmware_update_entity_id)
+    assert entity_registry.async_get(beta_firmware_switch_entity_id)
     # The event models require string name/location (the fixture leaves them null).
     removed_state = deepcopy(climate_heatit_z_trm3_state)
     removed_state["name"] = ""
@@ -3330,6 +3332,8 @@ async def test_replace_node_without_firmware_update_support(
 
     assert entity_registry.async_get(firmware_update_entity_id) is None
     assert hass.states.get(firmware_update_entity_id) is None
+    assert entity_registry.async_get(beta_firmware_switch_entity_id) is None
+    assert hass.states.get(beta_firmware_switch_entity_id) is None
 
 
 async def test_node_hardware_change_at_setup(

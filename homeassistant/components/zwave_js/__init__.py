@@ -983,17 +983,20 @@ class ControllerEvents:
         driver = self.driver_events.driver
         ent_reg = er.async_get(self.hass)
         node_unique_id_prefix = f"{get_valueless_base_unique_id(driver, node)}."
-        # The firmware update entity is not moved: it is only created again when the
-        # new hardware supports firmware updates, and then restored by the entity
-        # registry.
-        firmware_update_unique_id = f"{node_unique_id_prefix}firmware_update"
+        # The firmware update entity and the beta firmware switch are not moved: they
+        # are only created again when the new hardware supports firmware updates, and
+        # then restored by the entity registry.
+        firmware_unique_ids = {
+            f"{node_unique_id_prefix}firmware_update",
+            f"{node_unique_id_prefix}beta_firmware",
+        }
         for entity_entry in er.async_entries_for_device(
             ent_reg, old_device.id, include_disabled_entities=True
         ):
             unique_id = entity_entry.unique_id
             if (
                 unique_id.startswith(node_unique_id_prefix)
-                and unique_id != firmware_update_unique_id
+                and unique_id not in firmware_unique_ids
             ) or _is_rediscovered(entity_entry, rediscovered_values):
                 ent_reg.async_update_entity(entity_entry.entity_id, device_id=device.id)
         self.remove_device(old_device)
