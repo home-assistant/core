@@ -1,5 +1,6 @@
 """DataUpdateCoordinators for the System monitor integration."""
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 import logging
@@ -17,7 +18,7 @@ from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordina
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_PROCESS, PROCESS_ERRORS
-from .util import get_all_pressure_info, read_fan_speed
+from .util import get_all_pressure_info, is_disk_mount, read_fan_speed
 
 if TYPE_CHECKING:
     from . import SystemMonitorConfigEntry
@@ -33,11 +34,13 @@ class SensorData:
     battery: sbattery | None
     boot_time: datetime
     cpu_percent: float | None
+    disk_mounts: set[str]
     disk_usage: dict[str, sdiskusage]
     fan_speed: dict[str, int]
     io_counters: dict[str, snetio]
     load: tuple[float, float, float]
     memory: VirtualMemory
+    network_interfaces: set[str]
     pressure: dict[str, Any]
     process_fds: dict[str, int]
     processes: list[Process]
@@ -67,11 +70,13 @@ class SensorData:
             "battery": str(self.battery),
             "boot_time": str(self.boot_time),
             "cpu_percent": str(self.cpu_percent),
+            "disk_mounts": sorted(self.disk_mounts),
             "disk_usage": disk_usage,
             "fan_speed": fan_speed,
             "io_counters": io_counters,
             "load": str(self.load),
             "memory": str(self.memory),
+            "network_interfaces": sorted(self.network_interfaces),
             "pressure": self.pressure,
             "process_fds": self.process_fds,
             "processes": str(self.processes),
@@ -120,10 +125,13 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self.boot_time: datetime | None = None
         self.battery_missing = False
 
+        self._disk_partitions: set[str] = set()
+        self._disk_mounts: set[str] = set()
+
         self._initial_update: bool = True
-        self.has_pending_network: bool = False
-        self.update_subscribers: dict[tuple[str, str], set[str]] = (
-            self.set_subscribers_tuples(arguments)
+        # Disks are added while running, so their keys are created on first use
+        self.update_subscribers: defaultdict[tuple[str, str], set[str]] = defaultdict(
+            set, self.set_subscribers_tuples(arguments)
         )
 
     def set_subscribers_tuples(
@@ -172,11 +180,13 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             battery=_data["battery"],
             boot_time=_data["boot_time"],
             cpu_percent=cpu_percent,
+            disk_mounts=_data["disk_mounts"],
             disk_usage=_data["disks"],
             fan_speed=_data["fan_speed"],
             io_counters=_data["io_counters"],
             load=load,
             memory=_data["memory"],
+            network_interfaces=_data["network_interfaces"],
             pressure=_data["pressure"],
             process_fds=_data["process_fds"],
             processes=_data["processes"],
@@ -184,11 +194,30 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             temperatures=_data["temperatures"],
         )
 
+    def _update_disk_mounts(self) -> set[str]:
+        """Return the mounted disks.
+
+        Only new partitions are checked, so a mount that does not respond
+        is not accessed on every update.
+        """
+        partitions = {
+            part.mountpoint: part for part in self._psutil.disk_partitions(all=True)
+        }
+        for mountpoint in partitions.keys() - self._disk_partitions:
+            if is_disk_mount(self._psutil, partitions[mountpoint]):
+                self._disk_mounts.add(mountpoint)
+        self._disk_partitions = set(partitions)
+        self._disk_mounts &= self._disk_partitions
+        _LOGGER.debug("disk mounts: %s", self._disk_mounts)
+        return set(self._disk_mounts)
+
     def update_data(self) -> dict[str, Any]:
         """To be extended by data update coordinators."""
+        disk_mounts = self._update_disk_mounts()
         disks: dict[str, sdiskusage] = {}
-        for argument in self._arguments:
-            if self.update_subscribers[("disks", argument)] or self._initial_update:
+        for argument in {*self._arguments, *disk_mounts}:
+            # get() does not add keys from the executor thread
+            if self.update_subscribers.get(("disks", argument)) or self._initial_update:
                 try:
                     usage: sdiskusage = self._psutil.disk_usage(argument)
                     _LOGGER.debug("sdiskusagefor %s: %s", argument, usage)
@@ -214,23 +243,20 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 memory.total, memory.available, memory.percent, memory.used, memory.free
             )
 
-        io_counters: dict[str, snetio] | None = None
-        if (
-            self.update_subscribers[("io_counters", "")]
-            or self.has_pending_network
-            or self._initial_update
-        ):
-            io_counters = self._psutil.net_io_counters(pernic=True)
+        io_counters: dict[str, snetio] = {}
+        if self.update_subscribers[("io_counters", "")] or self._initial_update:
+            io_counters = self._psutil.net_io_counters(pernic=True) or {}
             _LOGGER.debug("io_counters: %s", io_counters)
 
-        addresses: dict[str, list[snicaddr]] | None = None
-        if (
-            self.update_subscribers[("addresses", "")]
-            or self.has_pending_network
-            or self._initial_update
-        ):
-            addresses = self._psutil.net_if_addrs()
-            _LOGGER.debug("ip_addresses: %s", addresses)
+        # Always read, to find network interfaces that come and go
+        addresses: dict[str, list[snicaddr]] | None = self._psutil.net_if_addrs()
+        _LOGGER.debug("ip_addresses: %s", addresses)
+        # Don't load docker virtual network interfaces
+        network_interfaces = {
+            interface
+            for interface in addresses or {}
+            if not interface.startswith("veth")
+        }
 
         if self._initial_update:
             # Boot time only needs to refresh on first pass
@@ -312,10 +338,12 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             "addresses": addresses,
             "battery": battery,
             "boot_time": self.boot_time,
+            "disk_mounts": disk_mounts,
             "disks": disks,
             "fan_speed": fan_speed,
             "io_counters": io_counters,
             "memory": memory,
+            "network_interfaces": network_interfaces,
             "pressure": pressure,
             "process_fds": process_fds,
             "processes": selected_processes,
