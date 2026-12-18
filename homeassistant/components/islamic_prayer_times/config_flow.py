@@ -173,11 +173,12 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             self._options = dict(user_input)
             if self._options.get(CONF_CALC_METHOD) == "custom":
                 return await self.async_step_custom()
-            try:
-                self._validate_options(self._options)
-            except HomeAssistantError:
-                errors["base"] = "invalid_prayer_times"
-            else:
+            if any(self._options.get(CONF_OFFSETS, {}).values()):
+                try:
+                    self._validate_options(self._options)
+                except HomeAssistantError:
+                    errors["base"] = "invalid_prayer_times"
+            if not errors:
                 return self.async_create_entry(title="", data=self._options)
 
         current_options = (
@@ -260,7 +261,8 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             try:
                 self._validate_options(merged_options)
             except HomeAssistantError:
-                self._options = merged_options
+                if CONF_OFFSETS in user_input:
+                    self._options[CONF_OFFSETS] = user_input[CONF_OFFSETS]
                 errors["base"] = "invalid_prayer_times"
             else:
                 return self.async_create_entry(title="", data=merged_options)
