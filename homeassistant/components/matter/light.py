@@ -270,10 +270,12 @@ class MatterLight(MatterEntity, LightEntity):
         level = round(renormalize(brightness, (0, 255), _level_range(level_control)))
 
         # labs - if preview feature is enabled, then
-        # if device is already at the requested brightness, don't send a MoveToLevelWithOnOff command
-        if async_is_preview_feature_enabled(
-            self.hass, DOMAIN, "optimize_performance"
-        ) and (level == level_control.currentLevel):
+        # if device is already on and at the requested brightness, don't send a MoveToLevelWithOnOff command
+        if (
+            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            and (level == level_control.currentLevel)
+            and self._attr_is_on
+        ):
             return
 
         await self.send_device_command(
