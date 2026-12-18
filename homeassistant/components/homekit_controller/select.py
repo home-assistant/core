@@ -11,14 +11,12 @@ from aiohomekit.model.characteristics.const import (
 )
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType
 
-from .connection import HKDevice
-from .const import KNOWN_DEVICES
+from .connection import HKDevice, HomeKitControllerConfigEntry
 from .entity import CharacteristicEntity
 
 
@@ -135,12 +133,11 @@ class EcobeeModeSelect(BaseHomeKitSelect):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: HomeKitControllerConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Homekit select entities."""
-    hkid: str = config_entry.data["AccessoryPairingID"]
-    conn: HKDevice = hass.data[KNOWN_DEVICES][hkid]
+    conn = config_entry.runtime_data
 
     @callback
     def async_add_characteristic(char: Characteristic) -> bool:

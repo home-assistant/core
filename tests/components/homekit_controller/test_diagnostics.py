@@ -8,7 +8,6 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
-from homeassistant.components.homekit_controller.const import KNOWN_DEVICES
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -53,7 +52,7 @@ async def test_device(
         config_entry, data={**config_entry.data, **IP_CONNECTION_DATA}
     )
 
-    connection = hass.data[KNOWN_DEVICES]["00:00:00:00:00:00"]
+    connection = config_entry.runtime_data
     device = device_registry.async_get(connection.devices[1])
 
     diag = await get_diagnostics_for_device(hass, hass_client, config_entry, device)
@@ -72,7 +71,7 @@ async def test_child_device(
     accessories = await setup_accessories_from_file(hass, "eve_energy_strip.json")
     config_entry, _ = await setup_test_accessories(hass, accessories)
 
-    connection = hass.data[KNOWN_DEVICES]["00:00:00:00:00:00"]
+    connection = config_entry.runtime_data
     parent_device = device_registry.async_get(connection.devices[1])
     child_device = device_registry.async_get(connection.child_devices[(1, 13)])
 
