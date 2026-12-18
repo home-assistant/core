@@ -68,6 +68,10 @@ async def _async_validate_input(
         system = TrueNASSystem(client)
         system_id = await system.get_system_id()
         info = await system.get_system_info()
+        # The sensors need these too; a missing permission shows up here, while
+        # the user can still correct it.
+        await system.get_network_interfaces()
+        await system.get_system_stats(info)
     except TrueNASAuthenticationError:
         error = "invalid_auth"
     except TrueNASCallError as err:

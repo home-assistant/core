@@ -13,7 +13,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.truenas_ce.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_USERNAME
+from homeassistant.const import CONF_HOST, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
@@ -113,6 +113,37 @@ async def test_device_info(
         (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
     )
     assert device == snapshot
+
+
+@pytest.mark.usefixtures("mock_truenas_client", "mock_truenas_system")
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("fd00::1", "https://[fd00::1]"),
+        ("[fd00::1]", "https://[fd00::1]"),
+        ("nas.local:8443", "https://nas.local:8443"),
+    ],
+)
+async def test_device_configuration_url(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    host: str,
+    url: str,
+) -> None:
+    """Test the link to the TrueNAS web interface is a valid URL."""
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_HOST: host}
+    )
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.configuration_url == url
 
 
 @pytest.mark.parametrize(

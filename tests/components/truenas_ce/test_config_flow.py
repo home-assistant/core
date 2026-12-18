@@ -151,6 +151,34 @@ async def test_flow_errors(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_client")
+@pytest.mark.parametrize("method", ["get_network_interfaces", "get_system_stats"])
+async def test_flow_checks_sensor_permissions(
+    hass: HomeAssistant, mock_truenas_system: AsyncMock, method: str
+) -> None:
+    """Test a key that can't read all sensor data is rejected in the flow."""
+    getattr(mock_truenas_system, method).side_effect = TrueNASCallError(
+        "denied", errname="EACCES"
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "permission_denied"}
+
+    getattr(mock_truenas_system, method).side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    mock_truenas_system.get_system_stats.assert_awaited_with(SYSTEM_INFO)
+
+
 @pytest.mark.usefixtures("mock_setup_entry", "mock_truenas_system")
 async def test_flow_invalid_host(
     hass: HomeAssistant, mock_truenas_client: MagicMock

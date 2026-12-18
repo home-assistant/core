@@ -3,6 +3,7 @@
 from homeassistant.const import CONF_HOST
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util.network import is_ipv6_address
 
 from .const import DOMAIN
 from .coordinator import TrueNASCoordinator
@@ -18,6 +19,10 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator]):
         super().__init__(coordinator)
         entry = coordinator.config_entry
         info = coordinator.data.info
+        host = entry.data[CONF_HOST]
+        # A URL needs brackets around an IPv6 address; the client takes it bare.
+        if is_ipv6_address(host):
+            host = f"[{host}]"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.system_id)},
             name=entry.title,
@@ -25,5 +30,5 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator]):
             model=info.product,
             serial_number=info.serial,
             sw_version=info.version,
-            configuration_url=f"https://{entry.data[CONF_HOST]}",
+            configuration_url=f"https://{host}",
         )
