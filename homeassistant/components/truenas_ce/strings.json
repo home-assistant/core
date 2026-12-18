@@ -7,7 +7,7 @@
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
       "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
-      "permission_denied": "The API key's user lacks the permissions to read the system information.",
+      "permission_denied": "The API key's user lacks permission to read the system information, network interfaces, or reporting statistics.",
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
@@ -66,7 +66,7 @@
       "message": "The TrueNAS API key was rejected."
     },
     "permission_denied": {
-      "message": "The TrueNAS API key's user lacks the permissions to read the system information."
+      "message": "The TrueNAS API key's user lacks permission to read the system information, network interfaces, or reporting statistics."
     },
     "update_failed": {
       "message": "Error communicating with TrueNAS: {error}"
