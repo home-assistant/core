@@ -467,7 +467,6 @@ async def test_exception_handling_disk_sensor(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
-@pytest.mark.parametrize("exception_class", [FileNotFoundError, PermissionError])
 async def test_exception_handling_battery_sensor(
     hass: HomeAssistant,
     mock_psutil: Mock,
@@ -475,11 +474,10 @@ async def test_exception_handling_battery_sensor(
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
-    exception_class: type[Exception],
 ) -> None:
-    """Test the battery failures."""
-    mock_psutil.sensors_battery.side_effect = exception_class(
-        "[Errno 2] No such file or directory: '/sys/class/power_supply'"
+    """Test the battery sensors recover after a permission error."""
+    mock_psutil.sensors_battery.side_effect = PermissionError(
+        "[Errno 13] Permission denied: '/sys/class/power_supply'"
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -786,48 +784,24 @@ async def test_sensor_with_param_exception(
     assert hass.states.get(entity_id) is None
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("psutil_attr", "exception", "entity_id"),
+    "side_effect",
     [
-        (
-            "sensors_battery",
-            FileNotFoundError,
-            "sensor.system_monitor_battery",
-        ),
-        (
-            "sensors_battery",
-            AttributeError,
-            "sensor.system_monitor_battery",
-        ),
+        pytest.param(None, id="no_battery"),
+        pytest.param(FileNotFoundError, id="no_power_supply_class"),
+        pytest.param(AttributeError, id="not_supported"),
     ],
 )
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_sensor_without_param_exception(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_psutil: Mock,
-    psutil_attr: str,
-    exception: Exception,
-    entity_id: str,
-) -> None:
-    """Test the sensor."""
-    setattr(mock_psutil, psutil_attr, Mock(side_effect=exception))
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert (state := hass.states.get(entity_id))
-    assert state.state == STATE_UNAVAILABLE
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_battery_sensors_not_loaded_without_battery(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_psutil: Mock,
+    side_effect: type[Exception] | None,
 ) -> None:
     """Test the battery sensors are not created when the host has no battery."""
     mock_psutil.sensors_battery.return_value = None
+    mock_psutil.sensors_battery.side_effect = side_effect
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
