@@ -6,7 +6,7 @@ rules:
   appropriate-polling: done
   brands:
     status: todo
-    comment: Logos are ready; blocked on home-assistant/brands#10948 (open, awaiting review).
+    comment: Logos are ready and awaiting review in the brands repository.
   common-modules: done
   config-flow: done
   config-flow-test-coverage: done
