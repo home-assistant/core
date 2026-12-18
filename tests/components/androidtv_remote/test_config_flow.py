@@ -942,18 +942,16 @@ async def test_zeroconf_flow_configured_zeroconf_invalid_ips(
 @pytest.mark.parametrize(
     ("host_existing", "discovered", "host_expected"),
     [
-        ("1.2.3.4", "2001:db8::1", "1.2.3.4"),
-        ("my-android-tv.local", "2001:db8::1", "2001:db8::1"),
-        ("2001:db8::1", "2001:db8::2", "2001:db8::2"),
-        ("1.2.3.4", "1.2.3.5", "1.2.3.5"),
+        pytest.param("1.2.3.4", "2001:db8::1", "1.2.3.4", id="ipv4_kept"),
+        pytest.param(
+            "my-android-tv.local", "2001:db8::1", "2001:db8::1", id="hostname_updated"
+        ),
+        pytest.param("2001:db8::1", "2001:db8::2", "2001:db8::2", id="ipv6_updated"),
+        pytest.param("1.2.3.4", "1.2.3.5", "1.2.3.5", id="ipv4_updated"),
     ],
-    ids=["ipv4_kept", "hostname_updated", "ipv6_updated", "ipv4_updated"],
 )
 async def test_zeroconf_flow_configured_ipv6_only(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_unload_entry: AsyncMock,
-    mock_api: MagicMock,
     host_existing: str,
     discovered: str,
     host_expected: str,
