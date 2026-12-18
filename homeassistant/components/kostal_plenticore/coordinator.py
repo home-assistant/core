@@ -327,9 +327,7 @@ class SelectDataUpdateCoordinator(
         for mid, pids in module_id.items():
             all_options = cast(list[str], pids[1])
             for all_option in all_options:
-                if all_option == "None" or not (
-                    val := await self.async_read_data(mid, all_option)
-                ):
+                if not (val := await self.async_read_data(mid, all_option)):
                     continue
                 for option in val.values():
                     if option[all_option] == "1":
