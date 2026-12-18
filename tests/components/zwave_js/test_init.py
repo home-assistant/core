@@ -710,19 +710,24 @@ async def _async_set_up_with_event_during_setup(
     hass: HomeAssistant, client: MagicMock, event: Event, node: Node
 ) -> MockConfigEntry:
     """Set up a Z-Wave JS config entry and send a controller event once setup reaches the node."""
+    send_command = client.async_send_command.side_effect
 
-    def get_provisioning_entry(node_id: int) -> None:
-        if node_id == node.node_id:
+    async def send_command_and_event(
+        message: dict[str, Any], require_schema: int | None = None
+    ) -> Any:
+        # The node setup sends this command last. The event arrives once the setup loop yields after the node.
+        if (
+            message["command"] == "node.has_device_config_changed"
+            and message["nodeId"] == node.node_id
+        ):
             hass.loop.call_soon(client.driver.controller.receive_event, event)
+        return await send_command(message, require_schema)
 
+    client.async_send_command.side_effect = send_command_and_event
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
-    with patch(
-        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
-        side_effect=get_provisioning_entry,
-    ):
-        await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
     return entry
 
 
@@ -830,60 +835,65 @@ async def test_setup_skips_node_removed_during_setup(
 async def test_setup_cancels_started_node_setups_when_cancelled(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    issue_registry: ir.IssueRegistry,
     client: MagicMock,
     multisensor_6: Node,
     hank_binary_switch: Node,
     climate_radio_thermostat_ct100_plus: Node,
 ) -> None:
-    """Test cancelling setup while it starts node setups cancels the started node setups before they add a device."""
-    # Hold every node setup except the controller's at the provisioning lookup until the test releases it
-    controller_node_id = client.driver.controller.own_node.node_id
+    """Test cancelling setup while it starts node setups cancels the started node setups at their device config check."""
+    # Hold every node setup at its device config check until the test releases it. A released check reports a changed config.
+    send_command = client.async_send_command.side_effect
     node_setup_started = asyncio.Event()
     release_node_setups = asyncio.Event()
     started_node_ids: list[int] = []
     cancelled_node_ids: list[int] = []
 
-    async def get_provisioning_entry(node_id: int) -> None:
-        if node_id == controller_node_id:
-            return
-        started_node_ids.append(node_id)
+    async def hold_device_config_check(
+        message: dict[str, Any], require_schema: int | None = None
+    ) -> Any:
+        if message["command"] != "node.has_device_config_changed":
+            return await send_command(message, require_schema)
+        started_node_ids.append(message["nodeId"])
         node_setup_started.set()
         try:
             await release_node_setups.wait()
         except asyncio.CancelledError:
-            cancelled_node_ids.append(node_id)
+            cancelled_node_ids.append(message["nodeId"])
             raise
+        return {"changed": True}
 
+    client.async_send_command.side_effect = hold_device_config_check
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
     entry.add_to_hass(hass)
-    with patch(
-        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
-        side_effect=get_provisioning_entry,
-    ):
-        # Start setup and wait until the first node setup is held
-        setup_task = hass.async_create_task(
-            hass.config_entries.async_setup(entry.entry_id)
-        )
-        await node_setup_started.wait()
 
-        # Cancel setup while its loop still starts node setups. Release the held node setups so one that was not cancelled would finish
-        setup_task.cancel()
-        release_node_setups.set()
-        with pytest.raises(asyncio.CancelledError):
-            await setup_task
-        await hass.async_block_till_done()
+    # Start setup and wait until the first node setup is held
+    setup_task = hass.async_create_task(hass.config_entries.async_setup(entry.entry_id))
+    await node_setup_started.wait()
+
+    # Cancel setup while its loop still starts node setups. Release the held node setups so a setup that was not cancelled creates a repair issue
+    setup_task.cancel()
+    release_node_setups.set()
+    with pytest.raises(asyncio.CancelledError):
+        await setup_task
+    await hass.async_block_till_done()
 
     # The entry failed setup and every started node setup was cancelled
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert started_node_ids == [multisensor_6.node_id]
     assert cancelled_node_ids == started_node_ids
 
-    # No node besides the controller got a device
-    for node in (
-        multisensor_6,
-        hank_binary_switch,
-        climate_radio_thermostat_ct100_plus,
-    ):
+    # The multisensor got its device and no repair issue for the changed device config
+    device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), entry.entry_id
+    )
+    assert device
+    assert not issue_registry.async_get_issue(
+        DOMAIN, f"device_config_file_changed.{device.id}"
+    )
+
+    # The nodes after the multisensor got no device
+    for node in (hank_binary_switch, climate_radio_thermostat_ct100_plus):
         assert not device_registry.async_get_device_by_identifier(
             get_device_id(client.driver, node), entry.entry_id
         )
