@@ -2,7 +2,7 @@
 
 import asyncio
 from threading import Event
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import probatio
 import pytest
@@ -133,20 +133,21 @@ async def test_add_sensors(
     [(SerialException, "cannot_connect"), (RuntimeError, "unknown")],
 )
 async def test_user_flow_receiver_error(
-    hass: HomeAssistant, exception: type[Exception], error: str
+    hass: HomeAssistant,
+    mock_lacrosse: MagicMock,
+    exception: type[Exception],
+    error: str,
 ) -> None:
     """Test recovery from a receiver connection failure."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    with patch(
-        "homeassistant.components.lacrosse.config_flow.pylacrosse.LaCrosse",
-        side_effect=exception("unavailable"),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], RECEIVER_DATA
-        )
+    mock_lacrosse.side_effect = exception("unavailable")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], RECEIVER_DATA
+    )
     assert result["errors"] == {"base": error}
+    mock_lacrosse.side_effect = None
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], RECEIVER_DATA
     )
@@ -182,7 +183,10 @@ async def test_duplicate_receiver(
     ],
 )
 async def test_overlapping_receiver_flows(
-    hass: HomeAssistant, first_source: str, second_source: str
+    hass: HomeAssistant,
+    mock_lacrosse: MagicMock,
+    first_source: str,
+    second_source: str,
 ) -> None:
     """Test overlapping flows reserve the resolved receiver before opening it."""
     validation_started = asyncio.Event()
@@ -193,15 +197,10 @@ async def test_overlapping_receiver_flows(
         hass.loop.call_soon_threadsafe(validation_started.set)
         assert validation_release.wait(timeout=10)
 
-    with (
-        patch(
-            "homeassistant.components.lacrosse.config_flow.usb.get_serial_by_id",
-            return_value=resolved_device,
-        ),
-        patch(
-            "homeassistant.components.lacrosse.config_flow.pylacrosse.LaCrosse.return_value.open",
-            side_effect=open_receiver,
-        ) as mock_open,
+    mock_lacrosse.return_value.open.side_effect = open_receiver
+    with patch(
+        "homeassistant.components.lacrosse.config_flow.usb.get_serial_by_id",
+        return_value=resolved_device,
     ):
         first_flow = hass.async_create_task(
             hass.config_entries.flow.async_init(
@@ -219,7 +218,7 @@ async def test_overlapping_receiver_flows(
             )
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "already_in_progress"
-            mock_open.assert_called_once()
+            mock_lacrosse.return_value.open.assert_called_once()
         finally:
             validation_release.set()
             first_result = await first_flow
@@ -320,19 +319,17 @@ async def test_import_existing_receiver(
 async def test_import_flow_receiver_error(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
+    mock_lacrosse: MagicMock,
     exception: type[Exception],
     reason: str,
 ) -> None:
     """Test failed YAML imports abort without creating an entry."""
-    with patch(
-        "homeassistant.components.lacrosse.config_flow.pylacrosse.LaCrosse.return_value.open",
-        side_effect=exception("unavailable"),
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_IMPORT},
-            data=RECEIVER_DATA,
-        )
+    mock_lacrosse.return_value.open.side_effect = exception("unavailable")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IMPORT},
+        data=RECEIVER_DATA,
+    )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason

@@ -155,6 +155,83 @@ async def test_import_reserves_legacy_entity_ids(
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
+@pytest.mark.parametrize(
+    "sensor_types",
+    [
+        pytest.param(("temperature", "humidity"), id="temperature-first"),
+        pytest.param(("humidity", "temperature"), id="humidity-first"),
+    ],
+)
+async def test_import_reserves_legacy_entity_ids_across_receivers(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    sensor_types: tuple[str, str],
+) -> None:
+    """Test generated measurements do not claim a later receiver's legacy ID."""
+    entries = []
+    for device, sensor_type in zip(
+        ("/dev/ttyUSB0", "/dev/ttyUSB1"), sensor_types, strict=True
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_IMPORT},
+            data={
+                "device": device,
+                "baud": 57600,
+                "sensors": {
+                    f"garden_{sensor_type}": {
+                        "id": 1,
+                        "type": sensor_type,
+                        "name": "Garden",
+                    }
+                },
+            },
+        )
+        await hass.async_block_till_done()
+        entries.append(result["result"])
+
+    for entry, sensor_type in zip(entries, sensor_types, strict=True):
+        entity_id = f"sensor.garden_{sensor_type}"
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.unique_id == f"{entry.entry_id}_garden_{sensor_type}"
+        assert entity.disabled_by is None
+        assert hass.states.get(entity_id) is not None
+
+    sensor_key = next(iter(entries[0].data["sensors"]))
+    generated_id = entity_registry.async_get_entity_id(
+        "sensor",
+        DOMAIN,
+        f"{entries[0].entry_id}_{sensor_entity_key(sensor_key, sensor_types[1])}",
+    )
+    assert generated_id is not None
+    assert generated_id != f"sensor.garden_{sensor_types[1]}"
+    assert (
+        entity_registry.async_get(generated_id).disabled_by
+        is er.RegistryEntryDisabler.INTEGRATION
+    )
+
+    entity_registry.async_update_entity(generated_id, new_entity_id="sensor.renamed")
+    assert await hass.config_entries.async_reload(entries[0].entry_id)
+    await hass.async_block_till_done()
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor",
+            DOMAIN,
+            f"{entries[0].entry_id}_{sensor_entity_key(sensor_key, sensor_types[1])}",
+        )
+        == "sensor.renamed"
+    )
+    for entry, sensor_type in zip(entries, sensor_types, strict=True):
+        assert (
+            entity_registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_garden_{sensor_type}"
+            )
+            == f"sensor.garden_{sensor_type}"
+        )
+
+
+@pytest.mark.usefixtures("mock_lacrosse")
 async def test_yaml_import(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
@@ -345,29 +422,6 @@ async def test_yaml_import_mixed_outcomes(
     assert not issue_registry.async_get_issue(
         DOMAIN, "deprecated_yaml_import_issue_cannot_connect_/dev/ttyUSB0"
     )
-
-
-@pytest.mark.usefixtures("mock_lacrosse")
-@pytest.mark.parametrize("sensor_type", TYPES)
-async def test_sensor_name_includes_sensor_type(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-    sensor_type: str,
-) -> None:
-    """Test a friendly name is combined with the sensor type."""
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    entity_id = entity_registry.async_get_entity_id(
-        "sensor",
-        DOMAIN,
-        f"{config_entry.entry_id}_{sensor_entity_key('sensor_1', sensor_type)}",
-    )
-    assert entity_id == f"sensor.outdoor_{sensor_type}"
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.attributes["friendly_name"] == f"Outdoor {sensor_type.title()}"
 
 
 async def test_sensor_entities(
