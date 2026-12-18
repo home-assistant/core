@@ -140,7 +140,7 @@ def _create_lacrosse(
 
         lacrosse.register_all(_dispatch_reading)
         lacrosse.start_scan()
-    except SerialException:
+    except Exception:
         lacrosse.close()
         raise
 

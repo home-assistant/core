@@ -754,13 +754,31 @@ async def test_setup_serial_error(
     assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
-async def test_setup_serial_error_during_scan(
-    hass: HomeAssistant, config_entry: MockConfigEntry
+@pytest.mark.parametrize(
+    ("scan_error", "expected_state"),
+    [
+        pytest.param(
+            SerialException("unavailable"),
+            ConfigEntryState.SETUP_RETRY,
+            id="serial-error",
+        ),
+        pytest.param(
+            RuntimeError("scan failed"),
+            ConfigEntryState.SETUP_ERROR,
+            id="unexpected-error",
+        ),
+    ],
+)
+async def test_setup_error_during_scan(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    scan_error: Exception,
+    expected_state: ConfigEntryState,
 ) -> None:
     """Test that the receiver closes when starting the scan fails."""
     entry = config_entry
     receiver = MagicMock()
-    receiver.start_scan.side_effect = SerialException("unavailable")
+    receiver.start_scan.side_effect = scan_error
 
     with patch(
         "homeassistant.components.lacrosse.pylacrosse.LaCrosse",
@@ -769,5 +787,5 @@ async def test_setup_serial_error_during_scan(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.state is expected_state
     receiver.close.assert_called_once()
