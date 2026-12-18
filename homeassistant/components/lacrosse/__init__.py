@@ -8,10 +8,15 @@ import pylacrosse
 from serial import SerialException
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_DEVICE, EVENT_HOMEASSISTANT_STOP, Platform
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.const import (
+    CONF_DEVICE,
+    CONF_SENSORS,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.dispatcher import dispatcher_send
 
 from .const import (
@@ -23,6 +28,7 @@ from .const import (
     CONF_TOGGLE_MASK,
     DOMAIN,
     SIGNAL_READING,
+    sensor_device_key,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,59 +68,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> 
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_close)
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    device_registry = dr.async_get(hass)
-    subentry_titles = {
-        subentry.subentry_id: subentry.title
-        for subentry in entry.get_subentries_of_type("sensor")
-    }
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
-    @callback
-    def _device_updated(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
-        if event.data["action"] != "update" or "name_by_user" not in event.data.get(
-            "changes", {}
-        ):
-            return
-        device = device_registry.async_get(event.data["device_id"])
+
+async def async_reload_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> None:
+    """Reload the receiver when its configured sensors change."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: LaCrosseConfigEntry, device: AnyDeviceEntry
+) -> bool:
+    """Remove a sensor from the receiver."""
+    sensors = entry.data[CONF_SENSORS]
+    for sensor_key in sensors:
         if (
-            device is None
-            or device.config_entry_id != entry.entry_id
-            or device.config_subentry_id is None
-            or (subentry := entry.subentries.get(device.config_subentry_id)) is None
-            or subentry.subentry_type != "sensor"
-        ):
-            return
-        name = device.name_by_user or device.name
-        if name is not None:
-            hass.config_entries.async_update_subentry(entry, subentry, title=name)
-
-    async def _reload_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> None:
-        for subentry in entry.get_subentries_of_type("sensor"):
-            previous_title = subentry_titles.get(subentry.subentry_id)
-            subentry_titles[subentry.subentry_id] = subentry.title
-            if previous_title is None or previous_title == subentry.title:
-                continue
-            device = device_registry.async_get_device_by_identifier(
-                (DOMAIN, subentry.subentry_id), entry.entry_id
+            DOMAIN,
+            sensor_device_key(entry.entry_id, sensor_key),
+        ) in device.identifiers:
+            hass.config_entries.async_update_entry(
+                entry,
+                data={
+                    **entry.data,
+                    CONF_SENSORS: {
+                        key: sensor
+                        for key, sensor in sensors.items()
+                        if key != sensor_key
+                    },
+                },
             )
-            if device is None:
-                continue
-            if not subentry.title and device.name:
-                hass.config_entries.async_update_subentry(
-                    entry, subentry, title=device.name
-                )
-                subentry_titles[subentry.subentry_id] = device.name
-            device_registry.async_update_device(
-                device.id,
-                name_by_user=(
-                    subentry.title if subentry.title != device.name else None
-                ),
-            )
-        await hass.config_entries.async_reload(entry.entry_id)
-
-    entry.async_on_unload(
-        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _device_updated)
-    )
-    entry.async_on_unload(entry.add_update_listener(_reload_entry))
+            return True
+    return False
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LaCrosseConfigEntry) -> None:

@@ -7,7 +7,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.lacrosse.const import DOMAIN
-from homeassistant.config_entries import ConfigSubentryDataWithId
 from homeassistant.core import HomeAssistant
 
 ENTRY_DATA = {
@@ -22,30 +21,23 @@ ENTRY_DATA = {
 
 
 @pytest.fixture
-def mock_subentries() -> list[ConfigSubentryDataWithId]:
-    """Return configured sensor subentries."""
-    return [
-        ConfigSubentryDataWithId(
-            data={"id": sensor_id, "name": name},
-            subentry_type="sensor",
-            title=name,
-            unique_id=str(sensor_id),
-            subentry_id=f"sensor_{sensor_id}",
-        )
+def mock_sensors() -> dict[str, dict[str, str | int]]:
+    """Return configured sensor records."""
+    return {
+        f"sensor_{sensor_id}": {"id": sensor_id, "name": name}
         for sensor_id, name in ((1, "Outdoor"), (2, "LaCrosse sensor 2"))
-    ]
+    }
 
 
 @pytest.fixture
 def mock_config_entry(
-    mock_subentries: list[ConfigSubentryDataWithId],
+    mock_sensors: dict[str, dict[str, str | int]],
 ) -> MockConfigEntry:
-    """Return a receiver with configured sensor subentries."""
+    """Return a receiver with configured sensors."""
     return MockConfigEntry(
         domain=DOMAIN,
-        data=ENTRY_DATA,
+        data={**ENTRY_DATA, "sensors": mock_sensors},
         unique_id="/dev/ttyUSB0",
-        subentries_data=mock_subentries,
     )
 
 

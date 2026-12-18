@@ -7,12 +7,13 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from serial import SerialException
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lacrosse.const import DOMAIN, sensor_entity_key
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigSubentryDataWithId
+from homeassistant.components.lacrosse.const import DOMAIN, TYPES, sensor_entity_key
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er, icon, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceRegistry
 from homeassistant.setup import async_setup_component
 
 from .conftest import ENTRY_DATA
@@ -37,7 +38,7 @@ async def test_battery_icons(hass: HomeAssistant) -> None:
         pytest.param(("temperature", "humidity"), id="temperature-humidity"),
         pytest.param(("temperature", "battery"), id="temperature-battery"),
         pytest.param(("humidity", "battery"), id="humidity-battery"),
-        pytest.param(("temperature", "humidity", "battery"), id="all-types"),
+        pytest.param(tuple(TYPES), id="all-types"),
     ],
 )
 async def test_import_creates_all_entities(
@@ -67,32 +68,37 @@ async def test_import_creates_all_entities(
 
     entry = result["result"]
     entities = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
-    assert len(entities) == 3
+    assert len(entities) == len(TYPES)
     assert {entity.original_name for entity in entities} == {
         "Temperature",
         "Humidity",
         "Battery",
     }
-    subentry = next(iter(entry.subentries.values()))
-    for sensor_type in ("temperature", "humidity", "battery"):
-        entity_key = (
-            f"outdoor_{sensor_type}"
-            if sensor_type in sensor_types
-            else sensor_entity_key(subentry.subentry_id, sensor_type)
+    sensor_key = next(iter(entry.data["sensors"]))
+    for sensor_type in sensor_types:
+        entity_id = f"sensor.outdoor_{sensor_type}"
+        assert (
+            entity_registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_outdoor_{sensor_type}"
+            )
+            == entity_id
         )
+        entity = entity_registry.async_get(entity_id)
+        assert entity is not None
+        assert entity.disabled_by is None
+        assert hass.states.get(entity_id) is not None
+
+    for sensor_type in set(TYPES) - set(sensor_types):
         entity_id = entity_registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry.entry_id}_{entity_key}"
+            "sensor",
+            DOMAIN,
+            f"{entry.entry_id}_{sensor_entity_key(sensor_key, sensor_type)}",
         )
         assert entity_id is not None
         entity = entity_registry.async_get(entity_id)
         assert entity is not None
-        if sensor_type in sensor_types:
-            assert entity_id == f"sensor.outdoor_{sensor_type}"
-            assert entity.disabled_by is None
-            assert hass.states.get(entity_id) is not None
-        else:
-            assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-            assert hass.states.get(entity_id) is None
+        assert entity.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+        assert hass.states.get(entity_id) is None
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
@@ -132,13 +138,13 @@ async def test_import_reserves_legacy_entity_ids(
         assert entity.disabled_by is None
         assert hass.states.get(entity_id) is not None
 
-    first_subentry = next(
-        subentry for subentry in entry.subentries.values() if subentry.data["id"] == 1
+    first_key = next(
+        key for key, sensor in entry.data["sensors"].items() if sensor["id"] == 1
     )
     generated_id = entity_registry.async_get_entity_id(
         "sensor",
         DOMAIN,
-        f"{entry.entry_id}_{sensor_entity_key(first_subentry.subentry_id, 'humidity')}",
+        f"{entry.entry_id}_{sensor_entity_key(first_key, 'humidity')}",
     )
     assert generated_id is not None
     assert generated_id != "sensor.garden_humidity"
@@ -342,7 +348,7 @@ async def test_yaml_import_mixed_outcomes(
 
 
 @pytest.mark.usefixtures("mock_lacrosse")
-@pytest.mark.parametrize("sensor_type", ["temperature", "humidity", "battery"])
+@pytest.mark.parametrize("sensor_type", TYPES)
 async def test_sensor_name_includes_sensor_type(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
@@ -367,16 +373,16 @@ async def test_sensor_name_includes_sensor_type(
 async def test_sensor_entities(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    device_registry: DeviceRegistry,
     snapshot: SnapshotAssertion,
-    mock_subentries: list[ConfigSubentryDataWithId],
+    mock_sensors: dict[str, dict[str, str | int]],
 ) -> None:
     """Test receiver readings update the configured sensor entities."""
     assert await async_setup_component(hass, "homeassistant", {})
     config_entry = MockConfigEntry(
         domain=DOMAIN,
-        data=ENTRY_DATA,
+        data={**ENTRY_DATA, "sensors": mock_sensors},
         entry_id="test",
-        subentries_data=mock_subentries,
     )
     config_entry.add_to_hass(hass)
     receiver = MagicMock()
@@ -421,3 +427,8 @@ async def test_sensor_entities(
         )
 
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+    for key in mock_sensors:
+        device = device_registry.async_get_device_by_identifier(
+            (DOMAIN, f"{config_entry.entry_id}_{key}"), config_entry.entry_id
+        )
+        assert device == snapshot(name=f"{key}-device")
