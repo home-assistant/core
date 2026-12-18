@@ -8,6 +8,7 @@ from chip.clusters.Objects import NullValue
 from matter_server.client.models import device_types
 from matter_server.common import custom_clusters
 
+from homeassistant.components.labs import async_is_preview_feature_enabled
 from homeassistant.components.light import (
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
@@ -268,6 +269,13 @@ class MatterLight(MatterEntity, LightEntity):
 
         level = round(renormalize(brightness, (0, 255), _level_range(level_control)))
 
+        # labs - if preview feature is enabled, then
+        # if device is already at the requested brightness, don't send a MoveToLevelWithOnOff command
+        if async_is_preview_feature_enabled(
+            self.hass, DOMAIN, "optimize_performance"
+        ) and (level == level_control.currentLevel):
+            return
+
         await self.send_device_command(
             clusters.LevelControl.Commands.MoveToLevelWithOnOff(
                 level=level,
@@ -436,6 +444,14 @@ class MatterLight(MatterEntity, LightEntity):
             await self._set_brightness(brightness, transition)
             return
 
+        # labs - if preview feature is enabled, then
+        # if device is already on, don't send anohter on command
+        if (
+            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            and self._attr_is_on
+        ):
+            return
+
         await self.send_device_command(
             clusters.OnOff.Commands.On(),
         )
@@ -443,6 +459,14 @@ class MatterLight(MatterEntity, LightEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
+        # labs - if preview feature is enabled, then
+        # if device is already off, don't send another off command
+        if (
+            async_is_preview_feature_enabled(self.hass, DOMAIN, "optimize_performance")
+            and not self._attr_is_on
+        ):
+            return
+
         await self.send_device_command(
             clusters.OnOff.Commands.Off(),
         )
