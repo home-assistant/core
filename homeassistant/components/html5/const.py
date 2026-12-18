@@ -1,5 +1,6 @@
 """Constants for the HTML5 component."""
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from homeassistant.util.hass_dict import HassKey
@@ -18,6 +19,7 @@ REGISTRATIONS_FILE = "html5_push_registrations.conf"
 DATA_REGISTRATIONS: HassKey[dict[str, Registration]] = HassKey(
     f"{DOMAIN}_registrations"
 )
+DATA_REGISTRATIONS_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_registrations_lock")
 
 ATTR_ACTION = "action"
 ATTR_DATA = "data"
