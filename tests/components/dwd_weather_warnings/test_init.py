@@ -61,6 +61,8 @@ def _warning(level: int, end_time: datetime) -> dict[str, object]:
 async def test_migrate_region_identifier_entry(
     hass: HomeAssistant,
     mock_identifier_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test migrating a region identifier entry to the warncell ID."""
     mock_identifier_entry.add_to_hass(hass)
@@ -69,6 +71,23 @@ async def test_migrate_region_identifier_entry(
         unique_id="Stadt Koblenz",
         version=1,
     )
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_identifier_entry.entry_id,
+        identifiers={(DOMAIN, "Stadt Koblenz")},
+        entry_type=DeviceEntryType.SERVICE,
+        name="Stadt Koblenz",
+    )
+    entities = [
+        entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"Stadt Koblenz-{sensor}",
+            config_entry=mock_identifier_entry,
+            device_id=device.id,
+        )
+        for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR)
+    ]
 
     api = MagicMock(warncell_id=807111000, warncell_name="Test region")
     with (
@@ -87,6 +106,17 @@ async def test_migrate_region_identifier_entry(
     assert mock_identifier_entry.version == 2
     assert mock_identifier_entry.unique_id == "807111000"
     assert mock_identifier_entry.title == "Test region"
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.identifiers == {(DOMAIN, "807111000")}
+    migrated_entities = [
+        entity_registry.async_get(entity.entity_id) for entity in entities
+    ]
+    assert all(entity is not None for entity in migrated_entities)
+    assert {entity.unique_id for entity in migrated_entities if entity is not None} == {
+        "807111000-current_warning_level",
+        "807111000-advance_warning_level",
+    }
 
 
 async def test_migrate_region_identifier_entry_api_unavailable(
