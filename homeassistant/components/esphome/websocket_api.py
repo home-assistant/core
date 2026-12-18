@@ -19,7 +19,11 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.selector import ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA
 
 from .const import CONF_NOISE_PSK, DOMAIN
@@ -219,8 +223,8 @@ async def get_device_wizard(
                             "description": wizard_input.description,
                             "multiple": wizard_input.multiple,
                             "entity_filters": entity_filters[wizard_input.key],
-                            "entity_ids": entry_data.wizard_inputs.get(
-                                wizard_input.key, []
+                            "entity_ids": entry_data.async_get_wizard_input_pick(
+                                wizard_input
                             ),
                         }
                         for wizard_input in page.inputs
@@ -239,7 +243,7 @@ async def get_device_wizard(
         probatio.Required(TYPE): "esphome/set_device_wizard_input",
         probatio.Required(DEVICE_ID): str,
         probatio.Required(KEY): int,
-        probatio.Required(ENTITY_IDS): [str],
+        probatio.Required(ENTITY_IDS): [cv.entity_id],
     }
 )
 def set_device_wizard_input(
@@ -348,16 +352,20 @@ def _wizard_entity_filters(wizard: DeviceWizard) -> dict[int, list[dict[str, Any
 
 
 def _wizard_entity_filter(entity_filter: WizardEntityFilter) -> dict[str, Any]:
-    """Return an entity filter the way the entity filter selector resolves it."""
-    config = {key: value for key, value in entity_filter.to_dict().items() if value}
-    try:
-        config = ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA(config)
-    except probatio.Invalid as err:
-        # A feature this Home Assistant does not know: offer more entities, not none
-        _LOGGER.warning("Ignoring the supported features of a wizard filter: %s", err)
-        del config["supported_features"]
-        config = ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA(config)
-    return cast(dict[str, Any], config)
+    """Return an entity filter the way the entity filter selector resolves it.
+
+    A field the selector rejects, such as a feature this Home Assistant does not
+    know, is left out: offer more entities, not none.
+    """
+    resolved: dict[str, Any] = {}
+    for key, value in entity_filter.to_dict().items():
+        if not value:
+            continue
+        try:
+            resolved.update(ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA({key: value}))
+        except probatio.Invalid as err:
+            _LOGGER.debug("Ignoring the %s of a wizard filter: %s", key, err)
+    return resolved
 
 
 def _wizard_entity_id(

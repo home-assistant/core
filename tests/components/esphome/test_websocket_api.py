@@ -34,6 +34,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
 from homeassistant.components.esphome.const import CONF_NOISE_PSK, DOMAIN
+from homeassistant.components.esphome.entry_data import WIZARD_INPUT_SAVE_DELAY
 from homeassistant.components.esphome.serial_proxy import build_url
 from homeassistant.components.esphome.websocket_api import (
     CLIENT_ID,
@@ -1082,33 +1083,38 @@ async def test_get_device_wizard_inputs_resolve_features_off_event_loop(
     assert loop_thread_id not in resolving_thread_ids
 
 
-async def test_get_device_wizard_inputs_unknown_feature(
+@pytest.mark.parametrize(
+    ("entity_filter", "resolved"),
+    [
+        pytest.param(
+            {
+                "domain": ["weather"],
+                "supported_features": ["weather.WeatherEntityFeature.NEW_FEATURE"],
+            },
+            {"domain": ["weather"]},
+            id="unknown_feature",
+        ),
+        pytest.param({"domain": [1]}, {}, id="invalid_domain"),
+        pytest.param(
+            {
+                "domain": [1],
+                "supported_features": ["weather.WeatherEntityFeature.FORECAST_DAILY"],
+            },
+            {"supported_features": [1]},
+            id="invalid_domain_with_feature",
+        ),
+    ],
+)
+async def test_get_device_wizard_inputs_unusable_filter_field(
     device_registry: dr.DeviceRegistry,
     mock_client: APIClient,
     mock_esphome_device: MockESPHomeDeviceType,
     hass_ws_client: WebSocketGenerator,
-    caplog: pytest.LogCaptureFixture,
+    entity_filter: dict[str, Any],
+    resolved: dict[str, Any],
 ) -> None:
-    """Test a feature this Home Assistant lacks leaves the filter without features."""
-    wizard = {
-        "pages": [
-            {
-                "inputs": [
-                    {
-                        "key": 1,
-                        "entity_filters": [
-                            {
-                                "domain": ["weather"],
-                                "supported_features": [
-                                    "weather.WeatherEntityFeature.NEW_FEATURE"
-                                ],
-                            }
-                        ],
-                    }
-                ]
-            }
-        ]
-    }
+    """Test a filter field the selector rejects is left out, not an error."""
+    wizard = {"pages": [{"inputs": [{"key": 1, "entity_filters": [entity_filter]}]}]}
     mock_client.device_wizard = AsyncMock(return_value=DeviceWizard.from_dict(wizard))
     device = await mock_esphome_device(
         mock_client=mock_client,
@@ -1120,8 +1126,43 @@ async def test_get_device_wizard_inputs_unknown_feature(
         await hass_ws_client(), _device_id_for_mac(device_registry, device.entry)
     )
 
-    assert inputs[1]["entity_filters"] == [{"domain": ["weather"]}]
-    assert "Ignoring the supported features of a wizard filter" in caplog.text
+    assert inputs[1]["entity_filters"] == [resolved]
+
+
+async def test_get_device_wizard_inputs_stored_pick_no_longer_accepted(
+    device_registry: dr.DeviceRegistry,
+    mock_client: APIClient,
+    wizard_inputs_device: MockESPHomeDevice,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a stored pick the input no longer takes is not shown as done."""
+    runtime_data = wizard_inputs_device.entry.runtime_data
+    runtime_data.wizard_inputs = {
+        # Two entities for an input that takes one
+        11: ["binary_sensor.gate", "cover.gate"],
+        # Longer than the 30 bytes the input takes
+        12: ["weather.one", "weather.two", "weather.three"],
+        13: ["light.one"],
+    }
+
+    inputs = await _get_wizard_inputs(
+        await hass_ws_client(),
+        _device_id_for_mac(device_registry, wizard_inputs_device.entry),
+    )
+
+    assert {
+        key: wizard_input["entity_ids"] for key, wizard_input in inputs.items()
+    } == {
+        11: [],
+        12: [],
+        13: ["light.one"],
+    }
+    assert runtime_data.wizard_inputs[11] == ["binary_sensor.gate", "cover.gate"]
+    assert runtime_data.wizard_inputs[12] == [
+        "weather.one",
+        "weather.two",
+        "weather.three",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1143,11 +1184,12 @@ async def test_set_device_wizard_input(
     wizard_inputs_device: MockESPHomeDevice,
     hass_ws_client: WebSocketGenerator,
     hass_storage: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
     key: int,
     entity_ids: list[str],
     sent: str,
 ) -> None:
-    """Test a pick is sent to the connected device and kept across restarts."""
+    """Test a pick is sent to the connected device and saved within seconds."""
     entry = wizard_inputs_device.entry
     runtime_data = entry.runtime_data
     device_id = _device_id_for_mac(device_registry, entry)
@@ -1163,7 +1205,8 @@ async def test_set_device_wizard_input(
     assert entry.runtime_data is runtime_data
     mock_client.disconnect.assert_not_called()
 
-    await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(WIZARD_INPUT_SAVE_DELAY + 1)
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     data = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]
     assert data["wizard_inputs"] == {str(key): entity_ids}
@@ -1234,33 +1277,43 @@ async def test_set_device_wizard_input_while_disconnected(
     assert order == ["set", "subscribe"]
 
 
+async def test_set_device_wizard_input_connection_lost(
+    device_registry: dr.DeviceRegistry,
+    mock_client: APIClient,
+    wizard_inputs_device: MockESPHomeDevice,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a pick is kept when the device is gone before the connection state is."""
+    mock_client.wizard_input_set.side_effect = APIConnectionError("Connection lost")
+    device_id = _device_id_for_mac(device_registry, wizard_inputs_device.entry)
+    websocket_client = await hass_ws_client()
+
+    response = await _set_wizard_input(
+        websocket_client, device_id, 11, ["binary_sensor.gate"]
+    )
+
+    assert response["success"] is True
+    mock_client.wizard_input_set.assert_called_once_with(11, "binary_sensor.gate")
+    inputs = await _get_wizard_inputs(websocket_client, device_id)
+    assert inputs[11]["entity_ids"] == ["binary_sensor.gate"]
+
+
 @pytest.mark.parametrize(
-    ("key", "entity_ids", "code", "message"),
+    ("key", "entity_ids", "code"),
     [
+        pytest.param(99, ["binary_sensor.gate"], "not_found", id="key"),
         pytest.param(
-            99, ["binary_sensor.gate"], "not_found", "Wizard input not found", id="key"
-        ),
-        pytest.param(
-            11,
-            ["binary_sensor.gate", "cover.gate"],
-            "invalid_format",
-            "Wizard input 11 accepts a single entity id",
-            id="several_for_single",
+            11, ["binary_sensor.gate", "cover.gate"], "invalid_format", id="several"
         ),
         pytest.param(
             12,
             ["weather.one", "weather.two", "weather.three"],
             "invalid_format",
-            "Wizard input 12 entity ids are longer than 30 bytes",
             id="too_long",
         ),
-        pytest.param(
-            11,
-            ["gate"],
-            "invalid_format",
-            "Invalid wizard input entity_id: 'gate'",
-            id="malformed",
-        ),
+        pytest.param(11, ["gate"], "invalid_format", id="no_domain"),
+        pytest.param(11, ["binary_sensor.gate "], "invalid_format", id="space_after"),
+        pytest.param(11, ["binary sensor.gate"], "invalid_format", id="space_inside"),
     ],
 )
 async def test_set_device_wizard_input_rejected(
@@ -1271,7 +1324,6 @@ async def test_set_device_wizard_input_rejected(
     key: int,
     entity_ids: list[str],
     code: str,
-    message: str,
 ) -> None:
     """Test a pick the device would reject is an error that stores nothing."""
     device_id = _device_id_for_mac(device_registry, wizard_inputs_device.entry)
@@ -1280,7 +1332,8 @@ async def test_set_device_wizard_input_rejected(
     response = await _set_wizard_input(websocket_client, device_id, key, entity_ids)
 
     assert response["success"] is False
-    assert response["error"] == {"code": code, "message": message}
+    assert response["error"]["code"] == code
+    assert response["error"]["message"]
     mock_client.wizard_input_set.assert_not_called()
     inputs = await _get_wizard_inputs(websocket_client, device_id)
     assert all(wizard_input["entity_ids"] == [] for wizard_input in inputs.values())
@@ -1375,7 +1428,6 @@ async def test_wizard_inputs_sent_on_connect(
     hass: HomeAssistant,
     mock_client: APIClient,
     hass_storage: dict[str, Any],
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the stored picks are sent on every connection before subscribing."""
     entry = MockConfigEntry(
@@ -1438,7 +1490,6 @@ async def test_wizard_inputs_sent_on_connect(
         (11, "binary_sensor.gate"),
         (12, "weather.one,weather.two"),
     ]
-    assert "Not sending the pick of wizard input 13" in caplog.text
     assert entry.runtime_data.wizard_inputs[99] == ["light.three"]
 
     await hass.config_entries.async_unload(entry.entry_id)

@@ -13,6 +13,7 @@ from aioesphomeapi import (
     COMPONENT_TYPE_TO_INFO,
     AlarmControlPanelInfo,
     APIClient,
+    APIConnectionError,
     APIVersion,
     BinarySensorInfo,
     CameraInfo,
@@ -91,6 +92,7 @@ COMPONENT_TYPE_TO_STATE_TYPE: Final[dict[str, type[EntityState]]] = {
 
 _SENTINEL = sentinel("_SENTINEL")
 SAVE_DELAY = 120
+WIZARD_INPUT_SAVE_DELAY = 5
 _LOGGER = logging.getLogger(__name__)
 
 _SUPPORTED_DEVICE_RELATIONS = {DeviceRelation.VIA, DeviceRelation.CHILD}
@@ -594,7 +596,7 @@ class RuntimeEntryData:
             # States arrive after the connect-time save, so persist them here
             self.async_save_to_store()
 
-    def async_save_to_store(self) -> None:
+    def async_save_to_store(self, delay: float = SAVE_DELAY) -> None:
         """Generate dynamic data to store and save it to the filesystem."""
         if self._cleaned_up:
             # A late on_disconnect must not overwrite a reloaded entry's store
@@ -640,7 +642,7 @@ class RuntimeEntryData:
             return store_data
 
         self._pending_storage = _memorized_storage
-        self.store.async_delay_save(_memorized_storage, SAVE_DELAY)
+        self.store.async_delay_save(_memorized_storage, delay)
 
     @callback
     def async_set_wizard_input(
@@ -652,14 +654,46 @@ class RuntimeEntryData:
         """
         if entity_ids:
             value = wizard_input.join_entity_ids(entity_ids)
-            if self.available:
-                self.client.wizard_input_set(wizard_input.key, value)
             self.wizard_inputs[wizard_input.key] = entity_ids
         else:
             # The device ignores an empty entity id, so nothing is sent. It keeps
             # the old pick in RAM until it restarts.
+            value = None
             self.wizard_inputs.pop(wizard_input.key, None)
-        self.async_save_to_store()
+        self.async_save_to_store(WIZARD_INPUT_SAVE_DELAY)
+        if value is None or not self.available:
+            return
+        try:
+            self.client.wizard_input_set(wizard_input.key, value)
+        except APIConnectionError as err:
+            _LOGGER.debug(
+                "%s: Could not send wizard input %s, it is sent on the next connection: %s",
+                self.name,
+                wizard_input.key,
+                err,
+            )
+
+    @callback
+    def async_get_wizard_input_pick(self, wizard_input: WizardInputField) -> list[str]:
+        """Return the stored pick of a wizard input the device would accept.
+
+        The pick is empty when there is none, or when the input no longer takes it
+        (it went from multiple to single, or its length limit shrank). Such a pick
+        stays in the store, in case the input takes it again.
+        """
+        entity_ids = self.wizard_inputs.get(wizard_input.key, [])
+        try:
+            wizard_input.join_entity_ids(entity_ids)
+        except ValueError as err:
+            if entity_ids:
+                _LOGGER.debug(
+                    "%s: The stored pick of wizard input %s is not usable: %s",
+                    self.name,
+                    wizard_input.key,
+                    err,
+                )
+            return []
+        return entity_ids
 
     @callback
     def async_send_wizard_inputs(self) -> None:
@@ -671,18 +705,9 @@ class RuntimeEntryData:
             return
         for page in self.device_wizard.pages:
             for wizard_input in page.inputs:
-                if not (entity_ids := self.wizard_inputs.get(wizard_input.key)):
-                    continue
-                try:
+                if entity_ids := self.async_get_wizard_input_pick(wizard_input):
                     self.client.wizard_input_set(
                         wizard_input.key, wizard_input.join_entity_ids(entity_ids)
-                    )
-                except ValueError as err:
-                    _LOGGER.warning(
-                        "%s: Not sending the pick of wizard input %s: %s",
-                        self.name,
-                        wizard_input.key,
-                        err,
                     )
 
     async def async_cleanup(self) -> None:
