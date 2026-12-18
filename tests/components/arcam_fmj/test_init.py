@@ -15,7 +15,7 @@ from homeassistant.components.arcam_fmj.const import (
 )
 from homeassistant.components.homeassistant import (
     DOMAIN as HA_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
@@ -163,7 +163,7 @@ async def test_amxduet_not_stored_on_refresh(
     client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
     await hass.services.async_call(
         HA_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {ATTR_ENTITY_ID: MOCK_ENTITY_ID},
         blocking=True,
     )
