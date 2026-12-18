@@ -1,0 +1,287 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "serial_number_mismatch": "The printer at this address has a different serial number. Check the host and the serial number.",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "untrusted_certificate": "The device at this address did not identify itself as a Bambu Lab printer. Check the host."
+    },
+    "step": {
+      "user": {
+        "data": {
+          "access_code": "Access code",
+          "host": "[%key:common::config_flow::data::host%]",
+          "serial_number": "Serial number"
+        },
+        "data_description": {
+          "access_code": "The LAN access code of your printer. You can find it on the screen of your printer.",
+          "host": "The hostname or IP address of your printer.",
+          "serial_number": "The serial number of your printer. You can find it on the screen of your printer."
+        }
+      }
+    }
+  },
+  "device": {
+    "hotend_rack": {
+      "name": "Hotend rack"
+    },
+    "tool_rack": {
+      "name": "Tool rack"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "drying": {
+        "name": "Drying"
+      },
+      "top_cover": {
+        "name": "Top cover"
+      }
+    },
+    "button": {
+      "pause_print": {
+        "name": "Pause print"
+      },
+      "resume_print": {
+        "name": "Resume print"
+      },
+      "stop_print": {
+        "name": "Stop print"
+      }
+    },
+    "camera": {
+      "chamber": {
+        "name": "Camera"
+      }
+    },
+    "light": {
+      "chamber_light": {
+        "name": "Chamber light"
+      }
+    },
+    "sensor": {
+      "active_nozzle": {
+        "name": "Active nozzle",
+        "state": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "active_tool": {
+        "name": "Active tool",
+        "state": {
+          "1": "Tool 1",
+          "2": "Tool 2",
+          "3": "Tool 3",
+          "4": "Tool 4",
+          "5": "Tool 5",
+          "6": "Tool 6",
+          "7": "Tool 7",
+          "8": "Tool 8",
+          "9": "Tool 9",
+          "none": "None"
+        }
+      },
+      "bed_temperature": {
+        "name": "Bed temperature"
+      },
+      "chamber_temperature": {
+        "name": "Chamber temperature"
+      },
+      "current_layer": {
+        "name": "Current layer"
+      },
+      "drying_finish": {
+        "name": "Drying finish"
+      },
+      "hotend": {
+        "name": "Hotend {number}",
+        "state": {
+          "cutter": "Cutter",
+          "e3d_high_0_4": "E3D high flow 0.4 mm",
+          "e3d_high_0_6": "E3D high flow 0.6 mm",
+          "empty": "[%key:common::state::empty%]",
+          "high_0_2": "High flow 0.2 mm",
+          "high_0_4": "High flow 0.4 mm",
+          "high_0_6": "High flow 0.6 mm",
+          "high_0_8": "High flow 0.8 mm",
+          "pen": "Pen",
+          "standard_0_2": "Standard 0.2 mm",
+          "standard_0_4": "Standard 0.4 mm",
+          "standard_0_6": "Standard 0.6 mm",
+          "standard_0_8": "Standard 0.8 mm",
+          "tpu_285_0_4": "TPU 285 0.4 mm",
+          "tpu_285_0_6": "TPU 285 0.6 mm",
+          "tpu_high_0_4": "TPU high flow 0.4 mm",
+          "tpu_high_0_6": "TPU high flow 0.6 mm"
+        }
+      },
+      "job_name": {
+        "name": "Job name"
+      },
+      "left_loaded_filament": {
+        "name": "Left loaded filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "left_loaded_filament_type": {
+        "name": "Left loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
+      },
+      "left_nozzle_temperature": {
+        "name": "Left nozzle temperature"
+      },
+      "loaded_filament": {
+        "name": "Loaded filament",
+        "state": {
+          "none": "None"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "loaded_filament_type": {
+        "name": "Loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
+      },
+      "mounted_hotend": {
+        "name": "Mounted hotend",
+        "state": {
+          "1": "Hotend 1",
+          "2": "Hotend 2",
+          "3": "Hotend 3",
+          "4": "Hotend 4",
+          "5": "Hotend 5",
+          "6": "Hotend 6",
+          "none": "[%key:component::bambu_lab::entity::sensor::active_tool::state::none%]"
+        }
+      },
+      "nozzle_temperature": {
+        "name": "Nozzle temperature"
+      },
+      "print_finish": {
+        "name": "Print finish"
+      },
+      "print_progress": {
+        "name": "Print progress"
+      },
+      "print_status": {
+        "name": "Print status",
+        "state": {
+          "failed": "Failed",
+          "finished": "Finished",
+          "idle": "[%key:common::state::idle%]",
+          "initializing": "Initializing",
+          "paused": "[%key:common::state::paused%]",
+          "preparing": "Preparing",
+          "printing": "Printing",
+          "slicing": "Slicing"
+        }
+      },
+      "right_loaded_filament": {
+        "name": "Right loaded filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
+      "right_loaded_filament_type": {
+        "name": "Right loaded filament type",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        }
+      },
+      "right_nozzle_temperature": {
+        "name": "Right nozzle temperature"
+      },
+      "single_slot": {
+        "name": "Slot",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::slot::state_attributes::color::name%]"
+          }
+        }
+      },
+      "single_slot_remaining": {
+        "name": "Slot remaining"
+      },
+      "slot": {
+        "name": "Slot {slot}",
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "Color"
+          }
+        }
+      },
+      "slot_remaining": {
+        "name": "Slot {slot} remaining"
+      },
+      "tool": {
+        "name": "Tool {number}",
+        "state": {
+          "cutter": "[%key:component::bambu_lab::entity::sensor::hotend::state::cutter%]",
+          "e3d_high_0_4": "[%key:component::bambu_lab::entity::sensor::hotend::state::e3d_high_0_4%]",
+          "e3d_high_0_6": "[%key:component::bambu_lab::entity::sensor::hotend::state::e3d_high_0_6%]",
+          "empty": "[%key:common::state::empty%]",
+          "high_0_2": "[%key:component::bambu_lab::entity::sensor::hotend::state::high_0_2%]",
+          "high_0_4": "[%key:component::bambu_lab::entity::sensor::hotend::state::high_0_4%]",
+          "high_0_6": "[%key:component::bambu_lab::entity::sensor::hotend::state::high_0_6%]",
+          "high_0_8": "[%key:component::bambu_lab::entity::sensor::hotend::state::high_0_8%]",
+          "pen": "[%key:component::bambu_lab::entity::sensor::hotend::state::pen%]",
+          "standard_0_2": "[%key:component::bambu_lab::entity::sensor::hotend::state::standard_0_2%]",
+          "standard_0_4": "[%key:component::bambu_lab::entity::sensor::hotend::state::standard_0_4%]",
+          "standard_0_6": "[%key:component::bambu_lab::entity::sensor::hotend::state::standard_0_6%]",
+          "standard_0_8": "[%key:component::bambu_lab::entity::sensor::hotend::state::standard_0_8%]",
+          "tpu_285_0_4": "[%key:component::bambu_lab::entity::sensor::hotend::state::tpu_285_0_4%]",
+          "tpu_285_0_6": "[%key:component::bambu_lab::entity::sensor::hotend::state::tpu_285_0_6%]",
+          "tpu_high_0_4": "[%key:component::bambu_lab::entity::sensor::hotend::state::tpu_high_0_4%]",
+          "tpu_high_0_6": "[%key:component::bambu_lab::entity::sensor::hotend::state::tpu_high_0_6%]"
+        }
+      },
+      "total_layers": {
+        "name": "Total layers",
+        "unit_of_measurement": "layers"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to the printer at {host}."
+    },
+    "command_error": {
+      "message": "Could not send the command to the printer."
+    },
+    "invalid_auth": {
+      "message": "The printer rejected the access code."
+    },
+    "wrong_device": {
+      "message": "The device at {host} is not the printer that was set up."
+    }
+  }
+}

@@ -1,15 +1,14 @@
 {
   "common": {
-    "language_override_description": "Override the Home Assistant language for forecast texts and warnings."
+    "language_override_description": "Override the Home Assistant language for forecast texts, warnings and the radar hint."
   },
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_location%]",
-      "api_error": "[%key:common::config_flow::error::cannot_connect%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "api_error": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "error": {
-      "out_of_benelux": "The location is outside of Benelux. Pick a location in Benelux."
+      "out_of_be_lux": "The location is outside Belgium and Luxembourg. Pick a location in Belgium or Luxembourg."
     },
     "step": {
       "user": {
@@ -29,6 +28,16 @@
         "state_attributes": {
           "warnings": {
             "name": "Warnings"
+          }
+        }
+      }
+    },
+    "image": {
+      "radar": {
+        "name": "Radar",
+        "state_attributes": {
+          "hint": {
+            "name": "Hint"
           }
         }
       }
@@ -135,16 +144,39 @@
     },
     "no_radar_forecast": {
       "message": "The rain radar reported no forecast for this location."
+    },
+    "out_of_be_lux": {
+      "message": "{location} is not in Belgium or Luxembourg. Since September 2026, IRM KMI no longer provides data for the Netherlands. Please remove this configuration entry."
+    },
+    "radar_unavailable": {
+      "message": "The rain radar image could not be downloaded."
+    }
+  },
+  "issues": {
+    "out_of_be_lux": {
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "description": "This integration can only get data for locations in Belgium and Luxembourg. Since September 2026, IRM KMI no longer provides data for the Netherlands. Submit to remove this configuration entry.",
+            "title": "[%key:component::irm_kmi::issues::out_of_be_lux::title%]"
+          }
+        }
+      },
+      "title": "{location} is not in Belgium or Luxembourg"
     }
   },
   "options": {
     "step": {
       "init": {
         "data": {
-          "language_override": "[%key:common::config_flow::data::language%]"
+          "dark_mode": "Dark mode radar",
+          "language_override": "[%key:common::config_flow::data::language%]",
+          "radar_style": "Radar style"
         },
         "data_description": {
-          "language_override": "[%key:component::irm_kmi::common::language_override_description%]"
+          "dark_mode": "Draw the radar on a dark background.",
+          "language_override": "[%key:component::irm_kmi::common::language_override_description%]",
+          "radar_style": "Colors of the rain radar."
         },
         "title": "Options"
       }
@@ -158,6 +190,14 @@
         "fr": "French",
         "nl": "Dutch",
         "none": "Follow Home Assistant server language"
+      }
+    },
+    "radar_style": {
+      "options": {
+        "contrast_style": "High contrast",
+        "satellite_style": "Satellite",
+        "standard_style": "Standard",
+        "yellow_red_style": "Yellow and red"
       }
     }
   },

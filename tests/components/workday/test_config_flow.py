@@ -4,13 +4,16 @@ from datetime import datetime
 
 from freezegun.api import FrozenDateTimeFactory
 from holidays import HALF_DAY, OPTIONAL
+import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.workday.const import (
     CONF_ADD_HOLIDAYS,
     CONF_CATEGORY,
     CONF_EXCLUDES,
+    CONF_INCLUDE_SUNDAYS,
     CONF_OFFSET,
     CONF_PROVINCE,
     CONF_REMOVE_HOLIDAYS,
@@ -25,9 +28,10 @@ from homeassistant.components.workday.const import (
 from homeassistant.const import CONF_COUNTRY, CONF_LANGUAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
 from homeassistant.util.dt import UTC
 
-from . import init_integration
+from . import TEST_CONFIG_EXAMPLE_2, init_integration
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -106,6 +110,7 @@ async def test_form_province_no_alias(hass: HomeAssistant) -> None:
                 CONF_ADD_HOLIDAYS: [],
                 CONF_REMOVE_HOLIDAYS: [],
             },
+            SECTION_COUNTRY_SETTINGS: {},
         },
     )
     await hass.async_block_till_done()
@@ -177,7 +182,7 @@ async def test_form_country_without_settings(hass: HomeAssistant) -> None:
     )
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_COUNTRY: "AG"},
+        {CONF_COUNTRY: "AQ"},
     )
     assert result["type"] is FlowResultType.FORM
     assert SECTION_CUSTOM_HOLIDAYS in result["data_schema"].schema
@@ -189,12 +194,16 @@ async def test_form_country_without_settings(hass: HomeAssistant) -> None:
             CONF_EXCLUDES: DEFAULT_EXCLUDES,
             CONF_OFFSET: DEFAULT_OFFSET,
             CONF_WORKDAYS: DEFAULT_WORKDAYS,
+            SECTION_CUSTOM_HOLIDAYS: {
+                CONF_ADD_HOLIDAYS: [],
+                CONF_REMOVE_HOLIDAYS: [],
+            },
         },
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["options"] == {
-        "country": "AG",
+        "country": "AQ",
         "excludes": ["sat", "sun", "holiday"],
         "days_offset": 0,
         "workdays": ["mon", "tue", "wed", "thu", "fri"],
@@ -231,6 +240,7 @@ async def test_form_no_subdivision(hass: HomeAssistant) -> None:
                 CONF_ADD_HOLIDAYS: [],
                 CONF_REMOVE_HOLIDAYS: [],
             },
+            SECTION_COUNTRY_SETTINGS: {},
         },
     )
     await hass.async_block_till_done()
@@ -248,6 +258,7 @@ async def test_form_no_subdivision(hass: HomeAssistant) -> None:
         },
         "country_settings": {
             "language": "sv",
+            "include_sundays": False,
         },
     }
 
@@ -307,6 +318,25 @@ async def test_options_form(hass: HomeAssistant) -> None:
             "language": "de",
         },
     }
+
+
+async def test_options_form_shows_section_values(hass: HomeAssistant) -> None:
+    """Test the options form sections do not hide the stored values."""
+
+    entry = await init_integration(hass, TEST_CONFIG_EXAMPLE_2)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+
+    fields = {
+        field["name"]: field
+        for field in probatio.to_field_list(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    }
+    # The frontend fills a section with its default instead of the
+    # suggested values of its fields
+    assert "default" not in fields[SECTION_CUSTOM_HOLIDAYS]
+    assert "default" not in fields[SECTION_COUNTRY_SETTINGS]
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
@@ -978,3 +1008,167 @@ async def test_options_form_removes_subdiv(hass: HomeAssistant) -> None:
             "language": "de",
         },
     }
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_country_options(hass: HomeAssistant) -> None:
+    """Test the country specific options are used to validate removed holidays."""
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_COUNTRY: "SE"},
+    )
+    user_input = {
+        CONF_EXCLUDES: DEFAULT_EXCLUDES,
+        CONF_OFFSET: DEFAULT_OFFSET,
+        CONF_WORKDAYS: DEFAULT_WORKDAYS,
+        SECTION_CUSTOM_HOLIDAYS: {
+            CONF_ADD_HOLIDAYS: [],
+            CONF_REMOVE_HOLIDAYS: ["Söndag"],
+        },
+    }
+
+    # Sundays are only named holidays when the option is enabled
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            **user_input,
+            SECTION_COUNTRY_SETTINGS: {
+                CONF_LANGUAGE: "sv",
+                CONF_INCLUDE_SUNDAYS: False,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"custom_holidays": "remove_holiday_error"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            **user_input,
+            SECTION_COUNTRY_SETTINGS: {CONF_LANGUAGE: "sv", CONF_INCLUDE_SUNDAYS: True},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "country": "SE",
+        "excludes": ["sat", "sun", "holiday"],
+        "days_offset": 0,
+        "workdays": ["mon", "tue", "wed", "thu", "fri"],
+        "custom_holidays": {
+            "add_holidays": [],
+            "remove_holidays": ["Söndag"],
+        },
+        "country_settings": {
+            "language": "sv",
+            "include_sundays": True,
+        },
+    }
+
+
+async def test_options_form_country_options(hass: HomeAssistant) -> None:
+    """Test changing a country specific option in the options flow."""
+
+    entry = await init_integration(
+        hass,
+        {
+            "country": "SE",
+            "excludes": ["sat", "sun", "holiday"],
+            "days_offset": 0,
+            "workdays": ["mon", "tue", "wed", "thu", "fri"],
+            "custom_holidays": {
+                "add_holidays": [],
+                "remove_holidays": [],
+            },
+            "country_settings": {
+                "language": "sv",
+                "include_sundays": False,
+            },
+        },
+    )
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "excludes": ["sat", "sun", "holiday"],
+            "days_offset": 0,
+            "workdays": ["mon", "tue", "wed", "thu", "fri"],
+            "custom_holidays": {
+                "add_holidays": [],
+                "remove_holidays": [],
+            },
+            "country_settings": {
+                "language": "sv",
+                "include_sundays": True,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        "country": "SE",
+        "excludes": ["sat", "sun", "holiday"],
+        "days_offset": 0,
+        "workdays": ["mon", "tue", "wed", "thu", "fri"],
+        "custom_holidays": {
+            "add_holidays": [],
+            "remove_holidays": [],
+        },
+        "country_settings": {
+            "language": "sv",
+            "include_sundays": True,
+        },
+    }
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_duplicate_of_entry_without_country_options(
+    hass: HomeAssistant,
+) -> None:
+    """Test an entry from before the country options is found as a duplicate."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Workday Sensor SE",
+        data={},
+        options={
+            "country": "SE",
+            "excludes": ["sat", "sun", "holiday"],
+            "days_offset": 0,
+            "workdays": ["mon", "tue", "wed", "thu", "fri"],
+            "custom_holidays": {"add_holidays": [], "remove_holidays": []},
+            "country_settings": {"language": "sv"},
+        },
+        version=2,
+        minor_version=1,
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_COUNTRY: "SE"},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_EXCLUDES: DEFAULT_EXCLUDES,
+            CONF_OFFSET: DEFAULT_OFFSET,
+            CONF_WORKDAYS: DEFAULT_WORKDAYS,
+            SECTION_CUSTOM_HOLIDAYS: {CONF_ADD_HOLIDAYS: [], CONF_REMOVE_HOLIDAYS: []},
+            SECTION_COUNTRY_SETTINGS: {
+                CONF_LANGUAGE: "sv",
+                CONF_INCLUDE_SUNDAYS: False,
+            },
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

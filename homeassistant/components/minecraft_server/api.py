@@ -89,7 +89,7 @@ class MinecraftServer:
                 self._server = await LegacyServer.async_lookup(self._address)
         except (ValueError, LifetimeTimeout) as error:
             raise MinecraftServerAddressError(
-                f"Lookup of '{self._address}' failed: {self._get_error_message(error)}"
+                f"Lookup of '{self._address}' failed: {error!r}"
             ) from error
 
         self._server.timeout = DATA_UPDATE_TIMEOUT
@@ -111,7 +111,7 @@ class MinecraftServer:
             _LOGGER.debug(
                 "Connection check of %s server failed: %s",
                 self._server_type,
-                self._get_error_message(error),
+                repr(error),
             )
             return False
 
@@ -130,10 +130,9 @@ class MinecraftServer:
 
         try:
             status_response = await self._server.async_status(tries=DATA_UPDATE_RETRIES)
-        except OSError as error:
+        except Exception as error:
             raise MinecraftServerConnectionError(
-                f"Status request to '{self._address}' failed: "
-                f"{self._get_error_message(error)}"
+                f"Status request to '{self._address}' failed: {error!r}"
             ) from error
 
         if isinstance(status_response, JavaStatusResponse):
@@ -193,11 +192,3 @@ class MinecraftServer:
             protocol_version=status_response.version.protocol,
             version=status_response.version.name,
         )
-
-    def _get_error_message(self, error: BaseException) -> str:
-        """Get error message of an exception."""
-        if not str(error):
-            # Fallback to error type in case of an empty error message.
-            return repr(error)
-
-        return str(error)

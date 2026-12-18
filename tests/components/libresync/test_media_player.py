@@ -16,27 +16,14 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_APP_NAME,
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_STOP,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -125,8 +112,11 @@ async def test_source_without_key(hass: HomeAssistant, mock_client: MagicMock) -
     )
     await hass.async_block_till_done()
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_INPUT_SOURCE] == "USBDISC"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["streaming", "USBDISC"]
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "USBDISC"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "streaming",
+        "USBDISC",
+    ]
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
@@ -172,11 +162,11 @@ async def test_set_volume(hass: HomeAssistant, mock_client: MagicMock) -> None:
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "async_media_play"),
-        (SERVICE_MEDIA_PAUSE, "async_media_pause"),
-        (SERVICE_MEDIA_STOP, "async_media_stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "async_media_next_track"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "async_media_previous_track"),
+        (MediaPlayerService.MEDIA_PLAY, "async_media_play"),
+        (MediaPlayerService.MEDIA_PAUSE, "async_media_pause"),
+        (MediaPlayerService.MEDIA_STOP, "async_media_stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "async_media_next_track"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "async_media_previous_track"),
     ],
 )
 async def test_transport(
@@ -184,7 +174,7 @@ async def test_transport(
 ) -> None:
     """Test the transport actions reach the hub."""
     await hass.services.async_call(
-        MEDIA_PLAYER_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        MEDIA_PLAYER_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
     getattr(mock_client, method).assert_awaited_once()
 
@@ -229,12 +219,12 @@ async def test_now_playing(hass: HomeAssistant, mock_client: MagicMock) -> None:
     )
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_TITLE] == "Track"
-    assert attributes[ATTR_MEDIA_ARTIST] == "Artist"
-    assert attributes[ATTR_MEDIA_ALBUM_NAME] == "Album"
-    assert attributes[ATTR_MEDIA_DURATION] == 315
-    assert attributes[ATTR_MEDIA_POSITION] == 61
-    assert attributes[ATTR_APP_NAME] == "TIDAL"
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE] == "Track"
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == "Artist"
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME] == "Album"
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_DURATION] == 315
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 61
+    assert attributes[MediaPlayerEntityStateAttribute.APP_NAME] == "TIDAL"
 
 
 async def test_position_is_extrapolated(
@@ -247,7 +237,7 @@ async def test_position_is_extrapolated(
     push(mock_client, playing)
     await hass.async_block_till_done()
     written = hass.states.get(ENTITY_ID)
-    assert written.attributes[ATTR_MEDIA_POSITION] == 10
+    assert written.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 10
 
     freezer.tick(timedelta(seconds=1))
     push(mock_client, playing.evolve(position_ms=11000))
@@ -258,10 +248,14 @@ async def test_position_is_extrapolated(
     push(mock_client, playing.evolve(position_ms=90000))
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_POSITION] == 90
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 90
     assert (
-        attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
-        > (written.attributes[ATTR_MEDIA_POSITION_UPDATED_AT])
+        attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        > (
+            written.attributes[
+                MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+            ]
+        )
     )
 
 
@@ -276,7 +270,12 @@ async def test_position_while_paused(
     freezer.tick(timedelta(seconds=1))
     push(mock_client, paused.evolve(position_ms=11000))
     await hass.async_block_till_done()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_POSITION] == 11
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION
+        ]
+        == 11
+    )
 
 
 async def test_position_time_kept_on_other_writes(
@@ -288,14 +287,18 @@ async def test_position_time_kept_on_other_writes(
     )
     push(mock_client, playing)
     await hass.async_block_till_done()
-    read_at = hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    read_at = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
 
     freezer.tick(timedelta(milliseconds=900))
     push(mock_client, playing.evolve(volume=30))
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.3
-    assert attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == read_at
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.3
+    assert (
+        attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT] == read_at
+    )
 
     # Also when the position it carries was pushed but not written.
     freezer.tick(timedelta(milliseconds=100))
@@ -304,8 +307,10 @@ async def test_position_time_kept_on_other_writes(
     push(mock_client, playing.evolve(volume=40, position_ms=11000))
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.4
-    assert attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == read_at
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.4
+    assert (
+        attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT] == read_at
+    )
 
 
 async def test_position_time_restamped_on_seek_back(
@@ -317,7 +322,9 @@ async def test_position_time_restamped_on_seek_back(
     )
     push(mock_client, playing)
     await hass.async_block_till_done()
-    read_at = hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    read_at = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
 
     # Positions as extrapolated are not written.
     freezer.tick(timedelta(seconds=1))
@@ -329,8 +336,10 @@ async def test_position_time_restamped_on_seek_back(
     push(mock_client, playing)
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_POSITION] == 10
-    assert attributes[ATTR_MEDIA_POSITION_UPDATED_AT] - read_at == timedelta(seconds=3)
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 10
+    assert attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ] - read_at == timedelta(seconds=3)
 
 
 async def test_position_time_restamped_on_resume(
@@ -343,13 +352,15 @@ async def test_position_time_restamped_on_resume(
     paused = playing.evolve(play_state=PlayState.PAUSED, audio_state=PlayState.PAUSED)
     push(mock_client, paused)
     await hass.async_block_till_done()
-    paused_at = hass.states.get(ENTITY_ID).attributes[ATTR_MEDIA_POSITION_UPDATED_AT]
+    paused_at = hass.states.get(ENTITY_ID).attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ]
 
     freezer.tick(timedelta(minutes=5))
     push(mock_client, playing)
     await hass.async_block_till_done()
     attributes = hass.states.get(ENTITY_ID).attributes
-    assert attributes[ATTR_MEDIA_POSITION] == 10
-    assert attributes[ATTR_MEDIA_POSITION_UPDATED_AT] - paused_at >= timedelta(
-        minutes=5
-    )
+    assert attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 10
+    assert attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT
+    ] - paused_at >= timedelta(minutes=5)

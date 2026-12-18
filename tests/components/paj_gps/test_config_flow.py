@@ -1,7 +1,5 @@
 """Tests for the PAJ GPS config flow."""
 
-from __future__ import annotations
-
 from unittest.mock import AsyncMock
 
 from pajgps_api.models.auth import AuthResponse
