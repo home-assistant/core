@@ -344,20 +344,12 @@
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "off",
-              "on",
-              "prog"
-            ],
+            "values": ["off", "on", "prog"],
             "qualifiedName": "modbuslink:DHWAbsenceModeState"
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "off",
-              "on",
-              "prog"
-            ],
+            "values": ["off", "on", "prog"],
             "qualifiedName": "modbuslink:DHWBoostModeState"
           },
           {
@@ -370,11 +362,7 @@
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "auto",
-              "eco",
-              "manual"
-            ],
+            "values": ["auto", "eco", "manual"],
             "qualifiedName": "modbuslink:DHWModeState"
           },
           {
@@ -387,19 +375,12 @@
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "IHMNO2",
-              "WaterdropCE",
-              "WaterdropCETHI"
-            ],
+            "values": ["IHMNO2", "WaterdropCE", "WaterdropCETHI"],
             "qualifiedName": "modbuslink:IHMTypeState"
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "Atlantic",
-              "Deltadore"
-            ],
+            "values": ["Atlantic", "Deltadore"],
             "qualifiedName": "modbuslink:ManufacturerState"
           },
           {
@@ -435,10 +416,7 @@
           },
           {
             "type": "DiscreteState",
-            "values": [
-              "active",
-              "deactive"
-            ],
+            "values": ["active", "deactive"],
             "qualifiedName": "modbuslink:SmartGridOptionState"
           }
         ],
@@ -449,10 +427,7 @@
           }
         ],
         "widgetName": "DomesticHotWaterProduction",
-        "uiProfiles": [
-          "StatefulDHWThermostat",
-          "DHWThermostat"
-        ],
+        "uiProfiles": ["StatefulDHWThermostat", "DHWThermostat"],
         "uiClass": "WaterHeatingSystem",
         "qualifiedName": "modbuslink:AtlanticDomesticHotWaterProductionMBLComponent",
         "type": "ACTUATOR"
@@ -798,9 +773,7 @@
         ],
         "dataProperties": [],
         "widgetName": "CumulativeElectricPowerConsumptionSensor",
-        "uiProfiles": [
-          "ElectricEnergyConsumption"
-        ],
+        "uiProfiles": ["ElectricEnergyConsumption"],
         "uiClass": "ElectricitySensor",
         "qualifiedName": "modbuslink:DHWCumulatedElectricalEnergyConsumptionMBLSystemDeviceSensor",
         "type": "SENSOR"
