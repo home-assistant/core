@@ -9,9 +9,6 @@
     "error": {
       "bulb_time_out": "Cannot connect to the bulb. Maybe the bulb is offline or a wrong IP was entered. Please turn on the light and try again!",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-      "cannot_fetch_export": "Cannot download the local integration export. The link is only valid for 15 minutes, generate a new one in the WiZ app and try again.",
-      "invalid_export": "The local integration export does not contain a signing key.",
-      "invalid_export_url": "The link is not a local integration export link of the WiZ app.",
       "invalid_signing_key": "The signing key must be a hexadecimal string.",
       "no_ip": "Not a valid IP address.",
       "no_wiz_light": "The bulb cannot be connected via WiZ integration.",
@@ -39,10 +36,10 @@
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::ip%]",
-          "signing_key": "Signing key or local integration link"
+          "signing_key": "Signing key"
         },
         "data_description": {
-          "signing_key": "Only needed for devices with newer firmware that reject commands from Home Assistant. In the WiZ app, export the local integration of your home and paste the link here, or the `udp_signing_key` value from the downloaded file."
+          "signing_key": "Only needed for devices with newer firmware that reject commands from Home Assistant. In the WiZ app, export the local integration of your home and copy the `udp_signing_key` value from the downloaded file."
         },
         "description": "If you leave the IP address empty, discovery will be used to find devices."
       }

@@ -3,18 +3,15 @@
 import logging
 from typing import Any, override
 
-import aiohttp
 import probatio
 from pywizlight import BulbType, wizlight
 from pywizlight.discovery import DiscoveredBulb
 from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
-from yarl import URL
 
 from homeassistant.components import onboarding
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST
 from homeassistant.data_entry_flow import AbortFlow
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -36,8 +33,19 @@ from .utils import _short_mac, name_from_bulb_type_and_mac
 _LOGGER = logging.getLogger(__name__)
 
 SIGNING_KEY_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
-EXPORT_HOST = "wiz-s3-local-integration-prd-artifacts.s3.eu-west-1.amazonaws.com"
-EXPORT_TIMEOUT = aiohttp.ClientTimeout(total=10)
+
+
+def _parse_signing_key(
+    user_input: dict[str, Any],
+) -> tuple[str | None, dict[str, str]]:
+    """Return the signing key from the user input, or the errors."""
+    if not (signing_key := user_input.get(CONF_SIGNING_KEY, "").strip()):
+        return None, {}
+    try:
+        bytes.fromhex(signing_key)
+    except ValueError:
+        return None, {CONF_SIGNING_KEY: "invalid_signing_key"}
+    return signing_key, {}
 
 
 def _entry_data(host: str, signing_key: str | None) -> dict[str, str]:
@@ -185,7 +193,7 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            signing_key, errors = await self._async_parse_signing_key(user_input)
+            signing_key, errors = _parse_signing_key(user_input)
             if not errors and not host:
                 self._signing_key = signing_key
                 return await self.async_step_pick_device()
@@ -195,7 +203,14 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
                     bulbtype, mac = bulb_info
                     data = _entry_data(host, signing_key)
                     await self.async_set_unique_id(mac, raise_on_progress=False)
-                    self._abort_if_unique_id_configured(updates=data)
+                    entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, mac
+                    )
+                    # The update listener of a loaded entry already reloads it
+                    self._abort_if_unique_id_configured(
+                        updates=data,
+                        reload_on_update=not (entry and entry.update_listeners),
+                    )
                     name = name_from_bulb_type_and_mac(bulbtype, mac)
                     return self.async_create_entry(title=name, data=data)
 
@@ -217,7 +232,7 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            signing_key, errors = await self._async_parse_signing_key(user_input)
+            signing_key, errors = _parse_signing_key(user_input)
             if not errors:
                 host = user_input[CONF_HOST]
                 bulb_info, errors = await self._async_validate_host(host, signing_key)
@@ -272,31 +287,3 @@ class WizConfigFlow(ConfigFlow, domain=DOMAIN):
         finally:
             await bulb.async_close()
         return (bulbtype, mac), {}
-
-    async def _async_parse_signing_key(
-        self, user_input: dict[str, Any]
-    ) -> tuple[str | None, dict[str, str]]:
-        """Return the signing key, entered or read from the WiZ app export link."""
-        if not (signing_key := user_input.get(CONF_SIGNING_KEY, "").strip()):
-            return None, {}
-        if "://" in signing_key:
-            # The link is presigned, re-encoding its query would break the signature
-            url = URL(signing_key, encoded=True)
-            if url.scheme != "https" or url.host != EXPORT_HOST:
-                return None, {CONF_SIGNING_KEY: "invalid_export_url"}
-            session = async_get_clientsession(self.hass)
-            try:
-                resp = await session.get(url, timeout=EXPORT_TIMEOUT)
-                resp.raise_for_status()
-                export = await resp.json(content_type=None)
-            except aiohttp.ClientError, TimeoutError, ValueError:
-                return None, {CONF_SIGNING_KEY: "cannot_fetch_export"}
-            if not isinstance(export, dict) or not isinstance(
-                signing_key := export.get("udp_signing_key"), str
-            ):
-                return None, {CONF_SIGNING_KEY: "invalid_export"}
-        try:
-            bytes.fromhex(signing_key)
-        except ValueError:
-            return None, {CONF_SIGNING_KEY: "invalid_signing_key"}
-        return signing_key, {}

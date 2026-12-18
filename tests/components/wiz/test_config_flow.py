@@ -1,12 +1,9 @@
 """Test the WiZ Platform config flow."""
 
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pywizlight.exceptions import WizLightConnectionError, WizLightTimeOutError
 
 from homeassistant import config_entries
@@ -45,16 +42,6 @@ DHCP_DISCOVERY = DhcpServiceInfo(
 INTEGRATION_DISCOVERY = {
     "ip_address": FAKE_IP,
     "mac_address": FAKE_MAC,
-}
-
-EXPORT_URL = (
-    "https://wiz-s3-local-integration-prd-artifacts.s3.eu-west-1.amazonaws.com/"
-    "home.json?X-Amz-Expires=900&X-Amz-Signature=abc%2Bdef"
-)
-EXPORT = {
-    "name": "Home",
-    "udp_signing_key": FAKE_SIGNING_KEY,
-    "devices": [{"mac_address": FAKE_MAC}],
 }
 
 
@@ -880,12 +867,6 @@ async def test_pick_device_with_signing_key(hass: HomeAssistant) -> None:
             id="add_signing_key",
         ),
         pytest.param(
-            TEST_CONNECTION,
-            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: EXPORT_URL},
-            {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
-            id="add_signing_key_from_export_link",
-        ),
-        pytest.param(
             {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY},
             {CONF_HOST: FAKE_IP},
             {CONF_HOST: FAKE_IP},
@@ -895,13 +876,11 @@ async def test_pick_device_with_signing_key(hass: HomeAssistant) -> None:
 )
 async def test_reconfigure_flow_signing_key(
     hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
     entry_data: dict[str, str],
     user_input: dict[str, str],
     expected_data: dict[str, str],
 ) -> None:
     """Test adding and removing the signing key with the reconfigure flow."""
-    aioclient_mock.get(EXPORT_URL, json=EXPORT)
     entry = MockConfigEntry(domain=DOMAIN, data=entry_data, unique_id=FAKE_MAC)
     entry.add_to_hass(hass)
 
@@ -952,103 +931,32 @@ async def test_reconfigure_flow_invalid_signing_key(hass: HomeAssistant) -> None
     assert entry.data == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
 
 
-async def test_user_flow_with_export_link(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test the user flow reads the signing key from the WiZ app export link."""
-    aioclient_mock.get(EXPORT_URL, json=EXPORT)
-    bulb = _mocked_wizlight(None, None, FAKE_DIMMABLE_BULB)
+async def test_user_flow_adds_signing_key_to_loaded_entry(hass: HomeAssistant) -> None:
+    """Test adding the key to a loaded entry from the user flow reloads it once."""
+    bulb, entry = await async_setup_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+    # The startup discovery would otherwise run during the flow
+    await hass.async_block_till_done(wait_background_tasks=True)
+
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
 
     with (
+        _patch_discovery(),
+        _patch_wizlight(device=bulb),
         patch(
-            "homeassistant.components.wiz.config_flow.wizlight", return_value=bulb
-        ) as mock_wizlight,
-        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
-        patch("homeassistant.components.wiz.async_setup", return_value=True),
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: EXPORT_URL}
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
-    assert result["result"].unique_id == FAKE_MAC
-    mock_wizlight.assert_called_once_with(FAKE_IP, signing_key=FAKE_SIGNING_KEY)
-    assert len(aioclient_mock.mock_calls) == 1
-
-
-@pytest.mark.parametrize(
-    ("url", "response", "error"),
-    [
-        pytest.param(
-            "https://example.com/home.json",
-            {"json": EXPORT},
-            "invalid_export_url",
-            id="other_host",
-        ),
-        pytest.param(
-            EXPORT_URL.replace("https", "http", 1),
-            {"json": EXPORT},
-            "invalid_export_url",
-            id="not_https",
-        ),
-        pytest.param(EXPORT_URL, {"status": 403}, "cannot_fetch_export", id="expired"),
-        pytest.param(
-            EXPORT_URL, {"exc": ClientError}, "cannot_fetch_export", id="client_error"
-        ),
-        pytest.param(
-            EXPORT_URL, {"exc": TimeoutError}, "cannot_fetch_export", id="timeout"
-        ),
-        pytest.param(
-            EXPORT_URL, {"text": "not json"}, "cannot_fetch_export", id="not_json"
-        ),
-        pytest.param(
-            EXPORT_URL, {"json": ["not", "a", "dict"]}, "invalid_export", id="not_dict"
-        ),
-        pytest.param(
-            EXPORT_URL, {"json": {"name": "Home"}}, "invalid_export", id="missing_key"
-        ),
-        pytest.param(
-            EXPORT_URL,
-            {"json": {"udp_signing_key": "not hex"}},
-            "invalid_signing_key",
-            id="key_not_hex",
-        ),
-    ],
-)
-async def test_user_flow_export_link_errors(
-    hass: HomeAssistant,
-    aioclient_mock: AiohttpClientMocker,
-    url: str,
-    response: dict[str, Any],
-    error: str,
-) -> None:
-    """Test the user flow errors for a WiZ app export link and recovery."""
-    aioclient_mock.get(url, **response)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: url}
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_SIGNING_KEY: error}
-
-    with (
-        _patch_wizlight(),
-        patch("homeassistant.components.wiz.async_setup_entry", return_value=None),
-        patch("homeassistant.components.wiz.async_setup", return_value=True),
+            "homeassistant.components.wiz.async_setup_entry",
+            wraps=wiz.async_setup_entry,
+        ) as mock_setup_entry,
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
         )
         await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data == {CONF_HOST: FAKE_IP, CONF_SIGNING_KEY: FAKE_SIGNING_KEY}
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(mock_setup_entry.mock_calls) == 1
