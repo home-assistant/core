@@ -304,8 +304,7 @@ async def test_light_async_update_fetches_all_used_settings(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    if expected_color is not None:
-        assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == expected_color
+    assert state.attributes.get(LightEntityStateAttribute.RGB_COLOR) == expected_color
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)

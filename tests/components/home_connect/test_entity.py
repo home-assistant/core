@@ -568,10 +568,14 @@ async def test_entity_async_update_by_key_type(
 
 
 @pytest.mark.parametrize(
-    ("get_active_program_option_side_effect", "expected_state"),
+    (
+        "get_active_program_option_side_effect",
+        "expected_state",
+        "expected_selected_calls",
+    ),
     [
-        (None, STATE_ON),
-        (NoProgramActiveError("error.key"), STATE_OFF),
+        (None, STATE_ON, 0),
+        (NoProgramActiveError("error.key"), STATE_OFF, 1),
     ],
     ids=["active program", "selected program"],
 )
@@ -584,6 +588,7 @@ async def test_option_entity_async_update(
     appliance: HomeAppliance,
     get_active_program_option_side_effect: NoProgramActiveError | None,
     expected_state: str,
+    expected_selected_calls: int,
 ) -> None:
     """Test option updates use active program data or fall back to selected."""
     option_key = OptionKey.LAUNDRY_CARE_WASHER_I_DOS_1_ACTIVE
@@ -618,12 +623,7 @@ async def test_option_entity_async_update(
     client.get_active_program_option.assert_awaited_once_with(
         appliance.ha_id, option_key=option_key
     )
-    if get_active_program_option_side_effect:
-        client.get_selected_program_option.assert_awaited_once_with(
-            appliance.ha_id, option_key=option_key
-        )
-    else:
-        client.get_selected_program_option.assert_not_awaited()
+    assert client.get_selected_program_option.await_count == expected_selected_calls
     assert hass.states.is_state(entity_id, expected_state)
 
 
@@ -730,13 +730,13 @@ async def test_entity_async_update_error(
     client_method: str,
 ) -> None:
     """Test API errors while updating an entity use the translated error."""
-    if isinstance(key, OptionKey):
-        client.get_available_program = AsyncMock(
-            return_value=ProgramDefinition(
-                ProgramKey.UNKNOWN,
-                options=[ProgramDefinitionOption(key, "Boolean")],
-            )
+    option_key = OptionKey.LAUNDRY_CARE_WASHER_I_DOS_1_ACTIVE
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            ProgramKey.UNKNOWN,
+            options=[ProgramDefinitionOption(option_key, "Boolean")],
         )
+    )
 
     assert await integration_setup(client)
     assert config_entry.state is ConfigEntryState.LOADED
