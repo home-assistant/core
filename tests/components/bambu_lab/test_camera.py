@@ -5,7 +5,7 @@ from collections.abc import Generator
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiobambulab import BambuLabConnectionError
+from aiobambulab import BambuLabConnectionError, PrinterFeature
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -41,7 +41,7 @@ def mock_access_token() -> Generator[None]:
 @pytest.fixture
 def mock_image_camera(mock_bambu_lab_client: MagicMock) -> MagicMock:
     """Return the client of a printer that sends images of its camera."""
-    mock_bambu_lab_client.supports_camera_images = True
+    mock_bambu_lab_client.features = PrinterFeature.CAMERA_IMAGES
     mock_bambu_lab_client.camera_image.return_value = b"image"
     return mock_bambu_lab_client
 

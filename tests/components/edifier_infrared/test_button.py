@@ -1,7 +1,8 @@
 """Tests for the Edifier Infrared button platform."""
 
-from infrared_protocols.codes.edifier.models import EdifierCommandSet
+from infrared_protocols.codes.edifier.models import EdifierCommandSet, EdifierModel
 from infrared_protocols.codes.edifier.r1700bts import EdifierR1700BTsCode
+from infrared_protocols.codes.edifier.s1000w import EdifierS1000WCode
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.common import (
@@ -39,21 +40,56 @@ async def test_entities(
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "expected_code"),
+    ("model", "entity_id", "expected_code"),
     [
-        ("button.edifier_r1700bts_bluetooth", EdifierR1700BTsCode.BLUETOOTH),
-        ("button.edifier_r1700bts_line_1", EdifierR1700BTsCode.LINE_1),
-        ("button.edifier_r1700bts_line_2", EdifierR1700BTsCode.LINE_2),
-        ("button.edifier_r1700bts_fx_on", EdifierR1700BTsCode.FX_ON),
-        ("button.edifier_r1700bts_fx_off", EdifierR1700BTsCode.FX_OFF),
+        (
+            EdifierModel.R1700BTS,
+            "button.edifier_r1700bts_bluetooth",
+            EdifierR1700BTsCode.BLUETOOTH,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            "button.edifier_r1700bts_line_1",
+            EdifierR1700BTsCode.LINE_1,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            "button.edifier_r1700bts_line_2",
+            EdifierR1700BTsCode.LINE_2,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            "button.edifier_r1700bts_fx_on",
+            EdifierR1700BTsCode.FX_ON,
+        ),
+        (
+            EdifierModel.R1700BTS,
+            "button.edifier_r1700bts_fx_off",
+            EdifierR1700BTsCode.FX_OFF,
+        ),
+        (
+            EdifierModel.S1000W,
+            "button.edifier_s1000w_bluetooth",
+            EdifierS1000WCode.BLUETOOTH,
+        ),
+        (EdifierModel.S1000W, "button.edifier_s1000w_line_1", EdifierS1000WCode.LINE_1),
+        (EdifierModel.S1000W, "button.edifier_s1000w_line_2", EdifierS1000WCode.LINE_2),
+        (
+            EdifierModel.S1000W,
+            "button.edifier_s1000w_optical",
+            EdifierS1000WCode.OPTICAL,
+        ),
+        (EdifierModel.S1000W, "button.edifier_s1000w_coaxial", EdifierS1000WCode.COAX),
+        (EdifierModel.S1000W, "button.edifier_s1000w_wi_fi", EdifierS1000WCode.WIFI),
     ],
+    indirect=["model"],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_button_press_sends_correct_code(
     hass: HomeAssistant,
     mock_infrared_emitter_entity: MockInfraredEmitterEntity,
     entity_id: str,
-    expected_code: EdifierR1700BTsCode,
+    expected_code: EdifierR1700BTsCode | EdifierS1000WCode,
 ) -> None:
     """Test each button press sends the correct IR code."""
     await hass.services.async_call(

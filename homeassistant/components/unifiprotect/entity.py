@@ -48,7 +48,6 @@ from .const import (
     DOMAIN,
 )
 from .data import ProtectData, ProtectDeviceType
-from .migrate import async_is_new_private_only_entity
 from .utils import _async_unifi_mac_from_hass
 
 _LOGGER = logging.getLogger(__name__)
@@ -223,11 +222,6 @@ def _async_device_entities(
                 continue
 
             if not _async_capability_supported(public, device, description):
-                continue
-
-            if async_is_new_private_only_entity(
-                data.hass, device.model, device.mac, description.key
-            ):
                 continue
 
             entities.append(
@@ -640,27 +634,6 @@ class EventEntityMixin(ProtectDeviceEntity):
     _event_end: datetime | None = None
 
     @callback
-    def _set_event_done(self) -> None:
-        """Clear the event and state."""
-
-    @callback
-    def _set_event_attrs(self, event: Event) -> None:
-        """Set event attrs."""
-        self._attr_extra_state_attributes = {
-            ATTR_EVENT_ID: event.id,
-            ATTR_EVENT_SCORE: event.score,
-        }
-
-    @callback
-    def _async_event_with_immediate_end(self) -> None:
-        # If the event is so short that the detection is received
-        # in the same message as the end of the event we need to write
-        # state and than clear the event and write state again.
-        self.async_write_ha_state()
-        self._set_event_done()
-        self.async_write_ha_state()
-
-    @callback
     def _event_already_ended(
         self, prev_event: Event | None, prev_event_end: datetime | None
     ) -> bool:
@@ -720,9 +693,9 @@ class ProtectEntityDescription(EntityDescription, Generic[T]):  # noqa: UP046
     def get_ufp_value(self, obj: T) -> Any:
         """Return value from UniFi Protect device; overridden in __post_init__."""
         # ufp_value or ufp_value_fn are required, the
-        # RuntimeError is to catch any issues in the code
+        # NotImplementedError is to catch any issues in the code
         # with new descriptions.
-        raise RuntimeError(  # pragma: no cover
+        raise NotImplementedError(
             f"`ufp_value` or `ufp_value_fn` is required for {self}"
         )
 

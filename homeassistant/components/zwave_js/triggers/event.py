@@ -169,16 +169,18 @@ class EventTrigger(Trigger):
                 raise probatio.Invalid(f"Config entry '{entry_id}' not found")
 
         if async_bypass_dynamic_config_validation(hass, options):
-            return config
+            return config  # type: ignore[no-any-return]
 
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            hass, options
+            hass,
+            entity_ids=options.get(ATTR_ENTITY_ID, []),
+            device_ids=options.get(ATTR_DEVICE_ID, []),
         ):
             raise probatio.Invalid(
                 f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
             )
 
-        return config
+        return config  # type: ignore[no-any-return]
 
     def __init__(self, hass: HomeAssistant, config: TriggerConfig) -> None:
         """Initialize trigger."""
@@ -196,7 +198,10 @@ class EventTrigger(Trigger):
         dev_reg = dr.async_get(self._hass)
         options = self._options
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            self._hass, options, dev_reg=dev_reg
+            self._hass,
+            entity_ids=options.get(ATTR_ENTITY_ID, []),
+            device_ids=options.get(ATTR_DEVICE_ID, []),
+            dev_reg=dev_reg,
         ):
             raise ValueError(
                 f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
@@ -270,7 +275,10 @@ class EventTrigger(Trigger):
         dev_reg = dr.async_get(self._hass)
         if not (
             nodes := async_get_nodes_from_targets(
-                self._hass, self._options, dev_reg=dev_reg
+                self._hass,
+                entity_ids=self._options.get(ATTR_ENTITY_ID, []),
+                device_ids=self._options.get(ATTR_DEVICE_ID, []),
+                dev_reg=dev_reg,
             )
         ):
             entry_id = self._options[ATTR_CONFIG_ENTRY_ID]

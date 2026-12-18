@@ -185,6 +185,9 @@
       }
     },
     "button": {
+      "ai_spatial_learning": {
+        "name": "Start AI spatial learning"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -309,6 +312,9 @@
       "led_indicator_intensity_on": {
         "name": "LED on intensity"
       },
+      "mounting_height": {
+        "name": "Mounting height"
+      },
       "music_sync_sensitivity": {
         "name": "Music sync sensitivity"
       },
@@ -368,6 +374,14 @@
       }
     },
     "select": {
+      "approach_distance": {
+        "name": "Approach distance",
+        "state": {
+          "far": "Far",
+          "medium": "[%key:common::state::medium%]",
+          "near": "Near"
+        }
+      },
       "blind_type": {
         "name": "Blind type",
         "state": {
@@ -380,6 +394,13 @@
       },
       "device_energy_management_mode": {
         "name": "Energy management mode"
+      },
+      "direction_detection": {
+        "name": "Direction detection",
+        "state": {
+          "left_right": "Left/right",
+          "omnidirectional": "[%key:common::state::off%]"
+        }
       },
       "door_lock_operating_mode": {
         "name": "Operating mode",
@@ -400,6 +421,14 @@
           "silent": "Silent"
         }
       },
+      "invert_coordinates": {
+        "name": "Invert coordinates",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "disabled": "[%key:common::state::disabled%]",
+          "enabled": "[%key:common::state::enabled%]"
+        }
+      },
       "laundry_washer_number_of_rinses": {
         "name": "Number of rinses",
         "state": {
@@ -414,6 +443,13 @@
       },
       "mode": {
         "name": "Mode"
+      },
+      "mounting_location": {
+        "name": "Mounting location",
+        "state": {
+          "ceiling": "Ceiling",
+          "wall": "Wall"
+        }
       },
       "music_sync_effect": {
         "name": "Music sync effect",
@@ -489,6 +525,14 @@
         "state": {
           "automatic": "Automatic",
           "manual": "Manual"
+        }
+      },
+      "wall_mounting_position": {
+        "name": "Wall mounting position",
+        "state": {
+          "left_corner": "Left corner",
+          "right_corner": "Right corner",
+          "wall": "Flat wall"
         }
       },
       "water_heater_mode": {
@@ -568,6 +612,9 @@
       },
       "current_phase": {
         "name": "Current phase"
+      },
+      "detection_zones": {
+        "name": "Detection zones"
       },
       "door_closed_events": {
         "name": "Door closed events"
@@ -657,8 +704,64 @@
       "flow": {
         "name": "Flow"
       },
+      "grid_carbon_intensity": {
+        "name": "Grid carbon intensity"
+      },
+      "grid_carbon_level": {
+        "name": "Grid carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
+      },
+      "human_count": {
+        "name": "Human count"
+      },
+      "local_carbon_intensity": {
+        "name": "Local carbon intensity"
+      },
+      "local_carbon_level": {
+        "name": "Local carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
+      "meter_protocol_version": {
+        "name": "Meter protocol version"
+      },
+      "meter_serial_number": {
+        "name": "Meter serial number"
+      },
+      "meter_type": {
+        "name": "Meter type",
+        "state": {
+          "generic": "Generic",
+          "private": "Private",
+          "utility": "Utility"
+        }
+      },
+      "mounting_angle": {
+        "name": "Mounting angle"
+      },
+      "mounting_orientation": {
+        "name": "Mounting orientation",
+        "state": {
+          "invalid": "Invalid",
+          "level_facing_up": "Flat, facing up",
+          "level_reverse_tilted_facing_up": "Angled up (inverted)",
+          "level_tilted_facing_up": "Angled up",
+          "reverse_tilted_facing_down": "Angled down (inverted)",
+          "side_facing_forward": "Vertical, facing forward",
+          "side_reverse_facing_forward": "Vertical, facing forward (inverted)",
+          "tilted_facing_down": "Angled down",
+          "top_facing_down": "Ceiling, facing down"
+        }
       },
       "nitrogen_dioxide": {
         "name": "[%key:component::sensor::entity_component::nitrogen_dioxide::name%]"
@@ -704,6 +807,9 @@
       },
       "pi_heating_demand": {
         "name": "Heating demand"
+      },
+      "point_of_delivery": {
+        "name": "Point of delivery"
       },
       "pump_control_mode": {
         "name": "Control mode",
@@ -891,8 +997,14 @@
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."
     },
+    "evse_circuit_capacity_unknown": {
+      "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
+    },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."

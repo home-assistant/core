@@ -113,7 +113,9 @@ class ConnectMotionGateway:
                 "Checking Motionblinds interface '%s' with host %s", interface, host
             )
             # initialize multicast listener
-            check_multicast = AsyncMotionMulticast(interface=interface)
+            check_multicast = AsyncMotionMulticast(
+                interface=interface, bind_interface=False
+            )
             try:
                 await check_multicast.Start_listen()
             except socket.gaierror:
