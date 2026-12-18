@@ -2558,9 +2558,12 @@ async def test_network_reload_does_not_rename_supplier_sensors(
     mock_engie_client.return_value.async_get_tou_schedules.return_value = (
         TouSchedulesResponse(
             items=(
-                *build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN).items,
                 *build_two_source_tou_schedules(
                     OFFTAKE_INJECTION_EAN,
+                    supplier_offtake=build_bi_horaire_tou_schedule(),
+                    network_offtake=build_bi_horaire_tou_schedule(),
+                ).items,
+                *build_two_source_tou_schedules(
                     SECOND_ELECTRICITY_EAN,
                     network_offtake=build_bi_horaire_tou_schedule(),
                 ).items,
@@ -2574,3 +2577,4 @@ async def test_network_reload_does_not_rename_supplier_sensors(
         hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
     )
     assert supplier_state.name.endswith("Supplier offtake slot")
+    assert supplier_state.state == "offpeak"
