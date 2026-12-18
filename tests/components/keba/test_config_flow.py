@@ -273,7 +273,8 @@ async def test_options_flow_shows_imported_options(
         ({"rfid": "NOT-HEX"}, {"rfid": "invalid_rfid"}),
         ({"rfid": ""}, {"rfid": "invalid_rfid"}),
         ({"rfid": "0123456789ABCDEF0"}, {"rfid": "invalid_rfid"}),
-        ({"failsafe_fallback": 3}, {"failsafe_fallback": "invalid_fallback"}),
+        ({"failsafe_fallback": 1}, {"failsafe_fallback": "invalid_fallback"}),
+        ({"failsafe_fallback": 5}, {"failsafe_fallback": "invalid_fallback"}),
         (
             {"rfid": "xyz", "failsafe_fallback": 5},
             {"rfid": "invalid_rfid", "failsafe_fallback": "invalid_fallback"},
@@ -307,6 +308,40 @@ async def test_options_flow_invalid_value(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert mock_config_entry.options == {**NEW_OPTIONS, "failsafe_persist": 1}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"rfid": "A"},
+        {"rfid": "0123456789ABCDEF"},
+        {"failsafe_timeout": 10},
+        {"failsafe_timeout": 600},
+        {"failsafe_fallback": 0},
+        {"failsafe_fallback": 6},
+        {"failsafe_fallback": 63},
+    ],
+)
+async def test_options_flow_limits(
+    hass: HomeAssistant,
+    setup_keba: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    change: dict[str, Any],
+) -> None:
+    """Test the values at the ends of each range are accepted."""
+    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**NEW_OPTIONS, **change}
+    )
+    await async_settle(hass)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.options == {
+        **NEW_OPTIONS,
+        **change,
+        "failsafe_persist": 1,
+    }
 
 
 @pytest.mark.parametrize(
