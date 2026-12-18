@@ -911,6 +911,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
     async def update_current_program(self, key: EventKey) -> None:
         """Update the current program for appliance."""
         resolved_program_key: ProgramKey | None = None
+        program_options = None
         try:
             if key == EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM:
                 updated_program = await self.client.get_active_program(
@@ -965,16 +966,33 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             and resolved_program_key is None
         ):
             await self._update_options_for_selected_program()
-        elif (
-            resolved_program_key is not None
-            and not (
-                key == EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM
-                and active_program_is_set
-            )
-            and (key, resolved_program_key) != self.last_fetched_program
+        elif resolved_program_key is not None and not (
+            key == EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM and active_program_is_set
         ):
-            await self.update_options(resolved_program_key)
-            self.last_fetched_program = (key, resolved_program_key)
+            for option in program_options or []:
+                event_key = EventKey(option.key)
+                if event := self.data.events.get(event_key):
+                    event.value = option.value
+                else:
+                    self.data.events[event_key] = Event(
+                        event_key,
+                        option.key.value,
+                        0,
+                        "",
+                        "",
+                        option.value,
+                        option.name,
+                        display_value=option.display_value,
+                        unit=option.unit,
+                    )
+
+            if (key, resolved_program_key) != self.last_fetched_program:
+                await self.update_options(resolved_program_key)
+                self.last_fetched_program = (key, resolved_program_key)
+
+            for option in program_options or []:
+                for listener in self._get_listeners_for_event_key(EventKey(option.key)):
+                    listener()
 
         for listener in self._get_listeners_for_event_key(key):
             listener()

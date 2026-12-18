@@ -55,6 +55,8 @@ from homeassistant.components.select import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -484,7 +486,10 @@ async def test_program_select_async_update(
     ("updated_program", "options_program_key"),
     [
         (
-            Program(key=ProgramKey.DISHCARE_DISHWASHER_ECO_50),
+            Program(
+                key=ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
             ProgramKey.DISHCARE_DISHWASHER_ECO_50,
         ),
         (
@@ -494,7 +499,8 @@ async def test_program_select_async_update(
                     Option(
                         OptionKey.BSH_COMMON_BASE_PROGRAM,
                         ProgramKey.DISHCARE_DISHWASHER_ECO_50.value,
-                    )
+                    ),
+                    Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True),
                 ],
             ),
             ProgramKey.DISHCARE_DISHWASHER_ECO_50,
@@ -546,7 +552,7 @@ async def test_program_select_async_update_refreshes_options(
     client.get_available_program.assert_awaited_once_with(
         appliance.ha_id, program_key=options_program_key
     )
-    assert hass.states.get(option_entity_id)
+    assert hass.states.is_state(option_entity_id, STATE_ON)
 
 
 @pytest.mark.parametrize("platforms", [[Platform.SELECT, Platform.SWITCH]])
@@ -595,6 +601,125 @@ async def test_selected_program_async_update_keeps_active_program_options(
     option_state = hass.states.get(option_entity_id)
     assert option_state
     assert option_state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("platforms", [[Platform.SELECT, Platform.SWITCH]])
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize(
+    ("active_program", "entity_id", "client_method", "program_key", "expected_state"),
+    [
+        pytest.param(
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            "select.dishwasher_active_program",
+            "get_active_program",
+            ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+            STATE_OFF,
+            id="active-program-unchanged",
+        ),
+        pytest.param(
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            "select.dishwasher_active_program",
+            "get_active_program",
+            ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            STATE_OFF,
+            id="active-program-changed",
+        ),
+        pytest.param(
+            None,
+            "select.dishwasher_selected_program",
+            "get_selected_program",
+            ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            STATE_OFF,
+            id="selected-program-without-active",
+        ),
+        pytest.param(
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            "select.dishwasher_selected_program",
+            "get_selected_program",
+            ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+            STATE_ON,
+            id="selected-program-with-active",
+        ),
+    ],
+)
+async def test_program_select_async_update_option_values(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    active_program: Program | None,
+    entity_id: str,
+    client_method: str,
+    program_key: ProgramKey,
+    expected_state: str,
+) -> None:
+    """Test manual program updates apply option values for the relevant program."""
+    option_key = OptionKey.DISHCARE_DISHWASHER_HALF_LOAD
+    option_entity_id = "switch.dishwasher_half_load"
+    client.get_all_programs = AsyncMock(
+        return_value=ArrayOfPrograms(
+            [
+                EnumerateProgram(
+                    ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                    ProgramKey.DISHCARE_DISHWASHER_AUTO_1.value,
+                ),
+                EnumerateProgram(
+                    ProgramKey.DISHCARE_DISHWASHER_ECO_50,
+                    ProgramKey.DISHCARE_DISHWASHER_ECO_50.value,
+                ),
+            ],
+            active=active_program,
+            selected=Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(option_key, True)],
+            ),
+        )
+    )
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+            options=[
+                ProgramDefinitionOption(
+                    option_key,
+                    "Boolean",
+                    constraints=ProgramDefinitionConstraints(default=True),
+                )
+            ],
+        )
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await async_setup_component(hass, HA_DOMAIN, {})
+    assert hass.states.is_state(option_entity_id, STATE_ON)
+
+    setattr(
+        client,
+        client_method,
+        AsyncMock(
+            return_value=Program(
+                program_key,
+                options=[Option(option_key, False)],
+            )
+        ),
+    )
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.is_state(option_entity_id, expected_state)
 
 
 @pytest.mark.parametrize("platforms", [[Platform.SELECT, Platform.SWITCH]])
