@@ -20,6 +20,7 @@ from homeassistant.components.huawei_lte.const import (
     DOMAIN,
 )
 from homeassistant.const import (
+    CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
     CONF_RECIPIENT,
@@ -53,7 +54,7 @@ FIXTURE_USER_INPUT: dict[str, Any] = {
 
 FIXTURE_USER_INPUT_OPTIONS = {
     CONF_NAME: DOMAIN,
-    CONF_RECIPIENT: "+15555551234",
+    CONF_RECIPIENT: ["+15555551234"],
 }
 
 
@@ -544,9 +545,14 @@ async def test_reauth(
     expected_entry_data,
 ) -> None:
     """Test reauth."""
-    mock_entry_data = {**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password"}
+    mock_entry_data = {
+        **FIXTURE_USER_INPUT,
+        CONF_PASSWORD: "invalid-password",
+        CONF_MAC: [],
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
         unique_id=FIXTURE_UNIQUE_ID,
         data=mock_entry_data,
         title="Reauth canary",
@@ -587,7 +593,10 @@ async def test_options(hass: HomeAssistant) -> None:
     """Test options produce expected data."""
 
     config_entry = MockConfigEntry(
-        domain=DOMAIN, data=FIXTURE_USER_INPUT, options=FIXTURE_USER_INPUT_OPTIONS
+        domain=DOMAIN,
+        version=3,
+        data={**FIXTURE_USER_INPUT, CONF_MAC: []},
+        options=FIXTURE_USER_INPUT_OPTIONS,
     )
     config_entry.add_to_hass(hass)
 
