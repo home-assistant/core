@@ -379,7 +379,9 @@ SERVICE_SCHEMA_REMOVE_MESSAGE_REACTION = probatio.Schema(
             probatio.EnsureList(), [cv.string]
         ),
         probatio.Optional(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
-        probatio.Optional(TelegramBotServiceArgument.CHAT_ID): probatio.Coerce(int),
+        probatio.Optional(TelegramBotServiceArgument.CHAT_ID): probatio.All(
+            probatio.EnsureList(), [probatio.Coerce(int)]
+        ),
         probatio.Required(TelegramBotServiceArgument.MESSAGE_ID): probatio.Any(
             cv.positive_int, probatio.All(cv.string, "last")
         ),

@@ -2648,10 +2648,16 @@ async def test_set_message_reaction(
     )
 
 
+@pytest.mark.parametrize(
+    "chat_id",
+    [123456, ["123456"]],
+    ids=["scalar", "list"],
+)
 async def test_remove_message_reaction(
     hass: HomeAssistant,
     mock_broadcast_config_entry: MockConfigEntry,
     mock_external_calls: None,
+    chat_id: int | list[str],
 ) -> None:
     """Test removing a message reaction."""
     mock_broadcast_config_entry.add_to_hass(hass)
@@ -2666,7 +2672,7 @@ async def test_remove_message_reaction(
             DOMAIN,
             TelegramBotService.REMOVE_MESSAGE_REACTION,
             {
-                TelegramBotServiceArgument.CHAT_ID: 123456,
+                TelegramBotServiceArgument.CHAT_ID: chat_id,
                 TelegramBotServiceArgument.MESSAGE_ID: 54321,
             },
             blocking=True,
