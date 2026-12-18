@@ -514,6 +514,8 @@ class DriverEvents:
             node for node in controller.nodes.values() if node != controller.own_node
         ]
         try:
+            # Start one async_on_node_added call per event loop iteration
+            # so other work can run in between
             for node in nodes:
                 # Nodes can be removed or replaced while the loop yields
                 if controller.nodes.get(node.node_id) is not node:
@@ -527,7 +529,6 @@ class DriverEvents:
                         f"{DOMAIN}_node_{node.node_id}_added",
                     )
                 )
-                # Start one node per event loop iteration so other work can run in between
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             # The config entry waits for its tasks on unload and does not cancel them
