@@ -376,12 +376,17 @@ class NetatmoWebhookManager:
         """Arm a re-arm for a registration Netatmo had already, once per load.
 
         Netatmo sends no activation for a registration that is unchanged, so
-        after an unclean restart nothing proves the webhook is delivering.
+        after an unclean restart nothing proves the webhook is delivering. A
+        replaced registration is not known to send one either.
         """
         data_handler = self.entry.runtime_data
         if (
             self._rearm_used
-            or registration is not pyatmo.WebhookRegistration.ALREADY_REGISTERED
+            or registration
+            not in (
+                pyatmo.WebhookRegistration.ALREADY_REGISTERED,
+                pyatmo.WebhookRegistration.REPLACED,
+            )
             or data_handler.webhook_delivering
         ):
             return
