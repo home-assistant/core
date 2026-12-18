@@ -223,6 +223,7 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
 
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_FAN_SPEED_SECTION = "speed_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -369,12 +370,21 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Required(CONF_ON_ACTION): selector.ActionSelector(),
             probatio.Required(CONF_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SET_PERCENTAGE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1, max=100, step=1, mode=selector.NumberSelectorMode.BOX
-                ),
+            probatio.Optional(_FAN_SPEED_SECTION): _section(
+                {
+                    probatio.Optional(CONF_PERCENTAGE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_SET_PERCENTAGE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_SPEED_COUNT): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=1,
+                            max=100,
+                            step=1,
+                            mode=selector.NumberSelectorMode.BOX,
+                        ),
+                    ),
+                }
             ),
         }
 
