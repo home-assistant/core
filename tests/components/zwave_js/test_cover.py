@@ -712,6 +712,34 @@ async def test_blind_cover(
     assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
 
+async def test_graber_blind_cover(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    iblinds_v2_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Graber/Bali/Spring Fashion cover is discovered as a blind cover."""
+    node_state = copy.deepcopy(iblinds_v2_state)
+    node_state["manufacturerId"] = 0x026E
+    node_state["productId"] = 0x5A31
+    node_state["productType"] = 0x4353
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.{node.node_id}"
+        f"-{CommandClass.SWITCH_MULTILEVEL}-0-{CURRENT_VALUE_PROPERTY}",
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
+
+
 async def test_shutter_cover(
     hass: HomeAssistant,
     client: MagicMock,
