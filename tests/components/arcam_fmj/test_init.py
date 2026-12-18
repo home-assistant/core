@@ -188,3 +188,29 @@ async def test_device_model_updated_from_device(
 
     for device in _zone_devices(device_registry, mock_config_entry):
         assert device.sw_version == "2.0"
+
+
+async def test_device_info_updated_from_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    client: Mock,
+    state_1: State,
+    state_2: State,
+) -> None:
+    """Test that a device registered after an update keeps the reported model."""
+    await _setup_entry(hass, mock_config_entry, client, state_1, state_2)
+
+    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
+    await mock_config_entry.runtime_data.coordinators[1].async_refresh()
+
+    # Entities added later register their device from the coordinator's device_info.
+    for coordinator in mock_config_entry.runtime_data.coordinators.values():
+        device_registry.async_get_or_create_from_info(
+            config_entry_id=mock_config_entry.entry_id,
+            device_info=coordinator.device_info,
+        )
+
+    for device in _zone_devices(device_registry, mock_config_entry):
+        assert device.model == "AVR30"
+        assert device.sw_version == "1.0"

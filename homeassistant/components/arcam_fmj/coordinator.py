@@ -119,6 +119,9 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         model, sw_version = _model_from_amxduet(amxduet)
         device_registry = dr.async_get(self.hass)
         for coordinator in self.config_entry.runtime_data.coordinators.values():
+            # Entities still to be added register their device from device_info.
+            coordinator.device_info.model = model
+            coordinator.device_info.sw_version = sw_version
             if device := device_registry.async_get_device_by_identifier(
                 coordinator.device_identifier, self.config_entry.entry_id
             ):
