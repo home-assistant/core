@@ -2,12 +2,14 @@
 
 from asyncio import CancelledError, Queue
 from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Generator
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import contextmanager
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from arcam.fmj.client import Client
 from arcam.fmj.commands import CommandCodes
+from arcam.fmj.packets import AmxDuetResponse
 from arcam.fmj.state import State
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -79,6 +81,26 @@ def client_fixture() -> Generator[Mock]:
     queue.put_nowait(CancelledError())
 
 
+@pytest.fixture(name="client_class")
+def client_class_fixture(client: Mock) -> Generator[Mock]:
+    """Patch the Client class to return the mocked client.
+
+    Like the library, the client holds the AMX data it is given until the
+    device answers.
+    """
+
+    def _create(
+        host: str, port: int, *, amxduet: Mapping[str, str] | None = None
+    ) -> Mock:
+        client.amxduet = AmxDuetResponse(dict(amxduet)) if amxduet else None
+        return client
+
+    with patch(
+        "homeassistant.components.arcam_fmj.Client", side_effect=_create
+    ) as client_class:
+        yield client_class
+
+
 @pytest.fixture(name="state_1")
 def state_1_fixture(client: Mock) -> State:
     """Get a mocked state."""
@@ -127,12 +149,20 @@ def state_2_fixture(client: Mock) -> State:
     return state
 
 
+@pytest.fixture(name="config_entry_data")
+def config_entry_data_fixture() -> dict[str, Any]:
+    """Get the data of the mock config entry."""
+    return MOCK_CONFIG_ENTRY
+
+
 @pytest.fixture(name="mock_config_entry")
-def mock_config_entry_fixture(hass: HomeAssistant) -> MockConfigEntry:
+def mock_config_entry_fixture(
+    hass: HomeAssistant, config_entry_data: dict[str, Any]
+) -> MockConfigEntry:
     """Get a mock config entry."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
-        data=MOCK_CONFIG_ENTRY,
+        data=config_entry_data,
         title=MOCK_NAME,
         unique_id=MOCK_UUID,
     )
@@ -146,7 +176,7 @@ async def player_setup_fixture(
     mock_config_entry: MockConfigEntry,
     state_1: State,
     state_2: State,
-    client: Mock,
+    client_class: Mock,
 ) -> AsyncGenerator[None]:
     """Get standard player."""
 
@@ -159,12 +189,9 @@ async def player_setup_fixture(
 
     await async_setup_component(hass, "homeassistant", {})
 
-    with (
-        patch("homeassistant.components.arcam_fmj.Client", return_value=client),
-        patch(
-            "homeassistant.components.arcam_fmj.coordinator.State",
-            side_effect=state_mock,
-        ),
+    with patch(
+        "homeassistant.components.arcam_fmj.coordinator.State",
+        side_effect=state_mock,
     ):
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()

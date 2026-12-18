@@ -21,9 +21,11 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import CONF_AMXDUET, DEFAULT_MODEL, DOMAIN
+from .const import CONF_AMXDUET, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+
+DEFAULT_MODEL = "Arcam FMJ AVR"
 
 
 @dataclass
@@ -94,7 +96,6 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         try:
             self.update_in_progress = True
             await self.state.update()
-            self._async_store_amxduet()
         except (ConnectionFailed, NotConnectedException) as err:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
@@ -102,6 +103,12 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
             ) from err
         finally:
             self.update_in_progress = False
+
+    async def _async_connected(self) -> None:
+        """Refresh after connecting, and store the AMX data the device gave."""
+        await self.async_refresh()
+        if self.last_update_success:
+            self._async_store_amxduet()
 
     @callback
     def _async_store_amxduet(self) -> None:
@@ -141,7 +148,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
     async def async_monitor_client(self) -> AsyncGenerator[None]:
         """Monitor a client and state for changes while connected."""
         async with self.state:
-            self.hass.async_create_task(self.async_refresh())
+            self.hass.async_create_task(self._async_connected())
             try:
                 with self.state.listen(self._async_notify_state):
                     yield
