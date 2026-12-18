@@ -571,7 +571,7 @@ async def _async_tick(
         pytest.param(ValueError("Invalid JSON"), id="greeting_invalid_json"),
     ],
 )
-async def test_reconnect_probe_reloads_once_server_answers(
+async def test_reconnect_probe_reloads_when_server_answers(
     hass: HomeAssistant,
     client: MagicMock,
     integration: MockConfigEntry,
@@ -703,7 +703,7 @@ async def test_reconnect_probe_skips_reload_when_retry_started(
     get_server_version.side_effect = start_retry
     await _async_tick(hass, freezer, 2)
 
-    # The setup retry runs while the probe asked once
+    # The setup retry runs and the probe asked the server once
     assert integration.state is ConfigEntryState.SETUP_IN_PROGRESS
     assert get_server_version.call_count == 1
 
