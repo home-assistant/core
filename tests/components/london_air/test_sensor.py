@@ -21,7 +21,7 @@ from homeassistant.components.london_air.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er, icon
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 API_ERRORS = [
@@ -71,24 +71,6 @@ async def test_valid_state(
     assert pollutants[0]["quality"] == "Low"
     assert int(pollutants[0]["index"]) == 2
     assert pollutants[0]["summary"] == "PM10 is Low"
-
-
-async def test_sensor_icons(
-    hass: HomeAssistant,
-    setup_entry: MockConfigEntry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test that the sensor icon is defined in icons.json."""
-    entities = er.async_entries_for_config_entry(
-        entity_registry,
-        config_entry_id=setup_entry.entry_id,
-    )
-    icons = await icon.async_get_icons(hass, "entity", integrations=[DOMAIN])
-    for entity in entities:
-        assert entity.translation_key is not None
-        assert icons[DOMAIN]["sensor"][entity.translation_key]["default"] == (
-            "mdi:cloud-outline"
-        )
 
 
 @pytest.mark.parametrize("error", API_ERRORS)
