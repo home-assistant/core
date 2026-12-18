@@ -1925,13 +1925,13 @@ async def test_network_tou_slot_sensors(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_network_flat_schedule_creates_slot_sensor(
+async def test_no_network_slot_sensor_for_flat_schedule(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a flat network schedule (single code) still creates a network slot sensor."""
+    """Test a flat network schedule (single code) gets no network slot sensor."""
     mock_engie_client.return_value.async_get_tou_schedules.return_value = (
         build_two_source_tou_schedules(
             network=TouSchedule(
@@ -1942,50 +1942,18 @@ async def test_network_flat_schedule_creates_slot_sensor(
     )
     await setup_entry(hass, mock_config_entry)
 
-    state = get_state(
-        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
     )
-    assert state.state == "total_hours"
     assert (
         entity_registry.async_get_entity_id(
             Platform.SENSOR, DOMAIN, NETWORK_INJECTION_SLOT_UNIQUE_ID
         )
         is None
     )
-
-
-@pytest.mark.usefixtures("frozen_afternoon")
-async def test_supplier_and_network_slot_sensors_independent(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a flat supplier direction gets no supplier entity while a flat network direction gets a network entity."""
-    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
-        build_two_source_tou_schedules(
-            supplier=TouSchedule(
-                active_configuration_id="supplier-config-1",
-                offtake=build_single_rate_tou_schedule(),
-            ),
-            network=TouSchedule(
-                active_configuration_id="dgo-config-1",
-                offtake=build_single_rate_tou_schedule(),
-            ),
-        )
-    )
-    await setup_entry(hass, mock_config_entry)
-
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
-        )
-        is None
-    )
-    state = get_state(
-        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
-    )
-    assert state.state == "total_hours"
 
 
 @pytest.mark.parametrize(
@@ -2374,13 +2342,13 @@ async def test_network_two_to_one_meter_suffix_retained_until_restart(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_network_flat_injection_schedule_creates_slot_sensor(
+async def test_no_network_slot_sensor_for_flat_injection_schedule(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a flat network injection schedule creates a network injection slot sensor."""
+    """Test a flat network injection schedule gets no network injection slot sensor."""
     mock_engie_client.return_value.async_get_tou_schedules.return_value = (
         build_two_source_tou_schedules(
             network=TouSchedule(
@@ -2391,10 +2359,12 @@ async def test_network_flat_injection_schedule_creates_slot_sensor(
     )
     await setup_entry(hass, mock_config_entry)
 
-    state = get_state(
-        hass, entity_registry, Platform.SENSOR, NETWORK_INJECTION_SLOT_UNIQUE_ID
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_INJECTION_SLOT_UNIQUE_ID
+        )
+        is None
     )
-    assert state.state == "total_hours"
     assert (
         entity_registry.async_get_entity_id(
             Platform.SENSOR, DOMAIN, NETWORK_OFFTAKE_SLOT_UNIQUE_ID

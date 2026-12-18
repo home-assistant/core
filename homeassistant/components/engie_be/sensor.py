@@ -116,14 +116,6 @@ class EngieBeTouSource(StrEnum):
         """Return the time-of-use schedule of this source on a grid meter."""
         return meter.supplier if self is EngieBeTouSource.SUPPLIER else meter.dgo_tgo
 
-    def warrants_sensor(self, direction_schedule: TouDirectionSchedule) -> bool:
-        """Return True when a direction schedule warrants a slot sensor for this source."""
-        if self is EngieBeTouSource.SUPPLIER:
-            return direction_schedule.has_multiple_slot_codes()
-        return any(
-            direction_schedule.slots_for_weekday(weekday) for weekday in range(7)
-        )
-
 
 class _TouSensorKey(NamedTuple):
     """Identify one slot sensor within a household."""
@@ -134,7 +126,7 @@ class _TouSensorKey(NamedTuple):
 
 
 def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
-    """Return the EAN, source and direction of each schedule that warrants a slot sensor."""
+    """Return the EAN, source and direction of each multi-rate schedule."""
     return [
         _TouSensorKey(ean, source, direction)
         for ean, meter in tou_data.meters.items()
@@ -142,7 +134,7 @@ def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
         if (tou_schedule := source.schedule(meter)) is not None
         for direction in EngieBeTouDirection
         if (slots := direction.schedule(tou_schedule)) is not None
-        and source.warrants_sensor(slots)
+        and slots.has_multiple_slot_codes()
     ]
 
 
