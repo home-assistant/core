@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
 from homeassistant import config_entries
+from homeassistant.components.alarm_control_panel import AlarmControlPanelEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.config_flow import (
     OPTIONS_FLOW,
@@ -92,7 +93,7 @@ NUMBER_OPTIONS = {
             "armed_away",
             {"one": "armed_away", "two": "disarmed"},
             {},
-            {},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
             {},
         ),
@@ -102,7 +103,7 @@ NUMBER_OPTIONS = {
             "unknown",
             {"one": "armed_away", "two": "disarmed"},
             {},
-            {},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
             {"assumed_state": True},
         ),
@@ -725,7 +726,7 @@ async def test_config_flow_sensor_unit_of_measurement_context(
         (
             "alarm_control_panel",
             {"value_template": "{{ states('alarm_control_panel.one') }}"},
-            {"code_arm_required": True, "code_format": "number"},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
         ),
         (
@@ -1040,8 +1041,8 @@ async def test_config_flow_device(
             {"value_template": "{{ states('alarm_control_panel.two') }}"},
             ["armed_away", "disarmed"],
             {"one": "armed_away", "two": "disarmed"},
-            {"code_arm_required": True, "code_format": "number"},
-            {"code_arm_required": True, "code_format": "number"},
+            {},
+            {},
             "value_template",
             None,
         ),
@@ -1583,6 +1584,75 @@ LIGHT_OPTIONS = {
 def _get_schema_key(data_schema: probatio.Schema, key: str) -> probatio.Marker | None:
     """Return the marker of a key in a schema."""
     return next((marker for marker in data_schema.schema if marker == key), None)
+
+
+async def test_options_alarm_control_panel_sections(hass: HomeAssistant) -> None:
+    """Test the alarm control panel options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "alarm_control_panel",
+            "value_template": "{{ 'disarmed' }}",
+            "arm_away": [],
+            "trigger": [],
+            "code_arm_required": False,
+            "code_format": "text",
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("alarm_control_panel.my_template")
+    assert state.attributes["supported_features"] == (
+        AlarmControlPanelEntityFeature.ARM_AWAY | AlarmControlPanelEntityFeature.TRIGGER
+    )
+    assert state.attributes["code_arm_required"] is False
+    assert state.attributes["code_format"] == "text"
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    arm_section = result["data_schema"].schema["arm_actions"]
+    code_section = result["data_schema"].schema["code_options"]
+    assert arm_section.options == {"collapsed": True}
+    assert code_section.options == {"collapsed": True}
+    assert get_schema_suggested_value(arm_section.schema.schema, "arm_away") == []
+    assert (
+        get_schema_suggested_value(code_section.schema.schema, "code_format") == "text"
+    )
+
+    # Arm away and trigger are cleared, the code options fall back to their defaults
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "value_template": "{{ 'disarmed' }}",
+            "arm_actions": {"arm_home": []},
+            "code_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "alarm_control_panel",
+        "value_template": "{{ 'disarmed' }}",
+        "arm_home": [],
+        "code_arm_required": True,
+        "code_format": "number",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("alarm_control_panel.my_template")
+    assert (
+        state.attributes["supported_features"]
+        == AlarmControlPanelEntityFeature.ARM_HOME
+    )
+    assert state.attributes["code_arm_required"] is True
+    assert state.attributes["code_format"] == "number"
 
 
 async def test_config_flow_light_temperature_kelvin(hass: HomeAssistant) -> None:
@@ -2953,7 +3023,7 @@ async def test_option_flow_sensor_preview_config_entry_removed(
         (
             "alarm_control_panel",
             {"value_template": "{{ states('alarm_control_panel.one') }}"},
-            {"code_arm_required": True, "code_format": "number"},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
         ),
         (
