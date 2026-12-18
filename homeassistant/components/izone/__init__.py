@@ -25,6 +25,7 @@ from .discovery import (
     async_ensure_discovery,
     async_stop_discovery,
 )
+from .entity import controller_device_info
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,11 +184,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
     # entities can resolve their via_device_id parent at construction time.
     device_registry = dr.async_get(hass)
     device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, controller.device_uid)},
-        manufacturer="IZone",
-        model=controller.sys_type,
-        name=f"iZone Controller {controller.device_uid}",
+        config_entry_id=entry.entry_id, **controller_device_info(controller)
     )
     own_identifiers = {
         (DOMAIN, controller.device_uid),
