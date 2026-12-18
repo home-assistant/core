@@ -2873,6 +2873,14 @@ async def test_restore_source_changed(
             {key: value for key, value in _stored_data().items() if key != "states"},
             id="missing_states",
         ),
+        pytest.param(
+            {
+                key: value
+                for key, value in _stored_data().items()
+                if key != "native_value"
+            },
+            id="missing_native_value",
+        ),
         pytest.param(_stored_data(states=[10.0]), id="length_mismatch"),
         # NaN and infinity are stored as null
         pytest.param(_stored_data(states=[10.0, None]), id="non_finite_sample"),
