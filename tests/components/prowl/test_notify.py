@@ -37,7 +37,7 @@ EXPECTED_SEND_PARAMETERS = {
 }
 
 
-@pytest.mark.usefixtures("mock_prowlpy")
+@pytest.mark.usefixtures("mock_prowlpy", "prowl_notification_entity")
 async def test_setup(
     hass: HomeAssistant,
     mock_prowlpy_config_entry: MockConfigEntry,
@@ -46,11 +46,6 @@ async def test_setup(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Snapshot test states of notify platform."""
-
-    mock_prowlpy_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_prowlpy_config_entry.entry_id)
-    await hass.async_block_till_done()
-
     assert mock_prowlpy_config_entry.state is ConfigEntryState.LOADED
 
     await snapshot_platform(
