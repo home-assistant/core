@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
 from opower import Account, AggregateType, CostRead, ReadResolution, UsageRead
-from opower.exceptions import ApiException
+from opower.exceptions import ApiException, CannotConnect
 from opower.utilities.coned import ConEd
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -31,6 +31,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
@@ -2457,9 +2458,19 @@ async def test_coordinator_bill_costs_backfill_cleared_statistic(
     assert await _rows(hass, cleared_id) == cleared_rows
 
 
-def _quarter_hour_reads(hour: int, per_quarter: float) -> list[UsageRead]:
+def _setup_coned_elec(mock_opower_api: AsyncMock) -> Account:
+    """Configure mock_opower_api for a single hourly ConEd electric account."""
+    mock_opower_api.utility = ConEd()
+    account: Account = mock_opower_api.async_get_accounts.return_value[0]
+    mock_opower_api.async_get_accounts.return_value = [account]
+    return account
+
+
+def _quarter_hour_reads(hour: int | datetime, per_quarter: float) -> list[UsageRead]:
     """Build four 15-minute realtime UsageReads for one UTC hour."""
-    start = dt_util.as_utc(datetime(2023, 1, 1, hour))
+    start = (
+        dt_util.as_utc(datetime(2023, 1, 1, hour)) if isinstance(hour, int) else hour
+    )
     return [
         UsageRead(
             start_time=start + timedelta(minutes=15 * q),
@@ -2490,11 +2501,10 @@ async def test_coordinator_realtime_usage_merges_and_fills_gaps(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test realtime reads fill internal/trailing gaps, skip partial hours, and leave cost unpriced."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
+    _setup_coned_elec(mock_opower_api)
 
     # Verified reads have an internal hole at hour 9; realtime covers 8, 9, 11 and partial 12
     mock_opower_api.async_get_cost_reads.return_value = [
@@ -2521,6 +2531,7 @@ async def test_coordinator_realtime_usage_merges_and_fills_gaps(
     )
 
     coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
@@ -2534,7 +2545,8 @@ async def test_coordinator_realtime_usage_merges_and_fills_gaps(
     assert [s["state"] for s in stats[CNED_COST_ID]] == pytest.approx([0.1, 0.3])
     assert [s["sum"] for s in stats[CNED_COST_ID]] == pytest.approx([0.1, 0.4])
 
-    # Later refresh: verified reads backfill 9 and 11 with updated usage and pricing
+    # Next 12h full refresh: verified reads backfill 9 and 11 with updated usage and pricing
+    freezer.tick(timedelta(hours=12))
     mock_opower_api.async_get_cost_reads.return_value = [
         _hour_read(8, 1.0, 0.1),
         _hour_read(9, 2.1, 0.21),
@@ -2560,9 +2572,7 @@ async def test_coordinator_realtime_usage_api_error_falls_back(
     mock_opower_api: AsyncMock,
 ) -> None:
     """Test a realtime API error falls back to historical reads."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
+    _setup_coned_elec(mock_opower_api)
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.5, 0.2)]
     mock_opower_api.async_get_realtime_usage_reads.side_effect = ApiException(
         status=503, url="https://cned.opower.com", message="unavailable"
@@ -2596,7 +2606,17 @@ async def test_coordinator_realtime_skipped_for_day_resolution(
     ]
 
     coordinator = OpowerCoordinator(hass, mock_config_entry)
+    assert coordinator.update_interval == timedelta(hours=1)
     await coordinator._async_update_data()
+    mock_opower_api.async_get_realtime_usage_reads.assert_not_called()
+    assert coordinator.update_interval == timedelta(hours=12)
+
+    # A manual refresh within 12h still runs a full refresh for DAY-only entries
+    mock_opower_api.async_get_forecast.reset_mock()
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    await coordinator._async_update_data()
+    mock_opower_api.async_get_forecast.assert_awaited_once()
+    assert mock_opower_api.async_get_cost_reads.await_count > 0
     mock_opower_api.async_get_realtime_usage_reads.assert_not_called()
 
 
@@ -2654,30 +2674,16 @@ async def test_coordinator_realtime_usage_dst_fallback(
     expected_cost: list[tuple[float, float, float]],
 ) -> None:
     """Test both DST fall-back 01:00 hours persist without collapsing or suppressing each other."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
+    _setup_coned_elec(mock_opower_api)
 
     # 2026-11-01 05:00 UTC = 01:00 EDT (fold=0), 06:00 UTC = 01:00 EST (fold=1)
     hour_0 = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
     hour_1 = datetime(2026, 11, 1, 5, 0, tzinfo=UTC)
     hour_2 = datetime(2026, 11, 1, 6, 0, tzinfo=UTC)
     mock_opower_api.async_get_cost_reads.return_value = historical_reads
-    realtime_reads = [
-        UsageRead(
-            hour_1 + timedelta(minutes=15 * q),
-            hour_1 + timedelta(minutes=15 * (q + 1)),
-            0.25,
-        )
-        for q in range(4)
-    ] + [
-        UsageRead(
-            hour_2 + timedelta(minutes=15 * q),
-            hour_2 + timedelta(minutes=15 * (q + 1)),
-            0.5,
-        )
-        for q in range(4)
-    ]
+    realtime_reads = _quarter_hour_reads(hour_1, 0.25) + _quarter_hour_reads(
+        hour_2, 0.5
+    )
     # Add a duplicate interval
     realtime_reads.append(realtime_reads[0])
     mock_opower_api.async_get_realtime_usage_reads.return_value = realtime_reads
@@ -2713,9 +2719,7 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
     mock_opower_api: AsyncMock,
 ) -> None:
     """Test realtime hours overlapping a daily historical read are excluded on initial import."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
+    _setup_coned_elec(mock_opower_api)
 
     day_start = datetime(2023, 1, 1, 5, 0, tzinfo=UTC)
     day_end = day_start + timedelta(days=1)
@@ -2740,24 +2744,12 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
     mock_opower_api.async_get_cost_reads.side_effect = reads_by_agg
     inside_hour = day_start + timedelta(hours=5)
     after_hour = day_end
-    mock_opower_api.async_get_realtime_usage_reads.return_value = [
-        UsageRead(
-            inside_hour + timedelta(minutes=15 * q),
-            inside_hour + timedelta(minutes=15 * (q + 1)),
-            0.5,
-        )
-        for q in range(4)
-    ] + [
-        UsageRead(
-            after_hour + timedelta(minutes=15 * q),
-            after_hour + timedelta(minutes=15 * (q + 1)),
-            0.25,
-        )
-        for q in range(4)
-    ]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        inside_hour, 0.5
+    ) + _quarter_hour_reads(after_hour, 0.25)
 
     coordinator = OpowerCoordinator(hass, mock_config_entry)
-    await coordinator._async_update_data()
+    coordinator.data = await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
     assert [(s["start"], s["state"], s["sum"]) for s in stats[CNED_CONSUMPTION_ID]] == [
@@ -2769,7 +2761,7 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
     ]
 
     # A follow-up hourly-only refresh with empty hourly reads must not double-count inside_hour
-    await coordinator._async_update_data()
+    coordinator.data = await coordinator._async_update_data()
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
     assert [(s["start"], s["state"], s["sum"]) for s in stats[CNED_CONSUMPTION_ID]] == [
         (day_start.timestamp(), pytest.approx(10.0), pytest.approx(10.0)),
@@ -2778,33 +2770,65 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_coordinator_realtime_preserves_mixed_import_export(
+@pytest.mark.parametrize(
+    ("quarter_specs", "expected_consumption", "expected_return"),
+    [
+        pytest.param(
+            [
+                (1.0, None, None),
+                (1.0, None, None),
+                (-1.0, None, None),
+                (-1.0, None, None),
+            ],
+            [0.5, 2.0],
+            [0.0, 2.0],
+            id="mixed_sign_intervals",
+        ),
+        pytest.param(
+            [(0.0, 0.5, 0.25)] * 4,
+            [0.5, 2.0],
+            [0.0, 1.0],
+            id="explicit_imported_exported_registers",
+        ),
+    ],
+)
+async def test_coordinator_realtime_import_export_aggregation(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    quarter_specs: list[tuple[float, float | None, float | None]],
+    expected_consumption: list[float],
+    expected_return: list[float],
 ) -> None:
-    """Test positive and negative sub-hourly realtime intervals keep import and export separate."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
-
+    """Test realtime aggregation preserves import/export from mixed signs or explicit registers."""
+    _setup_coned_elec(mock_opower_api)
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 0.5, 0.05)]
     hour_9 = dt_util.as_utc(datetime(2023, 1, 1, 9))
     mock_opower_api.async_get_realtime_usage_reads.return_value = [
-        UsageRead(hour_9, hour_9 + timedelta(minutes=15), 1.0),
-        UsageRead(hour_9 + timedelta(minutes=15), hour_9 + timedelta(minutes=30), 1.0),
-        UsageRead(hour_9 + timedelta(minutes=30), hour_9 + timedelta(minutes=45), -1.0),
-        UsageRead(hour_9 + timedelta(minutes=45), hour_9 + timedelta(minutes=60), -1.0),
+        UsageRead(
+            start_time=hour_9 + timedelta(minutes=15 * q),
+            end_time=hour_9 + timedelta(minutes=15 * (q + 1)),
+            consumption=consumption,
+            imported=imported,
+            exported=exported,
+        )
+        for q, (consumption, imported, exported) in enumerate(quarter_specs)
     ]
 
     coordinator = OpowerCoordinator(hass, mock_config_entry)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_RETURN_ID})
-    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([0.5, 2.0])
-    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([0.5, 2.5])
-    assert [s["state"] for s in stats[CNED_RETURN_ID]] == pytest.approx([0.0, 2.0])
-    assert [s["sum"] for s in stats[CNED_RETURN_ID]] == pytest.approx([0.0, 2.0])
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        expected_consumption
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [expected_consumption[0], sum(expected_consumption)]
+    )
+    assert [s["state"] for s in stats[CNED_RETURN_ID]] == pytest.approx(expected_return)
+    assert [s["sum"] for s in stats[CNED_RETURN_ID]] == pytest.approx(
+        [expected_return[0], sum(expected_return)]
+    )
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -2814,9 +2838,7 @@ async def test_coordinator_realtime_skips_empty_initial_import_and_retries_histo
     mock_opower_api: AsyncMock,
 ) -> None:
     """Test an empty initial historical response does not let realtime suppress future backfill."""
-    mock_opower_api.utility = ConEd()
-    account = mock_opower_api.async_get_accounts.return_value[0]
-    mock_opower_api.async_get_accounts.return_value = [account]
+    _setup_coned_elec(mock_opower_api)
 
     # First run: historical queries return empty, realtime has data -> skipped
     mock_opower_api.async_get_cost_reads.return_value = []
@@ -2854,3 +2876,388 @@ async def test_coordinator_realtime_skips_empty_initial_import_and_retries_histo
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
     assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 2.0])
     assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 3.0])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_hourly_tick_skips_historical_and_reuses_forecasts(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test intermediate hourly ticks skip forecasts/historical/DAY accounts and resume full refresh at 12h."""
+    mock_opower_api.utility = ConEd()
+    elec_account, gas_account = mock_opower_api.async_get_accounts.return_value
+    assert elec_account.read_resolution is ReadResolution.HOUR
+    assert gas_account.read_resolution is ReadResolution.DAY
+
+    async def reads_by_account(
+        acc: Account,
+        aggregate_type: AggregateType,
+        start: datetime | None,
+        end: datetime | None,
+    ) -> list[CostRead]:
+        if acc.utility_account_id == elec_account.utility_account_id:
+            return (
+                [_hour_read(8, 1.0, 0.1)]
+                if aggregate_type is AggregateType.HOUR
+                else []
+            )
+        if aggregate_type is AggregateType.DAY:
+            return [
+                CostRead(
+                    start_time=dt_util.as_utc(datetime(2023, 1, 1, 0)),
+                    end_time=dt_util.as_utc(datetime(2023, 1, 2, 0)),
+                    consumption=5.0,
+                    provided_cost=1.0,
+                )
+            ]
+        return []
+
+    mock_opower_api.async_get_cost_reads.side_effect = reads_by_account
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 0.5
+    )
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    first_data = coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    assert coordinator.update_interval == timedelta(hours=1)
+    assert mock_opower_api.async_get_forecast.await_count == 1
+    assert mock_opower_api.async_get_cost_reads.await_count > 0
+    assert first_data[gas_account.utility_account_id].last_changed == dt_util.as_utc(
+        datetime(2023, 1, 1, 0)
+    )
+
+    # Intermediate hourly tick (+1h): no forecast, no historical reads, realtime only for elec
+    mock_opower_api.async_get_forecast.reset_mock()
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    mock_opower_api.async_get_realtime_usage_reads.reset_mock()
+    mock_opower_api.async_get_realtime_usage_reads.return_value = (
+        _quarter_hour_reads(8, 9.99)  # Must not overwrite verified hour 8
+        + _quarter_hour_reads(9, 0.5)
+        + _quarter_hour_reads(10, 0.75)  # Appends new trailing hour (3.0 kWh)
+    )
+    freezer.tick(timedelta(hours=1))
+    hourly_data = coordinator.data = await coordinator._async_update_data()
+
+    mock_opower_api.async_get_forecast.assert_not_called()
+    mock_opower_api.async_get_cost_reads.assert_not_called()
+    mock_opower_api.async_get_realtime_usage_reads.assert_awaited_once_with(
+        elec_account
+    )
+    assert (
+        hourly_data[elec_account.utility_account_id].forecast
+        == first_data[elec_account.utility_account_id].forecast
+    )
+    assert (
+        hourly_data[gas_account.utility_account_id].forecast
+        == first_data[gas_account.utility_account_id].forecast
+    )
+    assert hourly_data[gas_account.utility_account_id].last_changed == dt_util.as_utc(
+        datetime(2023, 1, 1, 0)
+    )
+    assert hourly_data[elec_account.utility_account_id].last_changed == dt_util.as_utc(
+        datetime(2023, 1, 1, 10)
+    )
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.0, 3.0]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.0, 6.0]
+    )
+
+    # Full refresh resumes at 12h after the initial full refresh
+    freezer.tick(timedelta(hours=11))
+    await coordinator._async_update_data()
+    assert mock_opower_api.async_get_forecast.await_count == 1
+    assert mock_opower_api.async_get_cost_reads.await_count > 0
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_hourly_tick_fills_gaps_and_revises(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test intermediate hourly ticks backfill gaps, apply realtime revisions, and skip truncated windows."""
+    _setup_coned_elec(mock_opower_api)
+
+    # Full refresh: verified 8 and 10 (hole at 9), realtime has 11 only
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.1),
+        _hour_read(10, 3.0, 0.3),
+    ]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        11, 1.0
+    )
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.0, 4.0]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 4.0, 8.0]
+    )
+
+    # +1h: gap at 9 completes in realtime (no new trailing hour yet); verified 8 and 10 untouched
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    mock_opower_api.async_get_realtime_usage_reads.return_value = (
+        _quarter_hour_reads(8, 9.99)
+        + _quarter_hour_reads(9, 0.5)  # 2.0 kWh gap fill
+        + _quarter_hour_reads(10, 9.99)
+        + _quarter_hour_reads(11, 1.0)
+    )
+    coordinator.data = await coordinator._async_update_data()
+    mock_opower_api.async_get_cost_reads.assert_not_called()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.0, 3.0, 4.0]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.0, 6.0, 10.0]
+    )
+
+    # +1h: realtime revises 9 (to 2.5 kWh) and 11 (to 4.5 kWh)
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 0.625
+    ) + _quarter_hour_reads(11, 1.125)
+    coordinator.data = await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.5, 3.0, 4.5]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.5, 6.5, 11.0]
+    )
+
+    # +1h: truncated realtime response ending before last_start (11) is skipped
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 2.0
+    )
+    coordinator.data = await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.5, 3.0, 4.5]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.5, 6.5, 11.0]
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_hourly_tick_fills_internal_gap_before_verified_last(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an hourly tick fills an internal hole in cost_reads even when the latest hour is verified."""
+    _setup_coned_elec(mock_opower_api)
+
+    # Full refresh: verified 8, 10, 11 (hole at 9); realtime empty
+    mock_opower_api.async_get_cost_reads.return_value = [
+        _hour_read(8, 1.0, 0.1),
+        _hour_read(10, 3.0, 0.3),
+        _hour_read(11, 4.0, 0.4),
+    ]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = []
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    # +1h: realtime covers 8..11; only 9 is unverified (ends before verified last_start 11)
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_realtime_usage_reads.return_value = (
+        _quarter_hour_reads(8, 9.99)
+        + _quarter_hour_reads(9, 0.5)
+        + _quarter_hour_reads(10, 9.99)
+        + _quarter_hour_reads(11, 9.99)
+    )
+    coordinator.data = await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.0, 3.0, 4.0]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.0, 6.0, 10.0]
+    )
+
+
+@pytest.mark.usefixtures("recorder_mock")
+@pytest.mark.parametrize(
+    "error",
+    [
+        ApiException(status=503, url="https://cned.opower.com", message="unavailable"),
+        CannotConnect("connection reset"),
+    ],
+)
+async def test_coordinator_realtime_hourly_tick_api_error_raises_update_failed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test realtime API errors on intermediate hourly ticks raise UpdateFailed."""
+    _setup_coned_elec(mock_opower_api)
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.5, 0.2)]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = []
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_realtime_usage_reads.side_effect = error
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coordinator._async_update_data()
+    assert exc_info.value.translation_key == "realtime_usage_error"
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_post_advance_full_refresh_api_error(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a full-refresh realtime error after realtime advanced ahead keeps consumption monotonic and updates cost."""
+    _setup_coned_elec(mock_opower_api)
+
+    # Run 1: historical hour 8 is unpriced; realtime advances consumption to hour 9
+    mock_opower_api.async_get_cost_reads.return_value = [
+        CostRead(
+            start_time=dt_util.as_utc(datetime(2023, 1, 1, 8)),
+            end_time=dt_util.as_utc(datetime(2023, 1, 1, 9)),
+            consumption=1.0,
+            provided_cost=None,
+        )
+    ]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 0.5
+    )
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    # Run 2 (+12h): hour 8 is now priced, historical still stops before hour 9, realtime errors
+    freezer.tick(timedelta(hours=12))
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.15)]
+    mock_opower_api.async_get_realtime_usage_reads.side_effect = ApiException(
+        status=503, url="https://cned.opower.com", message="unavailable"
+    )
+    await coordinator._async_update_data()
+
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
+    # Consumption stays monotonic (skipped because historical ends before last_start 9)
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 3.0])
+    # Cost still updates with the newly priced hour 8
+    assert [s["sum"] for s in stats[CNED_COST_ID]] == pytest.approx([0.15])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_extra_not_in_fine_reads_for_bill_costs(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unpriced realtime extra reads stay out of fine_reads for bill-cost detection."""
+    _setup_coned_elec(mock_opower_api)
+
+    # Run 1: 1 stored interval-cost row (fewer than 2, so _has_interval_costs is False)
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.1)]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = []
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    # Run 2 (+12h): zero-usage historical hourly read + unpriced realtime read.
+    # If realtime extra leaked into fine_reads, _async_costs_only_on_bills would
+    # return True and trigger an AggregateType.BILL fetch.
+    freezer.tick(timedelta(hours=12))
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 0.0, 0.0)]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 0.5
+    )
+    coordinator.data = await coordinator._async_update_data()
+
+    assert _bill_fetches(mock_opower_api) == []
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx([1.0, 3.0])
+    assert [s["sum"] for s in stats[CNED_COST_ID]] == pytest.approx([0.1])
+
+
+@pytest.mark.usefixtures("recorder_mock")
+async def test_coordinator_realtime_established_account_empty_full_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_opower_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an empty 12h refresh on an established account still completes and preserves verified intervals."""
+    _setup_coned_elec(mock_opower_api)
+
+    mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.1)]
+    mock_opower_api.async_get_realtime_usage_reads.return_value = _quarter_hour_reads(
+        9, 0.5
+    )
+
+    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    await coordinator.async_shutdown()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+
+    # +12h full refresh gets transient empty historical reads
+    freezer.tick(timedelta(hours=12))
+    mock_opower_api.async_get_cost_reads.return_value = []
+    mock_opower_api.async_get_realtime_usage_reads.reset_mock()
+    coordinator.data = await coordinator._async_update_data()
+    await async_wait_recording_done(hass)
+    mock_opower_api.async_get_realtime_usage_reads.assert_not_called()
+
+    # +1h intermediate tick runs realtime-only (does not retry full refresh) and keeps hour 8 verified
+    freezer.tick(timedelta(hours=1))
+    mock_opower_api.async_get_forecast.reset_mock()
+    mock_opower_api.async_get_cost_reads.reset_mock()
+    mock_opower_api.async_get_realtime_usage_reads.return_value = (
+        _quarter_hour_reads(8, 9.99)
+        + _quarter_hour_reads(9, 0.5)
+        + _quarter_hour_reads(10, 0.75)
+    )
+    coordinator.data = await coordinator._async_update_data()
+
+    mock_opower_api.async_get_forecast.assert_not_called()
+    mock_opower_api.async_get_cost_reads.assert_not_called()
+    stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
+    assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 2.0, 3.0]
+    )
+    assert [s["sum"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
+        [1.0, 3.0, 6.0]
+    )
