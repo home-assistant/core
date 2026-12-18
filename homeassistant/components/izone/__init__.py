@@ -183,8 +183,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: IZoneConfigEntry) -> Non
     # Register the controller device before forwarding platforms so zone
     # entities can resolve their via_device_id parent at construction time.
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **controller_device_info(controller)
+    device_registry.async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=controller_device_info(controller)
     )
     own_identifiers = {
         (DOMAIN, controller.device_uid),
