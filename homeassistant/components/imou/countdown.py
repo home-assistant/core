@@ -10,10 +10,7 @@ from pyimouapi.const import PARAM_STATE
 from pyimouapi.ha_device import ImouHaDevice
 
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.event import (
-    async_track_point_in_utc_time,
-    async_track_time_interval,
-)
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import PARAM_COUNT_DOWN_SWITCH, imou_device_identifier
@@ -21,7 +18,6 @@ from .const import PARAM_COUNT_DOWN_SWITCH, imou_device_identifier
 if TYPE_CHECKING:
     from .coordinator import ImouDataUpdateCoordinator
 
-_TICK = timedelta(minutes=1)
 # Brief guard so a poll that returns right after a write cannot jump the UI
 # before the cloud has the new value. Longer in-flight polls use write revisions.
 _WRITE_GUARD_SECONDS = 15
@@ -46,7 +42,7 @@ class CountdownTracker:
         self._write_rev: dict[str, int] = {}
         self._written_at: dict[str, float] = {}
         self._expire_unsub: dict[str, Callable[[], None]] = {}
-        self._tick_unsub: Callable[[], None] | None = None
+        self._minute_unsub: dict[str, Callable[[], None]] = {}
 
     def write_revisions(self) -> dict[str, int]:
         """Return a snapshot of write revisions for in-flight poll guards."""
@@ -76,13 +72,12 @@ class CountdownTracker:
         minutes: int,
     ) -> None:
         """Start, replace, or cancel the local clock for one device."""
-        self._cancel_expire(device_key)
+        self._cancel_device(device_key)
         self._write_rev[device_key] = self._write_rev.get(device_key, 0) + 1
         self._written_at[device_key] = monotonic()
         if minutes <= 0:
             self._ends.pop(device_key, None)
             self._local_expired.add(device_key)
-            self._maybe_stop_tick()
             return
         self._local_expired.discard(device_key)
         self._arm(
@@ -153,16 +148,22 @@ class CountdownTracker:
                 continue
             self.sync_from_device(hass, coordinator, device)
 
+    def drop(self, device_key: str) -> None:
+        """Cancel and discard one device's countdown when it leaves the account."""
+        self._cancel_device(device_key)
+        self._ends.pop(device_key, None)
+        self._local_expired.discard(device_key)
+        self._write_rev.pop(device_key, None)
+        self._written_at.pop(device_key, None)
+
     def async_unload(self) -> None:
         """Drop every timer when the config entry unloads."""
-        for unsub in list(self._expire_unsub.values()):
-            unsub()
-        self._expire_unsub.clear()
+        for device_key in self._expire_unsub.keys() | self._minute_unsub.keys():
+            self._cancel_device(device_key)
         self._ends.clear()
         self._local_expired.clear()
         self._write_rev.clear()
         self._written_at.clear()
-        self._maybe_stop_tick()
 
     def _arm(
         self,
@@ -176,36 +177,54 @@ class CountdownTracker:
         @callback
         def _expire(_now: datetime) -> None:
             self._expire_unsub.pop(device_key, None)
+            minute = self._minute_unsub.pop(device_key, None)
+            if minute is not None:
+                minute()
             self._ends.pop(device_key, None)
             self._local_expired.add(device_key)
-            self._maybe_stop_tick()
             coordinator.async_update_listeners()
 
         self._expire_unsub[device_key] = async_track_point_in_utc_time(
             hass, _expire, end
         )
-        self._ensure_tick(hass, coordinator)
+        self._schedule_minute(hass, coordinator, device_key)
 
-    def _ensure_tick(
-        self, hass: HomeAssistant, coordinator: ImouDataUpdateCoordinator
+    def _schedule_minute(
+        self,
+        hass: HomeAssistant,
+        coordinator: ImouDataUpdateCoordinator,
+        device_key: str,
     ) -> None:
-        if self._tick_unsub is not None:
-            return
-
-        @callback
-        def _tick(_now: datetime) -> None:
-            coordinator.async_update_listeners()
-
-        self._tick_unsub = async_track_time_interval(hass, _tick, _TICK)
-
-    def _maybe_stop_tick(self) -> None:
-        if self._ends:
-            return
-        if self._tick_unsub is not None:
-            self._tick_unsub()
-            self._tick_unsub = None
-
-    def _cancel_expire(self, device_key: str) -> None:
-        unsub = self._expire_unsub.pop(device_key, None)
+        """Notify when this countdown's displayed minute next changes."""
+        unsub = self._minute_unsub.pop(device_key, None)
         if unsub is not None:
             unsub()
+        end = self._ends.get(device_key)
+        if end is None:
+            return
+        now = dt_util.utcnow()
+        remaining = end - now
+        if remaining <= timedelta(minutes=1):
+            return
+        whole_minutes = int(remaining.total_seconds() // 60)
+        partial = remaining - timedelta(minutes=whole_minutes)
+        if partial <= timedelta(0):
+            partial = timedelta(minutes=1)
+
+        @callback
+        def _on_minute(_now: datetime) -> None:
+            self._minute_unsub.pop(device_key, None)
+            if device_key not in self._ends:
+                return
+            coordinator.async_update_listeners()
+            self._schedule_minute(hass, coordinator, device_key)
+
+        self._minute_unsub[device_key] = async_track_point_in_utc_time(
+            hass, _on_minute, now + partial
+        )
+
+    def _cancel_device(self, device_key: str) -> None:
+        for unsubs in (self._expire_unsub, self._minute_unsub):
+            unsub = unsubs.pop(device_key, None)
+            if unsub is not None:
+                unsub()

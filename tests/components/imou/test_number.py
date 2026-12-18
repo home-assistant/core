@@ -331,3 +331,81 @@ async def test_unload_clears_countdown_timers(
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert not tracker.tracks("d1")
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_countdown_cleared_when_device_leaves_account(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_imou_ha_device_manager: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A plug that leaves the account does not keep a local countdown running."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 20},
+        blocking=True,
+    )
+    mock_imou_ha_device_manager.async_get_devices.return_value = []
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    tracker = mock_config_entry.runtime_data.countdown
+    assert hass.states.get(entity_id) is None
+    assert not tracker.tracks("d1")
+
+    freezer.tick(timedelta(minutes=20))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not tracker.tracks("d1")
+
+
+@pytest.mark.parametrize("platforms", [[Platform.NUMBER]], indirect=True)
+@pytest.mark.parametrize("imou_mock_devices", [number_mock_devices], indirect=True)
+@pytest.mark.usefixtures("init_integration")
+async def test_countdown_reset_between_ticks_follows_new_minute(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_imou_ha_device_manager: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Replacing a countdown mid-minute publishes the next drop on the new clock."""
+    mock_imou_ha_device_manager.async_set_text_value.side_effect = _apply_set_text_value
+    entity_id = entity_registry.async_get_entity_id(
+        NUMBER_DOMAIN, "imou", f"d1${PARAM_COUNT_DOWN_SWITCH}"
+    )
+    assert entity_id is not None
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 3},
+        blocking=True,
+    )
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 3},
+        blocking=True,
+    )
+    assert hass.states.get(entity_id).state == "3.0"
+
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "2.0"
