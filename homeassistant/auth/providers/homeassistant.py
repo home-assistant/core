@@ -4,7 +4,6 @@ import asyncio
 import base64
 from collections.abc import Mapping
 from typing import Any, cast, override
-from weakref import WeakValueDictionary
 
 import bcrypt
 import probatio
@@ -262,12 +261,6 @@ class HassAuthProvider(AuthProvider):
         super().__init__(*args, **kwargs)
         self.data: Data | None = None
         self._init_lock = asyncio.Lock()
-        # An auth code for new credentials can be redeemed up to 10 minutes after
-        # sign in. Adding, removing or renaming the username, or changing its
-        # password, revokes them from here.
-        self._issued_credentials: WeakValueDictionary[str, Credentials] = (
-            WeakValueDictionary()
-        )
 
     @override
     async def async_initialize(self) -> None:
@@ -340,7 +333,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         await self.hass.async_add_executor_job(self.data.add_auth, username, password)
-        self._async_revoke_issued_credentials(username)
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_remove_auth(self, username: str) -> None:
@@ -350,7 +343,7 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.async_remove_auth(username)
-        self._async_revoke_issued_credentials(username)
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_change_password(self, username: str, new_password: str) -> None:
@@ -362,7 +355,7 @@ class HassAuthProvider(AuthProvider):
         await self.hass.async_add_executor_job(
             self.data.change_password, username, new_password
         )
-        self._async_revoke_issued_credentials(username)
+        self._async_revoke_new_credentials(username)
         await self.data.async_save()
 
     async def async_change_username(
@@ -374,8 +367,10 @@ class HassAuthProvider(AuthProvider):
             assert self.data is not None
 
         self.data.change_username(credential.data["username"], new_username)
-        self._async_revoke_issued_credentials(credential.data["username"])
-        self._async_revoke_issued_credentials(new_username)
+        # The store only revokes for the exact stored data, which may hold a
+        # username that is not normalized.
+        self._async_revoke_new_credentials(credential.data["username"])
+        self._async_revoke_new_credentials(new_username)
         self.hass.auth.async_update_user_credentials_data(
             credential, {**credential.data, "username": new_username}
         )
@@ -397,20 +392,19 @@ class HassAuthProvider(AuthProvider):
             if norm_username(credential.data["username"]) == username:
                 return credential
 
-        credentials = self.async_create_credentials({"username": username})
-        self._issued_credentials[credentials.id] = credentials
-        return credentials
+        # Create new credentials.
+        return self.async_create_credentials({"username": username})
 
     @callback
-    def _async_revoke_issued_credentials(self, username: str) -> None:
-        """Make the new credentials issued for a changed login stale."""
+    def _async_revoke_new_credentials(self, username: str) -> None:
+        """Revoke the new credentials issued for a changed login."""
         if self.data is None:
             return
 
-        username = self.data.normalize_username(username)
-        for credentials_id, credentials in list(self._issued_credentials.items()):
-            if self.data.normalize_username(credentials.data["username"]) == username:
-                self._issued_credentials.pop(credentials_id, None)
+        # New credentials are issued for the normalized username.
+        self.store.async_revoke_new_credentials(
+            self.type, self.id, {"username": self.data.normalize_username(username)}
+        )
 
     @override
     async def async_user_meta_for_credentials(
@@ -419,19 +413,6 @@ class HassAuthProvider(AuthProvider):
         """Get extra info for this credential."""
         return UserMeta(name=credentials.data["username"], is_active=True)
 
-    @callback
-    @override
-    def async_login_exists(self, credentials: Credentials) -> bool:
-        """Return if the login of the credentials is unchanged since they were issued."""
-        # Credentials are only issued once the data is loaded.
-        if self.data is None:
-            return False
-
-        return (
-            self.data.async_get_login(credentials.data["username"]) is not None
-            and credentials.id in self._issued_credentials
-        )
-
     @override
     async def async_will_remove_credentials(self, credentials: Credentials) -> None:
         """When credentials get removed, also remove the auth."""
@@ -439,7 +420,7 @@ class HassAuthProvider(AuthProvider):
             await self.async_initialize()
             assert self.data is not None
 
-        self._async_revoke_issued_credentials(credentials.data["username"])
+        self._async_revoke_new_credentials(credentials.data["username"])
         try:
             self.data.async_remove_auth(credentials.data["username"])
             await self.data.async_save()

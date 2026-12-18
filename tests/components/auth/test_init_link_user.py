@@ -158,14 +158,15 @@ async def test_link_user_removed_login(
 ) -> None:
     """Test a code whose login was removed after it was checked links nothing."""
     info = await async_get_code(hass, aiohttp_client)
-    provider = hass.auth.get_auth_provider("insecure_example", "2nd auth")
 
-    with patch.object(provider, "async_login_exists", return_value=False):
-        resp = await info["client"].post(
-            "/auth/link_user",
-            json={"client_id": CLIENT_ID, "code": info["code"]},
-            headers={"authorization": f"Bearer {info['access_token']}"},
-        )
+    hass.auth._store.async_revoke_new_credentials(
+        "insecure_example", "2nd auth", {"username": "2nd-user"}
+    )
+    resp = await info["client"].post(
+        "/auth/link_user",
+        json={"client_id": CLIENT_ID, "code": info["code"]},
+        headers={"authorization": f"Bearer {info['access_token']}"},
+    )
 
     assert resp.status == HTTPStatus.BAD_REQUEST
     assert await resp.json() == {"message": "Invalid code"}

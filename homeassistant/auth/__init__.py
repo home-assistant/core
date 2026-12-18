@@ -374,7 +374,7 @@ class AuthManager:
         ):
             raise DuplicateCredentialsError
 
-        if not provider.async_login_exists(credentials):
+        if self._store.async_new_credentials_revoked(credentials):
             raise StaleCredentialsError
 
     async def async_remove_user(self, user: models.User) -> None:

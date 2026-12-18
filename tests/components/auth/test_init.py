@@ -227,17 +227,18 @@ async def test_auth_code_of_removed_login(
     )
     code = (await resp.json())["result"]
     users = await hass.auth.async_get_users()
-    provider = hass.auth.get_auth_provider("insecure_example", None)
 
-    with patch.object(provider, "async_login_exists", return_value=False):
-        resp = await client.post(
-            "/auth/token",
-            data={
-                "client_id": CLIENT_ID,
-                "grant_type": "authorization_code",
-                "code": code,
-            },
-        )
+    hass.auth._store.async_revoke_new_credentials(
+        "insecure_example", None, {"username": "test-user"}
+    )
+    resp = await client.post(
+        "/auth/token",
+        data={
+            "client_id": CLIENT_ID,
+            "grant_type": "authorization_code",
+            "code": code,
+        },
+    )
 
     assert resp.status == HTTPStatus.BAD_REQUEST
     assert await resp.json() == {

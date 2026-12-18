@@ -96,9 +96,11 @@ class AuthProvider:
     @callback
     def async_create_credentials(self, data: dict[str, str]) -> Credentials:
         """Create credentials."""
-        return Credentials(
+        credentials = Credentials(
             auth_provider_type=self.type, auth_provider_id=self.id, data=data
         )
+        self.store.async_track_new_credentials(credentials)
+        return credentials
 
     # Implement by extending class
 
@@ -131,15 +133,6 @@ class AuthProvider:
         Will be used to populate info when creating a new user.
         """
         raise NotImplementedError
-
-    @callback
-    def async_login_exists(self, credentials: Credentials) -> bool:
-        """Return if the login that new credentials were issued for still exists.
-
-        Checked right before the credentials are given to a user, which is after
-        the login was checked.
-        """
-        return True
 
     async def async_verify_step_up(
         self, user: User, data: Mapping[str, Any], context: AuthFlowContext | None
