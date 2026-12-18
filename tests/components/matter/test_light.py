@@ -10,11 +10,17 @@ from matter_server.common import custom_clusters
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.components.light import EFFECT_OFF, ColorMode
+from homeassistant.components.matter.const import (
+    DOMAIN,
+    PREVIEW_FEATURE_MATTER_OPTIMIZE,
+)
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .common import (
     set_node_attribute,
@@ -66,6 +72,9 @@ async def test_light_turn_on_off(
 ) -> None:
     """Test basic light discovery and turn on/off."""
 
+    assert await async_setup_component(hass, "labs", {})
+    await hass.async_block_till_done()
+
     # Test that the light is off
     set_node_attribute(matter_node, 1, 6, 0, False)
     await trigger_subscription_callback(hass, matter_client)
@@ -105,6 +114,12 @@ async def test_light_turn_on_off(
     )
     matter_client.send_device_command.reset_mock()
 
+    # Turn the light on with preview feature disabled to test labs feature
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, False
+    )
+    await hass.async_block_till_done()
+
     # Turn the light on
     await hass.services.async_call(
         "light",
@@ -121,6 +136,48 @@ async def test_light_turn_on_off(
         endpoint_id=1,
         command=clusters.OnOff.Commands.On(),
     )
+    matter_client.send_device_command.reset_mock()
+
+    # Turn the light on with preview feature enabled to test labs feature
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, True
+    )
+    await hass.async_block_till_done()
+
+    # Turn the light on when off
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.On(),
+    )
+    matter_client.send_device_command.reset_mock()
+
+    # Turn the light on when already on with preview feature enabled to test labs feature
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
     matter_client.send_device_command.reset_mock()
 
 

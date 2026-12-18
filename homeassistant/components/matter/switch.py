@@ -12,6 +12,7 @@ from matter_server.client.models import device_types
 from matter_server.client.models.node import MatterEndpoint
 from matter_server.common import custom_clusters
 
+from homeassistant.components.labs import async_is_preview_feature_enabled
 from homeassistant.components.switch import (
     SwitchDeviceClass,
     SwitchEntity,
@@ -22,7 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
@@ -98,11 +99,30 @@ class MatterSwitch(MatterEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn switch on."""
+        # labs - if preview feature is enabled, then
+        # if device is already on, don't send another on command
+        if (
+            async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
+            )
+            and self._attr_is_on
+        ):
+            return
+
         await self.send_device_command(self._get_command_for_value(True))
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn switch off."""
+        # labs - if preview feature is enabled, then
+        # if device is already off, don't send another off command
+        if (
+            async_is_preview_feature_enabled(
+                self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
+            )
+            and not self._attr_is_on
+        ):
+            return
         await self.send_device_command(self._get_command_for_value(False))
 
     @callback
