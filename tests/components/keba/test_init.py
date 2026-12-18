@@ -13,12 +13,19 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.keba.const import DOMAIN, KebaService
 from homeassistant.components.notify import DOMAIN as NOTIFY_DOMAIN, NotifyService
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_HOST,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
+    UnitOfEnergy,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -476,19 +483,24 @@ async def test_yaml_import_keeps_the_entities(
         if registry_entry.platform == DOMAIN
     ]
     assert len(keba_entries) == len(ENTITIES)
-    for platform, suffix, _, name in ENTITIES:
+    for platform, suffix, _, _ in ENTITIES:
         unique_id = f"keba_wallbox_{SERIAL}_{suffix}"
         entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
         assert entity_id == legacy[suffix]
         registry_entry = entity_registry.async_get(entity_id)
         assert registry_entry.config_entry_id == entry.entry_id
-        if suffix == "energy_target":
-            assert registry_entry.disabled_by is er.RegistryEntryDisabler.USER
-            assert hass.states.get(entity_id) is None
-        elif suffix == "charging_power":
-            assert hass.states.get(entity_id).name == "Wallbox power"
-        else:
-            assert hass.states.get(entity_id).name == f"KEBA P30 {name}"
+
+    # The disabled entity stays disabled, and a name set by the user stays.
+    expected_names = {
+        legacy[suffix]: f"KEBA P30 {name}" for _, suffix, _, name in ENTITIES
+    }
+    del expected_names[legacy["energy_target"]]
+    expected_names[legacy["charging_power"]] = "Wallbox power"
+    assert {
+        state.entity_id: state.name for state in hass.states.async_all()
+    } == expected_names
+    target = entity_registry.async_get(legacy["energy_target"])
+    assert target.disabled_by is er.RegistryEntryDisabler.USER
 
     plug = entity_registry.async_get(legacy["plug_state"])
     assert plug.area_id == area.id
@@ -498,9 +510,17 @@ async def test_yaml_import_keeps_the_entities(
     # Long-term statistics follow the entity ID, the unit and the state class.
     total = hass.states.get(renamed)
     assert total.state == "4855.65"
-    assert total.attributes["unit_of_measurement"] == "kWh"
-    assert total.attributes["state_class"] == "total_increasing"
-    assert total.attributes["device_class"] == "energy"
+    assert (
+        total.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
+    assert (
+        total.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
+    assert (
+        total.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.ENERGY
+    )
 
 
 @pytest.mark.parametrize(
