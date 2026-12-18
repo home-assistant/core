@@ -46,12 +46,6 @@
       "job_name": {
         "default": "mdi:file-outline"
       },
-      "left_external_spool": {
-        "default": "mdi:album",
-        "state": {
-          "empty": "mdi:circle-outline"
-        }
-      },
       "left_loaded_filament": {
         "default": "mdi:album",
         "state": {
@@ -81,12 +75,6 @@
       },
       "print_status": {
         "default": "mdi:printer-3d"
-      },
-      "right_external_spool": {
-        "default": "mdi:album",
-        "state": {
-          "empty": "mdi:circle-outline"
-        }
       },
       "right_loaded_filament": {
         "default": "mdi:album",

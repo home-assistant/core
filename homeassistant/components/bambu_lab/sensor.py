@@ -39,6 +39,7 @@ from .entity import (
     BambuLabAmsEntity,
     BambuLabAmsSlotEntity,
     BambuLabEntity,
+    BambuLabExternalSpoolEntity,
     BambuLabLoadedFilamentEntity,
     BambuLabRackEntity,
     BambuLabRackSlotEntity,
@@ -255,9 +256,10 @@ async def async_setup_entry(
                 BambuLabAmsSlotSensor(client, printer_device_id, ams, tray_id),
                 BambuLabAmsSlotRemainingSensor(client, printer_device_id, ams, tray_id),
             )
-    for position in client.state.external_spools:
-        key = f"{position}_external_spool" if two_extruders else "external_spool"
-        entities.append(BambuLabExternalSpoolSensor(client, position, key))
+    entities += (
+        BambuLabExternalSpoolSensor(client, printer_device_id, position)
+        for position in client.state.external_spools
+    )
     if rack := client.state.nozzle_rack:
         entities.append(BambuLabRackActiveSensor(client, printer_device_id))
         entities += (
@@ -454,32 +456,27 @@ class BambuLabAmsSlotRemainingSensor(BambuLabAmsSlotEntity, SensorEntity):
         return None if (filament := self._filament) is None else filament.remaining
 
 
-class BambuLabExternalSpoolSensor(BambuLabEntity, SensorEntity):
+class BambuLabExternalSpoolSensor(BambuLabExternalSpoolEntity, SensorEntity):
     """The filament of an external spool."""
 
+    _attr_name = None
+    _attr_translation_key = "external_spool"
     _unrecorded_attributes = frozenset({"color"})
 
     def __init__(
-        self, client: BambuLabClient, position: ExtruderPosition, key: str
+        self,
+        client: BambuLabClient,
+        printer_device_id: str,
+        position: ExtruderPosition,
     ) -> None:
         """Initialize the sensor."""
-        super().__init__(client)
-        self._position = position
-        self._attr_translation_key = key
-        self._attr_unique_id = f"{client.serial}_{key}"
+        super().__init__(client, printer_device_id, position)
+        self._attr_unique_id = self._spool_key
 
     @property
     def _filament(self) -> Filament | None:
         """Return the filament of the spool, or None if the printer knows of none."""
-        return self._client.state.external_spools[self._position].filament
-
-    @override
-    @property
-    def available(self) -> bool:
-        """Return whether the printer is available and reports the spool."""
-        return (
-            super().available and self._position in self._client.state.external_spools
-        )
+        return self._spool.filament
 
     @override
     @property
