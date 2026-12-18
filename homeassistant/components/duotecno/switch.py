@@ -7,6 +7,7 @@ from duotecno.unit import BaseUnit, SwitchUnit
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.enum import try_parse_enum
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
@@ -32,10 +33,7 @@ class DuotecnoSwitch(DuotecnoEntity, SwitchEntity):
     def __init__(self, unit: BaseUnit) -> None:
         """Initialize the switch."""
         super().__init__(unit)
-        try:
-            self._attr_device_class = SwitchDeviceClass(unit.device_class)
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = try_parse_enum(SwitchDeviceClass, unit.device_class)
 
     @property
     @override

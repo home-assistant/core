@@ -11,6 +11,7 @@ from homeassistant.components.cover import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.enum import try_parse_enum
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
@@ -39,10 +40,7 @@ class DuotecnoCover(DuotecnoEntity, CoverEntity):
     def __init__(self, unit: BaseUnit) -> None:
         """Initialize the cover."""
         super().__init__(unit)
-        try:
-            self._attr_device_class = CoverDeviceClass(unit.device_class)
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = try_parse_enum(CoverDeviceClass, unit.device_class)
 
     @property
     @override

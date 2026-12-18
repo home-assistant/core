@@ -10,6 +10,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util.enum import try_parse_enum
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity
@@ -35,10 +36,9 @@ class DuotecnoBinarySensor(DuotecnoEntity, BinarySensorEntity):
     def __init__(self, unit: BaseUnit) -> None:
         """Initialize the binary sensor."""
         super().__init__(unit)
-        try:
-            self._attr_device_class = BinarySensorDeviceClass(unit.device_class)
-        except ValueError:
-            self._attr_device_class = None
+        self._attr_device_class = try_parse_enum(
+            BinarySensorDeviceClass, unit.device_class
+        )
 
     @property
     @override
