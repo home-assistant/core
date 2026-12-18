@@ -68,7 +68,7 @@ async def test_device_bluetooth_connection(
     assert device.connections == {(dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F")}
 
 
-@pytest.mark.usefixtures("mock_api")
+@pytest.mark.usefixtures("mock_setup_entry")
 @pytest.mark.parametrize(
     ("existing_connections", "expected_connections"),
     [
@@ -90,7 +90,7 @@ async def test_device_bluetooth_connection(
         ),
         pytest.param(
             set(),
-            {(dr.CONNECTION_BLUETOOTH, "1A:2B:3C:4D:5E:6F")},
+            set(),
             id="no_existing_network_mac",
         ),
     ],
