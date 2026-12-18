@@ -9,7 +9,6 @@ import os
 from typing import Any
 
 from aiohasupervisor import SupervisorError
-from aiohttp import WSMessageTypeError
 from awesomeversion import AwesomeVersion
 from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
@@ -48,7 +47,11 @@ from homeassistant.components.usb import (
     has_unique_serial_number,
     usb_device_from_path,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import (
+    SIGNAL_CONFIG_ENTRY_CHANGED,
+    ConfigEntryChange,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     ATTR_DEVICE_ID,
     ATTR_DOMAIN,
@@ -71,7 +74,10 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
@@ -79,6 +85,7 @@ from homeassistant.helpers.issue_registry import (
     async_delete_issue,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.network import is_loopback
 
 from .addon import get_addon_manager
@@ -170,6 +177,9 @@ CONNECT_TIMEOUT = 10
 DRIVER_READY_TIMEOUT = 60
 RECONNECT_PROBE_INTERVAL = 2
 RECONNECT_PROBE_WINDOW = 600
+RECONNECT_PROBES: HassKey[dict[str, asyncio.Task[None]]] = HassKey(
+    f"{DOMAIN}_reconnect_probes"
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -1382,10 +1392,39 @@ def _async_start_reconnect_probe(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry, lost_data: ZwaveJSData | None
 ) -> None:
     """Start a probe that outlives unloading the entry."""
-    hass.async_create_background_task(
+    probes = hass.data.setdefault(RECONNECT_PROBES, {})
+    if old_probe := probes.get(entry.entry_id):
+        old_probe.cancel()
+    probe = hass.async_create_background_task(
         _async_reload_when_server_answers(hass, entry, lost_data),
         f"{DOMAIN}_{entry.title}_reconnect_probe",
     )
+    probes[entry.entry_id] = probe
+
+    async def async_stop_if_unloaded() -> None:
+        # A reload holds the setup lock until the entry is set up again
+        async with entry.setup_lock:
+            if entry.state is ConfigEntryState.NOT_LOADED:
+                probe.cancel()
+
+    @callback
+    def async_entry_changed(_: ConfigEntryChange, changed: ZwaveJSConfigEntry) -> None:
+        if changed is entry and entry.state is ConfigEntryState.NOT_LOADED:
+            hass.async_create_background_task(
+                async_stop_if_unloaded(), f"{DOMAIN}_{entry.title}_stop_probe"
+            )
+
+    unsub = async_dispatcher_connect(
+        hass, SIGNAL_CONFIG_ENTRY_CHANGED, async_entry_changed
+    )
+
+    @callback
+    def remove_probe(_: asyncio.Task[None]) -> None:
+        unsub()
+        if probes.get(entry.entry_id) is probe:
+            del probes[entry.entry_id]
+
+    probe.add_done_callback(remove_probe)
 
 
 async def _async_reload_when_server_answers(
@@ -1406,13 +1445,18 @@ async def _async_reload_when_server_answers(
                     return
                 if entry.state is not ConfigEntryState.SETUP_RETRY:
                     continue
+                url = entry.data[CONF_URL]
                 try:
-                    await async_get_version_info(hass, entry.data[CONF_URL])
-                except CannotConnect, WSMessageTypeError:
-                    # The server closes new connections while the driver is not ready
+                    await async_get_version_info(hass, url)
+                except CannotConnect, KeyError, TypeError, ValueError:
+                    # Treat a closed connection or a malformed greeting as a server
+                    # that is not ready yet
                     continue
-                # A retry may have started while the probe waited for the server
-                if entry.state is ConfigEntryState.SETUP_RETRY:
+                # A retry or a new URL may have come up while the probe waited
+                if (
+                    entry.state is ConfigEntryState.SETUP_RETRY
+                    and entry.data[CONF_URL] == url
+                ):
                     hass.config_entries.async_schedule_reload(entry.entry_id)
                     return
 

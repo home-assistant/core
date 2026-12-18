@@ -1,12 +1,12 @@
 """Test the Z-Wave JS init module."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
 from datetime import timedelta
 import logging
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, call, patch
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import AddonsOptions, PartialBackupOptions
@@ -567,6 +567,8 @@ async def _async_tick(
             aiohttp.WSMessageTypeError("Received message 8:1013 is not WSMsgType.TEXT"),
             id="driver_not_ready",
         ),
+        pytest.param(KeyError("driverVersion"), id="greeting_without_version"),
+        pytest.param(ValueError("Invalid JSON"), id="greeting_invalid_json"),
     ],
 )
 async def test_reload_when_server_answers_after_lost_connection(
@@ -761,6 +763,120 @@ async def test_reload_when_server_answers_stops(
 
     assert get_server_version.call_count == 0
     assert client.connect.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("stop", "restart"),
+    [
+        (
+            lambda hass, entry: hass.config_entries.async_unload(entry.entry_id),
+            lambda hass, entry: hass.config_entries.async_setup(entry.entry_id),
+        ),
+        (
+            lambda hass, entry: hass.config_entries.async_set_disabled_by(
+                entry.entry_id, ConfigEntryDisabler.USER
+            ),
+            lambda hass, entry: hass.config_entries.async_set_disabled_by(
+                entry.entry_id, None
+            ),
+        ),
+    ],
+    ids=["unload", "disable"],
+)
+async def test_reload_when_server_answers_stops_for_good(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    stop: Callable[[HomeAssistant, MockConfigEntry], Awaitable[bool]],
+    restart: Callable[[HomeAssistant, MockConfigEntry], Awaitable[bool]],
+) -> None:
+    """Test a probe stopped by an unload or disable does not resume on a retry."""
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    await stop(hass, integration)
+    await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.NOT_LOADED
+
+    await restart(hass, integration)
+    await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_count == 0
+
+
+async def test_reload_when_server_answers_one_probe(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new lost connection replaces the probe of the previous one."""
+    connect = client.connect.side_effect
+    get_server_version.side_effect = aiohttp.ClientError("Server gone")
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # The first probe has not seen the entry loaded before the next lost connection
+    client.connect.side_effect = connect
+    await _async_tick(hass, freezer, 5)
+    # The setup retry runs as a background task
+    for _ in range(20):
+        await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.LOADED
+
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    get_server_version.reset_mock()
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_count == 1
+
+
+async def test_reload_when_server_answers_after_url_change(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an answer from the old server URL does not reload the entry."""
+    connect = client.connect.side_effect
+    old_url = integration.data["url"]
+    new_url = "ws://new.test.org"
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    def change_url(*_: Any) -> Any:
+        hass.config_entries.async_update_entry(
+            integration, data={**integration.data, "url": new_url}
+        )
+        return DEFAULT
+
+    client.connect.reset_mock()
+    get_server_version.side_effect = change_url
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_args[0][0] == old_url
+    assert client.connect.call_count == 0
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    get_server_version.side_effect = None
+    client.connect.side_effect = connect
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_args[0][0] == new_url
+    assert client.connect.call_count == 1
+    assert integration.state is ConfigEntryState.LOADED
 
 
 async def test_reload_when_server_answers_during_start(
