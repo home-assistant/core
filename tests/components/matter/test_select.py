@@ -718,7 +718,7 @@ async def test_aqara_led_strip_t2(
             endpoint_id=1,
             attribute=custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
         ),
-        value=4,  # = Flash
+        value=custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
     )
 
     set_node_attribute(matter_node, 1, 291503119, 21, 4)
