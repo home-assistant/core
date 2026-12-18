@@ -88,7 +88,7 @@ class MatterRangeNumberEntityDescription(
 
     # attribute descriptors to get the min and max value
     min_attribute: type[ClusterAttributeDescriptor] | None = None
-    max_attribute: type[ClusterAttributeDescriptor]
+    max_attribute: type[ClusterAttributeDescriptor] | None = None
     step_attribute: type[ClusterAttributeDescriptor] | None = None
 
     # Functions to format the min, max and step values for display or conversion
@@ -171,13 +171,17 @@ class MatterRangeNumber(MatterEntity, NumberEntity):
         elif self.entity_description.native_min_value is not None:
             self._attr_native_min_value = self.entity_description.native_min_value
 
-        # get max from the attribute and convert it
-        max_value = self.get_matter_attribute_value(
-            self.entity_description.max_attribute
-        )
-        if max_value is not None:
-            max_convert = self.entity_description.format_max_value
-            self._attr_native_max_value = max_convert(max_value)
+        # max case 1: get max from the attribute and convert it
+        if self.entity_description.max_attribute:
+            max_value = self.get_matter_attribute_value(
+                self.entity_description.max_attribute
+            )
+            if max_value is not None:
+                max_convert = self.entity_description.format_max_value
+                self._attr_native_max_value = max_convert(max_value)
+        # max case 2: get the max from entity_description
+        elif self.entity_description.native_max_value is not None:
+            self._attr_native_max_value = self.entity_description.native_max_value
 
         # step is optional on the cluster, the NumberEntity default of 1 applies otherwise
         if self.entity_description.step_attribute:
@@ -814,6 +818,91 @@ DISCOVERY_SCHEMAS = [
     ),
     MatterDiscoverySchema(
         platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMin",
+            translation_key="dimming_range_min",
+            native_min_value=1,
+            native_max_value=99,
+            max_attribute=custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(1, min(99, x - 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMax",
+            translation_key="dimming_range_max",
+            native_min_value=2,
+            native_max_value=100,
+            min_attribute=custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(2, x + 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingInitialBrightness",
+            translation_key="initial_brightness",
+            native_min_value=0,
+            native_max_value=50,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.InitialBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingTransitionCurvature",
+            translation_key="transition_curvature",
+            native_min_value=0.2,
+            native_max_value=6,
+            native_step=0.01,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=lambda x: None if x is None else round(x, 2),
+            ha_to_device=float,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.LightingCurvePower,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
         entity_description=MatterNumberEntityDescription(
             key="AqaraLedStripMusicSyncSensitivity",
             translation_key="music_sync_sensitivity",
@@ -827,6 +916,36 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterNumber,
         required_attributes=(
             custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraAmbientSensingInstallHeight",
+            translation_key="mounting_height",
+            device_class=NumberDeviceClass.DISTANCE,
+            native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+            native_min_value=1500,
+            native_max_value=4000,
+            native_step=10,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            min_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight
+            ),
+            max_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight
+            ),
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallHeightSetting,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight,
         ),
         vendor_id=(4447,),
     ),

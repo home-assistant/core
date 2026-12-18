@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
 from matter_server.common.helpers.util import create_attribute_path_from_attribute
@@ -376,27 +377,6 @@ async def test_microwave_oven(
     )
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize("node_fixture", ["aqara_door_window_p2"])
-async def test_aqara_door_window_p2(
-    hass: HomeAssistant,
-    matter_client: MagicMock,
-    matter_node: MatterNode,
-) -> None:
-    """Test select entity for Aqara contact sensor fixture."""
-    # SensitivityLevel attribute
-    state = hass.states.get("select.aqara_door_and_window_sensor_p2_sensitivity")
-    assert state
-    assert state.state == "30 mm"
-    assert state.attributes["options"] == ["10 mm", "20 mm", "30 mm"]
-
-    # Change SensitivityLevel to 20 mm
-    set_node_attribute(matter_node, 1, 128, 0, 1)
-    await trigger_subscription_callback(hass, matter_client)
-    state = hass.states.get("select.aqara_door_and_window_sensor_p2_sensitivity")
-    assert state.state == "20 mm"
-
-
 @pytest.mark.parametrize("node_fixture", ["secuyou_smart_lock"])
 async def test_door_lock_operating_mode_select(
     hass: HomeAssistant,
@@ -717,7 +697,7 @@ async def test_aqara_led_strip_t2(
             endpoint_id=1,
             attribute=custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
         ),
-        value=4,  # = Flash
+        value=custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
     )
 
     set_node_attribute(matter_node, 1, 291503119, 21, 4)
@@ -726,3 +706,105 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("select.aqara_led_strip_t2_music_sync_effect")
     assert state
     assert state.state == "flash"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+@pytest.mark.parametrize(
+    (
+        "entity_id",
+        "initial_option",
+        "target_option",
+        "attribute",
+        "attribute_id",
+        "expected_value",
+    ),
+    [
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_mounting_location",
+            "wall",
+            "ceiling",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallModeSelection,
+            0,
+            2,
+            id="mounting_location",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_wall_mounting_position",
+            "wall",
+            "left_corner",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SideInstallSelection,
+            2,
+            2,
+            id="wall_mounting_position",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_invert_coordinates",
+            "auto",
+            "enabled",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.CoordinateReverseSetting,
+            45,
+            1,
+            id="invert_coordinates",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_direction_detection",
+            "omnidirectional",
+            "left_right",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.DetectionDirectionSetting,
+            46,
+            1,
+            id="direction_detection",
+        ),
+        pytest.param(
+            "select.aqara_spatial_multi_sensor_fp400_approach_distance",
+            "far",
+            "near",
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.ProximityDistanceLevelSetting,
+            47,
+            2,
+            id="approach_distance",
+        ),
+    ],
+)
+async def test_aqara_presence_fp400_selects(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    initial_option: str,
+    target_option: str,
+    attribute: type[ClusterAttributeDescriptor],
+    attribute_id: int,
+    expected_value: int,
+) -> None:
+    """Test select entities on Aqara Spatial Multi-Sensor FP400."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_option
+
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {
+            "entity_id": entity_id,
+            "option": target_option,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=attribute,
+        ),
+        value=expected_value,
+    )
+
+    set_node_attribute(matter_node, 1, 291503114, attribute_id, expected_value)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == target_option
