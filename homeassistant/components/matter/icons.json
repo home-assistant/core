@@ -6,6 +6,9 @@
       }
     },
     "button": {
+      "ai_spatial_learning": {
+        "default": "mdi:creation"
+      },
       "pause": {
         "default": "mdi:pause"
       },
@@ -43,6 +46,9 @@
       "cook_time": {
         "default": "mdi:microwave"
       },
+      "mounting_height": {
+        "default": "mdi:human-male-height"
+      },
       "music_sync_sensitivity": {
         "default": "mdi:microphone-settings"
       },
@@ -51,8 +57,20 @@
       }
     },
     "select": {
+      "approach_distance": {
+        "default": "mdi:map-marker-distance"
+      },
+      "direction_detection": {
+        "default": "mdi:arrow-left-right"
+      },
+      "invert_coordinates": {
+        "default": "mdi:flip-horizontal"
+      },
       "laundry_washer_spin_speed": {
         "default": "mdi:reload"
+      },
+      "mounting_location": {
+        "default": "mdi:screwdriver"
       },
       "night_vision": {
         "default": "mdi:weather-night",
@@ -67,6 +85,9 @@
       },
       "temperature_level": {
         "default": "mdi:thermometer"
+      },
+      "wall_mounting_position": {
+        "default": "mdi:wall"
       }
     },
     "sensor": {
@@ -106,6 +127,9 @@
       "current_phase": {
         "default": "mdi:state-machine"
       },
+      "detection_zones": {
+        "default": "mdi:vector-square"
+      },
       "door_closed_events": {
         "default": "mdi:door-closed"
       },
@@ -139,8 +163,23 @@
       "flow": {
         "default": "mdi:pipe"
       },
+      "grid_carbon_intensity": {
+        "default": "mdi:molecule-co2"
+      },
+      "grid_carbon_level": {
+        "default": "mdi:molecule-co2"
+      },
       "hepa_filter_condition": {
         "default": "mdi:filter-check"
+      },
+      "human_count": {
+        "default": "mdi:account-group"
+      },
+      "local_carbon_intensity": {
+        "default": "mdi:molecule-co2"
+      },
+      "local_carbon_level": {
+        "default": "mdi:molecule-co2"
       },
       "meter_protocol_version": {
         "default": "mdi:numeric"
@@ -150,6 +189,12 @@
       },
       "meter_type": {
         "default": "mdi:meter-electric"
+      },
+      "mounting_angle": {
+        "default": "mdi:angle-acute"
+      },
+      "mounting_orientation": {
+        "default": "mdi:rotate-orbit"
       },
       "operational_error": {
         "default": "mdi:alert-circle"
@@ -171,6 +216,14 @@
       },
       "radon_concentration": {
         "default": "mdi:radioactive"
+      },
+      "setpoint_change_source": {
+        "default": "mdi:thermostat",
+        "state": {
+          "external": "mdi:import",
+          "manual": "mdi:hand-back-right",
+          "schedule": "mdi:calendar-clock"
+        }
       },
       "tank_percentage": {
         "default": "mdi:water-boiler"
