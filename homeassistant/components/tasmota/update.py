@@ -467,6 +467,10 @@ class TasmotaUpdateEntity(
             previous_ota_url = await self._tasmota_update.get_ota_url(COMMAND_TIMEOUT)
         except TimeoutError as err:
             raise _error("no_response") from err
+        # The device may have started an upgrade of its own meanwhile. In the minimal
+        # or safeboot image, OtaUrl 1 would overwrite the OtaUrl it downloads from.
+        if self._check_firmware() != firmware:
+            raise _error("firmware_changed")
         if firmware.is_intermediate:
             # A failed upgrade left the device in the minimal or safeboot image. The
             # default OtaUrl of that image is the image itself, so the upgrade is

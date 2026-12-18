@@ -840,6 +840,8 @@ class FakeTasmota:
         # Commands whose publishing fails, e.g. MQTT disconnected
         self.fail_publish: set[tuple[str, str]] = set()
         self.on_upgrade: Callable[[], None] | None = None
+        # Called with the OtaUrl payload before the device answers it
+        self.on_ota_url: Callable[[str], None] | None = None
         self.published: list[tuple[str, str]] = []
         mqtt_mock.async_publish.side_effect = self._async_publish
 
@@ -873,6 +875,8 @@ class FakeTasmota:
                 return
             self.fire("stat/STATUS2", _status2(self.version, self.hardware))
         elif topic == f"{self.cmnd}OtaUrl":
+            if self.on_ota_url:
+                self.on_ota_url(payload)
             if payload in self.ignore_ota_url:
                 return
             if payload == "1":
@@ -2114,6 +2118,45 @@ async def test_install_device_changed_during_download_check(
         assert fake.commands[-1] == ("OtaUrl", "1")
     else:
         assert fake.commands[-1] == ("OtaUrl", CUSTOM_OTA_URL)
+
+
+@pytest.mark.parametrize(
+    ("change", "translation_key"),
+    [
+        ("intermediate_image", "firmware_changed"),
+        ("newer_status2", "firmware_changed"),
+        ("offline", "device_offline"),
+    ],
+)
+async def test_install_device_changed_during_ota_url_query(
+    hass: HomeAssistant,
+    mqtt_mock: MqttMockHAClient,
+    entity_registry: er.EntityRegistry,
+    change: str,
+    translation_key: str,
+) -> None:
+    """Test OtaUrl is not reset when the device changes while it is queried."""
+    entity_id, fake, _ = await _setup_device(hass, mqtt_mock, entity_registry)
+
+    def device_changes(payload: str) -> None:
+        if payload:
+            return
+        if change == "intermediate_image":
+            # The device started an upgrade of its own
+            fake.restart(f"{INSTALLED_VERSION}(release-minimal)")
+        elif change == "newer_status2":
+            version = f"{NEWER_VERSION}(release-tasmota)"
+            fake.fire("stat/STATUS2", _status2(version, "ESP8266EX"))
+        else:
+            fake.fire("tele/LWT", "Offline")
+
+    fake.on_ota_url = device_changes
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await _install(hass, entity_id)
+    assert exc_info.value.translation_key == translation_key
+    assert fake.commands == [("OtaUrl", "")]
+    assert fake.ota_url == CUSTOM_OTA_URL
 
 
 async def test_install_restore_publish_fails(
