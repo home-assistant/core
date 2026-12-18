@@ -7,10 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -104,9 +102,9 @@ async def test_dhw_hygiene_temperature(
 
     state = hass.states.get(DHW_HYGIENE_TEMPERATURE)
     assert state.state == "70"
-    assert state.attributes[ATTR_MIN] == 60
-    assert state.attributes[ATTR_MAX] == 70
-    assert state.attributes[ATTR_STEP] == 1
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 60
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 70
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1
 
 
 async def test_dhw_hygiene_temperature_set_value(
