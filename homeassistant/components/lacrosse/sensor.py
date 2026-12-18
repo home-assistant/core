@@ -116,7 +116,7 @@ async def async_setup_entry(
                         expire_after=None,
                     )
                     sensor.entity_id = async_generate_entity_id(
-                        ENTITY_ID_FORMAT, entity_key, hass=hass
+                        ENTITY_ID_FORMAT, entity_key, current_ids=()
                     )
                     legacy_entities.append(sensor)
             else:
@@ -132,7 +132,7 @@ async def async_setup_entry(
                 )
                 if legacy_configured_types is not None:
                     sensor.entity_id = async_generate_entity_id(
-                        ENTITY_ID_FORMAT, f"{DOMAIN}_{entity_key}", hass=hass
+                        ENTITY_ID_FORMAT, f"{DOMAIN}_{entity_key}", current_ids=()
                     )
                 new_entities.append(sensor)
 
