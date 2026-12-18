@@ -20,6 +20,11 @@ SUPPORTED_LOCAL_DEVICES = ("Smappee1", "Smappee2", "Smappee50")
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=20)
 
+# pysmappee does not set a timeout on its cloud requests, so a request that
+# never gets an answer would block updates until the entry is reloaded.
+CLOUD_TIMEOUT = 60
+TOKEN_REFRESH_TIMEOUT = 30
+
 AUTHORIZE_URL = {
     "PRODUCTION": "https://app1pub.smappee.net/dev/v1/oauth2/authorize",
     "ACCEPTANCE": "https://farm2pub.smappee.net/dev/v1/oauth2/authorize",

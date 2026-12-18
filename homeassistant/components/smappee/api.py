@@ -9,7 +9,7 @@ from homeassistant import core
 from homeassistant.const import CONF_PLATFORM
 from homeassistant.helpers import config_entry_oauth2_flow
 
-from .const import DOMAIN
+from .const import DOMAIN, TOKEN_REFRESH_TIMEOUT
 
 if TYPE_CHECKING:
     from . import SmappeeConfigEntry
@@ -45,8 +45,13 @@ class ConfigEntrySmappeeApi(api.SmappeeApi):
 
     def refresh_tokens(self) -> dict:
         """Refresh and return new Smappee tokens using Home Assistant OAuth2 session."""
-        run_coroutine_threadsafe(
+        future = run_coroutine_threadsafe(
             self.session.async_ensure_token_valid(), self.hass.loop
-        ).result()
+        )
+        try:
+            future.result(timeout=TOKEN_REFRESH_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            raise
 
         return self.session.token
