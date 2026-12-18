@@ -6509,13 +6509,13 @@ async def test_turn_off_with_duration_cancelled(
     assert state.state == expected_state
     assert "disabled_until" not in state.attributes
 
-    if expected_state == STATE_ON:
-        # Turned off again without a duration, the old timer must not turn it on
-        await hass.services.async_call(
-            automation.DOMAIN,
-            AutomationService.TURN_OFF,
-            {TargetKey.ENTITY_ID: entity_id},
-            blocking=True,
+    # Turned off again without a duration, the old timer must not turn it on
+    await hass.services.async_call(
+        automation.DOMAIN,
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
         )
 
     freezer.tick(timedelta(minutes=11))
