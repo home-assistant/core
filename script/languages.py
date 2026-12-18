@@ -50,6 +50,7 @@ NATIVE_ENTITY_IDS = {
     "lb",  # Lëtzebuergesch
     "lt",  # Lietuvių
     "lv",  # Latviešu
+    "ms",  # Bahasa Melayu
     "nb",  # Norsk Bokmål
     "nl",  # Nederlands
     "nn",  # Norsk Nynorsk"

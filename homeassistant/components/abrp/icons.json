@@ -15,6 +15,12 @@
       "calibrated_ref_cons": {
         "default": "mdi:car-electric"
       },
+      "charge_limit_ac": {
+        "default": "mdi:battery-charging-high"
+      },
+      "charge_limit_dc": {
+        "default": "mdi:battery-charging-high"
+      },
       "charging_state": {
         "default": "mdi:ev-station",
         "state": {

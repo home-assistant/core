@@ -154,25 +154,24 @@ class HomeConnectRuntimeData:
                             # We want to refresh all appliances' data if it isn't the first time
                             # we connect to the event stream (i.e. after a stream error)
                             retry_time = 10
-                            for (
-                                appliance_coordinator
-                            ) in self.appliance_coordinators.values():
-                                await appliance_coordinator.attempt_refresh_and_call_listeners()
+                            await self._refresh_all_appliances()
                         continue
                     event_message_ha_id = event_message.ha_id
-                    if event_message_ha_id in self.appliance_coordinators:
-                        if event_message.type == EventType.DEPAIRED:
-                            appliance_coordinator = self.appliance_coordinators.pop(
-                                event_message.ha_id
-                            )
-                            await appliance_coordinator.async_shutdown()
-                        else:
-                            appliance_coordinator = self.appliance_coordinators[
-                                event_message.ha_id
-                            ]
-                            if not appliance_coordinator.data.info.connected:
-                                appliance_coordinator.data.info.connected = True
-                                appliance_coordinator.call_all_event_listeners()
+                    if (
+                        event_message_ha_id in self.appliance_coordinators
+                        and event_message.type == EventType.DEPAIRED
+                    ):
+                        appliance_coordinator = self.appliance_coordinators.pop(
+                            event_message.ha_id
+                        )
+                        await appliance_coordinator.async_shutdown()
+                    elif event_message_ha_id in self.appliance_coordinators:
+                        appliance_coordinator = self.appliance_coordinators[
+                            event_message.ha_id
+                        ]
+                        if not appliance_coordinator.data.info.connected:
+                            appliance_coordinator.data.info.connected = True
+                            appliance_coordinator.call_all_event_listeners()
 
                     elif event_message.type == EventType.PAIRED:
                         appliance_coordinator = HomeConnectApplianceCoordinator(
@@ -220,6 +219,11 @@ class HomeConnectRuntimeData:
                 )
                 await asyncio_sleep(retry_time)
                 retry_time = min(retry_time * 2, 3600)
+
+    async def _refresh_all_appliances(self) -> None:
+        """Refresh all appliances' data and call their listeners."""
+        for appliance_coordinator in self.appliance_coordinators.values():
+            await appliance_coordinator.attempt_refresh_and_call_listeners()
 
     @callback
     def async_add_global_listener(
