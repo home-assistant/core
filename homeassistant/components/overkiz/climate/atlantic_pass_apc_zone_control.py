@@ -55,8 +55,8 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         """Init method."""
         super().__init__(device_url, coordinator)
 
-        # Values sent to the device, kept while their execution is running
-        self._requested_states: dict[OverkizState, RequestedState] = {}
+        # Values sent to the device, oldest first, kept while their execution is running
+        self._requested_states: dict[OverkizState, list[RequestedState]] = {}
         self._hvac_mode_lock = asyncio.Lock()
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
@@ -104,9 +104,15 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     def _handle_coordinator_update(self) -> None:
         """Forget the requested values whose execution has ended."""
         self._requested_states = {
-            state: requested
+            state: running
             for state, requested in self._requested_states.items()
-            if requested.exec_id in self.coordinator.executions
+            if (
+                running := [
+                    request
+                    for request in requested
+                    if request.exec_id in self.coordinator.executions
+                ]
+            )
         }
 
         super()._handle_coordinator_update()
@@ -136,7 +142,7 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
                 state: value
                 for state, value in requested.items()
                 if (
-                    self._requested_states[state].value
+                    self._requested_states[state][-1].value
                     if state in self._requested_states
                     else self.device.states.get_value(state)
                 )
@@ -150,9 +156,7 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
                 ]
             )
             if exec_id is not None:
-                self._requested_states.update(
-                    {
-                        state: RequestedState(value, exec_id)
-                        for state, value in changed.items()
-                    }
-                )
+                for state, value in changed.items():
+                    self._requested_states.setdefault(state, []).append(
+                        RequestedState(value, exec_id)
+                    )

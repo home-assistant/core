@@ -1748,3 +1748,61 @@ async def test_zone_control_set_hvac_mode_after_one_of_two_executions_failed(
         device_url=ZONE_CONTROL.device_url,
         commands=[("setPassAPCOperatingMode", ["cooling"])],
     )
+
+
+async def test_zone_control_set_hvac_mode_after_later_execution_failed(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test the value of an earlier running execution counts after a later one failed."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-2",
+                new_state=ExecutionState.FAILED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[("setHeatingCoolingAutoSwitch", ["on"])],
+    )
