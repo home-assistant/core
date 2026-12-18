@@ -31,7 +31,7 @@
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
-      "calibration_is_zero": "Calibration factor can't be zero."
+      "calibration_is_zero": "[%key:component::mold_indicator::config::error::calibration_is_zero%]"
     },
     "step": {
       "init": {

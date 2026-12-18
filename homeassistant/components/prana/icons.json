@@ -40,8 +40,20 @@
       "auto": {
         "default": "mdi:fan-auto"
       },
+      "auto_comfort": {
+        "default": "mdi:alpha-c-circle-outline",
+        "state": {
+          "on": "mdi:alpha-c-circle"
+        }
+      },
       "auto_plus": {
         "default": "mdi:fan-auto"
+      },
+      "auto_turbo": {
+        "default": "mdi:alpha-t-circle-outline",
+        "state": {
+          "on": "mdi:alpha-t-circle"
+        }
       },
       "bound": {
         "default": "mdi:link"
