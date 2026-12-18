@@ -1,0 +1,836 @@
+{
+  "gateways": [
+    {
+      "gatewayId": "1234-5678-4107",
+      "type": 83,
+      "subType": 0,
+      "placeOID": "253abc03-e112-43c3-a4e4-e8363ec023b6",
+      "autoUpdateEnabled": false,
+      "alive": true,
+      "timeReliable": true,
+      "connectivity": {
+        "status": "OK",
+        "protocolVersion": "1"
+      },
+      "updateStatus": "NOT_UPDATABLE",
+      "syncInProgress": false,
+      "mode": "ACTIVE",
+      "functions": ""
+    }
+  ],
+  "devices": [
+    {
+      "creationTime": 1700237626000,
+      "lastUpdateTime": 1700237626000,
+      "label": "Water heater",
+      "deviceURL": "modbuslink://1234-5678-4107/1#1",
+      "shortcut": false,
+      "controllableName": "modbuslink:AtlanticDomesticHotWaterProductionMBLComponent",
+      "definition": {
+        "commands": [
+          {
+            "commandName": "refreshAbsenceEndDate",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshAbsenceMode",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshAbsenceStartDate",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshBoostEndDate",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshBoostMode",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshBoostStartDate",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshBottomTankWaterTemperature",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshControlWaterTargetTemperature",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshDateTime",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshMiddleWaterTemperatureIn",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshRemainingHotWater",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshWaterTargetTemperature",
+            "nparams": 0
+          },
+          {
+            "commandName": "setAbsenceEndDate",
+            "nparams": 1
+          },
+          {
+            "commandName": "setAbsenceMode",
+            "nparams": 1
+          },
+          {
+            "commandName": "setAbsenceStartDate",
+            "nparams": 1
+          },
+          {
+            "commandName": "setBoostEndDate",
+            "nparams": 1
+          },
+          {
+            "commandName": "setBoostMode",
+            "nparams": 1
+          },
+          {
+            "commandName": "setBoostStartDate",
+            "nparams": 1
+          },
+          {
+            "commandName": "setDateTime",
+            "nparams": 1
+          },
+          {
+            "commandName": "setExpectedNumberOfShower",
+            "nparams": 1
+          },
+          {
+            "commandName": "setTargetDHWTemperature",
+            "nparams": 1
+          },
+          {
+            "commandName": "setWaterTargetTemperature",
+            "nparams": 1
+          },
+          {
+            "commandName": "refreshExpectedNumberOfShower",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshAntiLegionellosis",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshBoostElectricPowerConsumption",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshDHWError",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshDHWMode",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshDiagnostic",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshElectricBoosterOperatingTime",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshHeatPumpOperatingTime",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshHeatingStatus",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshIHMType",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshManufacturer",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshMiddleWaterTemperature",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshNumberControlShowerRequest",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshNumberOfShowerRemaining",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshOperatingRange",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshPowerHeatElectrical",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshPowerHeatElectricalIn",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshPowerHeatPump",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshProgrammingAvailable",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshProgrammingSlots",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshSmartGridOption",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshStaticStates1",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshStaticStates2",
+            "nparams": 0
+          },
+          {
+            "commandName": "refreshV40WaterVolumeEstimation",
+            "nparams": 0
+          },
+          {
+            "commandName": "setAntiLegionellosis",
+            "nparams": 1
+          },
+          {
+            "commandName": "setDHWMode",
+            "nparams": 1
+          },
+          {
+            "commandName": "setOperatingRange",
+            "nparams": 1
+          },
+          {
+            "commandName": "setProgrammingSlots",
+            "nparams": 1
+          },
+          {
+            "commandName": "setSmartGridOption",
+            "nparams": 1
+          }
+        ],
+        "states": [
+          {
+            "type": "DataState",
+            "qualifiedName": "core:AbsenceEndDateState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:AbsenceStartDateState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:BoostElectricPowerConsumptionState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:BoostEndDateState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:BoostStartDateState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:BottomTankWaterTemperatureState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ControlWaterTargetTemperatureState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:DateTimeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ExpectedNumberOfShowerState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:HeatingStatusState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:ManufacturerNameState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:MaximalShowerManualModeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:MaximalTemperatureManualModeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:MiddleWaterTemperatureInState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:MinimalShowerManualModeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:MinimalTemperatureManualModeState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:NameState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:NumberOfShowerRemainingState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:NumberOfTankState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:PowerHeatElectricalInState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:ProgrammingAvailableState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:RemainingHotWaterState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:StopRelaunchState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:TargetDHWTemperatureState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "core:V40WaterVolumeEstimationState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:WaterTargetTemperatureState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:AntiLegionellosisState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "off",
+              "on",
+              "prog"
+            ],
+            "qualifiedName": "modbuslink:DHWAbsenceModeState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "off",
+              "on",
+              "prog"
+            ],
+            "qualifiedName": "modbuslink:DHWBoostModeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:DHWCapacityState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "modbuslink:DHWErrorState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "auto",
+              "eco",
+              "manual"
+            ],
+            "qualifiedName": "modbuslink:DHWModeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:ElectricBoosterOperatingTimeState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:HeatPumpOperatingTimeState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "IHMNO2",
+              "WaterdropCE",
+              "WaterdropCETHI"
+            ],
+            "qualifiedName": "modbuslink:IHMTypeState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "Atlantic",
+              "Deltadore"
+            ],
+            "qualifiedName": "modbuslink:ManufacturerState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:MiddleWaterTemperatureState"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "modbuslink:NumberControlShowerRequestState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "pac24h_elec24h",
+              "pac24h_elecHC",
+              "pac24h_elecProg",
+              "pacHC_elecHC",
+              "pacProg_elecProg"
+            ],
+            "qualifiedName": "modbuslink:OperatingRangeState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "modbuslink:PowerHeatElectricalState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "modbuslink:PowerHeatPumpState"
+          },
+          {
+            "type": "DataState",
+            "qualifiedName": "modbuslink:ProgrammingSlotsState"
+          },
+          {
+            "type": "DiscreteState",
+            "values": [
+              "active",
+              "deactive"
+            ],
+            "qualifiedName": "modbuslink:SmartGridOptionState"
+          }
+        ],
+        "dataProperties": [
+          {
+            "value": "500",
+            "qualifiedName": "core:identifyInterval"
+          }
+        ],
+        "widgetName": "DomesticHotWaterProduction",
+        "uiProfiles": [
+          "StatefulDHWThermostat",
+          "DHWThermostat"
+        ],
+        "uiClass": "WaterHeatingSystem",
+        "qualifiedName": "modbuslink:AtlanticDomesticHotWaterProductionMBLComponent",
+        "type": "ACTUATOR"
+      },
+      "states": [
+        {
+          "name": "core:WaterTargetTemperatureState",
+          "type": 2,
+          "value": 70.0
+        },
+        {
+          "name": "core:TargetDHWTemperatureState",
+          "type": 2,
+          "value": 70.0
+        },
+        {
+          "name": "core:ExpectedNumberOfShowerState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "core:ControlWaterTargetTemperatureState",
+          "type": 2,
+          "value": 70.0
+        },
+        {
+          "name": "modbuslink:NumberControlShowerRequestState",
+          "type": 1,
+          "value": 5
+        },
+        {
+          "name": "core:StopRelaunchState",
+          "type": 3,
+          "value": "Relaunch Disable"
+        },
+        {
+          "name": "core:ProgrammingAvailableState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "modbuslink:DHWBoostModeState",
+          "type": 3,
+          "value": "on"
+        },
+        {
+          "name": "modbuslink:DHWAbsenceModeState",
+          "type": 3,
+          "value": "off"
+        },
+        {
+          "name": "modbuslink:OperatingRangeState",
+          "type": 3,
+          "value": "pac24h_elec24h"
+        },
+        {
+          "name": "modbuslink:AntiLegionellosisState",
+          "type": 1,
+          "value": 1
+        },
+        {
+          "name": "modbuslink:SmartGridOptionState",
+          "type": 3,
+          "value": "deactive"
+        },
+        {
+          "name": "core:NameState",
+          "type": 3,
+          "value": "Water heater"
+        },
+        {
+          "name": "core:ManufacturerNameState",
+          "type": 3,
+          "value": "Sauter"
+        },
+        {
+          "name": "modbuslink:DHWCapacityState",
+          "type": 1,
+          "value": 80
+        },
+        {
+          "name": "core:NumberOfTankState",
+          "type": 1,
+          "value": 2
+        },
+        {
+          "name": "core:MinimalTemperatureManualModeState",
+          "type": 2,
+          "value": 50.0
+        },
+        {
+          "name": "core:MaximalTemperatureManualModeState",
+          "type": 2,
+          "value": 70.0
+        },
+        {
+          "name": "core:MinimalShowerManualModeState",
+          "type": 1,
+          "value": 1
+        },
+        {
+          "name": "core:MaximalShowerManualModeState",
+          "type": 1,
+          "value": 5
+        },
+        {
+          "name": "modbuslink:HeatPumpOperatingTimeState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "modbuslink:ElectricBoosterOperatingTimeState",
+          "type": 1,
+          "value": 1893
+        },
+        {
+          "name": "modbuslink:ProgrammingSlotsState",
+          "type": 11,
+          "value": {
+            "slot2": {
+              "start": "00:30",
+              "end": "01:30"
+            },
+            "slot1": {
+              "start": "08:00",
+              "end": "20:00"
+            }
+          }
+        },
+        {
+          "name": "modbuslink:DHWErrorState",
+          "type": 11,
+          "value": {
+            "code": 255,
+            "minor": 255,
+            "family": "W",
+            "type": 4
+          }
+        },
+        {
+          "name": "modbuslink:IHMTypeState",
+          "type": 3,
+          "value": "WaterdropCE"
+        },
+        {
+          "name": "modbuslink:ManufacturerState",
+          "type": 3,
+          "value": "Atlantic"
+        },
+        {
+          "name": "core:DateTimeState",
+          "type": 11,
+          "value": {
+            "month": 4,
+            "hour": 17,
+            "year": 2026,
+            "weekday": 4,
+            "day": 24,
+            "minute": 45,
+            "second": 0
+          }
+        },
+        {
+          "name": "core:AbsenceEndDateState",
+          "type": 11,
+          "value": {
+            "month": 5,
+            "hour": 20,
+            "year": 2026,
+            "weekday": 6,
+            "day": 17,
+            "minute": 37,
+            "second": 18
+          }
+        },
+        {
+          "name": "core:AbsenceStartDateState",
+          "type": 11,
+          "value": {
+            "month": 5,
+            "hour": 20,
+            "year": 2026,
+            "weekday": 3,
+            "day": 14,
+            "minute": 27,
+            "second": 26
+          }
+        },
+        {
+          "name": "core:BoostEndDateState",
+          "type": 11,
+          "value": {
+            "month": 6,
+            "hour": 13,
+            "year": 2026,
+            "weekday": 0,
+            "day": 22,
+            "minute": 12,
+            "second": 1
+          }
+        },
+        {
+          "name": "core:BoostStartDateState",
+          "type": 11,
+          "value": {
+            "month": 6,
+            "hour": 13,
+            "year": 2026,
+            "weekday": 6,
+            "day": 21,
+            "minute": 12,
+            "second": 1
+          }
+        },
+        {
+          "name": "modbuslink:DHWModeState",
+          "type": 3,
+          "value": "autoMode"
+        },
+        {
+          "name": "core:NumberOfShowerRemainingState",
+          "type": 1,
+          "value": 4
+        },
+        {
+          "name": "core:RemainingHotWaterState",
+          "type": 1,
+          "value": 157
+        },
+        {
+          "name": "core:V40WaterVolumeEstimationState",
+          "type": 1,
+          "value": 54158
+        },
+        {
+          "name": "core:PowerHeatElectricalInState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "core:HeatingStatusState",
+          "type": 3,
+          "value": "off"
+        },
+        {
+          "name": "modbuslink:PowerHeatElectricalState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "core:BoostElectricPowerConsumptionState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "modbuslink:PowerHeatPumpState",
+          "type": 1,
+          "value": 0
+        },
+        {
+          "name": "core:BottomTankWaterTemperatureState",
+          "type": 2,
+          "value": 0.0
+        },
+        {
+          "name": "modbuslink:MiddleWaterTemperatureState",
+          "type": 2,
+          "value": 64.8
+        },
+        {
+          "name": "core:MiddleWaterTemperatureInState",
+          "type": 2,
+          "value": 63.8
+        }
+      ],
+      "available": true,
+      "enabled": true,
+      "placeOID": "253abc03-e112-43c3-a4e4-e8363ec023b6",
+      "widget": "DomesticHotWaterProduction",
+      "type": 1,
+      "oid": "9994b0a3-0711-456e-9dea-1105c5fceda6",
+      "uiClass": "WaterHeatingSystem"
+    },
+    {
+      "creationTime": 1700237626000,
+      "lastUpdateTime": 1700237626000,
+      "label": "Water heater energy consumption",
+      "deviceURL": "modbuslink://1234-5678-4107/1#2",
+      "shortcut": false,
+      "controllableName": "modbuslink:DHWCumulatedElectricalEnergyConsumptionMBLSystemDeviceSensor",
+      "definition": {
+        "commands": [
+          {
+            "commandName": "refreshElectricEnergyConsumption",
+            "nparams": 0
+          }
+        ],
+        "states": [
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff0State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff1State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff2State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff3State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff4State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff5State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff6State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff7State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff8State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ConsumptionTariff9State"
+          },
+          {
+            "type": "ContinuousState",
+            "qualifiedName": "core:ElectricEnergyConsumptionState"
+          }
+        ],
+        "dataProperties": [],
+        "widgetName": "CumulativeElectricPowerConsumptionSensor",
+        "uiProfiles": [
+          "ElectricEnergyConsumption"
+        ],
+        "uiClass": "ElectricitySensor",
+        "qualifiedName": "modbuslink:DHWCumulatedElectricalEnergyConsumptionMBLSystemDeviceSensor",
+        "type": "SENSOR"
+      },
+      "states": [
+        {
+          "name": "core:ElectricEnergyConsumptionState",
+          "type": 1,
+          "value": 2497449
+        },
+        {
+          "name": "core:ConsumptionTariff0State",
+          "type": 1,
+          "value": 2567282
+        }
+      ],
+      "attributes": [
+        {
+          "name": "core:MeasuredValueType",
+          "type": 3,
+          "value": "core:ElectricalEnergyInWh"
+        }
+      ],
+      "available": true,
+      "enabled": true,
+      "placeOID": "253abc03-e112-43c3-a4e4-e8363ec023b6",
+      "widget": "CumulativeElectricPowerConsumptionSensor",
+      "type": 2,
+      "oid": "5dde64e1-a77d-4c75-ad76-83e262368bed",
+      "uiClass": "ElectricitySensor"
+    }
+  ]
+}

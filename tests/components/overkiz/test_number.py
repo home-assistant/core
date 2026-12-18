@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -22,6 +23,7 @@ from homeassistant.helpers import entity_registry as er
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_state_changed_event,
     device_unavailable_event,
@@ -56,6 +58,11 @@ TOWEL_DRYER_DRYING_DURATION = FixtureDevice(
     "setup/cloud_atlantic_cozytouch.json",
     "io://1234-5678-5643/5237136#1",
     "number.my_home_bathroom_towel_dryer_drying_duration",
+)
+WATER_HEATER_BOOST_MODE_DURATION = FixtureDevice(
+    "setup/cloud_sauter_cozytouch_mbl_water_heater.json",
+    "modbuslink://1234-5678-4107/1#1",
+    "number.water_heater_boost_mode_duration",
 )
 
 SNAPSHOT_FIXTURES = [
@@ -241,4 +248,177 @@ async def test_number_unavailability(
 
     assert (
         hass.states.get(EXPECTED_NUMBER_OF_SHOWER.entity_id).state == STATE_UNAVAILABLE
+    )
+
+
+@pytest.mark.freeze_time("2026-06-21 20:12:01+00:00")
+async def test_number_boost_window_days_left(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the days left in the boost window, 0 once boost is off."""
+    await setup_overkiz_integration(fixture=WATER_HEATER_BOOST_MODE_DURATION.fixture)
+
+    # The fixture's window ends on 2026-06-22 13:12:01, local time.
+    state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
+    assert state
+    assert state.state == "1.0"
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+                device_states=[
+                    {
+                        "name": OverkizState.CORE_BOOST_END_DATE.value,
+                        "type": 11,
+                        "value": {
+                            "year": 2026,
+                            "month": "??",
+                            "day": 22,
+                            "hour": 13,
+                            "minute": 12,
+                            "second": 1,
+                            "weekday": "??",
+                        },
+                    },
+                ],
+            )
+        ],
+    )
+
+    # The month comes from the date nearest to now.
+    state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
+    assert state.state == "1.0"
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+                device_states=[
+                    {
+                        "name": OverkizState.MODBUSLINK_DHW_BOOST_MODE.value,
+                        "type": 3,
+                        "value": "off",
+                    },
+                ],
+            )
+        ],
+    )
+
+    state = hass.states.get(WATER_HEATER_BOOST_MODE_DURATION.entity_id)
+    assert state.state == "0"
+
+
+NOW_DATE = {
+    "year": 2026,
+    "month": 6,
+    "day": 21,
+    "hour": 13,
+    "minute": 12,
+    "second": 1,
+    "weekday": 6,
+}
+IN_TWO_DAYS_DATE = {
+    "year": 2026,
+    "month": 6,
+    "day": 23,
+    "hour": 13,
+    "minute": 12,
+    "second": 1,
+    "weekday": 1,
+}
+
+
+@pytest.mark.freeze_time("2026-06-21 20:12:01+00:00")
+@pytest.mark.parametrize(
+    ("absence_mode", "away_mode_off_commands"),
+    [
+        ("off", []),
+        ("prog", [("setAbsenceMode", ["off"])]),
+    ],
+)
+async def test_number_boost_window_set(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    absence_mode: str,
+    away_mode_off_commands: list[tuple[str, list[Any]]],
+) -> None:
+    """Test a boost duration turns away mode off and boost on, then sets the window."""
+    await setup_overkiz_integration(fixture=WATER_HEATER_BOOST_MODE_DURATION.fixture)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+                device_states=[
+                    {
+                        "name": OverkizState.MODBUSLINK_DHW_ABSENCE_MODE.value,
+                        "type": 3,
+                        "value": absence_mode,
+                    },
+                ],
+            )
+        ],
+    )
+    freezer.move_to("2026-06-21 20:12:01+00:00")
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: WATER_HEATER_BOOST_MODE_DURATION.entity_id,
+            NumberServiceArgument.VALUE: 2,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+        commands=[
+            *away_mode_off_commands,
+            ("setDateTime", [NOW_DATE]),
+            ("setBoostMode", ["on"]),
+            ("setBoostStartDate", [NOW_DATE]),
+            ("setBoostEndDate", [IN_TWO_DAYS_DATE]),
+        ],
+    )
+
+
+async def test_number_boost_window_cancel(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a boost duration of 0 turns boost off."""
+    await setup_overkiz_integration(fixture=WATER_HEATER_BOOST_MODE_DURATION.fixture)
+
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: WATER_HEATER_BOOST_MODE_DURATION.entity_id,
+            NumberServiceArgument.VALUE: 0,
+        },
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=WATER_HEATER_BOOST_MODE_DURATION.device_url,
+        command_name="setBoostMode",
+        parameters=["off"],
     )
