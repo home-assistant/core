@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyoverkiz.enums import OverkizState
+from pyoverkiz.enums import ExecutionState, OverkizState
 from pyoverkiz.exceptions import OverkizError
 from pyoverkiz.models import Event
 import pytest
@@ -39,6 +39,7 @@ from .helpers import (
     device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
+    execution_state_changed_event,
 )
 
 # io:HeatingValveIOComponent
@@ -1541,3 +1542,104 @@ async def test_zone_control_set_hvac_mode_auto(
         device_url=ZONE_CONTROL.device_url,
         commands=[("setHeatingCoolingAutoSwitch", ["on"])],
     )
+
+
+@pytest.mark.parametrize(
+    ("first_mode", "second_mode", "expected_commands"),
+    [
+        pytest.param(
+            HVACMode.HEAT,
+            HVACMode.AUTO,
+            [("setHeatingCoolingAutoSwitch", ["on"])],
+            id="heat_then_auto",
+        ),
+        pytest.param(
+            HVACMode.COOL,
+            HVACMode.HEAT,
+            [("setPassAPCOperatingMode", ["heating"])],
+            id="cool_then_heat",
+        ),
+    ],
+)
+async def test_zone_control_set_hvac_mode_before_state_update(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    first_mode: HVACMode,
+    second_mode: HVACMode,
+    expected_commands: list[tuple[str, list[Any] | None]],
+) -> None:
+    """Test a second mode is compared with the first one, not with the stale state."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: first_mode,
+        },
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: second_mode,
+        },
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=expected_commands,
+    )
+
+
+async def test_zone_control_set_hvac_mode_after_failed_execution(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test the reported state is used again once the execution has ended."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.FAILED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO,
+        },
+        blocking=True,
+    )
+
+    assert mock_client.execute_action_group.await_count == 0

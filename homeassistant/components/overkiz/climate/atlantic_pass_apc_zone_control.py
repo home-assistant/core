@@ -11,6 +11,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
+from homeassistant.core import callback
 
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..entity import OverkizEntity
@@ -23,6 +24,13 @@ OVERKIZ_TO_HVAC_MODE: dict[str, HVACMode] = {
 }
 
 HVAC_MODE_TO_OVERKIZ = {v: k for k, v in OVERKIZ_TO_HVAC_MODE.items()}
+
+STATE_TO_COMMAND: dict[OverkizState, OverkizCommand] = {
+    OverkizState.CORE_HEATING_COOLING_AUTO_SWITCH: (
+        OverkizCommand.SET_HEATING_COOLING_AUTO_SWITCH
+    ),
+    OverkizState.IO_PASS_APC_OPERATING_MODE: OverkizCommand.SET_PASS_APC_OPERATING_MODE,
+}
 
 
 class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
@@ -38,6 +46,9 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     ) -> None:
         """Init method."""
         super().__init__(device_url, coordinator)
+
+        # Values sent to the device that it has not reported yet
+        self._requested_states: dict[OverkizState, str] = {}
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
 
@@ -79,41 +90,49 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
             )
         ]
 
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Forget the requested values once no execution is running for the device."""
+        if not any(
+            command.device_url == self.device_url
+            for commands in self.coordinator.executions.values()
+            for command in commands
+        ):
+            self._requested_states.clear()
+
+        super()._handle_coordinator_update()
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-        # The device rejects an execution with a command that changes nothing
-        commands: list[Command] = []
+        # The device rejects an execution with a command that changes nothing.
+        # Compare with a value that was just requested, the reported state lags behind.
+        requested: dict[OverkizState, str] = {}
 
         if self.is_auto_hvac_mode_available:
-            auto_switch = (
+            requested[OverkizState.CORE_HEATING_COOLING_AUTO_SWITCH] = (
                 OverkizCommandParam.ON
                 if hvac_mode == HVACMode.AUTO
                 else OverkizCommandParam.OFF
             )
-            if (
-                self.device.states.get_value(
-                    OverkizState.CORE_HEATING_COOLING_AUTO_SWITCH
-                )
-                != auto_switch
-            ):
-                commands.append(
-                    Command(
-                        name=OverkizCommand.SET_HEATING_COOLING_AUTO_SWITCH,
-                        parameters=[auto_switch],
-                    )
-                )
 
-        if (
-            hvac_mode != HVACMode.AUTO
-            and self.device.states.get_value(OverkizState.IO_PASS_APC_OPERATING_MODE)
-            != HVAC_MODE_TO_OVERKIZ[hvac_mode]
-        ):
-            commands.append(
-                Command(
-                    name=OverkizCommand.SET_PASS_APC_OPERATING_MODE,
-                    parameters=[HVAC_MODE_TO_OVERKIZ[hvac_mode]],
-                )
-            )
+        if hvac_mode != HVACMode.AUTO:
+            requested[OverkizState.IO_PASS_APC_OPERATING_MODE] = HVAC_MODE_TO_OVERKIZ[
+                hvac_mode
+            ]
 
-        await self.executor.async_execute_commands(commands)
+        changed = {
+            state: value
+            for state, value in requested.items()
+            if self._requested_states.get(state, self.device.states.get_value(state))
+            != value
+        }
+
+        await self.executor.async_execute_commands(
+            [
+                Command(name=STATE_TO_COMMAND[state], parameters=[value])
+                for state, value in changed.items()
+            ]
+        )
+        self._requested_states.update(changed)
