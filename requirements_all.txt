@@ -605,7 +605,7 @@ anyio==4.16.0
 apple_weatherkit==1.1.3
 
 # homeassistant.components.apprise
-apprise==2.1.0
+apprise==2.4.0
 
 # homeassistant.components.aprs
 aprslib==0.7.2
