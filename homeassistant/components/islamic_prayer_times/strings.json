@@ -90,6 +90,21 @@
           "maghrib_angle": "Optional sun depression angle below the horizon for Maghrib. Leave empty to use sunset."
         },
         "description": "Configure custom solar depression angles for prayer time calculations.",
+        "sections": {
+          "offsets": {
+            "data": {
+              "asr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::asr_offset%]",
+              "dhuhr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::dhuhr_offset%]",
+              "fajr_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::fajr_offset%]",
+              "isha_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::isha_offset%]",
+              "maghrib_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::maghrib_offset%]",
+              "midnight_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::midnight_offset%]",
+              "sunrise_offset": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::data::sunrise_offset%]"
+            },
+            "description": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::description%]",
+            "name": "[%key:component::islamic_prayer_times::options::step::init::sections::offsets::name%]"
+          }
+        },
         "title": "Custom calculation angles"
       },
       "init": {

@@ -75,6 +75,27 @@ OFFSET_SELECTOR = NumberSelector(
 )
 
 
+OFFSET_KEYS = (
+    CONF_FAJR_OFFSET,
+    CONF_SUNRISE_OFFSET,
+    CONF_DHUHR_OFFSET,
+    CONF_ASR_OFFSET,
+    CONF_MAGHRIB_OFFSET,
+    CONF_ISHA_OFFSET,
+    CONF_MIDNIGHT_OFFSET,
+)
+
+
+def _build_offsets_schema(current_offsets: dict[str, Any]) -> probatio.Schema:
+    """Build the schema for the prayer time adjustments section."""
+    return probatio.Schema(
+        {
+            probatio.Optional(key, default=current_offsets.get(key, 0)): OFFSET_SELECTOR
+            for key in OFFSET_KEYS
+        }
+    )
+
+
 class IslamicPrayerFlowHandler(ConfigFlow, domain=DOMAIN):
     """Handle the Islamic Prayer config flow."""
 
@@ -163,18 +184,6 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             user_input if user_input is not None else self.config_entry.options
         )
         current_offsets = current_options.get(CONF_OFFSETS, {})
-        offset_schema = {
-            probatio.Optional(key, default=current_offsets.get(key, 0)): OFFSET_SELECTOR
-            for key in (
-                CONF_FAJR_OFFSET,
-                CONF_SUNRISE_OFFSET,
-                CONF_DHUHR_OFFSET,
-                CONF_ASR_OFFSET,
-                CONF_MAGHRIB_OFFSET,
-                CONF_ISHA_OFFSET,
-                CONF_MIDNIGHT_OFFSET,
-            )
-        }
 
         options = {
             probatio.Optional(
@@ -232,7 +241,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
                 )
             ),
             probatio.Optional(CONF_OFFSETS): section(
-                probatio.Schema(offset_schema),
+                _build_offsets_schema(current_offsets),
                 {"collapsed": not any(current_offsets.values())},
             ),
         }
@@ -251,6 +260,7 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
             try:
                 self._validate_options(merged_options)
             except HomeAssistantError:
+                self._options = merged_options
                 errors["base"] = "invalid_prayer_times"
             else:
                 return self.async_create_entry(title="", data=merged_options)
@@ -274,6 +284,12 @@ class IslamicPrayerOptionsFlowHandler(OptionsFlow):
                 },
             ): ANGLE_SELECTOR,
         }
+        if errors:
+            current_offsets = self._options.get(CONF_OFFSETS, {})
+            schema[probatio.Optional(CONF_OFFSETS)] = section(
+                _build_offsets_schema(current_offsets),
+                {"collapsed": not any(current_offsets.values())},
+            )
 
         return self.async_show_form(
             step_id="custom", data_schema=probatio.Schema(schema), errors=errors
