@@ -8,7 +8,15 @@ import os
 from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from psutil import Process
-from psutil._ntuples import sbattery, sdiskusage, shwtemp, snetio, snicaddr, sswap
+from psutil._ntuples import (
+    sbattery,
+    sdiskpart,
+    sdiskusage,
+    shwtemp,
+    snetio,
+    snicaddr,
+    sswap,
+)
 import psutil_home_assistant as ha_psutil
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
@@ -125,8 +133,8 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self.boot_time: datetime | None = None
         self.battery_missing = False
 
-        self._disk_partitions: set[str] = set()
-        self._disk_mounts: set[str] = set()
+        self._disk_partitions: set[sdiskpart] = set()
+        self._disk_mounts: set[sdiskpart] = set()
 
         self._initial_update: bool = True
         # Disks are added while running, so their keys are created on first use
@@ -198,18 +206,17 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         """Return the mounted disks.
 
         Only new partitions are checked, so a mount that does not respond
-        is not accessed on every update.
+        is not accessed on every update. A partition that is mounted again
+        with another device or file system type counts as new.
         """
-        partitions = {
-            part.mountpoint: part for part in self._psutil.disk_partitions(all=True)
-        }
-        for mountpoint in partitions.keys() - self._disk_partitions:
-            if is_disk_mount(self._psutil, partitions[mountpoint]):
-                self._disk_mounts.add(mountpoint)
-        self._disk_partitions = set(partitions)
-        self._disk_mounts &= self._disk_partitions
+        partitions = set(self._psutil.disk_partitions(all=True))
+        for part in partitions - self._disk_partitions:
+            if is_disk_mount(self._psutil, part):
+                self._disk_mounts.add(part)
+        self._disk_partitions = partitions
+        self._disk_mounts &= partitions
         _LOGGER.debug("disk mounts: %s", self._disk_mounts)
-        return set(self._disk_mounts)
+        return {part.mountpoint for part in self._disk_mounts}
 
     def update_data(self) -> dict[str, Any]:
         """To be extended by data update coordinators."""

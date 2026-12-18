@@ -888,8 +888,12 @@ async def async_setup_entry(
             for _type in _sensor_types(sensor_argument):
                 for argument in arguments - known_arguments:
                     add_sensor_entity(_type, argument, new_entities)
+                # Arguments such as "/media/a" and "/media/A" share a unique ID
+                current_ids = {slugify(f"{_type}_{argument}") for argument in arguments}
                 for argument in known_arguments - arguments:
                     unique_id = slugify(f"{_type}_{argument}")
+                    if unique_id in current_ids:
+                        continue
                     if (
                         entity_id := entity_registry.async_get_entity_id(
                             SENSOR_DOMAIN, DOMAIN, unique_id

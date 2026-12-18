@@ -1039,3 +1039,75 @@ async def test_disk_added_and_removed(
         is None
     )
     assert hass.states.get(share_free.entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_disk_mounted_again_with_other_type(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a disk is added when a skipped mount is replaced at the same path."""
+    partitions = mock_psutil.disk_partitions.return_value
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("tmpfs", "/media/usb", "tmpfs", ""),
+    ]
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb")
+        is None
+    )
+
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("usb", "/media/usb", "ext4", ""),
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_usb"
+    )
+
+
+async def test_disk_removed_keeps_shared_unique_id(
+    hass: HomeAssistant,
+    mock_psutil: Mock,
+    mock_os: Mock,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a removed disk keeps the entity another disk with the same unique ID uses."""
+    partitions = mock_psutil.disk_partitions.return_value
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("test4", "/media/frigate", "ext4", ""),
+        sdiskpart("test4", "/media/FRIGATE", "ext4", ""),
+    ]
+    entry = MockConfigEntry(title="System Monitor", domain=DOMAIN, data={}, options={})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_frigate"
+    )
+
+    mock_psutil.disk_partitions.return_value = [
+        *partitions,
+        sdiskpart("test4", "/media/frigate", "ext4", ""),
+    ]
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "disk_use_media_frigate"
+    )
