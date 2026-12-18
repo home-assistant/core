@@ -501,6 +501,26 @@ class DriverEvents:
             and (node_id := entry.additional_properties.get("nodeId")) is not None
         }
 
+        # listen for new nodes being added to the mesh
+        self.config_entry.async_on_unload(
+            controller.on(
+                "node added",
+                lambda event: self.hass.async_create_task(
+                    self.controller_events.async_on_node_added(event["node"]),
+                    eager_start=False,
+                ),
+            )
+        )
+        # listen for nodes being removed from the mesh
+        # NOTE: This will not remove nodes that were removed when HA was not running
+        self.config_entry.async_on_unload(
+            controller.on("node removed", self.controller_events.async_on_node_removed)
+        )
+        # Take the snapshot right after the listeners so each node is set up once
+        nodes = [
+            node for node in controller.nodes.values() if node != controller.own_node
+        ]
+
         # run discovery on controller node
         if controller.own_node:
             await self.controller_events.async_on_node_added(
@@ -509,9 +529,6 @@ class DriverEvents:
 
         # run discovery on all other ready nodes
         node_tasks: list[asyncio.Task[None]] = []
-        nodes = [
-            node for node in controller.nodes.values() if node != controller.own_node
-        ]
         for node in nodes:
             # Nodes can be removed or replaced while the loop yields
             if controller.nodes.get(node.node_id) is not node:
@@ -537,22 +554,6 @@ class DriverEvents:
                     self.config_entry.entry_id
                 ),
             )
-        )
-
-        # listen for new nodes being added to the mesh
-        self.config_entry.async_on_unload(
-            controller.on(
-                "node added",
-                lambda event: self.hass.async_create_task(
-                    self.controller_events.async_on_node_added(event["node"]),
-                    eager_start=False,
-                ),
-            )
-        )
-        # listen for nodes being removed from the mesh
-        # NOTE: This will not remove nodes that were removed when HA was not running
-        self.config_entry.async_on_unload(
-            controller.on("node removed", self.controller_events.async_on_node_removed)
         )
 
         # listen for identify events for the controller
@@ -733,8 +734,9 @@ class ControllerEvents:
         device = self.dev_reg.async_get_device_by_identifier(
             dev_id, self.config_entry.entry_id
         )
-        # We assert because we know the device exists
-        assert device
+        # A node removed during setup can have no device yet
+        if device is None:
+            return
         if reason in (RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED):
             self.discovered_value_ids.pop(device.id, None)
 
