@@ -15,6 +15,7 @@ from tuya_device_handlers.definition.sensor import (
 from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import (
     DPCodeEnumWrapper,
+    DPCodeIntegerWrapper,
     DPCodeTypeInformationWrapper,
 )
 from tuya_device_handlers.device_wrapper.sensor import (
@@ -59,6 +60,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfRatio,
     UnitOfReactivePower,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -1705,7 +1707,25 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
         *BATTERY_SENSORS,
     ),
     DeviceCategory.WG2: (*BATTERY_SENSORS,),
-    DeviceCategory.WK: (*BATTERY_SENSORS,),
+    DeviceCategory.WK: (
+        *BATTERY_SENSORS,
+        TuyaSensorEntityDescription(
+            key=DPCode.OUTTEMP,
+            translation_key="outtemp",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.HUMTEMP,
+            translation_key="humidity",
+            device_class=SensorDeviceClass.HUMIDITY,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            state_class=SensorStateClass.MEASUREMENT,
+            wrapper_class=(DPCodeIntegerWrapper,),
+        ),
+    ),
     DeviceCategory.WKCZ: (
         TuyaSensorEntityDescription(
             key=DPCode.HUMIDITY_VALUE,
