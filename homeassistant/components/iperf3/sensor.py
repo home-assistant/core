@@ -149,6 +149,12 @@ class Iperf3SensorEntity(RestoreSensor):
         ):
             self._attr_native_value = state.state
 
+    def update(self) -> None:
+        """Get the latest data and update the states."""
+        data = self.entity_description.value_fn(self._iperf3_data.data)
+        if data is not None:
+            self._attr_native_value = data
+
     @callback
     def _schedule_immediate_update(self, host: str):
         if host == self._iperf3_data.host:
