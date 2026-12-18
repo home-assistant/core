@@ -9,6 +9,8 @@ from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from chip.clusters.Types import Nullable, NullValue
 from matter_server.client.models import device_types
 from matter_server.common.custom_clusters import (
+    AqaraAmbientSensingConfigurationCluster,
+    AqaraAmbientSensingUnionCluster,
     DraftElectricalMeasurementCluster,
     EveCluster,
     NeoCluster,
@@ -23,6 +25,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    DEGREE,
     LIGHT_LUX,
     REVOLUTIONS_PER_MINUTE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
@@ -254,6 +257,17 @@ CONCENTRATION_LEVEL_MAP = {
     _tvoc.Enums.LevelValueEnum.kUnknownEnumValue: None,
 }
 
+CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR = "gCO2eq/kWh"
+
+_carbon_level = clusters.ElectricalGridConditions.Enums.ThreeLevelEnum
+CARBON_LEVEL_MAP = {
+    # enum with known Carbon Level values which we can translate
+    _carbon_level.kLow: "low",
+    _carbon_level.kMedium: "medium",
+    _carbon_level.kHigh: "high",
+    _carbon_level.kUnknownEnumValue: None,
+}
+
 EVE_CLUSTER_WEATHER_MAP = {
     # enum with known Weather state values which we can translate
     1: "sunny",
@@ -442,6 +456,18 @@ TVOC_DEVICE_CLASS_MAP: dict[int, SensorDeviceClass] = {
 
 HUMIDITY_SCALING_FACTOR = 100
 TEMPERATURE_SCALING_FACTOR = 100
+
+AQARA_INSTALL_STATUS_MAP = {
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kLevelFacingUp: "level_facing_up",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kLevelTiltedFacingUp: "level_tilted_facing_up",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kLevelReverseTiltedFacingUp: "level_reverse_tilted_facing_up",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kSideFacingForward: "side_facing_forward",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kSideReverseFacingForward: "side_reverse_facing_forward",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kTopFacingDown: "top_facing_down",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kTiltedFacingDown: "tilted_facing_down",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kReverseTiltedFacingDown: "reverse_tilted_facing_down",
+    AqaraAmbientSensingConfigurationCluster.Enums.InstallStatusEnum.kInvalid: "invalid",
+}
 
 
 def matter_epoch_seconds_to_utc(x: int | None) -> datetime | None:
@@ -1480,6 +1506,72 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SENSOR,
         entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonIntensity",
+            translation_key="grid_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            device_to_ha=lambda x: x.gridCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsGridCarbonLevel",
+            translation_key="grid_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.gridCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonIntensity",
+            translation_key="local_carbon_intensity",
+            native_unit_of_measurement=CARBON_INTENSITY_GRAMS_PER_KILOWATT_HOUR,
+            state_class=SensorStateClass.MEASUREMENT,
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: x.localCarbonIntensity,
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="ElectricalGridConditionsLocalCarbonLevel",
+            translation_key="local_carbon_level",
+            device_class=SensorDeviceClass.ENUM,
+            options=[x for x in CARBON_LEVEL_MAP.values() if x is not None],
+            entity_registry_enabled_default=False,
+            device_to_ha=lambda x: CARBON_LEVEL_MAP.get(x.localCarbonLevel),
+        ),
+        entity_class=MatterSensor,
+        allow_none_value=True,
+        allow_multi=True,
+        required_attributes=(
+            clusters.ElectricalGridConditions.Attributes.CurrentConditions,
+        ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
             key="ElectricalMeasurementActivePower",
             device_class=SensorDeviceClass.POWER,
             native_unit_of_measurement=UnitOfPower.WATT,
@@ -2197,5 +2289,64 @@ DISCOVERY_SCHEMAS = [
             clusters.CommodityPrice.Attributes.TariffUnit,
         ),
         allow_none_value=True,
+    ),
+    # Aqara ambient sensing / radar sensors
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="AqaraRadarSensingCurrentHumanCount",
+            translation_key="human_count",
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            AqaraAmbientSensingUnionCluster.Attributes.CurrentHumanCount,
+        ),
+        # Exclude child zone endpoints, which carry ZoneID
+        absent_attributes=(AqaraAmbientSensingUnionCluster.Attributes.ZoneID,),
+        allow_none_value=True,
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="AqaraAmbientSensingInstallAngle",
+            translation_key="mounting_angle",
+            native_unit_of_measurement=DEGREE,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            AqaraAmbientSensingConfigurationCluster.Attributes.InstallAngle,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="AqaraAmbientSensingInstallStatus",
+            translation_key="mounting_orientation",
+            device_class=SensorDeviceClass.ENUM,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            options=list(AQARA_INSTALL_STATUS_MAP.values()),
+            device_to_ha=AQARA_INSTALL_STATUS_MAP.get,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(
+            AqaraAmbientSensingConfigurationCluster.Attributes.InstallStatus,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SENSOR,
+        entity_description=MatterSensorEntityDescription(
+            key="AqaraAmbientSensingZones",
+            translation_key="detection_zones",
+            entity_category=EntityCategory.DIAGNOSTIC,
+            device_to_ha=len,
+        ),
+        entity_class=MatterSensor,
+        required_attributes=(AqaraAmbientSensingConfigurationCluster.Attributes.Zones,),
+        vendor_id=(4447,),
     ),
 ]

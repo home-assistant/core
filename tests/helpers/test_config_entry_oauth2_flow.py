@@ -1798,7 +1798,12 @@ async def test_local_refresh_token_client_secret_basic(
         "refresh_token": REFRESH_TOKEN,
     }
     # base64 of "1234:5678"
-    assert aioclient_mock.mock_calls[0][3] == {"Authorization": "Basic MTIzNDo1Njc4"}
+    assert CIMultiDict(aioclient_mock.mock_calls[0][3]) == CIMultiDict(
+        {
+            "Authorization": "Basic MTIzNDo1Njc4",
+            "Accept": "application/json",
+        }
+    )
 
 
 async def test_oauth_session(

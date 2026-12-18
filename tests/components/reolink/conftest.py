@@ -235,6 +235,7 @@ def _init_host_mock(host_mock: MagicMock) -> None:
     host_mock.baichuan.events_active = False
     host_mock.baichuan.webhook_subscribed = False
     host_mock.baichuan.login_sucess = True
+    host_mock.baichuan.lens_type.return_value = None
     host_mock.baichuan.subscribe_events = AsyncMock()
     host_mock.baichuan.unsubscribe_events = AsyncMock()
     host_mock.baichuan.check_subscribe_events = AsyncMock()

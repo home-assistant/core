@@ -613,9 +613,19 @@ class GoogleEntity:
             self.hass, entity_entry, state=state, allow_empty=False
         )
         name, *aliases = aliases
-        name = entity_config.get(CONF_NAME) or name
+        # Google rejects the whole SYNC response if any device has an empty name
+        name = (
+            entity_config.get(CONF_NAME, "").strip()
+            or name
+            or state.name.strip()
+            or state.object_id.replace("_", " ")
+        )
+        config_aliases = [
+            alias for alias in entity_config.get(CONF_ALIASES, []) if alias.strip()
+        ]
+        aliases = [alias for alias in aliases if alias]
         device["name"] = {"name": name}
-        if (config_aliases := entity_config.get(CONF_ALIASES, [])) or aliases:
+        if config_aliases or aliases:
             device["name"]["nicknames"] = [name, *config_aliases, *aliases]
 
         # Add local SDK info if enabled
