@@ -1,13 +1,15 @@
 """Test the Z-Wave JS climate platform."""
 
+import asyncio
 import copy
 from typing import Any
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
-from zwave_js_server.const import CommandClass
+from zwave_js_server.const import CommandClass, NodeStatus, SetValueStatus
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_OPERATING_STATE_PROPERTY,
 )
@@ -39,7 +41,7 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.state import async_reproduce_state
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -1626,25 +1628,257 @@ async def test_scene_preset(
     preset: str,
     expected: list[int],
 ) -> None:
-    """Test scene commands before the thermostat reports its new mode."""
+    """A scene must not restore the old mode before the thermostat reports."""
     _update_values(climate_heatit_z_trm2fx_state, THERMOSTAT_MODE, initial_mode)
     await _add_node(hass, client, climate_heatit_z_trm2fx_state)
     client.async_send_command.reset_mock()
-    state = hass.states.get(CLIMATE_FLOOR_THERMOSTAT_ENTITY)
-    assert state
-    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == initial_preset
+    entity_id = CLIMATE_FLOOR_THERMOSTAT_ENTITY
 
     await async_reproduce_state(
         hass,
         State(
-            CLIMATE_FLOOR_THERMOSTAT_ENTITY,
-            target_mode,
-            {ClimateEntityStateAttribute.PRESET_MODE: preset},
+            entity_id, target_mode, {ClimateEntityStateAttribute.PRESET_MODE: preset}
         ),
     )
 
     commands = client.async_send_command.call_args_list
     assert [call.args[0]["value"] for call in commands] == expected
+    # A write is not a report: don't publish optimistic state.
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == initial_preset
+
+
+async def _set_floor_mode(hass: HomeAssistant, mode: HVACMode | str) -> None:
+    """Send a mode or preset command to the floor thermostat."""
+    if isinstance(mode, HVACMode):
+        service = ClimateService.SET_HVAC_MODE
+        argument = ClimateServiceArgument.HVAC_MODE
+    else:
+        service = ClimateService.SET_PRESET_MODE
+        argument = ClimateServiceArgument.PRESET_MODE
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        service,
+        {TargetKey.ENTITY_ID: CLIMATE_FLOOR_THERMOSTAT_ENTITY, argument: mode},
+        blocking=True,
+    )
+
+
+@pytest.mark.usefixtures("integration")
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        ([HVACMode.COOL, PRESET_NONE], [2]),
+        ([HVACMode.OFF, PRESET_NONE], [0, 0]),
+        (["Energy heat", PRESET_NONE], [11, 1]),
+        ([HVACMode.HEAT, "Energy heat", PRESET_NONE], [1, 11, 1]),
+        (["Energy heat", HVACMode.OFF, PRESET_NONE], [11, 0]),
+    ],
+)
+async def test_clear_before_mode_report(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx_state: NodeDataType,
+    commands: list[HVACMode | str],
+    expected: list[int],
+) -> None:
+    """A script can clear a newly selected preset even before feedback."""
+    _update_values(climate_heatit_z_trm2fx_state, THERMOSTAT_MODE, 0)
+    await _add_node(hass, client, climate_heatit_z_trm2fx_state)
+    client.async_send_command.reset_mock()
+
+    for mode in commands:
+        await _set_floor_mode(hass, mode)
+
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (SetValueStatus.SUCCESS_UNSUPERVISED, []),
+        (SetValueStatus.WORKING, []),
+        (SetValueStatus.FAIL, [1]),
+    ],
+)
+async def test_clear_after_mode_result(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx: Node,
+    integration: MockConfigEntry,
+    status: SetValueStatus,
+    expected: list[int],
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Only accepted writes supersede the old mode, even with delayed feedback."""
+    client.async_send_command.return_value = {"result": {"status": status}}
+    await _set_floor_mode(hass, HVACMode.COOL)
+    client.async_send_command.return_value = {
+        "result": {"status": SetValueStatus.SUCCESS}
+    }
+    client.async_send_command.reset_mock()
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == expected
+
+    freezer.tick(60)
+    client.async_send_command.reset_mock()
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == expected
+
+
+@pytest.mark.usefixtures("integration")
+async def test_clear_after_mode_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx_state: NodeDataType,
+) -> None:
+    """A transport exception must not lose an earlier accepted preset."""
+    _update_values(climate_heatit_z_trm2fx_state, THERMOSTAT_MODE, 2)
+    await _add_node(hass, client, climate_heatit_z_trm2fx_state)
+    await _set_floor_mode(hass, "Energy heat")
+    client.async_send_command.side_effect = FailedZWaveCommand("test", 1, "test")
+    with pytest.raises(HomeAssistantError, match="Unable to set value"):
+        await _set_floor_mode(hass, HVACMode.OFF)
+    client.async_send_command.side_effect = None
+    client.async_send_command.reset_mock()
+    await _set_floor_mode(hass, PRESET_NONE)
+    assert client.async_send_command.call_args.args[0]["value"] == 1
+
+
+@pytest.mark.usefixtures("integration")
+async def test_clear_on_sleeping_thermostat(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx_state: NodeDataType,
+) -> None:
+    """Do not queue the old mode behind a command sent without a result."""
+    climate_heatit_z_trm2fx_state["status"] = NodeStatus.ASLEEP
+    await _add_node(hass, client, climate_heatit_z_trm2fx_state)
+    client.async_send_command_no_wait.reset_mock()
+    await _set_floor_mode(hass, HVACMode.COOL)
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command_no_wait.call_args_list
+    assert [call.args[0]["value"] for call in calls] == [2]
+
+
+async def test_clear_during_preset_write(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """A clear started while selecting a preset must follow the preset write."""
+    await _set_floor_mode(hass, HVACMode.COOL)
+    client.async_send_command.reset_mock()
+    await asyncio.gather(
+        _set_floor_mode(hass, "Energy heat"), _set_floor_mode(hass, PRESET_NONE)
+    )
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == [11, 1]
+
+
+@pytest.mark.parametrize(
+    ("command_class", "endpoint", "prop", "value", "expected"),
+    [
+        (CommandClass.THERMOSTAT_MODE, 1, "mode", 11, [2, 1]),
+        (CommandClass.SENSOR_MULTILEVEL, 3, "Air temperature", 23, [2]),
+    ],
+)
+async def test_report_during_mode_write(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx: Node,
+    integration: MockConfigEntry,
+    command_class: CommandClass,
+    endpoint: int,
+    prop: str,
+    value: int,
+    expected: list[int],
+) -> None:
+    """Only mode reports supersede a write, including before its result arrives."""
+    node = climate_heatit_z_trm2fx
+
+    async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        node.receive_event(
+            Event(
+                type="value updated",
+                data={
+                    "source": "node",
+                    "event": "value updated",
+                    "nodeId": node.node_id,
+                    "args": {
+                        "commandClass": command_class,
+                        "commandClassName": command_class.name,
+                        "endpoint": endpoint,
+                        "property": prop,
+                        "propertyName": prop,
+                        "newValue": value,
+                        "prevValue": 1,
+                    },
+                },
+            )
+        )
+        return {"result": {"status": SetValueStatus.SUCCESS}}
+
+    client.async_send_command.reset_mock()
+    client.async_send_command.side_effect = send_command
+    await _set_floor_mode(hass, HVACMode.COOL)
+    client.async_send_command.side_effect = None
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == expected
+
+
+@pytest.mark.usefixtures("integration")
+async def test_clear_after_resume(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx_state: NodeDataType,
+) -> None:
+    """Resume leaves the actual mode unknown until the thermostat reports."""
+    _update_values(
+        climate_heatit_z_trm2fx_state,
+        THERMOSTAT_MODE,
+        0,
+        {"states": {"0": "Off", "1": "Heat", "5": "Resume (on)", "11": "Energy heat"}},
+    )
+    node = await _add_node(hass, client, climate_heatit_z_trm2fx_state)
+    client.async_send_command.reset_mock()
+    await _set_floor_mode(hass, "Energy heat")
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.TURN_ON,
+        {TargetKey.ENTITY_ID: CLIMATE_FLOOR_THERMOSTAT_ENTITY},
+        blocking=True,
+    )
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == [11, 5]
+
+    node.receive_event(
+        Event(
+            type="value updated",
+            data={
+                "source": "node",
+                "event": "value updated",
+                "nodeId": node.node_id,
+                "args": {
+                    **THERMOSTAT_MODE,
+                    "commandClassName": "Thermostat Mode",
+                    "endpoint": 1,
+                    "propertyName": "mode",
+                    "newValue": 11,
+                    "prevValue": 0,
+                },
+            },
+        )
+    )
+    await _set_floor_mode(hass, PRESET_NONE)
+    assert [call.args[0]["value"] for call in calls] == [11, 5, 1]
 
 
 async def test_set_preset_mode_none_while_in_hvac_mode(

@@ -1,8 +1,9 @@
 """Representation of Z-Wave thermostats."""
 
+import asyncio
 from typing import Any, cast, override
 
-from zwave_js_server.const import CommandClass
+from zwave_js_server.const import SET_VALUE_SUCCESS, CommandClass
 from zwave_js_server.const.command_class.thermostat import (
     THERMOSTAT_CURRENT_TEMP_PROPERTY,
     THERMOSTAT_HUMIDITY_PROPERTY,
@@ -33,7 +34,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .const import DOMAIN, EVENT_METADATA_UPDATED
+from .const import DOMAIN, EVENT_METADATA_UPDATED, EVENT_VALUE_UPDATED
 from .discovery_data_template import DynamicCurrentTempClimateDataTemplate
 from .entity import NewZwaveDiscoveryInfo, ZWaveBaseEntity
 from .helpers import get_value_of_zwave_value
@@ -139,7 +140,6 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     """Representation of a Z-Wave climate."""
 
     _attr_precision = PRECISION_TENTHS
-    hvac_mode_clears_preset = True
 
     def __init__(
         self,
@@ -149,7 +149,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     ) -> None:
         """Initialize thermostat."""
         super().__init__(config_entry, driver, info)
-        self._hvac_modes: dict[HVACMode, int | None] = {}
+        self._hvac_modes: dict[HVACMode, int] = {}
         self._hvac_presets: dict[str, int | None] = {}
         self._unit_value: ZwaveValue | None = None
         self._last_hvac_mode_id_before_off: int | None = None
@@ -216,6 +216,9 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         self._set_modes_and_presets()
         if self._current_mode and len(self._hvac_presets) > 1:
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
+            self._mode_lock = asyncio.Lock()
+            self._mode_reported = False
+            self._pending_mode: int | None = None
         if HVACMode.OFF in self._hvac_modes:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
             # We can only support turn on if we are able to turn the device off,
@@ -248,10 +251,21 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         if event_data["value"].value_id in self.watched_value_ids:
             self.async_write_ha_state()
 
+    @callback
+    def _handle_mode_updated(self, event_data: dict[str, Any]) -> None:
+        """Only a report for this thermostat's mode supersedes a pending write."""
+        if event_data["value"] is self._current_mode:
+            self._mode_reported = True
+            self._pending_mode = None
+
     @override
     async def async_added_to_hass(self) -> None:
-        """Register metadata listener for watched temperature values."""
+        """Register listeners for mode and temperature metadata updates."""
         await super().async_added_to_hass()
+        if self.supported_features & ClimateEntityFeature.PRESET_MODE:
+            self.async_on_remove(
+                self.info.node.on(EVENT_VALUE_UPDATED, self._handle_mode_updated)
+            )
         self.async_on_remove(
             self.info.node.on(
                 EVENT_METADATA_UPDATED, self._handle_temperature_metadata_updated
@@ -281,7 +295,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     def _set_modes_and_presets(self) -> None:
         """Convert Z-Wave Thermostat modes into Home Assistant modes and presets."""
-        all_modes: dict[HVACMode, int | None] = {}
+        all_modes: dict[HVACMode, int] = {}
         all_presets: dict[str, int | None] = {PRESET_NONE: None}
 
         # Z-Wave uses one list for both modes and presets.
@@ -596,6 +610,45 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
                     self._round_setpoint(setpoint_high, target_temp_high),
                 )
 
+    def _mode_to_clear_preset(self) -> int | None:
+        """Return the base mode to restore, or None if no write is needed."""
+        if (pending := self._pending_mode) is not None:
+            # Normal modes already clear presets. Resume has no known target.
+            if pending in THERMOSTAT_MODES or pending == ThermostatMode.RESUME_ON:
+                return None
+            hvac_mode = ZW_HVAC_MODE_MAP.get(pending)
+        else:
+            hvac_mode = self.hvac_mode
+
+        if hvac_mode is None or hvac_mode not in self._hvac_modes:
+            hvac_mode = next(m for m in self._hvac_modes if m != HVACMode.OFF)
+        return self._hvac_modes[hvac_mode]
+
+    async def _async_write_mode(self, mode: int | None) -> None:
+        """Write a thermostat mode or clear a preset without publishing guessed state."""
+        assert self._current_mode is not None
+        if not self.supported_features & ClimateEntityFeature.PRESET_MODE:
+            await self._async_set_value(self._current_mode, mode)
+            return
+
+        # A clear must not race the result of the mode write it depends on.
+        async with self._mode_lock:
+            if mode is None:
+                mode = self._mode_to_clear_preset()
+                if mode is None:
+                    return
+
+            self._mode_reported = False
+            result = await self._async_set_value(self._current_mode, mode)
+            # A sleeping node queues the write without returning a result.
+            if self._mode_reported or (
+                result is not None and result.status not in SET_VALUE_SUCCESS
+            ):
+                return
+            # Reasserting an already reported mode doesn't make that report stale.
+            if self._pending_mode is not None or mode != self._current_mode.value:
+                self._pending_mode = mode
+
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -608,7 +661,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         # can set it again when turning the device back on.
         if hvac_mode == HVACMode.OFF and self._current_mode.value != ThermostatMode.OFF:
             self._last_hvac_mode_id_before_off = self._current_mode.value
-        await self._async_set_value(self._current_mode, self._hvac_modes[hvac_mode])
+        await self._async_write_mode(self._hvac_modes[hvac_mode])
 
     @override
     async def async_turn_off(self) -> None:
@@ -629,15 +682,13 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         # If the device supports resume, use resume to get to the right mode
         if self._supports_resume:
-            await self._async_set_value(self._current_mode, ThermostatMode.RESUME_ON)
+            await self._async_write_mode(ThermostatMode.RESUME_ON)
             return
 
         # If we have an HVAC mode ID from before the device was turned off, set it to
         # that mode
         if self._last_hvac_mode_id_before_off is not None:
-            await self._async_set_value(
-                self._current_mode, self._last_hvac_mode_id_before_off
-            )
+            await self._async_write_mode(self._last_hvac_mode_id_before_off)
             self._last_hvac_mode_id_before_off = None
             return
 
@@ -657,21 +708,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new target preset mode."""
-        assert self._current_mode is not None
-        if preset_mode == PRESET_NONE:
-            # Try to restore to the (translated) main hvac mode.
-            if (hvac_mode := self.hvac_mode) is None:
-                # Current preset mode doesn't map to a supported HVAC mode.
-                # Pick the first supported non-off mode.
-                hvac_mode = next(
-                    mode for mode in self._hvac_modes if mode != HVACMode.OFF
-                )
-            await self.async_set_hvac_mode(hvac_mode)
-            return
-
-        preset_mode_value = self._hvac_presets[preset_mode]
-
-        await self._async_set_value(self._current_mode, preset_mode_value)
+        await self._async_write_mode(self._hvac_presets[preset_mode])
 
 
 class DynamicCurrentTempClimate(ZWaveClimate):
