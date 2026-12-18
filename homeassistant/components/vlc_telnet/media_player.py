@@ -338,9 +338,8 @@ class VlcDevice(MediaPlayerEntity):
                 self._vlc_repeat = None
                 await self._vlc.repeat("on" if repeat_one else "off")
                 self._vlc_repeat = repeat_one
-            except CommandError:
+            finally:
                 self.async_write_ha_state()
-                raise
 
     @property
     @override

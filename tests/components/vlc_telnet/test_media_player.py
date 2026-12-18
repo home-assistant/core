@@ -2,12 +2,13 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock, call, create_autospec, patch
 
+from aiovlc.client import Client
 from aiovlc.exceptions import CommandError, ConnectError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
@@ -18,9 +19,14 @@ from homeassistant.components.media_player import (
     MediaType,
     RepeatMode,
 )
-from homeassistant.const import STATE_UNAVAILABLE, TargetKey
+from homeassistant.components.vlc_telnet.const import DOMAIN as VLC_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from .conftest import ENTRY_CONFIG
 
 ENTITY_ID = "media_player.vlc_telnet"
 
@@ -377,6 +383,99 @@ async def test_repeat_set_serializes_concurrent_calls(
         call.loop("on"),
         call.repeat("off"),
     ]
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_repeat_set_cancelled_publishes_confirmed_mode(
+    hass: HomeAssistant,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test that a cancelled repeat_set publishes the mode VLC has confirmed."""
+    await hass.services.async_call(
+        MEDIA_PLAYER_DOMAIN,
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
+        blocking=True,
+    )
+    repeat_started = asyncio.Event()
+
+    async def repeat(state: str) -> None:
+        repeat_started.set()
+        await asyncio.Event().wait()
+
+    vlc_mock.repeat.side_effect = repeat
+
+    task = hass.async_create_task(
+        hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF,
+            },
+            blocking=True,
+        )
+    )
+    await repeat_started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    state = hass.states.get(ENTITY_ID)
+    assert state
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_REPEAT) is None
+
+
+async def test_repeat_set_publishes_mode_when_other_player_fails(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    vlc_mock: MagicMock,
+) -> None:
+    """Test that a player publishes its new mode when another player fails."""
+    failing_mock = create_autospec(Client, instance=True)
+    failing_mock.status.return_value = vlc_mock.status.return_value
+    failing_mock.get_length.return_value = vlc_mock.get_length.return_value
+    failing_mock.get_time.return_value = vlc_mock.get_time.return_value
+    failing_mock.info.return_value = vlc_mock.info.return_value
+    failing_mock.loop.side_effect = CommandError("test error")
+    failing_entry = MockConfigEntry(
+        domain=VLC_DOMAIN, data={**ENTRY_CONFIG, CONF_HOST: "2.2.2.2"}
+    )
+    failing_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.vlc_telnet.Client",
+        side_effect=lambda **kwargs: (
+            failing_mock if kwargs[CONF_HOST] == "2.2.2.2" else vlc_mock
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert failing_entry.state is ConfigEntryState.LOADED
+    [failing_entity] = er.async_entries_for_config_entry(
+        er.async_get(hass), failing_entry.entry_id
+    )
+    failing_entity_id = failing_entity.entity_id
+    assert hass.states.get(failing_entity_id)
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.REPEAT_SET,
+            {
+                TargetKey.ENTITY_ID: [ENTITY_ID, failing_entity_id],
+                MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+            },
+            blocking=True,
+        )
+
     state = hass.states.get(ENTITY_ID)
     assert state
     assert (
