@@ -32,6 +32,12 @@
       },
       "art_frame_previous_picture": {
         "name": "Previous"
+      },
+      "bot_custom_mode_off": {
+        "name": "Mode off"
+      },
+      "bot_custom_mode_on": {
+        "name": "Mode on"
       }
     },
     "climate": {
@@ -40,6 +46,18 @@
           "preset_mode": {
             "state": {
               "schedule": "Schedule"
+            }
+          }
+        }
+      }
+    },
+    "cover": {
+      "curtain": {
+        "state_attributes": {
+          "speed": {
+            "state": {
+              "normal": "Normal",
+              "silent": "Silent"
             }
           }
         }

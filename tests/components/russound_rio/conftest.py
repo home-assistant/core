@@ -31,6 +31,7 @@ def mock_config_entry() -> MockConfigEntry:
         data=MOCK_TCP_CONFIG,
         unique_id=HARDWARE_MAC,
         title=MODEL,
+        version=2,
     )
 
 
@@ -42,6 +43,7 @@ def mock_serial_config_entry() -> MockConfigEntry:
         data=MOCK_SERIAL_CONFIG,
         unique_id=HARDWARE_MAC,
         title=MODEL,
+        version=2,
     )
 
 

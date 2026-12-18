@@ -641,6 +641,34 @@ async def test_multiple_llm_apis(
     assert chat_log.llm_api.api.id == "assist|my-api"
 
 
+async def test_llm_api_ids_and_objects(
+    hass: HomeAssistant,
+    mock_conversation_input: ConversationInput,
+) -> None:
+    """Test an LLM API from a list that mixes ids and API objects."""
+    api = CountingAPI(hass=hass, id="session-api", name="Session")
+    llm_context = mock_conversation_input.as_llm_context("test")
+
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session, mock_conversation_input) as chat_log,
+    ):
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        llm_api = chat_log.llm_api
+        assert llm_api
+        assert llm_api.api.id == "assist|session-api"
+        assert "Counting API Prompt" in chat_log.content[0].content
+
+        # The same APIs keep the instance, so the prompt stays cacheable
+        await chat_log.async_provide_llm_data(
+            llm_context, user_llm_hass_api=[llm.LLM_API_ASSIST, api]
+        )
+        assert chat_log.llm_api is llm_api
+        assert api.instances == 1
+
+
 async def test_dynamic_time_injection(
     hass: HomeAssistant, mock_conversation_input: ConversationInput
 ) -> None:
@@ -1639,6 +1667,32 @@ async def test_chat_log_continue_conversation(
             )
         )
         assert chat_log.continue_conversation is True
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("What is your favorite color?", True, id="english"),
+        pytest.param("Ποιο είναι το αγαπημένο σου χρώμα;", True, id="greek"),
+        pytest.param("你最喜欢什么颜色？", True, id="chinese"),
+        pytest.param("ما هو لونك المفضل؟", True, id="arabic"),
+        pytest.param("The lights are on.", False, id="statement"),
+    ],
+)
+async def test_chat_log_continue_conversation_question_marks(
+    hass: HomeAssistant,
+    content: str,
+    expected: bool,
+) -> None:
+    """Test that a reply ending in a question mark continues the conversation."""
+    with (
+        chat_session.async_get_chat_session(hass, context=None) as session,
+        async_get_chat_log(hass, session) as chat_log,
+    ):
+        chat_log.async_add_assistant_content_without_tools(
+            AssistantContent(agent_id="mock-agent-id", content=content)
+        )
+        assert chat_log.continue_conversation is expected
 
 
 @pytest.mark.parametrize(
