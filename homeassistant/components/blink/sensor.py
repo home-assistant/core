@@ -12,9 +12,11 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    Platform,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -58,12 +60,18 @@ async def async_setup_entry(
     """Initialize a Blink sensor."""
 
     coordinator = config_entry.runtime_data
-    entities = [
-        BlinkSensor(coordinator, name, description)
-        for name, camera in coordinator.api.cameras.items()
-        for description in SENSOR_TYPES
-        if camera.attributes.get(_attribute_key(description)) is not None
-    ]
+    entity_registry = er.async_get(hass)
+    entities = []
+    for name, camera in coordinator.api.cameras.items():
+        for description in SENSOR_TYPES:
+            if camera.attributes.get(_attribute_key(description)) is not None:
+                entities.append(BlinkSensor(coordinator, name, description))
+            elif camera.online and (
+                entity_id := entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{camera.serial}-{description.key}"
+                )
+            ):
+                entity_registry.async_remove(entity_id)
 
     async_add_entities(entities)
 

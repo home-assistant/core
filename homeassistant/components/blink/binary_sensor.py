@@ -123,6 +123,16 @@ async def async_setup_entry(
     ]
     for name, camera in coordinator.api.cameras.items():
         serial = camera.serial
+        if (
+            camera.online
+            and camera.attributes.get(TYPE_BATTERY) is None
+            and (
+                entity_id := entity_registry.async_get_entity_id(
+                    Platform.BINARY_SENSOR, DOMAIN, f"{serial}-{TYPE_BATTERY}"
+                )
+            )
+        ):
+            entity_registry.async_remove(entity_id)
         if starting:
             create = (
                 entity_registry.async_get_entity_id(
