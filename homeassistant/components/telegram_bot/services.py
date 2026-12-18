@@ -368,8 +368,21 @@ SERVICE_SCHEMA_SET_MESSAGE_REACTION = probatio.Schema(
             cv.positive_int, probatio.All(cv.string, "last")
         ),
         probatio.Optional(TelegramBotServiceArgument.CHAT_ID): probatio.Coerce(int),
-        probatio.Optional(TelegramBotServiceArgument.REACTION): cv.string,
+        probatio.Required(TelegramBotServiceArgument.REACTION): cv.string,
         probatio.Optional(TelegramBotServiceArgument.IS_BIG, default=False): cv.boolean,
+    }
+)
+
+SERVICE_SCHEMA_REMOVE_MESSAGE_REACTION = probatio.Schema(
+    {
+        probatio.Optional(CommonServiceArgument.ENTITY_ID): probatio.All(
+            probatio.EnsureList(), [cv.string]
+        ),
+        probatio.Optional(CommonServiceArgument.CONFIG_ENTRY_ID): cv.string,
+        probatio.Optional(TelegramBotServiceArgument.CHAT_ID): probatio.Coerce(int),
+        probatio.Required(TelegramBotServiceArgument.MESSAGE_ID): probatio.Any(
+            cv.positive_int, probatio.All(cv.string, "last")
+        ),
     }
 )
 
@@ -403,6 +416,7 @@ SERVICE_MAP: dict[str, VolSchemaType] = {
     TelegramBotService.DELETE_MESSAGE: SERVICE_SCHEMA_DELETE_MESSAGE,
     TelegramBotService.LEAVE_CHAT: SERVICE_SCHEMA_LEAVE_CHAT,
     TelegramBotService.SET_MESSAGE_REACTION: SERVICE_SCHEMA_SET_MESSAGE_REACTION,
+    TelegramBotService.REMOVE_MESSAGE_REACTION: SERVICE_SCHEMA_REMOVE_MESSAGE_REACTION,
     TelegramBotService.DOWNLOAD_FILE: SERVICE_SCHEMA_DOWNLOAD_FILE,
 }
 
@@ -535,6 +549,8 @@ async def _call_service(
         await notify_service.leave_chat(context=service.context, **kwargs)
     elif service_name == TelegramBotService.SET_MESSAGE_REACTION:
         await notify_service.set_message_reaction(context=service.context, **kwargs)
+    elif service_name == TelegramBotService.REMOVE_MESSAGE_REACTION:
+        await notify_service.remove_message_reaction(context=service.context, **kwargs)
     elif service_name == TelegramBotService.EDIT_MESSAGE_MEDIA:
         await notify_service.edit_message_media(context=service.context, **kwargs)
     elif service_name == TelegramBotService.SEND_MESSAGE_DRAFT:
