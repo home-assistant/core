@@ -1,6 +1,6 @@
 """Test coordinator error handling."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
@@ -15,7 +15,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.nintendo_parental_controls.const import DOMAIN
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -375,3 +375,87 @@ async def test_device_failure_kept_when_poll_aborts(
         mock_nintendo_device.device_id
     )
     assert caplog.text.count("Updating Nintendo device Home Assistant Test failed") == 1
+
+
+@pytest.mark.parametrize(
+    ("target", "exception"),
+    [
+        (
+            "client",
+            InvalidSessionTokenException(
+                status_code=400, message="Invalid grant", error_code="invalid_grant"
+            ),
+        ),
+        (
+            "client",
+            HttpException(
+                status_code=401, message="Unauthorized", error_code="invalid_token"
+            ),
+        ),
+        (
+            "device",
+            InvalidSessionTokenException(
+                status_code=401, message="Unauthorized", error_code="invalid_token"
+            ),
+        ),
+    ],
+)
+async def test_session_token_rejected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_device: AsyncMock,
+    mock_nintendo_authenticator: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    target: str,
+    exception: Exception,
+) -> None:
+    """Test reauth starts once the stored session token is refused too."""
+    await setup_integration(hass, mock_config_entry)
+
+    if target == "client":
+        mock_nintendo_client.discover_devices.side_effect = exception
+    else:
+        mock_nintendo_device.update.side_effect = exception
+    mock_nintendo_authenticator.async_complete_login.side_effect = (
+        InvalidSessionTokenException(
+            status_code=400, message="Invalid grant", error_code="invalid_grant"
+        )
+    )
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+@pytest.mark.parametrize(
+    "login_side_effect",
+    [None, HttpException(status_code=503, message="Service unavailable")],
+)
+async def test_access_token_rejected(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nintendo_client: AsyncMock,
+    mock_nintendo_authenticator: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    login_side_effect: Exception | None,
+) -> None:
+    """Test no reauth starts while the session token still logs in, or can't be checked."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_nintendo_client.discover_devices.side_effect = HttpException(
+        status_code=401, message="Unauthorized", error_code="invalid_token"
+    )
+    mock_nintendo_authenticator.async_complete_login.side_effect = login_side_effect
+    freezer.tick(60)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not hass.config_entries.flow.async_progress()
+    assert not mock_config_entry.runtime_data.last_update_success
+    mock_nintendo_authenticator.async_complete_login.assert_called_with(
+        use_session_token=True
+    )
