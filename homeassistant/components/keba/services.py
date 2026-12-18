@@ -8,7 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .const import DOMAIN, KebaService, KebaServiceArgument
 
 
-def whole_number(value: float) -> int:
+def _whole_number(value: float) -> int:
     """Convert a float to an int, rejecting fractions instead of truncating them."""
     if not value.is_integer():
         raise probatio.Invalid("expected a whole number")
@@ -36,14 +36,14 @@ SET_FAILSAFE_SCHEMA = probatio.Schema(
     {
         probatio.Required(KebaServiceArgument.FAILSAFE_TIMEOUT): probatio.All(
             probatio.Coerce(float),
-            whole_number,
+            _whole_number,
             probatio.Any(0, probatio.Range(min=10, max=600)),
         ),
         probatio.Required(KebaServiceArgument.FAILSAFE_FALLBACK): probatio.All(
             probatio.Coerce(float), probatio.Any(0, probatio.Range(min=6, max=63))
         ),
         probatio.Required(KebaServiceArgument.FAILSAFE_PERSIST): probatio.All(
-            probatio.Coerce(float), whole_number, probatio.In([0, 1])
+            probatio.Coerce(float), _whole_number, probatio.In([0, 1])
         ),
     }
 )

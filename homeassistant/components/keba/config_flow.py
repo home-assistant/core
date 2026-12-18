@@ -29,7 +29,6 @@ from .const import (
     DEFAULT_RFID,
     DOMAIN,
 )
-from .services import whole_number
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,19 +59,17 @@ OPTIONS_SCHEMA = probatio.Schema(
                     unit_of_measurement=UnitOfTime.SECONDS,
                 )
             ),
-            whole_number,
+            probatio.Coerce(int),
         ),
-        probatio.Required(CONF_FS_FALLBACK): probatio.All(
-            selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=0,
-                    max=63,
-                    step=1,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=UnitOfElectricCurrent.AMPERE,
-                )
-            ),
-            whole_number,
+        # Not coerced to int here: 0.5 A would become 0, which stops charging.
+        probatio.Required(CONF_FS_FALLBACK): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=0,
+                max=63,
+                step=1,
+                mode=selector.NumberSelectorMode.BOX,
+                unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+            )
         ),
         # Stored as 0 or 1, as the YAML configuration had it.
         probatio.Required(CONF_FS_PERSIST): probatio.All(
@@ -174,10 +171,17 @@ class KebaOptionsFlow(OptionsFlowWithReload):
                 char not in string.hexdigits for char in rfid
             ):
                 errors[CONF_RFID] = "invalid_rfid"
-            if 0 < user_input[CONF_FS_FALLBACK] < 6:
+            fallback: float = user_input[CONF_FS_FALLBACK]
+            if 0 < fallback < 6:
                 errors[CONF_FS_FALLBACK] = "invalid_fallback"
             if not errors:
-                return self.async_create_entry(data={**user_input, CONF_RFID: rfid})
+                return self.async_create_entry(
+                    data={
+                        **user_input,
+                        CONF_RFID: rfid,
+                        CONF_FS_FALLBACK: int(fallback),
+                    }
+                )
 
         return self.async_show_form(
             step_id="init",

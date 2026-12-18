@@ -6,6 +6,7 @@ import socket
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -14,6 +15,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER, ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import config_validation as cv
 
 from .conftest import HOST, SERIAL, async_settle
 
@@ -216,6 +218,12 @@ async def test_options_flow(
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    # The frontend gets the form as a list of fields.
+    assert len(
+        probatio.to_field_list(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    ) == len(NEW_OPTIONS)
     # An entry set up from the UI has no options yet: the form shows the defaults.
     assert _suggested_values(result) == {
         "rfid": "00845500",
@@ -274,6 +282,8 @@ async def test_options_flow_shows_imported_options(
         ({"rfid": ""}, {"rfid": "invalid_rfid"}),
         ({"rfid": "0123456789ABCDEF0"}, {"rfid": "invalid_rfid"}),
         ({"failsafe_fallback": 1}, {"failsafe_fallback": "invalid_fallback"}),
+        # Not cut off to 0, which would stop charging.
+        ({"failsafe_fallback": 0.5}, {"failsafe_fallback": "invalid_fallback"}),
         ({"failsafe_fallback": 5}, {"failsafe_fallback": "invalid_fallback"}),
         (
             {"rfid": "xyz", "failsafe_fallback": 5},
@@ -351,10 +361,6 @@ async def test_options_flow_limits(
         {"failsafe_timeout": 601},
         {"failsafe_fallback": 64},
         {"failsafe_fallback": -1},
-        # A fraction is refused, not cut off: 0.5 A would become 0, which stops charging.
-        {"failsafe_fallback": 0.5},
-        {"failsafe_fallback": 6.5},
-        {"failsafe_timeout": 30.5},
     ],
 )
 async def test_options_flow_out_of_range(
@@ -363,7 +369,7 @@ async def test_options_flow_out_of_range(
     mock_config_entry: MockConfigEntry,
     change: dict[str, Any],
 ) -> None:
-    """Test a number outside its range, or a fraction, is refused by the form."""
+    """Test a number outside its range is refused by the form."""
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
     with pytest.raises(InvalidData):
