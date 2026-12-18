@@ -60,10 +60,11 @@ from .const import (
     DEFAULT_DEVICE,
     DOMAIN,
     SIGNAL_READING,
-    TYPES,
     sensor_device_key,
     sensor_entity_key,
 )
+
+TYPES = ["battery", "humidity", "temperature"]
 
 SENSOR_SCHEMA = probatio.Schema(
     {

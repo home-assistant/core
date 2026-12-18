@@ -192,6 +192,7 @@ async def test_overlapping_receiver_flows(
     validation_started = asyncio.Event()
     validation_release = Event()
     resolved_device = "/dev/serial/by-id/receiver"
+    flow_data = {**RECEIVER_DATA, "sensors": {}}
 
     def open_receiver() -> None:
         hass.loop.call_soon_threadsafe(validation_started.set)
@@ -206,7 +207,7 @@ async def test_overlapping_receiver_flows(
             hass.config_entries.flow.async_init(
                 DOMAIN,
                 context={"source": first_source},
-                data=dict(RECEIVER_DATA),
+                data=dict(flow_data),
             )
         )
         try:
@@ -214,7 +215,7 @@ async def test_overlapping_receiver_flows(
             result = await hass.config_entries.flow.async_init(
                 DOMAIN,
                 context={"source": second_source},
-                data={**RECEIVER_DATA, "device": "/dev/ttyUSB1"},
+                data={**flow_data, "device": "/dev/ttyUSB1"},
             )
             assert result["type"] is FlowResultType.ABORT
             assert result["reason"] == "already_in_progress"
