@@ -700,14 +700,24 @@ class RuntimeEntryData:
         """Send the stored picks of the inputs the device's wizard still has.
 
         Picks of inputs the wizard no longer has are kept, in case the input comes back.
+        A pick the client refuses is skipped, so it cannot break the connection setup.
         """
         if self.device_wizard is None:
             return
         for page in self.device_wizard.pages:
             for wizard_input in page.inputs:
-                if entity_ids := self.async_get_wizard_input_pick(wizard_input):
+                if not (entity_ids := self.async_get_wizard_input_pick(wizard_input)):
+                    continue
+                try:
                     self.client.wizard_input_set(
                         wizard_input.key, wizard_input.join_entity_ids(entity_ids)
+                    )
+                except ValueError as err:
+                    _LOGGER.debug(
+                        "%s: The client refused the pick of wizard input %s: %s",
+                        self.name,
+                        wizard_input.key,
+                        err,
                     )
 
     async def async_cleanup(self) -> None:

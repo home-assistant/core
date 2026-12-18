@@ -18,6 +18,7 @@ import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import MAX_LENGTH_STATE_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
@@ -243,7 +244,9 @@ async def get_device_wizard(
         probatio.Required(TYPE): "esphome/set_device_wizard_input",
         probatio.Required(DEVICE_ID): str,
         probatio.Required(KEY): int,
-        probatio.Required(ENTITY_IDS): [cv.entity_id],
+        probatio.Required(ENTITY_IDS): [
+            probatio.All(cv.entity_id, probatio.Length(max=MAX_LENGTH_STATE_ENTITY_ID))
+        ],
     }
 )
 def set_device_wizard_input(
@@ -355,7 +358,8 @@ def _wizard_entity_filter(entity_filter: WizardEntityFilter) -> dict[str, Any]:
     """Return an entity filter the way the entity filter selector resolves it.
 
     A field the selector rejects, such as a feature this Home Assistant does not
-    know, is left out: offer more entities, not none.
+    know or whose integration fails to import, is left out: offer more entities,
+    not none.
     """
     resolved: dict[str, Any] = {}
     for key, value in entity_filter.to_dict().items():
@@ -363,7 +367,7 @@ def _wizard_entity_filter(entity_filter: WizardEntityFilter) -> dict[str, Any]:
             continue
         try:
             resolved.update(ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA({key: value}))
-        except probatio.Invalid as err:
+        except (probatio.Invalid, ImportError) as err:
             _LOGGER.debug("Ignoring the %s of a wizard filter: %s", key, err)
     return resolved
 

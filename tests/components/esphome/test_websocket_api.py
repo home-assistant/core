@@ -1129,9 +1129,26 @@ async def test_get_device_wizard_inputs_unusable_filter_field(
     assert inputs[1]["entity_filters"] == [resolved]
 
 
+async def test_get_device_wizard_inputs_feature_import_error(
+    device_registry: dr.DeviceRegistry,
+    wizard_inputs_device: MockESPHomeDevice,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a feature whose integration fails to import does not fail the call."""
+    with patch(
+        "homeassistant.helpers.selector._entity_feature_flag",
+        side_effect=ImportError("Cannot import name"),
+    ):
+        inputs = await _get_wizard_inputs(
+            await hass_ws_client(),
+            _device_id_for_mac(device_registry, wizard_inputs_device.entry),
+        )
+
+    assert inputs[12]["entity_filters"] == [{"domain": ["weather"]}]
+
+
 async def test_get_device_wizard_inputs_stored_pick_no_longer_accepted(
     device_registry: dr.DeviceRegistry,
-    mock_client: APIClient,
     wizard_inputs_device: MockESPHomeDevice,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
@@ -1298,6 +1315,34 @@ async def test_set_device_wizard_input_connection_lost(
     assert inputs[11]["entity_ids"] == ["binary_sensor.gate"]
 
 
+async def test_set_device_wizard_input_entity_id_too_long(
+    device_registry: dr.DeviceRegistry,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test an entity id the client refuses is rejected, though the input takes it."""
+    wizard = {"pages": [{"inputs": [{"key": 1, "multiple": True, "max_length": 4095}]}]}
+    mock_client.device_wizard = AsyncMock(return_value=DeviceWizard.from_dict(wizard))
+    device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info=WIZARD_INPUTS_DEVICE_INFO,
+        device_capabilities={"wizard": {"configured": True}},
+    )
+    device_id = _device_id_for_mac(device_registry, device.entry)
+    websocket_client = await hass_ws_client()
+
+    response = await _set_wizard_input(
+        websocket_client, device_id, 1, ["light." + "a" * 249 + "b"]
+    )
+
+    assert response["success"] is False
+    assert response["error"]["code"] == "invalid_format"
+    mock_client.wizard_input_set.assert_not_called()
+    inputs = await _get_wizard_inputs(websocket_client, device_id)
+    assert inputs[1]["entity_ids"] == []
+
+
 @pytest.mark.parametrize(
     ("key", "entity_ids", "code"),
     [
@@ -1339,8 +1384,8 @@ async def test_set_device_wizard_input_rejected(
     assert all(wizard_input["entity_ids"] == [] for wizard_input in inputs.values())
 
 
+@pytest.mark.usefixtures("init_integration")
 async def test_set_device_wizard_input_device_not_found(
-    init_integration: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Test setting a pick of an unknown device."""
@@ -1352,9 +1397,9 @@ async def test_set_device_wizard_input_device_not_found(
     assert response["error"] == {"code": "not_found", "message": "Device not found"}
 
 
+@pytest.mark.usefixtures("init_integration")
 async def test_set_device_wizard_input_wrong_domain(
     hass: HomeAssistant,
-    init_integration: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
@@ -1500,6 +1545,35 @@ async def test_wizard_inputs_sent_on_connect(
         "13": ["light.one", "light.two"],
         "99": ["light.three"],
     }
+
+
+async def test_wizard_inputs_refused_pick_does_not_break_connect(
+    mock_client: APIClient,
+    wizard_inputs_device: MockESPHomeDevice,
+) -> None:
+    """Test a stored pick the client refuses does not stop the others or the setup."""
+    wizard_inputs_device.entry.runtime_data.wizard_inputs = {
+        11: ["binary_sensor.gate"],
+        12: ["weather.one"],
+    }
+    mock_client.wizard_input_set.side_effect = [ValueError("Refused"), None]
+    subscribe = mock_client.subscribe_home_assistant_states_and_services
+    sends_before_subscribe: list[int] = []
+
+    def _subscribe(*args: Any, **kwargs: Any) -> None:
+        sends_before_subscribe.append(mock_client.wizard_input_set.call_count)
+        subscribe(*args, **kwargs)
+
+    mock_client.subscribe_home_assistant_states_and_services = _subscribe
+    await wizard_inputs_device.mock_disconnect(True)
+
+    await wizard_inputs_device.mock_connect()
+
+    assert [call.args for call in mock_client.wizard_input_set.call_args_list] == [
+        (11, "binary_sensor.gate"),
+        (12, "weather.one"),
+    ]
+    assert sends_before_subscribe == [2]
 
 
 async def test_wizard_inputs_not_sent_without_wizard(
