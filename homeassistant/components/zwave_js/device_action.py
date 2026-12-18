@@ -15,7 +15,6 @@ from homeassistant.components.device_automation import async_validate_entity_sch
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
     ATTR_DOMAIN,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
@@ -286,7 +285,7 @@ async def async_call_action_from_config(
         ZWaveJSService.CLEAR_LOCK_USERCODE,
         ZWaveJSService.RESET_METER,
     ):
-        service_data.pop(ATTR_DEVICE_ID)
+        service_data.pop(CONF_DEVICE_ID)
     await hass.services.async_call(
         DOMAIN, service, service_data, blocking=True, context=context
     )
