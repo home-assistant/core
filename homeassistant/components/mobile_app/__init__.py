@@ -12,7 +12,6 @@ from homeassistant.components.webhook import (
     async_register as webhook_register,
     async_unregister as webhook_unregister,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import (
@@ -33,6 +32,7 @@ from . import (  # noqa: F401
     sensor as sensor_pre_import,
     websocket_api,
 )
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_DEVICE_NAME,
     ATTR_MANUFACTURER,
@@ -63,8 +63,6 @@ from .native_audio import NativeAudioChannel
 from .timers import async_handle_timer_event
 from .util import async_create_cloud_hook, async_retire_webhook, supports_push
 from .webhook import handle_webhook
-
-type MobileAppConfigEntry = ConfigEntry[NativeAudioChannel]
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,

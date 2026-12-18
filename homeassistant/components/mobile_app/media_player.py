@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import MobileAppConfigEntry
+from .config_entry import MobileAppConfigEntry
 from .helpers import device_info
 from .native_audio import NativeAudioChannel
 

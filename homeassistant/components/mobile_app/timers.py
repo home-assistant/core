@@ -3,18 +3,18 @@
 from datetime import timedelta
 
 from homeassistant.components.intent import TimerEventType, TimerInfo
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE_ID
 from homeassistant.core import HomeAssistant, callback
 
 from . import device_action
+from .config_entry import MobileAppConfigEntry
 from .const import CONF_DATA, CONF_MESSAGE
 
 
 @callback
 def async_handle_timer_event(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: MobileAppConfigEntry,
     event_type: TimerEventType,
     timer_info: TimerInfo,
 ) -> None:
