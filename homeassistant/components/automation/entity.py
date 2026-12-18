@@ -490,14 +490,16 @@ class AutomationEntity(BaseAutomationEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off, optionally only for a limited time."""
         self._async_cancel_enable_timer()
+        duration: timedelta | None = kwargs.get(AutomationServiceArgument.DURATION)
+        # A duration of zero keeps the automation off until turned on again.
+        # Schedule before stopping the actions: when the automation turns
+        # itself off, stopping its actions cancels this call.
+        if duration:
+            self._async_schedule_enable(dt_util.utcnow() + duration)
         if AutomationServiceArgument.STOP_ACTIONS in kwargs:
             await self._async_disable(kwargs[AutomationServiceArgument.STOP_ACTIONS])
         else:
             await self._async_disable()
-        duration: timedelta | None = kwargs.get(AutomationServiceArgument.DURATION)
-        # A duration of zero keeps the automation off until turned on again
-        if duration:
-            self._async_schedule_enable(dt_util.utcnow() + duration)
         self.async_write_ha_state()
 
     @callback

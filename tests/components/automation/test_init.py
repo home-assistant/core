@@ -6662,14 +6662,58 @@ async def test_turn_off_with_duration_survives_reload(
         {TargetKey.ENTITY_ID: entity_id, "duration": {"minutes": 10}},
         blocking=True,
     )
+    # Change the trigger so the reload replaces the entity
+    config = copy.deepcopy(_TIMED_OFF_CONFIG)
+    config[automation.DOMAIN]["trigger"] = {
+        "platform": "event",
+        "event_type": "reloaded_test_event",
+    }
     with patch(
         "homeassistant.config.load_yaml_config_file",
         autospec=True,
-        return_value=_TIMED_OFF_CONFIG,
+        return_value=config,
     ):
         await hass.services.async_call(
             automation.DOMAIN, AutomationService.RELOAD, blocking=True
         )
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_OFF
+    assert "disabled_until" in state.attributes
+
+    freezer.tick(timedelta(minutes=11))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize("stop_actions", [True, False])
+async def test_turn_off_itself_with_duration(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, stop_actions: bool
+) -> None:
+    """Test an automation that turns itself off for a limited time."""
+    entity_id = "automation.hello"
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "id": "hello_id",
+                "alias": "hello",
+                "trigger": {"platform": "event", "event_type": "test_event"},
+                "action": {
+                    "action": "automation.turn_off",
+                    "target": {"entity_id": entity_id},
+                    "data": {
+                        "duration": {"minutes": 10},
+                        "stop_actions": stop_actions,
+                    },
+                },
+            }
+        },
+    )
+
+    hass.bus.async_fire("test_event")
+    await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
     assert "disabled_until" in state.attributes
