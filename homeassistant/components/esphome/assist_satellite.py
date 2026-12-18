@@ -174,6 +174,7 @@ class EsphomeAssistSatellite(
         self._audio_channel_fixed = False
         self._has_multi_channel_audio = False
         self._continues_conversation = False
+        self._run_in_progress = False
 
     def _get_entity_id(
         self, suffix: str, platform: Platform = Platform.SELECT
@@ -334,12 +335,20 @@ class EsphomeAssistSatellite(
 
         The device is told once, in the handshake, so a person who turns
         verification on would otherwise wait for the device to reconnect
-        before anything changed.
+        before anything changed. Unsubscribing ends the run the device has
+        open, so that waits until the device is idle.
         """
         if self._unsubscribe_voice_assistant is None:
             return
         wanted = self._device_can_send_wake_word_audio and self._wake_word_audio_wanted
         if wanted == self._wake_word_audio_subscribed:
+            return
+        if (
+            self._run_in_progress
+            or self._continues_conversation
+            or self.state != assist_satellite.AssistSatelliteState.IDLE
+        ):
+            _LOGGER.debug("Subscribing again once the device is idle")
             return
         _LOGGER.debug(
             "Wake word audio %s", "wanted now" if wanted else "no longer wanted"
@@ -593,6 +602,7 @@ class EsphomeAssistSatellite(
         wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
     ) -> int | None:
         """Handle pipeline run request."""
+        self._run_in_progress = True
         self._forward_pipeline_events = False
         self._cancel_pipeline_request()
         self._stop_udp_server()
@@ -808,7 +818,16 @@ class EsphomeAssistSatellite(
         """Handle when pipeline has finished running."""
         self._stop_udp_server()
         self._active_pipeline_index = 0
+        self._run_in_progress = False
         _LOGGER.debug("Pipeline finished")
+        self._async_wake_word_audio_wanted_changed()
+
+    @callback
+    @override
+    def _set_state(self, state: assist_satellite.AssistSatelliteState) -> None:
+        super()._set_state(state)
+        if state is assist_satellite.AssistSatelliteState.IDLE:
+            self._async_wake_word_audio_wanted_changed()
 
     async def handle_announcement_finished(
         self, announce_finished: VoiceAssistantAnnounceFinished

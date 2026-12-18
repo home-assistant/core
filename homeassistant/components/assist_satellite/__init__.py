@@ -28,6 +28,7 @@ from .entity import (
     AssistSatelliteConfiguration,
     AssistSatelliteEntity,
     AssistSatelliteEntityDescription,
+    AssistSatelliteState,
     AssistSatelliteWakeWord,
 )
 from .errors import SatelliteBusyError
@@ -44,6 +45,7 @@ __all__ = [
     "AssistSatelliteEntityFeature",
     "AssistSatelliteService",
     "AssistSatelliteServiceArgument",
+    "AssistSatelliteState",
     "AssistSatelliteWakeWord",
     "SatelliteBusyError",
 ]
