@@ -16,7 +16,7 @@ Adax-local==0.3.0
 DoorBirdPy==3.1.0
 
 # homeassistant.components.homekit
-HAP-python==5.2.0
+HAP-python==6.0.1
 
 # homeassistant.components.tasmota
 HATasmota==0.11.0
@@ -192,7 +192,7 @@ aioairq==0.4.8
 aioairzone-cloud==0.7.5
 
 # homeassistant.components.airzone
-aioairzone==1.2.1
+aioairzone==1.2.2
 
 # homeassistant.components.alexa_devices
 aioamazondevices==18.2.1
@@ -783,7 +783,7 @@ boschshcpy==0.6.27
 boto3==1.43.117
 
 # homeassistant.components.bring
-bring-api==1.1.2
+bring-api==1.2.0
 
 # homeassistant.components.broadlink
 broadlink-async==1.4.1
@@ -1256,7 +1256,7 @@ gpiozero==1.6.2
 gps3==0.33.3
 
 # homeassistant.components.grandstream_home
-grandstream-home-api==0.1.7
+grandstream-home-api==0.1.10
 
 # homeassistant.components.gree
 greeclimate==4.3.6
@@ -2118,7 +2118,7 @@ pyEmby==1.11
 pyHik==0.5.1
 
 # homeassistant.components.homee
-pyHomee==1.4.8
+pyHomee==1.4.9
 
 # homeassistant.components.rfxtrx
 pyRFXtrx==0.34.0
@@ -2399,7 +2399,7 @@ pyhomeworks==1.1.2
 pyicloud==2026.12.0
 
 # homeassistant.components.imou
-pyimouapi==1.4.6
+pyimouapi==1.4.7
 
 # homeassistant.components.insteon
 pyinsteon==1.8.1
@@ -2486,7 +2486,7 @@ pyliebherrhomeapi==0.5.2
 pylitejet==0.6.3
 
 # homeassistant.components.litterrobot
-pylitterbot==2025.8.0
+pylitterbot==2025.10.0
 
 # homeassistant.components.london_air
 pylondonair==0.1.1
@@ -2623,7 +2623,7 @@ pyplaato==0.0.19
 pypoint==3.0.0
 
 # homeassistant.components.portainer
-pyportainer==1.1.0
+pyportainer==1.1.1
 
 # homeassistant.components.probe_plus
 pyprobeplus==2.1.0
@@ -2985,7 +2985,7 @@ pywaze==2.0.0
 pyweatherflowudp==1.7.0
 
 # homeassistant.components.html5
-pywebpush==2.3.0
+pywebpush==2.5.0
 
 # homeassistant.components.wemo
 pywemo==1.4.0
@@ -3541,7 +3541,7 @@ waterfurnace==1.10.0
 watergate-local-api==2026.3.1
 
 # homeassistant.components.weatherflow_cloud
-weatherflow4py==1.5.12
+weatherflow4py==1.5.15
 
 # homeassistant.components.cisco_webex_teams
 webexpythonsdk==2.0.6

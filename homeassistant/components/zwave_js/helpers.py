@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 from dataclasses import astuple, dataclass
 import logging
 from typing import Any, cast, overload
@@ -35,10 +35,8 @@ from zwave_js_server.version import VersionInfo, get_server_version
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_CONFIG_ENTRY_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
+    CONF_DEVICE_ID,
+    CONF_ENTITY_ID,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -54,6 +52,7 @@ from .const import (
     ATTR_ENDPOINT,
     ATTR_PROPERTY,
     ATTR_PROPERTY_KEY,
+    CONF_CONFIG_ENTRY_ID,
     DOMAIN,
     LIB_LOGGER,
     LOGGER,
@@ -573,16 +572,18 @@ def async_get_nodes_from_area_id(
 @callback
 def async_get_nodes_from_targets(
     hass: HomeAssistant,
-    val: dict[str, Any],
+    *,
+    entity_ids: Iterable[str] = (),
+    device_ids: Iterable[str] = (),
+    area_ids: Iterable[str] = (),
     ent_reg: er.EntityRegistry | None = None,
     dev_reg: dr.DeviceRegistry | None = None,
     logger: logging.Logger = LOGGER,
-    *,
     raise_on_driver_not_ready: bool = False,
 ) -> set[ZwaveNode]:
-    """Get nodes for all targets.
+    """Get the nodes of the given entities, devices and areas.
 
-    Supports entity_id with group expansion, area_id, and device_id.
+    Entity IDs support group expansion.
 
     With raise_on_driver_not_ready, raises DriverNotReadyError when no node was
     found because a driver was not ready.
@@ -590,7 +591,7 @@ def async_get_nodes_from_targets(
     nodes: set[ZwaveNode] = set()
     driver_not_ready = False
     # Convert all entity IDs to nodes
-    for entity_id in expand_entity_ids(hass, val.get(ATTR_ENTITY_ID, [])):
+    for entity_id in expand_entity_ids(hass, entity_ids):
         try:
             nodes.add(async_get_node_from_entity_id(hass, entity_id, ent_reg))
         except DriverNotReadyError as err:
@@ -600,13 +601,13 @@ def async_get_nodes_from_targets(
             logger.warning(err.args[0])
 
     # Convert all area IDs to nodes
-    for area_id in val.get(ATTR_AREA_ID, []):
+    for area_id in area_ids:
         nodes.update(
             async_get_nodes_from_area_id(hass, area_id, ent_reg, dev_reg, logger)
         )
 
     # Convert all device IDs to nodes
-    for device_id in val.get(ATTR_DEVICE_ID, []):
+    for device_id in device_ids:
         try:
             nodes.add(async_get_node_from_device_id(hass, device_id))
         except DriverNotReadyError as err:
@@ -883,11 +884,11 @@ def async_bypass_dynamic_config_validation(
     """Return whether a referenced zwave_js config entry is not loaded or ready."""
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
-    devices = config.get(ATTR_DEVICE_ID, [])
-    entities = config.get(ATTR_ENTITY_ID, [])
+    devices = config.get(CONF_DEVICE_ID, [])
+    entities = config.get(CONF_ENTITY_ID, [])
     for entry in hass.config_entries.async_entries(DOMAIN):
         if not (
-            entry.entry_id == config.get(ATTR_CONFIG_ENTRY_ID)
+            entry.entry_id == config.get(CONF_CONFIG_ENTRY_ID)
             or any(
                 device.id in devices
                 for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)

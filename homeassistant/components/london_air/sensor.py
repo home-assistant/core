@@ -24,6 +24,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import AUTHORITIES, CONF_LOCATIONS, DOMAIN, INTEGRATION_TITLE
 from .coordinator import LondonAirConfigEntry, LondonAirCoordinator
 
+PARALLEL_UPDATES = 0
+
 BREAKS_IN_HA_VERSION = "2027.6.0"
 
 MANUFACTURER = "Imperial College London"
