@@ -2,28 +2,34 @@
 
 from datetime import timedelta
 import logging
+from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
-import voluptuous as vol
+from pytest_homeassistant.common import (
+    assert_setup_component,
+    async_fire_time_changed,
+    mock_component,
+)
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.triggers import (
     numeric_state as numeric_state_trigger,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import ENTITY_MATCH_ALL, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import Context, HomeAssistant, ServiceCall
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    script,
+    trace,
+)
+from homeassistant.helpers.trigger import async_validate_trigger_config
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-
-from tests.common import assert_setup_component, async_fire_time_changed, mock_component
 
 
 @pytest.fixture(autouse=True)
@@ -117,8 +123,8 @@ async def test_if_fires_on_entity_change_below(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -176,8 +182,8 @@ async def test_if_fires_on_entity_change_below_uuid(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -988,7 +994,9 @@ async def test_template_string(
                 "trigger": {
                     "platform": "numeric_state",
                     "entity_id": "test.entity",
-                    "value_template": "{{ state.attributes.test_attribute | multiply(10) }}",
+                    "value_template": (
+                        "{{ state.attributes.test_attribute | multiply(10) }}"
+                    ),
                     "below": below,
                 },
                 "action": {
@@ -1253,8 +1261,8 @@ async def test_if_not_fires_on_entities_change_with_for_after_stop(
     await hass.async_block_till_done()
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -1817,7 +1825,7 @@ async def test_if_fires_on_entities_change_overlap_for_template(
 
 async def test_below_above(hass: HomeAssistant) -> None:
     """Test above cannot be above below."""
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await numeric_state_trigger.async_validate_trigger_config(
             hass, {"platform": "numeric_state", "above": 1200, "below": 1000}
         )
@@ -1825,7 +1833,7 @@ async def test_below_above(hass: HomeAssistant) -> None:
 
 async def test_schema_unacceptable_entities(hass: HomeAssistant) -> None:
     """Test input_number, number & sensor only is accepted for above/below."""
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await numeric_state_trigger.async_validate_trigger_config(
             hass,
             {
@@ -1834,7 +1842,7 @@ async def test_schema_unacceptable_entities(hass: HomeAssistant) -> None:
                 "below": 1000,
             },
         )
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await numeric_state_trigger.async_validate_trigger_config(
             hass,
             {
@@ -1988,7 +1996,9 @@ async def test_template_variable(
                 "trigger": {
                     "platform": "numeric_state",
                     "entity_id": "test.entity",
-                    "value_template": "{{ state.attributes.test_attribute[2] * multiplier}}",
+                    "value_template": (
+                        "{{ state.attributes.test_attribute[2] * multiplier}}"
+                    ),
                     "below": 10,
                 },
                 "action": {"service": "test.automation"},
@@ -2002,3 +2012,108 @@ async def test_template_variable(
         assert len(service_calls) == 1
     else:
         assert len(service_calls) == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"platform": "numeric_state", "above": 5},
+            [([0, "entity_id"], "required key not provided at '[0].entity_id'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "numeric_state", "options": {"above": 5}},
+            [
+                (
+                    [0, "options", "entity_id"],
+                    "required key not provided at '[0].options.entity_id'",
+                )
+            ],
+            id="options_missing_field",
+        ),
+    ],
+)
+async def test_legacy_trigger_error_paths(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors are reported where the fields were set."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_trigger_config(hass, [config])
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("initial_state", "action", "expected_params"),
+    [
+        pytest.param(
+            False,
+            {
+                "action": "automation.turn_on",
+                "target": {"entity_id": "automation.watched"},
+            },
+            {
+                "domain": "automation",
+                "service": "turn_on",
+                "service_data": {},
+                "target": {"entity_id": ["automation.watched"]},
+            },
+            id="enable_automation",
+        ),
+        pytest.param(
+            True,
+            {"action": "test.set_state", "data": {"value": 5}},
+            {
+                "domain": "test",
+                "service": "set_state",
+                "service_data": {"value": 5},
+                "target": {},
+            },
+            id="change_watched_state",
+        ),
+    ],
+)
+async def test_check_does_not_change_trace_of_caller(
+    hass: HomeAssistant,
+    initial_state: bool,
+    action: dict[str, Any],
+    expected_params: dict[str, Any],
+) -> None:
+    """Test the trigger check does not overwrite the trace of the calling action."""
+    hass.states.async_set("test.entity", 11)
+
+    async def set_state(call: ServiceCall) -> None:
+        hass.states.async_set("test.entity", call.data["value"])
+
+    hass.services.async_register("test", "set_state", set_state)
+    assert await async_setup_component(
+        hass,
+        automation.DOMAIN,
+        {
+            automation.DOMAIN: {
+                "alias": "watched",
+                "initial_state": initial_state,
+                "triggers": {
+                    "trigger": "numeric_state",
+                    "entity_id": "test.entity",
+                    "below": 10,
+                },
+                "actions": {"action": "test.automation"},
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    trace.trace_get()
+    script_obj = script.Script(hass, cv.SCRIPT_SCHEMA(action), "Test Name", "test")
+    await script_obj.async_run(context=Context())
+    await hass.async_block_till_done()
+
+    action_trace = trace.trace_get(clear=False)
+    assert action_trace["0"][0].as_dict()["result"] == {
+        "params": expected_params,
+        "running_script": False,
+    }

@@ -1,7 +1,5 @@
 """Helpers for Home Assistant dispatcher & internal component/platform."""
 
-from __future__ import annotations
-
 from collections import defaultdict
 from collections.abc import Callable, Coroutine
 from functools import partial
@@ -15,7 +13,6 @@ from homeassistant.core import (
     callback,
     get_hassjob_callable_job_type,
 )
-from homeassistant.loader import bind_hass
 from homeassistant.util.async_ import run_callback_threadsafe
 from homeassistant.util.logging import catch_log_exception, log_exception
 
@@ -30,27 +27,24 @@ type _DispatcherDataType[*_Ts] = dict[
     SignalType[*_Ts] | str,
     dict[
         Callable[[*_Ts], Any] | Callable[..., Any],
-        HassJob[..., None | Coroutine[Any, Any, None]] | None,
+        HassJob[..., Coroutine[Any, Any, None] | None] | None,
     ],
 ]
 
 
 @overload
-@bind_hass
 def dispatcher_connect[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts], target: Callable[[*_Ts], None]
 ) -> Callable[[], None]: ...
 
 
 @overload
-@bind_hass
 def dispatcher_connect(
     hass: HomeAssistant, signal: str, target: Callable[..., None]
 ) -> Callable[[], None]: ...
 
 
-@bind_hass  # type: ignore[misc]  # workaround; exclude typing of 2 overload in func def
-def dispatcher_connect[*_Ts](
+def dispatcher_connect[*_Ts](  # type: ignore[misc]
     hass: HomeAssistant,
     signal: SignalType[*_Ts],
     target: Callable[[*_Ts], None],
@@ -89,7 +83,6 @@ def _async_remove_dispatcher[*_Ts](
 
 @overload
 @callback
-@bind_hass
 def async_dispatcher_connect[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts], target: Callable[[*_Ts], Any]
 ) -> Callable[[], None]: ...
@@ -97,14 +90,12 @@ def async_dispatcher_connect[*_Ts](
 
 @overload
 @callback
-@bind_hass
 def async_dispatcher_connect(
     hass: HomeAssistant, signal: str, target: Callable[..., Any]
 ) -> Callable[[], None]: ...
 
 
 @callback
-@bind_hass
 def async_dispatcher_connect[*_Ts](
     hass: HomeAssistant,
     signal: SignalType[*_Ts] | str,
@@ -126,19 +117,16 @@ def async_dispatcher_connect[*_Ts](
 
 
 @overload
-@bind_hass
 def dispatcher_send[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts], *args: *_Ts
 ) -> None: ...
 
 
 @overload
-@bind_hass
 def dispatcher_send(hass: HomeAssistant, signal: str, *args: Any) -> None: ...
 
 
-@bind_hass  # type: ignore[misc]  # workaround; exclude typing of 2 overload in func def
-def dispatcher_send[*_Ts](
+def dispatcher_send[*_Ts](  # type: ignore[misc]
     hass: HomeAssistant, signal: SignalType[*_Ts], *args: *_Ts
 ) -> None:
     """Send signal and data."""
@@ -181,7 +169,6 @@ def _generate_job[*_Ts](
 
 @overload
 @callback
-@bind_hass
 def async_dispatcher_send[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts], *args: *_Ts
 ) -> None: ...
@@ -189,12 +176,10 @@ def async_dispatcher_send[*_Ts](
 
 @overload
 @callback
-@bind_hass
 def async_dispatcher_send(hass: HomeAssistant, signal: str, *args: Any) -> None: ...
 
 
 @callback
-@bind_hass
 def async_dispatcher_send[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts] | str, *args: *_Ts
 ) -> None:
@@ -202,21 +187,11 @@ def async_dispatcher_send[*_Ts](
 
     This method must be run in the event loop.
     """
-    # We turned on asyncio debug in April 2024 in the dev containers
-    # in the hope of catching some of the issues that have been
-    # reported. It will take a while to get all the issues fixed in
-    # custom components.
-    #
-    # In 2025.5 we should guard the `verify_event_loop_thread`
-    # check with a check for the `hass.config.debug` flag being set as
-    # long term we don't want to be checking this in production
-    # environments since it is a performance hit.
     hass.verify_event_loop_thread("async_dispatcher_send")
     async_dispatcher_send_internal(hass, signal, *args)
 
 
 @callback
-@bind_hass
 def async_dispatcher_send_internal[*_Ts](
     hass: HomeAssistant, signal: SignalType[*_Ts] | str, *args: *_Ts
 ) -> None:

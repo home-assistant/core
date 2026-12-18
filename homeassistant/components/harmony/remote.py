@@ -1,56 +1,42 @@
 """Support for Harmony Hub devices."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable
 import json
 import logging
-from typing import Any
-
-import voluptuous as vol
+from pathlib import Path
+from typing import Any, override
 
 from homeassistant.components.remote import (
-    ATTR_ACTIVITY,
-    ATTR_DELAY_SECS,
-    ATTR_DEVICE,
-    ATTR_HOLD_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     RemoteEntity,
     RemoteEntityFeature,
+    RemoteServiceArgument,
 )
 from homeassistant.core import HassJob, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.typing import VolDictType
 
 from .const import (
     ACTIVITY_POWER_OFF,
     ATTR_ACTIVITY_STARTING,
     ATTR_DEVICES_LIST,
     ATTR_LAST_ACTIVITY,
+    CONF_ACTIVITY,
+    CONF_DELAY_SECS,
     DOMAIN,
     HARMONY_OPTIONS_UPDATE,
     PREVIOUS_ACTIVE_ACTIVITY,
-    SERVICE_CHANGE_CHANNEL,
-    SERVICE_SYNC,
 )
 from .data import HarmonyConfigEntry, HarmonyData
 from .entity import HarmonyEntity
 from .subscriber import HarmonyCallback
+from .util import config_file_path
 
 _LOGGER = logging.getLogger(__name__)
 
 # We want to fire remote commands right away
 PARALLEL_UPDATES = 0
-
-ATTR_CHANNEL = "channel"
-
-HARMONY_CHANGE_CHANNEL_SCHEMA: VolDictType = {
-    vol.Required(ATTR_CHANNEL): cv.positive_int,
-}
 
 
 async def async_setup_entry(
@@ -63,23 +49,13 @@ async def async_setup_entry(
 
     _LOGGER.debug("HarmonyData : %s", data)
 
-    default_activity: str | None = entry.options.get(ATTR_ACTIVITY)
-    delay_secs: float = entry.options.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+    default_activity: str | None = entry.options.get(CONF_ACTIVITY)
+    delay_secs: float = entry.options.get(CONF_DELAY_SECS, DEFAULT_DELAY_SECS)
 
-    harmony_conf_file = hass.config.path(f"harmony_{entry.unique_id}.conf")
-    device = HarmonyRemote(data, default_activity, delay_secs, harmony_conf_file)
+    device = HarmonyRemote(
+        data, default_activity, delay_secs, config_file_path(hass, entry.unique_id)
+    )
     async_add_entities([device])
-
-    platform = entity_platform.async_get_current_platform()
-
-    platform.async_register_entity_service(
-        SERVICE_SYNC,
-        None,
-        "sync",
-    )
-    platform.async_register_entity_service(
-        SERVICE_CHANGE_CHANNEL, HARMONY_CHANGE_CHANNEL_SCHEMA, "change_channel"
-    )
 
 
 class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
@@ -106,11 +82,11 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
 
     async def _async_update_options(self, data: dict[str, Any]) -> None:
         """Change options when the options flow does."""
-        if ATTR_DELAY_SECS in data:
-            self.delay_secs = data[ATTR_DELAY_SECS]
+        if CONF_DELAY_SECS in data:
+            self.delay_secs = data[CONF_DELAY_SECS]
 
-        if ATTR_ACTIVITY in data:
-            self.default_activity = data[ATTR_ACTIVITY]
+        if CONF_ACTIVITY in data:
+            self.default_activity = data[CONF_ACTIVITY]
 
     def _setup_callbacks(self) -> None:
         self.async_on_remove(
@@ -131,6 +107,7 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
         self._activity_starting = None
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Complete the initialization."""
         await super().async_added_to_hass()
@@ -165,16 +142,19 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
         self._last_activity = last_state.attributes[ATTR_LAST_ACTIVITY]
 
     @property
+    @override
     def current_activity(self):
         """Return the current activity."""
         return self._current_activity
 
     @property
+    @override
     def activity_list(self):
         """Return the available activities."""
         return self._data.activity_names
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Add platform specific attributes."""
         return {
@@ -184,6 +164,7 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
         }
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return False if PowerOff is the current activity, otherwise True."""
         return self._current_activity not in [None, "PowerOff"]
@@ -212,11 +193,12 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
         self.async_new_activity(self._data.current_activity)
         await self.hass.async_add_executor_job(self.write_config_file)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start an activity from the Harmony device."""
         _LOGGER.debug("%s: Turn On", self._data.name)
 
-        activity = kwargs.get(ATTR_ACTIVITY, self.default_activity)
+        activity = kwargs.get(RemoteServiceArgument.ACTIVITY, self.default_activity)
 
         if not activity or activity == PREVIOUS_ACTIVE_ACTIVITY:
             if self._last_activity:
@@ -231,20 +213,22 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
                 "%s: No activity specified with turn_on service", self._data.name
             )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Start the PowerOff activity."""
         await self._data.async_power_off()
 
+    @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a list of commands to one device."""
         _LOGGER.debug("%s: Send Command", self._data.name)
-        if (device := kwargs.get(ATTR_DEVICE)) is None:
+        if (device := kwargs.get(RemoteServiceArgument.DEVICE)) is None:
             _LOGGER.error("%s: Missing required argument: device", self._data.name)
             return
 
-        num_repeats = kwargs[ATTR_NUM_REPEATS]
-        delay_secs = kwargs.get(ATTR_DELAY_SECS, self.delay_secs)
-        hold_secs = kwargs[ATTR_HOLD_SECS]
+        num_repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
+        delay_secs = kwargs.get(RemoteServiceArgument.DELAY_SECS, self.delay_secs)
+        hold_secs = kwargs[RemoteServiceArgument.HOLD_SECS]
         await self._data.async_send_command(
             command, device, num_repeats, delay_secs, hold_secs
         )
@@ -261,7 +245,8 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
     def write_config_file(self) -> None:
         """Write Harmony configuration file.
 
-        This is a handy way for users to figure out the available commands for automations.
+        This is a handy way for users to figure out the
+        available commands for automations.
         """
         _LOGGER.debug(
             "%s: Writing hub configuration to file: %s",
@@ -273,6 +258,7 @@ class HarmonyRemote(HarmonyEntity, RemoteEntity, RestoreEntity):
             return
 
         try:
+            Path(self._config_path).parent.mkdir(parents=True, exist_ok=True)
             with open(self._config_path, "w+", encoding="utf-8") as file_out:
                 json.dump(json_config, file_out, sort_keys=True, indent=4)
         except OSError as exc:

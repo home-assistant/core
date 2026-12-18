@@ -4,23 +4,30 @@ from unittest.mock import AsyncMock, patch
 
 from home_assistant_bluetooth import BluetoothServiceInfo
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
 
 from homeassistant import config_entries
 from homeassistant.components.victron_ble.const import DOMAIN
-from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
+from homeassistant.config_entries import (
+    SOURCE_BLUETOOTH,
+    SOURCE_IGNORE,
+    SOURCE_USER,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .fixtures import (
     NOT_VICTRON_SERVICE_INFO,
-    VICTRON_INVERTER_SERVICE_INFO,
+    VICTRON_INVERTER_RS_SERVICE_INFO,
     VICTRON_TEST_WRONG_TOKEN,
+    VICTRON_VEBUS_BAD_KEY_SERVICE_INFO,
     VICTRON_VEBUS_SERVICE_INFO,
     VICTRON_VEBUS_TOKEN,
+    VICTRON_VEBUS_UNRECOGNIZED_MODE_SERVICE_INFO,
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(autouse=True)
@@ -28,26 +35,25 @@ def mock_bluetooth(enable_bluetooth: None) -> None:
     """Mock bluetooth for all tests in this module."""
 
 
-async def test_async_step_bluetooth_valid_device(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
-) -> None:
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_async_step_bluetooth_valid_device(hass: HomeAssistant) -> None:
     """Test discovery via bluetooth with a valid device."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
         data=VICTRON_VEBUS_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
 
     # test valid access token
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
     )
-    assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == VICTRON_VEBUS_SERVICE_INFO.name
-    flow_result = result.get("result")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == VICTRON_VEBUS_SERVICE_INFO.name
+    flow_result = result["result"]
     assert flow_result is not None
     assert flow_result.unique_id == VICTRON_VEBUS_SERVICE_INFO.address
     assert flow_result.data == {
@@ -56,34 +62,107 @@ async def test_async_step_bluetooth_valid_device(
     assert set(flow_result.data.keys()) == {CONF_ACCESS_TOKEN}
 
 
-async def test_async_step_bluetooth_invalid_key_retry(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock
-) -> None:
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_async_step_bluetooth_invalid_key_retry(hass: HomeAssistant) -> None:
     """Test wrong key via bluetooth discovery shows error and allows retry."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": SOURCE_BLUETOOTH},
         data=VICTRON_VEBUS_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
 
     # enter wrong key
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_ACCESS_TOKEN: VICTRON_TEST_WRONG_TOKEN},
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
-    assert result.get("errors") == {"base": "invalid_access_token"}
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+    assert result["errors"] == {"base": "invalid_access_token"}
 
     # retry with correct key
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
     )
-    assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == VICTRON_VEBUS_SERVICE_INFO.name
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == VICTRON_VEBUS_SERVICE_INFO.name
+
+
+async def _async_start_access_token_step(
+    hass: HomeAssistant, source: str, service_info: BluetoothServiceInfo
+) -> ConfigFlowResult:
+    """Start a flow that reaches the access token step with this advertisement."""
+    if source == SOURCE_BLUETOOTH:
+        return await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info
+        )
+    with (
+        patch(
+            "homeassistant.components.victron_ble.config_flow.async_discovered_service_info",
+            return_value=[service_info],
+        ),
+        patch(
+            "homeassistant.components.victron_ble.config_flow.bluetooth.async_request_active_scan"
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={CONF_ADDRESS: service_info.address}
+    )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize("source", [SOURCE_BLUETOOTH, SOURCE_USER])
+async def test_async_step_access_token_key_changed_after_discovery(
+    hass: HomeAssistant, source: str
+) -> None:
+    """Test the key is checked against the latest advertisement of the device."""
+    # Discovered while the device still advertised with its previous key
+    result = await _async_start_access_token_step(
+        hass, source, VICTRON_VEBUS_BAD_KEY_SERVICE_INFO
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    inject_bluetooth_service_info(hass, VICTRON_VEBUS_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+@pytest.mark.parametrize("source", [SOURCE_BLUETOOTH, SOURCE_USER])
+async def test_async_step_access_token_latest_advertisement_unrecognized_mode(
+    hass: HomeAssistant, source: str
+) -> None:
+    """Test the key is checked against the discovery if the latest mode is unknown."""
+    result = await _async_start_access_token_step(
+        hass, source, VICTRON_VEBUS_SERVICE_INFO
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    inject_bluetooth_service_info(hass, VICTRON_VEBUS_UNRECOGNIZED_MODE_SERVICE_INFO)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["data"] == {CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN}
 
 
 @pytest.mark.parametrize(
@@ -96,7 +175,7 @@ async def test_async_step_bluetooth_invalid_key_retry(
         ),
         (
             SOURCE_BLUETOOTH,
-            VICTRON_INVERTER_SERVICE_INFO,
+            VICTRON_INVERTER_RS_SERVICE_INFO,
             "not_supported",
         ),
         (
@@ -119,45 +198,48 @@ async def test_abort_scenarios(
         context={"source": source},
         data=service_info,
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == expected_reason
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == expected_reason
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_async_step_user_with_devices_found(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_discovered_service_info: AsyncMock,
+    hass: HomeAssistant, mock_discovered_service_info: AsyncMock
 ) -> None:
     """Test setup from service info cache with devices found."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "user"
+    with patch(
+        "homeassistant.components.victron_ble.config_flow.bluetooth.async_request_active_scan"
+    ) as mock_request_active_scan:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_USER},
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    mock_request_active_scan.assert_awaited_once_with(hass)
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_ADDRESS: VICTRON_VEBUS_SERVICE_INFO.address},
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
 
     # test invalid access token shows error and allows retry
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input={CONF_ACCESS_TOKEN: VICTRON_TEST_WRONG_TOKEN}
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
-    assert result.get("errors") == {"base": "invalid_access_token"}
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+    assert result["errors"] == {"base": "invalid_access_token"}
 
     # test retry with valid access token succeeds
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
     )
-    assert result.get("type") is FlowResultType.CREATE_ENTRY
-    assert result.get("title") == VICTRON_VEBUS_SERVICE_INFO.name
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == VICTRON_VEBUS_SERVICE_INFO.name
 
 
 async def test_async_step_user_device_added_between_steps(
@@ -170,8 +252,8 @@ async def test_async_step_user_device_added_between_steps(
         DOMAIN,
         context={"source": config_entries.SOURCE_USER},
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "user"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
 
     mock_config_entry.add_to_hass(hass)
 
@@ -179,8 +261,8 @@ async def test_async_step_user_device_added_between_steps(
         result["flow_id"],
         user_input={"address": VICTRON_VEBUS_SERVICE_INFO.address},
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == "already_configured"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_async_step_user_with_found_devices_already_setup(
@@ -193,8 +275,41 @@ async def test_async_step_user_with_found_devices_already_setup(
         DOMAIN,
         context={"source": config_entries.SOURCE_USER},
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == "no_devices_found"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_devices_found"
+
+
+@pytest.mark.usefixtures("mock_setup_entry", "mock_discovered_service_info")
+async def test_async_step_user_replaces_ignored_device(hass: HomeAssistant) -> None:
+    """Test the user flow can set up a device whose discovery was ignored."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=VICTRON_VEBUS_SERVICE_INFO.address,
+        source=SOURCE_IGNORE,
+        data={},
+    ).add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_USER},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ADDRESS: VICTRON_VEBUS_SERVICE_INFO.address},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == VICTRON_VEBUS_SERVICE_INFO.address
+    assert result["result"].source == SOURCE_USER
 
 
 async def test_async_step_bluetooth_devices_already_setup(
@@ -207,8 +322,8 @@ async def test_async_step_bluetooth_devices_already_setup(
         context={"source": config_entries.SOURCE_BLUETOOTH},
         data=VICTRON_VEBUS_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == "already_configured"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 async def test_async_step_bluetooth_already_in_progress(hass: HomeAssistant) -> None:
@@ -218,16 +333,16 @@ async def test_async_step_bluetooth_already_in_progress(hass: HomeAssistant) -> 
         context={"source": config_entries.SOURCE_BLUETOOTH},
         data=VICTRON_VEBUS_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.FORM
-    assert result.get("step_id") == "access_token"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "access_token"
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
         context={"source": config_entries.SOURCE_BLUETOOTH},
         data=VICTRON_VEBUS_SERVICE_INFO,
     )
-    assert result.get("type") is FlowResultType.ABORT
-    assert result.get("reason") == "already_in_progress"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_in_progress"
 
 
 async def test_async_step_reauth_valid_key(
@@ -295,7 +410,7 @@ async def test_async_step_reauth_device_not_found(
     with patch(
         "homeassistant.components.victron_ble.config_flow.async_discovered_service_info",
         return_value=[],
-    ):
+    ) as mock_discovered:
         result = await mock_config_entry_added_to_hass.start_reauth_flow(hass)
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "reauth_confirm"
@@ -307,3 +422,31 @@ async def test_async_step_reauth_device_not_found(
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == "reauth_confirm"
         assert result["errors"] == {"base": "no_devices_found"}
+
+        mock_discovered.return_value = [VICTRON_VEBUS_SERVICE_INFO]
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={CONF_ACCESS_TOKEN: VICTRON_VEBUS_TOKEN},
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+
+
+async def test_reauth_flow_sets_title_placeholders(
+    hass: HomeAssistant,
+    mock_config_entry_added_to_hass: MockConfigEntry,
+    mock_discovered_service_info: AsyncMock,
+) -> None:
+    """Test that reauth flow has title_placeholders set for flow_title rendering.
+
+    Regression test for https://github.com/home-assistant/core/issues/167105 where
+    the flow_title used '{title}' but HA only automatically provides 'name' in
+    title_placeholders for reauth flows, causing a frontend MISSING_VALUE error.
+    """
+    await mock_config_entry_added_to_hass.start_reauth_flow(hass)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["title_placeholders"]["name"] == (
+        mock_config_entry_added_to_hass.title
+    )

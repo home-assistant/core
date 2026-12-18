@@ -1,11 +1,13 @@
 """The bluetooth integration."""
 
-from __future__ import annotations
-
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 import itertools
 import logging
+from operator import attrgetter
+from typing import override
 
 from bleak_retry_connector import BleakSlotManager
 from bluetooth_adapters import (
@@ -14,6 +16,7 @@ from bluetooth_adapters import (
     adapter_human_name,
     adapter_model,
 )
+from bluetooth_data_tools import monotonic_time_coarse
 from habluetooth import (
     BaseHaRemoteScanner,
     BaseHaScanner,
@@ -21,9 +24,14 @@ from habluetooth import (
     BluetoothScanningMode,
     HaScanner,
 )
+from home_assistant_bluetooth import BluetoothServiceInfoBleak
 
 from homeassistant import config_entries
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, EVENT_LOGGING_CHANGED
+from homeassistant.const import (
+    CONF_SOURCE,
+    EVENT_HOMEASSISTANT_STOP,
+    EVENT_LOGGING_CHANGED,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -32,10 +40,11 @@ from homeassistant.core import (
 )
 from homeassistant.helpers import discovery_flow, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util.package import is_docker_env
 
 from .const import (
-    CONF_SOURCE,
     CONF_SOURCE_CONFIG_ENTRY_ID,
     CONF_SOURCE_DEVICE_ID,
     CONF_SOURCE_DOMAIN,
@@ -52,11 +61,24 @@ from .match import (
     IntegrationMatcher,
     ble_device_matches,
 )
-from .models import BluetoothCallback, BluetoothChange, BluetoothServiceInfoBleak
+from .models import BluetoothCallback, BluetoothCallbackReplay, BluetoothChange
 from .storage import BluetoothStorage
 from .util import async_load_history_from_system
 
 _LOGGER = logging.getLogger(__name__)
+
+# Time after start before unclaimed startup registrations are released
+EVENT_DRIVEN_CLAIM_SECONDS = 600
+
+
+@dataclass(slots=True)
+class _PendingRestore:
+    """A stored accepted advertisement waiting for its address to register."""
+
+    accepted: BluetoothServiceInfoBleak
+    connectable_pending: bool
+    cancel_heard: CALLBACK_TYPE
+    all_pending: bool = True
 
 
 class HomeAssistantBluetoothManager(BluetoothManager):
@@ -64,7 +86,13 @@ class HomeAssistantBluetoothManager(BluetoothManager):
 
     __slots__ = (
         "_callback_index",
+        "_cancel_event_driven_release",
         "_cancel_logging_listener",
+        "_event_driven_addresses",
+        "_event_driven_disappeared",
+        "_event_driven_early",
+        "_event_driven_restore",
+        "_history_loaded_time",
         "_integration_matcher",
         "hass",
         "storage",
@@ -84,6 +112,13 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         self._integration_matcher = integration_matcher
         self._callback_index = BluetoothCallbackMatcherIndex()
         self._cancel_logging_listener: CALLBACK_TYPE | None = None
+        self._event_driven_addresses: dict[str, set[object]] = {}
+        # Last advertisement of an event-driven address before it expired
+        self._event_driven_disappeared: dict[str, BluetoothServiceInfoBleak] = {}
+        self._event_driven_restore: dict[str, _PendingRestore] = {}
+        self._event_driven_early: dict[str, CALLBACK_TYPE] = {}
+        self._history_loaded_time = 0.0
+        self._cancel_event_driven_release: list[CALLBACK_TYPE] = []
         super().__init__(bluetooth_adapters, slot_manager)
         self._async_logging_changed()
 
@@ -120,6 +155,78 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         if service_info := self._all_history.get(address):
             self._async_trigger_matching_discovery(service_info)
 
+    @override
+    def async_register_event_driven(self, address: str) -> Callable[[], None]:
+        """Register an event-driven address, restoring its accepted advertisement."""
+        token = object()
+        self._event_driven_addresses.setdefault(address, set()).add(token)
+        unregister = super().async_register_event_driven(address)
+        if (release := self._event_driven_early.pop(address, None)) is not None:
+            release()
+        if (pending := self._event_driven_restore.pop(address, None)) is not None:
+            pending.cancel_heard()
+            if pending.all_pending:
+                self._all_history[address] = pending.accepted
+            if pending.connectable_pending:
+                self._connectable_history[address] = pending.accepted
+        return partial(self._async_forget_event_driven, address, token, unregister)
+
+    @hass_callback
+    def async_advertisement_restored(
+        self, service_info: BluetoothServiceInfoBleak
+    ) -> bool:
+        """Return if an advertisement was restored from before the start."""
+        return service_info.time <= self._history_loaded_time
+
+    @hass_callback
+    def _async_schedule_event_driven_release(self, hass: HomeAssistant) -> None:
+        """Release unclaimed startup registrations once integrations had time."""
+        self._cancel_event_driven_release.append(
+            async_call_later(
+                hass, EVENT_DRIVEN_CLAIM_SECONDS, self._async_release_event_driven
+            )
+        )
+
+    @hass_callback
+    def _async_release_event_driven(self, _now: datetime | None = None) -> None:
+        """Release startup registrations no integration registered again."""
+        for address, release in self._event_driven_early.items():
+            release()
+            self._event_driven_disappeared.pop(address, None)
+        self._event_driven_early.clear()
+        for pending in self._event_driven_restore.values():
+            pending.cancel_heard()
+        self._event_driven_restore.clear()
+
+    @hass_callback
+    def _async_event_driven_heard(
+        self, address: str, service_info: BluetoothServiceInfoBleak
+    ) -> None:
+        """Stop restoring a history once a new advertisement replaced it."""
+        if (pending := self._event_driven_restore.get(address)) is None:
+            return
+        # Event-driven from startup, so the manager recorded it
+        pending.all_pending = False
+        if service_info.connectable:
+            pending.connectable_pending = False
+        if not pending.connectable_pending:
+            del self._event_driven_restore[address]
+            pending.cancel_heard()
+
+    @hass_callback
+    def _async_forget_event_driven(
+        self, address: str, token: object, unregister: Callable[[], None]
+    ) -> None:
+        """Remove one event-driven registration of an address."""
+        if (tokens := self._event_driven_addresses.get(address)) is None or (
+            token not in tokens
+        ):
+            return
+        tokens.remove(token)
+        if not tokens:
+            del self._event_driven_addresses[address]
+        unregister()
+
     @hass_callback
     def async_clear_address_from_match_history(self, address: str) -> None:
         """Clear an address from the integration matcher history.
@@ -133,6 +240,7 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         """
         self._integration_matcher.async_clear_address(address)
 
+    @override
     def _discover_service_info(self, service_info: BluetoothServiceInfoBleak) -> None:
         matched_domains = self._integration_matcher.match_domains(service_info)
         if self._debug:
@@ -167,21 +275,45 @@ class HomeAssistantBluetoothManager(BluetoothManager):
                 discovery_key=discovery_key,
             )
 
+    @override
     def _address_disappeared(self, address: str) -> None:
         """Dismiss all discoveries for the given address."""
+        # Called before the address leaves the history
+        if (
+            address in self._event_driven_addresses
+            or address in self._event_driven_early
+            or address in self._event_driven_disappeared
+        ) and (service_info := self._all_history.get(address)):
+            self._event_driven_disappeared[address] = service_info
         self._integration_matcher.async_clear_address(address)
-        for flow in self.hass.config_entries.flow.async_progress_by_init_data_type(
+        self.hass.config_entries.flow.async_dismiss_discovery_flows(
             BluetoothServiceInfoBleak,
             lambda service_info: bool(service_info.address == address),
-        ):
-            self.hass.config_entries.flow.async_abort(flow["flow_id"])
+        )
 
+    @override
     async def async_setup(self) -> None:
         """Set up the bluetooth manager."""
         await super().async_setup()
         self._all_history, self._connectable_history = async_load_history_from_system(
             self._bluetooth_adapters, self.storage
         )
+        self._history_loaded_time = monotonic_time_coarse()
+        for address, accepted in self.storage.async_get_event_driven_history().items():
+            self._event_driven_early[address] = super().async_register_event_driven(
+                address
+            )
+            self._event_driven_restore[address] = _PendingRestore(
+                accepted,
+                connectable_pending=accepted.connectable,
+                cancel_heard=self.async_register_advertisement_callback(
+                    partial(self._async_event_driven_heard, address), address
+                ),
+            )
+        if self._event_driven_early:
+            self._cancel_event_driven_release.append(
+                async_at_started(self.hass, self._async_schedule_event_driven_release)
+            )
         self._cancel_logging_listener = self.hass.bus.async_listen(
             EVENT_LOGGING_CHANGED, self._async_logging_changed
         )
@@ -204,6 +336,10 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         self,
         callback: BluetoothCallback,
         matcher: BluetoothCallbackMatcher | None,
+        mode: BluetoothScanningMode = BluetoothScanningMode.ACTIVE,
+        scan_interval: float | None = None,
+        scan_duration: float | None = None,
+        replay: BluetoothCallbackReplay = BluetoothCallbackReplay.OLDEST_FIRST,
     ) -> Callable[[], None]:
         """Register a callback."""
         callback_matcher = BluetoothCallbackMatcherWithCallback(callback=callback)
@@ -218,19 +354,56 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         connectable = callback_matcher[CONNECTABLE]
         self._callback_index.add_callback_matcher(callback_matcher)
 
+        # If the matcher targets a specific address and the caller
+        # didn't explicitly ask for PASSIVE, wire it into habluetooth's
+        # active-scan scheduler so AUTO-mode scanners flip ACTIVE on
+        # demand for this device. ``scan_interval``/``scan_duration``
+        # default to habluetooth's DEFAULT_ACTIVE_SCAN_* when None.
+        cancel_active_scan: Callable[[], None] | None = None
+        if (
+            mode is not BluetoothScanningMode.PASSIVE
+            and (address := callback_matcher.get(ADDRESS)) is not None
+        ):
+            cancel_active_scan = self.async_register_active_scan(
+                address, scan_interval, scan_duration
+            )
+
         def _async_remove_callback() -> None:
             self._callback_index.remove_callback_matcher(callback_matcher)
+            if cancel_active_scan is not None:
+                cancel_active_scan()
 
+        if replay is not BluetoothCallbackReplay.DISABLED:
+            self._async_replay_history_for_callback(
+                connectable, callback, callback_matcher, replay
+            )
+        return _async_remove_callback
+
+    @hass_callback
+    def _async_replay_history_for_callback(
+        self,
+        connectable: bool,
+        callback: BluetoothCallback,
+        callback_matcher: BluetoothCallbackMatcherWithCallback,
+        replay: BluetoothCallbackReplay,
+    ) -> None:
+        """Replay history for a callback."""
         # If we have history for the subscriber, we can trigger the callback
         # immediately with the last packet so the subscriber can see the
         # device.
         history = self._connectable_history if connectable else self._all_history
-        service_infos: Iterable[BluetoothServiceInfoBleak] = []
-        if address := callback_matcher.get(ADDRESS):
+        service_infos: list[BluetoothServiceInfoBleak] = []
+        if (address := callback_matcher.get(ADDRESS)) is not None:
             if service_info := history.get(address):
                 service_infos = [service_info]
         else:
-            service_infos = history.values()
+            # Sort by time explicitly; dict insertion order is not guaranteed
+            # to match advertisement time after history is loaded from storage.
+            service_infos = sorted(
+                history.values(),
+                key=attrgetter("time"),
+                reverse=replay is BluetoothCallbackReplay.NEWEST_FIRST,
+            )
 
         for service_info in service_infos:
             if ble_device_matches(callback_matcher, service_info):
@@ -239,13 +412,27 @@ class HomeAssistantBluetoothManager(BluetoothManager):
                 except Exception:
                     _LOGGER.exception("Error in bluetooth callback")
 
-        return _async_remove_callback
-
     @hass_callback
+    @override
     def async_stop(self, event: Event | None = None) -> None:
         """Stop the Bluetooth integration at shutdown."""
         _LOGGER.debug("Stopping bluetooth manager")
+        for cancel in self._cancel_event_driven_release:
+            cancel()
         self._async_save_scanner_histories()
+        history: dict[str, BluetoothServiceInfoBleak] = {}
+        for address in self._event_driven_addresses.keys() | self._event_driven_early:
+            if service_info := self._all_history.get(
+                address
+            ) or self._event_driven_disappeared.get(address):
+                history[address] = service_info
+        # Untouched, the history still holds the older startup entry
+        history.update(
+            (address, pending.accepted)
+            for address, pending in self._event_driven_restore.items()
+            if pending.all_pending
+        )
+        self.storage.async_set_event_driven_history(history)
         super().async_stop()
         if self._cancel_logging_listener:
             self._cancel_logging_listener()
@@ -303,6 +490,7 @@ class HomeAssistantBluetoothManager(BluetoothManager):
             )
         return cancel
 
+    @override
     def async_register_scanner(
         self,
         scanner: BaseHaScanner,
@@ -340,6 +528,7 @@ class HomeAssistantBluetoothManager(BluetoothManager):
             _LOGGER.debug("Rediscover address %s", address)
             self.async_rediscover_address(address)
 
+    @override
     def on_scanner_start(self, scanner: BaseHaScanner) -> None:
         """Handle when a scanner starts.
 
@@ -354,8 +543,16 @@ class HomeAssistantBluetoothManager(BluetoothManager):
         self.async_check_scanning_mode(scanner)
 
     @hass_callback
+    def _async_scanner_config_entry_id(self, scanner: HaScanner) -> str | None:
+        """Return the id of the config entry owning a local scanner."""
+        entry = self.hass.config_entries.async_entry_for_domain_unique_id(
+            DOMAIN, scanner.source
+        )
+        return entry.entry_id if entry else None
+
+    @hass_callback
     def async_check_scanning_mode(self, scanner: HaScanner) -> None:
-        """Check if the scanner is running in passive mode when active mode is requested."""
+        """Check if scanner is in passive mode when active is requested."""
         passive_mode_issue_id = f"bluetooth_adapter_passive_mode_{scanner.source}"
 
         # Check if scanner is NOT in passive mode when active mode was requested
@@ -392,6 +589,7 @@ class HomeAssistantBluetoothManager(BluetoothManager):
                 "adapter": adapter_name,
                 "model": model or "Unknown",
             },
+            config_entry_id=self._async_scanner_config_entry_id(scanner),
         )
 
     @hass_callback
@@ -432,4 +630,5 @@ class HomeAssistantBluetoothManager(BluetoothManager):
                 "model": model or "Unknown",
                 "docs_url": "https://www.home-assistant.io/integrations/bluetooth/#additional-details-for-container",
             },
+            config_entry_id=self._async_scanner_config_entry_id(scanner),
         )

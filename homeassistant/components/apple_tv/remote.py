@@ -3,17 +3,15 @@
 import asyncio
 from collections.abc import Iterable
 import logging
-from typing import Any
+from typing import Any, override
 
 from pyatv.const import InputAction
 
 from homeassistant.components.remote import (
-    ATTR_DELAY_SECS,
-    ATTR_HOLD_SECS,
-    ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
     DEFAULT_HOLD_SECS,
     RemoteEntity,
+    RemoteServiceArgument,
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -54,23 +52,27 @@ class AppleTVRemote(AppleTVEntity, RemoteEntity):
     _attr_name = None
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if device is on."""
         return self.atv is not None
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
         await self.manager.connect()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         await self.manager.disconnect()
 
+    @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a command to one device."""
-        num_repeats = kwargs[ATTR_NUM_REPEATS]
-        delay = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
-        hold_secs = kwargs.get(ATTR_HOLD_SECS, DEFAULT_HOLD_SECS)
+        num_repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
+        delay = kwargs.get(RemoteServiceArgument.DELAY_SECS, DEFAULT_DELAY_SECS)
+        hold_secs = kwargs.get(RemoteServiceArgument.HOLD_SECS, DEFAULT_HOLD_SECS)
 
         if not self.atv:
             _LOGGER.error("Unable to send commands, not connected to %s", self.name)

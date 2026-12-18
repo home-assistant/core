@@ -1,14 +1,12 @@
 """Support for Rflink binary sensors."""
 
-from __future__ import annotations
+from typing import Any, override
 
-from typing import Any
-
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.binary_sensor import (
     DEVICE_CLASSES_SCHEMA,
-    PLATFORM_SCHEMA as BINARY_SENSOR_PLATFORM_SCHEMA,
+    DOMAIN as PLATFORM_DOMAIN,
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
@@ -27,30 +25,28 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .const import CONF_ALIASES
 from .entity import RflinkDevice
+from .utils import create_issue_platform
 
 CONF_OFF_DELAY = "off_delay"
 DEFAULT_FORCE_UPDATE = False
 
-PLATFORM_SCHEMA = BINARY_SENSOR_PLATFORM_SCHEMA.extend(
-    {
-        vol.Optional(CONF_DEVICES, default={}): {
-            cv.string: vol.Schema(
-                {
-                    vol.Optional(CONF_NAME): cv.string,
-                    vol.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
-                    vol.Optional(
-                        CONF_FORCE_UPDATE, default=DEFAULT_FORCE_UPDATE
-                    ): cv.boolean,
-                    vol.Optional(CONF_OFF_DELAY): cv.positive_int,
-                    vol.Optional(CONF_ALIASES, default=[]): vol.All(
-                        cv.ensure_list, [cv.string]
-                    ),
-                }
-            )
-        }
-    },
-    extra=vol.ALLOW_EXTRA,
-)
+RFLINK_PLATFORM = {
+    probatio.Optional(CONF_DEVICES, default={}): {
+        cv.string: probatio.Schema(
+            {
+                probatio.Optional(CONF_NAME): cv.string,
+                probatio.Optional(CONF_DEVICE_CLASS): DEVICE_CLASSES_SCHEMA,
+                probatio.Optional(
+                    CONF_FORCE_UPDATE, default=DEFAULT_FORCE_UPDATE
+                ): cv.boolean,
+                probatio.Optional(CONF_OFF_DELAY): cv.positive_int,
+                probatio.Optional(CONF_ALIASES, default=[]): probatio.All(
+                    probatio.EnsureList(), [cv.string]
+                ),
+            }
+        )
+    }
+}
 
 
 def devices_from_config(domain_config):
@@ -70,7 +66,10 @@ async def async_setup_platform(
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Set up the Rflink platform."""
-    async_add_entities(devices_from_config(config))
+    if discovery_info is None:
+        create_issue_platform(hass, PLATFORM_DOMAIN)
+        return
+    async_add_entities(devices_from_config(discovery_info))
 
 
 class RflinkBinarySensor(RflinkDevice, BinarySensorEntity, RestoreEntity):
@@ -92,6 +91,7 @@ class RflinkBinarySensor(RflinkDevice, BinarySensorEntity, RestoreEntity):
         self._delay_listener = None
         super().__init__(device_id, **kwargs)
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Restore RFLink BinarySensor state."""
         await super().async_added_to_hass()
@@ -101,6 +101,7 @@ class RflinkBinarySensor(RflinkDevice, BinarySensorEntity, RestoreEntity):
             else:
                 self._state = False
 
+    @override
     def _handle_event(self, event):
         """Domain specific event handler."""
         command = event["command"]
@@ -125,6 +126,7 @@ class RflinkBinarySensor(RflinkDevice, BinarySensorEntity, RestoreEntity):
             )
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self._state

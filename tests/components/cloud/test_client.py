@@ -1,16 +1,18 @@
 """Test the cloud.iot module."""
 
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Generator
 from datetime import timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, call, patch
 
 import aiohttp
 from aiohttp import web
 from hass_nabucasa.client import RemoteActivationNotAllowed
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import webhook
+from homeassistant.components.backup import IdleEvent
 from homeassistant.components.cloud import DOMAIN
 from homeassistant.components.cloud.client import (
     VALID_REPAIR_TRANSLATION_KEYS,
@@ -29,13 +31,13 @@ from homeassistant.components.homeassistant.exposed_entities import (
 )
 from homeassistant.const import CONTENT_TYPE_JSON, __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import mock_cloud, mock_cloud_prefs
 
-from tests.common import async_fire_time_changed
 from tests.components.alexa import test_smart_home as test_alexa
 
 
@@ -104,7 +106,6 @@ async def test_handler_google_actions(hass: HomeAssistant) -> None:
     """Test handler Google Actions."""
     hass.states.async_set("switch.test", "on", {"friendly_name": "Test switch"})
     hass.states.async_set("switch.test2", "on", {"friendly_name": "Test switch 2"})
-    hass.states.async_set("group.all_locks", "on", {"friendly_name": "Evil locks"})
 
     await mock_cloud(
         hass,
@@ -168,7 +169,7 @@ async def test_handler_google_actions_disabled(
     mock_cloud_fixture._prefs[PREF_ENABLE_GOOGLE] = False
 
     with patch("hass_nabucasa.Cloud.initialize"):
-        assert await async_setup_component(hass, "cloud", {})
+        assert await async_setup_component(hass, DOMAIN, {})
 
     reqid = "5711642932632160983"
     data = {"requestId": reqid, "inputs": [{"intent": intent}]}
@@ -190,7 +191,7 @@ async def test_handler_ice_servers(
     set_cloud_prefs: Callable[[dict[str, Any]], Coroutine[Any, Any, None]],
 ) -> None:
     """Test handler ICE servers."""
-    assert await async_setup_component(hass, "cloud", {"cloud": {}})
+    assert await async_setup_component(hass, DOMAIN, {"cloud": {}})
     await hass.async_block_till_done()
     # make sure that preferences will not be reset
     await cloud.client.prefs.async_set_username(cloud.username)
@@ -214,7 +215,7 @@ async def test_handler_ice_servers_disabled(
     set_cloud_prefs: Callable[[dict[str, Any]], Coroutine[Any, Any, None]],
 ) -> None:
     """Test handler ICE servers when user has disabled it."""
-    assert await async_setup_component(hass, "cloud", {"cloud": {}})
+    assert await async_setup_component(hass, DOMAIN, {"cloud": {}})
     await hass.async_block_till_done()
     # make sure that preferences will not be reset
     await cloud.client.prefs.async_set_username(cloud.username)
@@ -242,7 +243,7 @@ async def test_webhook_msg(
 ) -> None:
     """Test webhook msg."""
     with patch("hass_nabucasa.Cloud.initialize"):
-        setup = await async_setup_component(hass, "cloud", {"cloud": {}})
+        setup = await async_setup_component(hass, DOMAIN, {"cloud": {}})
         assert setup
     cloud = hass.data[DATA_CLOUD]
 
@@ -316,6 +317,51 @@ async def test_webhook_msg(
     assert '{"nonexisting": "payload"}' in caplog.text
 
 
+async def test_webhook_msg_local_only(hass: HomeAssistant) -> None:
+    """Test a cloudhook for a local_only webhook does not fire the handler."""
+    with patch("hass_nabucasa.Cloud.initialize"):
+        setup = await async_setup_component(hass, DOMAIN, {"cloud": {}})
+        assert setup
+    cloud = hass.data[DATA_CLOUD]
+
+    await cloud.client.prefs.async_initialize()
+    await cloud.client.prefs.async_update(
+        cloudhooks={
+            "mock-webhook-id": {
+                "webhook_id": "mock-webhook-id",
+                "cloudhook_id": "mock-cloud-id",
+            },
+        }
+    )
+
+    received = []
+
+    async def handler(
+        hass: HomeAssistant, webhook_id: str, request: web.Request
+    ) -> web.Response:
+        """Handle a webhook."""
+        received.append(request)
+        return web.json_response({"from": "handler"})
+
+    webhook.async_register(
+        hass, "test", "Test", "mock-webhook-id", handler, local_only=True
+    )
+
+    response = await cloud.client.async_webhook_message(
+        {
+            "cloudhook_id": "mock-cloud-id",
+            "body": '{"hello": "world"}',
+            "headers": {"content-type": CONTENT_TYPE_JSON},
+            "method": "POST",
+            "query": None,
+        }
+    )
+
+    assert response["status"] == 200
+    # Handler not called because cloudhooks are not considered local
+    assert len(received) == 0
+
+
 @pytest.mark.usefixtures("mock_cloud_setup", "mock_cloud_login")
 async def test_google_config_expose_entity(
     hass: HomeAssistant,
@@ -333,14 +379,13 @@ async def test_google_config_expose_entity(
     )
 
     cloud_client = hass.data[DATA_CLOUD].client
-    state = State(entity_entry.entity_id, "on")
     gconf = await cloud_client.get_google_config()
 
-    assert gconf.should_expose(state)
+    assert gconf.should_expose(entity_entry.entity_id)
 
     async_expose_entity(hass, "cloud.google_assistant", entity_entry.entity_id, False)
 
-    assert not gconf.should_expose(state)
+    assert not gconf.should_expose(entity_entry.entity_id)
 
 
 @pytest.mark.usefixtures("mock_cloud_setup", "mock_cloud_login")
@@ -410,7 +455,7 @@ async def test_login_recovers_bad_internet(
 async def test_system_msg(hass: HomeAssistant) -> None:
     """Test system msg."""
     with patch("hass_nabucasa.Cloud.initialize"):
-        setup = await async_setup_component(hass, "cloud", {"cloud": {}})
+        setup = await async_setup_component(hass, DOMAIN, {"cloud": {}})
         assert setup
     cloud = hass.data[DATA_CLOUD]
 
@@ -426,6 +471,17 @@ async def test_system_msg(hass: HomeAssistant) -> None:
     assert cloud.client.relayer_region == "xx-earth-616"
 
 
+@pytest.mark.parametrize("ssl_peer_certificate", [None, "/ssl/client_ca.pem"])
+async def test_remote_ssl_peer_certificate(
+    hass: HomeAssistant, ssl_peer_certificate: str | None
+) -> None:
+    """Test the remote connection requires the certificate the HTTP config sets."""
+    hass.http = Mock(remote_ssl_peer_certificate=ssl_peer_certificate)
+    client = CloudClient(hass, MagicMock(), None, {}, {})
+
+    assert client.remote_ssl_peer_certificate == ssl_peer_certificate
+
+
 async def test_cloud_connection_info(hass: HomeAssistant) -> None:
     """Test connection info msg."""
     with (
@@ -433,14 +489,20 @@ async def test_cloud_connection_info(hass: HomeAssistant) -> None:
         patch("uuid.UUID.hex", new_callable=PropertyMock) as hexmock,
     ):
         hexmock.return_value = "12345678901234567890"
-        setup = await async_setup_component(hass, "cloud", {"cloud": {}})
+        setup = await async_setup_component(hass, DOMAIN, {"cloud": {}})
         assert setup
     cloud = hass.data[DATA_CLOUD]
 
-    response = await cloud.client.async_cloud_connection_info({})
+    with patch(
+        "homeassistant.components.cloud.client.async_get_system_info",
+        return_value={"installation_type": "Home Assistant OS"},
+    ):
+        response = await cloud.client.async_cloud_connection_info({})
 
     assert response == {
+        "installation_type": "Home Assistant OS",
         "instance_id": "12345678901234567890",
+        "language": "en",
         "name": "test home",
         "remote": {
             "alias": None,
@@ -470,7 +532,10 @@ async def test_async_create_repair_issue_known(
         translation_key=translation_key,
         placeholders={
             "account_url": "http://example.org",
+            "body": "This version is insecure.",
+            "ca_file": "/ssl/client_ca.pem",
             "custom_domains": "example.com",
+            "title": "Update Home Assistant",
         },
         severity="warning",
     )
@@ -510,6 +575,8 @@ async def test_async_delete_repair_issue(
     issue_registry.issues[(DOMAIN, identifier)] = ir.IssueEntry(
         active=True,
         breaks_in_ha_version=None,
+        config_entry_id=None,
+        config_subentry_id=None,
         created=dt_util.utcnow(),
         data={},
         dismissed_version=None,
@@ -555,7 +622,7 @@ async def test_logged_out(
 ) -> None:
     """Test cleanup when logged out from the cloud."""
 
-    assert await async_setup_component(hass, "cloud", {"cloud": {}})
+    assert await async_setup_component(hass, DOMAIN, {"cloud": {}})
     await hass.async_block_till_done()
     await cloud.login("test-user", "test-pass")
 
@@ -591,6 +658,33 @@ async def test_remote_enable(hass: HomeAssistant) -> None:
     prefs.async_update.assert_called_once_with(remote_enabled=True)
 
 
+@pytest.mark.parametrize(
+    ("stored_domain", "expected_calls"),
+    [
+        pytest.param(None, 1, id="changed"),
+        pytest.param("example.ui.nabu.casa", 0, id="unchanged"),
+    ],
+)
+async def test_remote_backend_up_updates_remote_domain(
+    hass: HomeAssistant, stored_domain: str | None, expected_calls: int
+) -> None:
+    """Test the remote domain preference is synced when the backend is up."""
+    prefs = MagicMock(
+        async_update=AsyncMock(return_value=None), remote_domain=stored_domain
+    )
+    client = CloudClient(hass, prefs, None, {}, {})
+    client.cloud = MagicMock()
+    client.cloud.remote.instance_domain = "example.ui.nabu.casa"
+
+    client.dispatcher_message("remote_backend_up")
+    await hass.async_block_till_done()
+
+    assert (
+        prefs.async_update.call_args_list
+        == [call(remote_domain="example.ui.nabu.casa")] * expected_calls
+    )
+
+
 async def test_remote_enable_not_allowed(hass: HomeAssistant) -> None:
     """Test enabling remote UI."""
     prefs = MagicMock(
@@ -603,3 +697,231 @@ async def test_remote_enable_not_allowed(hass: HomeAssistant) -> None:
     with pytest.raises(RemoteActivationNotAllowed):
         await client.async_cloud_connect_update(True)
     prefs.async_update.assert_not_called()
+
+
+@pytest.fixture
+def mock_supervisor_client() -> Generator[AsyncMock]:
+    """Mock a Supervisor that has a Core update available."""
+    supervisor_client = AsyncMock()
+    supervisor_client.homeassistant.info.return_value = Mock(
+        update_available=True, version_latest="2099.1.0"
+    )
+    with (
+        patch("homeassistant.components.cloud.client.is_hassio", return_value=True),
+        patch(
+            "homeassistant.components.cloud.client.get_supervisor_client",
+            return_value=supervisor_client,
+        ),
+    ):
+        yield supervisor_client
+
+
+@pytest.fixture
+def mock_backup_manager() -> Generator[Mock]:
+    """Mock an idle backup manager that has a backup from before the test."""
+    backup_manager = Mock(last_event=IdleEvent())
+    backup_manager.async_get_backups = AsyncMock(
+        return_value=({"old": Mock(date="2020-01-01T10:00:00+00:00")}, {})
+    )
+    with patch(
+        "homeassistant.components.backup.async_get_manager",
+        return_value=backup_manager,
+    ):
+        yield backup_manager
+
+
+@pytest.mark.parametrize(
+    ("agents", "stored_in_cloud"),
+    [({"hassio.local": Mock()}, False), ({"cloud.cloud": Mock()}, True)],
+)
+async def test_async_update_core(
+    hass: HomeAssistant,
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
+    agents: dict[str, Mock],
+    stored_in_cloud: bool,
+) -> None:
+    """Test updating Core backs up, reports the outcome and starts the update."""
+    new_backup = Mock(backup_id="new", date="2099-01-01T10:00:00+00:00", agents=agents)
+    new_backup.name = "Automatic backup"
+    mock_backup_manager.async_get_backups.return_value[0]["new"] = new_backup
+
+    with (
+        patch(
+            "homeassistant.components.hassio.backup.backup_core_before_update"
+        ) as mock_backup,
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=True)
+        mock_update_core.assert_not_awaited()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert response == {
+        "result": "updating",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+        "backup": {
+            "backup_id": "new",
+            "name": "Automatic backup",
+            "stored_in_cloud": stored_in_cloud,
+        },
+    }
+    mock_supervisor_client.reload_updates.assert_awaited_once_with()
+    mock_backup.assert_awaited_once_with(hass)
+    mock_update_core.assert_awaited_once_with(hass, "2099.1.0", False)
+
+
+@pytest.mark.parametrize(
+    "backups", [{}, {"old": Mock(date="2020-01-01T10:00:00+00:00")}]
+)
+async def test_async_update_core_backup_not_found(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
+    backups: dict[str, Mock],
+) -> None:
+    """Test updating Core does not update when the new backup is not listed."""
+    mock_backup_manager.async_get_backups.return_value = (backups, {})
+
+    with (
+        patch("homeassistant.components.hassio.backup.backup_core_before_update"),
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=True)
+
+    assert response == {
+        "result": "backup_failed",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+        "error": "The new backup was not found",
+    }
+    mock_update_core.assert_not_called()
+
+
+@pytest.mark.parametrize("backup", [True, False])
+async def test_async_update_core_backup_manager_busy(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+    mock_backup_manager: Mock,
+    backup: bool,
+) -> None:
+    """Test updating Core does not update during backup or restore work."""
+    mock_backup_manager.last_event = Mock()
+
+    with (
+        patch(
+            "homeassistant.components.hassio.backup.backup_core_before_update"
+        ) as mock_backup,
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=backup)
+
+    assert response == {
+        "result": "busy",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+    }
+    mock_backup.assert_not_called()
+    mock_update_core.assert_not_called()
+
+
+async def test_async_reboot_host(
+    hass: HomeAssistant,
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+) -> None:
+    """Test rebooting the host reports the outcome and starts the reboot."""
+    assert await cloud.client.async_reboot_host() == {"result": "requested"}
+    mock_supervisor_client.host.reboot.assert_not_awaited()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_supervisor_client.host.reboot.assert_awaited_once_with()
+
+
+async def test_async_reboot_host_without_supervisor(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+) -> None:
+    """Test rebooting the host is not supported without the Supervisor."""
+    assert await cloud.client.async_reboot_host() == {"result": "not_supported"}
+
+
+async def test_async_update_core_without_backup(
+    hass: HomeAssistant,
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+) -> None:
+    """Test updating Core without a backup."""
+    with (
+        patch(
+            "homeassistant.components.hassio.backup.backup_core_before_update"
+        ) as mock_backup,
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=False)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert response == {
+        "result": "updating",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+    }
+    mock_backup.assert_not_called()
+    mock_update_core.assert_awaited_once_with(hass, "2099.1.0", False)
+
+
+async def test_async_update_core_up_to_date(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+) -> None:
+    """Test updating Core does nothing when Core is up to date."""
+    mock_supervisor_client.homeassistant.info.return_value.update_available = False
+
+    with patch("homeassistant.components.cloud.client.update_core") as mock_update_core:
+        response = await cloud.client.async_update_core(backup=True)
+
+    assert response == {"result": "up_to_date", "version": HA_VERSION}
+    mock_supervisor_client.reload_updates.assert_awaited_once_with()
+    mock_update_core.assert_not_called()
+
+
+async def test_async_update_core_backup_failed(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+    mock_supervisor_client: AsyncMock,
+) -> None:
+    """Test updating Core does not update when the backup fails."""
+    with (
+        patch(
+            "homeassistant.components.hassio.backup.backup_core_before_update",
+            side_effect=HomeAssistantError("Error creating backup: boom"),
+        ),
+        patch("homeassistant.components.cloud.client.update_core") as mock_update_core,
+    ):
+        response = await cloud.client.async_update_core(backup=True)
+
+    assert response == {
+        "result": "backup_failed",
+        "version": HA_VERSION,
+        "version_latest": "2099.1.0",
+        "error": "Error creating backup: boom",
+    }
+    mock_update_core.assert_not_called()
+
+
+async def test_async_update_core_without_supervisor(
+    cloud: MagicMock,
+    mock_cloud_setup: None,
+) -> None:
+    """Test updating Core is not supported without the Supervisor."""
+    assert await cloud.client.async_update_core(backup=True) == {
+        "result": "not_supported",
+        "version": HA_VERSION,
+    }

@@ -1,6 +1,6 @@
 """Support for Fujitsu HVAC devices that use the Ayla Iot platform."""
 
-from typing import Any
+from typing import Any, override
 
 from ayla_iot_unofficial.fujitsu_hvac import (
     Capability,
@@ -22,10 +22,11 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_HALVES, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.const import PRECISION_HALVES, UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FGLairConfigEntry, FGLairCoordinator
@@ -65,16 +66,27 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up one Fujitsu HVAC device."""
-    async_add_entities(
-        FGLairDevice(entry.runtime_data, device)
-        for device in entry.runtime_data.data.values()
-    )
+    coordinator = entry.runtime_data
+    known_devices: set[str] = set()
+
+    @callback
+    def _add_new_devices() -> None:
+        new_devices = [
+            device
+            for serial, device in coordinator.data.items()
+            if serial not in known_devices
+        ]
+        known_devices.update(device.device_serial_number for device in new_devices)
+        async_add_entities(FGLairDevice(coordinator, device) for device in new_devices)
+
+    _add_new_devices()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_devices))
 
 
 class FGLairDevice(FGLairEntity, ClimateEntity):
     """Represent a Fujitsu HVAC device."""
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_HALVES
     _attr_target_temperature_step = 0.5
     _attr_name = None
@@ -100,28 +112,33 @@ class FGLairDevice(FGLairEntity, ClimateEntity):
         self._set_attr()
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the device is available."""
         return super().available and self.coordinator_context in self.coordinator.data
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set Fan mode."""
         await self.device.async_set_fan_speed(HA_TO_FUJI_FAN[fan_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set HVAC mode."""
         await self.device.async_set_op_mode(HA_TO_FUJI_HVAC[hvac_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set swing mode."""
         await self.device.async_set_swing_mode(HA_TO_FUJI_SWING[swing_mode])
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self.device.async_set_set_temp(temperature)
         await self.coordinator.async_request_refresh()
@@ -148,9 +165,11 @@ class FGLairDevice(FGLairEntity, ClimateEntity):
             ]
             self._attr_min_temp = self.device.temperature_range[0]
             self._attr_max_temp = self.device.temperature_range[1]
-            self._attr_current_temperature = self.device.sensed_temp
-            self._attr_target_temperature = self.device.set_temp
+            self._attr_native_current_temperature = self.device.sensed_temp
+            self._attr_native_target_temperature = self.device.set_temp
 
+    @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         self._set_attr()
         super()._handle_coordinator_update()

@@ -1,6 +1,6 @@
 """Tests config_flow."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from unittest.mock import patch
@@ -9,6 +9,7 @@ from asyncssh import KeyImportError, generate_private_key
 from asyncssh.misc import PermissionDenied
 from asyncssh.sftp import SFTPNoSuchFile, SFTPPermissionDenied
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sftp_storage.config_flow import (
     SFTPStorageInvalidPrivateKey,
@@ -16,27 +17,23 @@ from homeassistant.components.sftp_storage.config_flow import (
 )
 from homeassistant.components.sftp_storage.const import (
     CONF_BACKUP_LOCATION,
-    CONF_HOST,
-    CONF_PASSWORD,
     CONF_PRIVATE_KEY_FILE,
-    CONF_USERNAME,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.storage import STORAGE_DIR
 
 from .conftest import USER_INPUT, SSHClientConnectionMock
 
-from tests.common import MockConfigEntry
-
 type ComponentSetup = Callable[[], Awaitable[None]]
 
 
 @pytest.fixture
-def mock_process_uploaded_file(hass: HomeAssistant):
-    """Mocks ability to process uploaded private key."""
+def mock_process_uploaded_file(hass: HomeAssistant) -> Generator[str]:
+    """Mock processing an uploaded private key and return the saved key path."""
     # Ensure .storage directory exists, as it would in a real HA instance
     Path(hass.config.path(STORAGE_DIR)).mkdir(parents=True, exist_ok=True)
     with (
@@ -51,7 +48,7 @@ def mock_process_uploaded_file(hass: HomeAssistant):
         f.flush()
         mock_process_uploaded_file.return_value.__enter__.return_value = f.name
         mock_shutil_move.return_value = f.name
-        yield
+        yield f.name
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -128,14 +125,12 @@ async def test_config_flow_exceptions(
     exception_type: Exception,
     error_base: str,
     hass: HomeAssistant,
-    config_entry: MockConfigEntry,
     mock_ssh_connection: SSHClientConnectionMock,
 ) -> None:
-    """Test successful failure of already added config entry."""
+    """Test config flow errors and recovering from them."""
 
     mock_ssh_connection._sftp._mock_chdir.side_effect = exception_type("Error message.")
 
-    # config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -148,26 +143,19 @@ async def test_config_flow_exceptions(
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] and result["errors"]["base"] == error_base
 
-    # Recover from the error
     mock_ssh_connection._sftp._mock_chdir.side_effect = None
-
-    config_entry.add_to_hass(hass)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_USER}
-    )
-    assert result["step_id"] == "user"
-
+    # The uploaded key file is removed after an error, so recover with the password
+    user_input = USER_INPUT.copy()
+    del user_input[CONF_PRIVATE_KEY_FILE]
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], USER_INPUT
+        result["flow_id"], user_input
     )
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.usefixtures("current_request_with_host")
 @pytest.mark.usefixtures("mock_process_uploaded_file")
+@pytest.mark.usefixtures("mock_ssh_connection")
 async def test_config_entry_error(hass: HomeAssistant) -> None:
     """Test config flow with raised `KeyImportError`."""
 
@@ -195,6 +183,11 @@ async def test_config_entry_error(hass: HomeAssistant) -> None:
         result["flow_id"], user_input
     )
     assert "errors" in result and result["errors"]["base"] == "key_or_password_needed"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.usefixtures("current_request_with_host")
@@ -227,3 +220,122 @@ async def test_relative_backup_location_rejected(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_reconfigure_keeps_credentials(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test changing the username while keeping the password and private key."""
+    config_entry.add_to_hass(hass)
+    old_data = dict(config_entry.data)
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "new_user"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.title == "new_user@127.0.0.1"
+    assert config_entry.data == {**old_data, CONF_USERNAME: "new_user"}
+    assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+
+
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_reconfigure_new_password(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that a new password replaces the password and private key."""
+    config_entry.add_to_hass(hass)
+    old_key_file = Path(config_entry.data[CONF_PRIVATE_KEY_FILE])
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_USERNAME: "username", CONF_PASSWORD: "new_password"},
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_PASSWORD] == "new_password"
+    assert CONF_PRIVATE_KEY_FILE not in config_entry.data
+    assert config_entry.data[CONF_HOST] == "127.0.0.1"
+    assert config_entry.data[CONF_BACKUP_LOCATION] == "/backup_location"
+    assert not old_key_file.exists()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+@pytest.mark.usefixtures("mock_process_uploaded_file")
+@pytest.mark.usefixtures("mock_ssh_connection")
+async def test_reconfigure_new_private_key(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test that a new private key replaces the password and old key file."""
+    config_entry.add_to_hass(hass)
+    old_key_file = Path(config_entry.data[CONF_PRIVATE_KEY_FILE])
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_USERNAME: "username",
+            CONF_PRIVATE_KEY_FILE: USER_INPUT[CONF_PRIVATE_KEY_FILE],
+        },
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert CONF_PASSWORD not in config_entry.data
+    assert config_entry.data[CONF_PRIVATE_KEY_FILE] != str(old_key_file)
+    assert not old_key_file.exists()
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_reconfigure_error_keeps_current_key(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_ssh_connection: SSHClientConnectionMock,
+    mock_process_uploaded_file: str,
+) -> None:
+    """Test that a failed reconfigure keeps the entry and its key file."""
+    config_entry.add_to_hass(hass)
+    old_data = dict(config_entry.data)
+    mock_ssh_connection._sftp._mock_chdir.side_effect = PermissionDenied("Denied")
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "new_user"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "permission_denied"}
+    assert config_entry.data == old_data
+    assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+
+    # A new key that fails is removed again, the current one stays
+    new_key_file = Path(mock_process_uploaded_file)
+    assert new_key_file.exists()
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_USERNAME: "new_user",
+            CONF_PRIVATE_KEY_FILE: USER_INPUT[CONF_PRIVATE_KEY_FILE],
+        },
+    )
+    assert result["errors"] == {"base": "permission_denied"}
+    assert config_entry.data == old_data
+    assert Path(old_data[CONF_PRIVATE_KEY_FILE]).exists()
+    assert not new_key_file.exists()
+
+    mock_ssh_connection._sftp._mock_chdir.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: "new_user"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {**old_data, CONF_USERNAME: "new_user"}

@@ -1,8 +1,6 @@
 """Integration for Redgtech switches."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from redgtech_api.api import RedgtechAuthError, RedgtechConnectionError
 
@@ -46,7 +44,6 @@ class RedgtechSwitch(CoordinatorEntity[RedgtechDataUpdateCoordinator], SwitchEnt
     ) -> None:
         """Initialize the switch."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.device = device
         self._attr_unique_id = device.unique_id
         self._attr_device_info = DeviceInfo(
@@ -56,6 +53,7 @@ class RedgtechSwitch(CoordinatorEntity[RedgtechDataUpdateCoordinator], SwitchEnt
         )
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if the switch is on."""
         if device := self.coordinator.data.get(self.device.unique_id):
@@ -86,10 +84,12 @@ class RedgtechSwitch(CoordinatorEntity[RedgtechDataUpdateCoordinator], SwitchEnt
 
         await self.coordinator.async_refresh()
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         await self._set_state(True)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         await self._set_state(False)

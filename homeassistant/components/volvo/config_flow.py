@@ -1,22 +1,22 @@
 """Config flow for Volvo."""
 
-from __future__ import annotations
-
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import logging
-from typing import Any
+from typing import Any, override
 
-import voluptuous as vol
+import probatio
 from volvocarsapi.api import VolvoCarsApi
+from volvocarsapi.auth import get_volvoid_server
 from volvocarsapi.models import VolvoApiException, VolvoCarsVehicle
-from volvocarsapi.scopes import ALL_SCOPES
+from volvocarsapi.scopes import ALL_SCOPES, VEHICLE_APIS, get_scopes
+from yarl import URL
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigFlowResult,
 )
-from homeassistant.const import CONF_ACCESS_TOKEN, CONF_API_KEY, CONF_NAME, CONF_TOKEN
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_API_KEY, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHandler
@@ -30,7 +30,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import ConfigFlowVolvoAuth
-from .const import CONF_VIN, DOMAIN, MANUFACTURER
+from .const import CONF_VIN, DOMAIN, MANUFACTURER, VOLVO_DEV_PORTAL_URL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,18 +55,31 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         self._vehicles: list[VolvoCarsVehicle] = []
         self._config_data: dict = {}
 
-    @property
-    def extra_authorize_data(self) -> dict:
-        """Extra data that needs to be appended to the authorize url."""
-        return super().extra_authorize_data | {
-            "scope": " ".join(ALL_SCOPES),
-        }
+    @override
+    async def async_generate_authorize_url(self) -> str:
+        """Generate a url for the user to authorize."""
+        url = URL(await super().async_generate_authorize_url())
+        scopes: Sequence[str] = ALL_SCOPES
+
+        # Read client ID from the URL so we can support both
+        # local credentials and Home Assistant's account linking.
+        if client_id := url.query.get("client_id"):
+            server = get_volvoid_server(client_id)
+            scopes = (
+                ALL_SCOPES
+                if server.legacy
+                else get_scopes(VEHICLE_APIS, restricted=True)
+            )
+
+        return str(url.update_query(scope=" ".join(scopes)))
 
     @property
+    @override
     def logger(self) -> logging.Logger:
         """Return logger."""
         return _LOGGER
 
+    @override
     async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
         """Create an entry for the flow."""
         self._config_data |= (self.init_data or {}) | data
@@ -89,7 +102,7 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(
                 step_id="reauth_confirm",
-                description_placeholders={CONF_NAME: self._get_reauth_entry().title},
+                description_placeholders={"name": self._get_reauth_entry().title},
             )
         return await self.async_step_user()
 
@@ -120,7 +133,11 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 return await self.async_step_vin()
 
         if user_input is None:
-            if self.source == SOURCE_REAUTH:
+            if self.source == SOURCE_REAUTH and self._is_credential_changed():
+                # Chances are high that when changing Volvo API app, a new API
+                # key is needed as well.
+                user_input = {}
+            elif self.source == SOURCE_REAUTH:
                 user_input = self._config_data
                 api = _create_volvo_cars_api(
                     self.hass,
@@ -132,9 +149,10 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 # form. If it is, skip this step and go directly to the next step.
                 try:
                     await self._async_load_vehicles(api)
-                    return await self.async_step_vin()
                 except VolvoApiException:
                     pass
+                else:
+                    return await self.async_step_vin()
 
             elif self.source == SOURCE_RECONFIGURE:
                 user_input = self._config_data = dict(
@@ -144,9 +162,9 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
                 user_input = {}
 
         schema = self.add_suggested_values_to_schema(
-            vol.Schema(
+            probatio.Schema(
                 {
-                    vol.Required(CONF_API_KEY): TextSelector(
+                    probatio.Required(probatio.Secret(CONF_API_KEY)): TextSelector(
                         TextSelectorConfig(
                             type=TextSelectorType.TEXT, autocomplete="password"
                         )
@@ -162,9 +180,7 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
             step_id="api_key",
             data_schema=schema,
             errors=errors,
-            description_placeholders={
-                "volvo_dev_portal": "https://developer.volvocars.com/account/#your-api-applications"
-            },
+            description_placeholders={"volvo_dev_portal": VOLVO_DEV_PORTAL_URL},
         )
 
     async def async_step_vin(
@@ -192,9 +208,9 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         if len(self._vehicles) == 0:
             errors[CONF_VIN] = "no_vehicles"
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(CONF_VIN): SelectSelector(
+                probatio.Required(CONF_VIN): SelectSelector(
                     SelectSelectorConfig(
                         options=[
                             SelectOptionDict(
@@ -235,6 +251,11 @@ class VolvoOAuth2FlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
             title=f"{MANUFACTURER} {vin}",
             data=self._config_data,
         )
+
+    def _is_credential_changed(self) -> bool:
+        new_implementation: str = self._config_data["auth_implementation"]
+        old_implementation: str = self._get_reauth_entry().data["auth_implementation"]
+        return new_implementation != old_implementation
 
     async def _async_load_vehicles(self, api: VolvoCarsApi) -> None:
         self._vehicles = []

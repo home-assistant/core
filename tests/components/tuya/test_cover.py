@@ -1,31 +1,25 @@
 """Test Tuya cover platform."""
 
-from __future__ import annotations
-
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceNotSupported
@@ -33,10 +27,15 @@ from homeassistant.helpers import entity_registry as er
 
 from . import initialize_entry
 
-from tests.common import MockConfigEntry, snapshot_platform
+
+@pytest.fixture(autouse=True)
+def platform_autouse():
+    """Platform fixture."""
+    with patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER]):
+        yield
 
 
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
+@pytest.mark.usefixtures("no_quirk")
 async def test_platform_setup_and_discovery(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -57,7 +56,7 @@ async def test_platform_setup_and_discovery(
         (
             "cl_zah67ekd",
             "cover.kitchen_blinds_curtain",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             [
                 {"code": "percent_control", "value": 0},
@@ -66,7 +65,7 @@ async def test_platform_setup_and_discovery(
         (
             "cl_zah67ekd",
             "cover.kitchen_blinds_curtain",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             [
                 {"code": "percent_control", "value": 100},
@@ -75,9 +74,9 @@ async def test_platform_setup_and_discovery(
         (
             "cl_zah67ekd",
             "cover.kitchen_blinds_curtain",
-            SERVICE_SET_COVER_POSITION,
+            CoverService.SET_POSITION,
             {
-                ATTR_POSITION: 25,
+                CoverServiceArgument.POSITION: 25,
             },
             [
                 {"code": "percent_control", "value": 75},
@@ -86,7 +85,7 @@ async def test_platform_setup_and_discovery(
         (
             "cl_n3xgr5pdmpinictg",
             "cover.estore_sala_curtain",
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             [
                 {"code": "control", "value": "open"},
@@ -95,7 +94,7 @@ async def test_platform_setup_and_discovery(
         (
             "cl_n3xgr5pdmpinictg",
             "cover.estore_sala_curtain",
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             [
                 {"code": "control", "value": "close"},
@@ -104,7 +103,7 @@ async def test_platform_setup_and_discovery(
         (
             "cl_n3xgr5pdmpinictg",
             "cover.estore_sala_curtain",
-            SERVICE_STOP_COVER,
+            CoverService.STOP,
             {},
             [
                 {"code": "control", "value": "stop"},
@@ -112,7 +111,6 @@ async def test_platform_setup_and_discovery(
         ),
     ],
 )
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
 async def test_action(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -132,7 +130,7 @@ async def test_action(
         COVER_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             **service_data,
         },
         blocking=True,
@@ -154,7 +152,6 @@ async def test_action(
         (50, 25),
     ],
 )
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
 async def test_percent_state_on_cover(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -173,7 +170,7 @@ async def test_percent_state_on_cover(
 
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
-    assert state.attributes[ATTR_CURRENT_POSITION] == percent_state
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == percent_state
 
 
 @pytest.mark.parametrize(
@@ -195,10 +192,10 @@ async def test_set_tilt_position_not_supported(
     with pytest.raises(ServiceNotSupported):
         await hass.services.async_call(
             COVER_DOMAIN,
-            SERVICE_SET_COVER_TILT_POSITION,
+            CoverService.SET_TILT_POSITION,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_TILT_POSITION: 50,
+                TargetKey.ENTITY_ID: entity_id,
+                CoverServiceArgument.TILT_POSITION: 50,
             },
             blocking=True,
         )
@@ -218,7 +215,6 @@ async def test_set_tilt_position_not_supported(
         (100, "open", 100),
     ],
 )
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
 async def test_clkg_wltqkykhni0papzj_state(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -242,7 +238,10 @@ async def test_clkg_wltqkykhni0papzj_state(
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 @pytest.mark.parametrize(
@@ -253,21 +252,21 @@ async def test_clkg_wltqkykhni0papzj_state(
     ("service_name", "service_kwargs", "expected_commands"),
     [
         (
-            SERVICE_OPEN_COVER,
+            CoverService.OPEN,
             {},
             [
                 {"code": "percent_control", "value": 100},
             ],
         ),
         (
-            SERVICE_SET_COVER_POSITION,
-            {ATTR_POSITION: 25},
+            CoverService.SET_POSITION,
+            {CoverServiceArgument.POSITION: 25},
             [
                 {"code": "percent_control", "value": 25},
             ],
         ),
         (
-            SERVICE_CLOSE_COVER,
+            CoverService.CLOSE,
             {},
             [
                 {"code": "percent_control", "value": 0},
@@ -275,7 +274,6 @@ async def test_clkg_wltqkykhni0papzj_state(
         ),
     ],
 )
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
 async def test_clkg_wltqkykhni0papzj_action(
     hass: HomeAssistant,
     mock_manager: Manager,
@@ -299,7 +297,7 @@ async def test_clkg_wltqkykhni0papzj_action(
     await hass.services.async_call(
         COVER_DOMAIN,
         service_name,
-        {ATTR_ENTITY_ID: entity_id, **service_kwargs},
+        {TargetKey.ENTITY_ID: entity_id, **service_kwargs},
         blocking=True,
     )
 
@@ -321,7 +319,6 @@ async def test_clkg_wltqkykhni0papzj_action(
         ("close", STATE_CLOSED),
     ],
 )
-@patch("homeassistant.components.tuya.PLATFORMS", [Platform.COVER])
 async def test_cl_n3xgr5pdmpinictg_state(
     hass: HomeAssistant,
     mock_manager: Manager,

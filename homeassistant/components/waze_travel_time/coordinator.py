@@ -1,25 +1,34 @@
 """The Waze Travel Time data coordinator."""
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import Literal
+from math import ceil, floor
+from typing import Literal, override
 
+import httpx2
 from pywaze.route_calculator import CalcRoutesResponse, WazeRouteCalculator, WRCError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfLength
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.issue_registry import (
+    IssueSeverity,
+    async_create_issue,
+    async_delete_issue,
+)
 from homeassistant.helpers.location import find_coordinates
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.unit_conversion import DistanceConverter
 
 from .const import (
     CONF_AVOID_FERRIES,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
+    CONF_BASE_COORDINATES,
     CONF_DESTINATION,
     CONF_EXCL_FILTER,
     CONF_INCL_FILTER,
@@ -30,12 +39,21 @@ from .const import (
     CONF_VEHICLE_TYPE,
     DOMAIN,
     IMPERIAL_UNITS,
-    SEMAPHORE,
+    MIN_UPDATE_INTERVAL_MINUTES,
+    ROUTING_QUOTA_RESERVE,
+    ROUTING_QUOTA_WINDOW_MINUTES,
+    ROUTING_REQUEST_QUOTA,
+    SEMAPHORE_KEY,
 )
+from .helpers import base_coordinates_to_tuple
 
 _LOGGER = logging.getLogger(__name__)
 
-SCAN_INTERVAL = timedelta(minutes=5)
+POLLING_COORDINATORS: HassKey[set[WazeTravelTimeCoordinator]] = HassKey(
+    f"{DOMAIN}_polling_coordinators"
+)
+
+type WazeTravelTimeConfigEntry = ConfigEntry[WazeTravelTimeCoordinator]
 
 SECONDS_BETWEEN_API_CALLS = 0.5
 
@@ -53,6 +71,7 @@ async def async_get_travel_times(
     incl_filters: Collection[str] | None = None,
     excl_filters: Collection[str] | None = None,
     time_delta: int = 0,
+    base_coordinates: tuple[float, float] | None = None,
 ) -> list[CalcRoutesResponse]:
     """Get all available routes."""
 
@@ -77,6 +96,7 @@ async def async_get_travel_times(
             real_time=realtime,
             alternatives=3,
             time_delta=time_delta,
+            base_coords=base_coordinates,
         )
 
         if len(routes) < 1:
@@ -96,7 +116,8 @@ async def async_get_travel_times(
             )
             if not should_include:
                 _LOGGER.debug(
-                    "Excluding route [%s], because no inclusive filter matched any streetname",
+                    "Excluding route [%s], because no"
+                    " inclusive filter matched any streetname",
                     route.name,
                 )
                 return False
@@ -111,7 +132,9 @@ async def async_get_travel_times(
                 for excl_filter in excl_filters:
                     if excl_filter == street_name:
                         _LOGGER.debug(
-                            "Excluding route, because exclusive filter [%s] matched streetname: %s",
+                            "Excluding route, because"
+                            " exclusive filter [%s]"
+                            " matched streetname: %s",
                             excl_filter,
                             route.name,
                         )
@@ -141,7 +164,15 @@ async def async_get_travel_times(
             ]
 
     except WRCError as exp:
-        raise UpdateFailed(f"Error on retrieving data: {exp}") from exp
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="update_error",
+        ) from exp
+    except httpx2.RequestError as exp:
+        raise UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="connection_error",
+        ) from exp
 
     else:
         return filtered_routes
@@ -161,12 +192,12 @@ class WazeTravelTimeData:
 class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
     """Waze Travel Time DataUpdateCoordinator."""
 
-    config_entry: ConfigEntry
+    config_entry: WazeTravelTimeConfigEntry
 
     def __init__(
         self,
         hass: HomeAssistant,
-        config_entry: ConfigEntry,
+        config_entry: WazeTravelTimeConfigEntry,
         client: WazeRouteCalculator,
     ) -> None:
         """Initialize."""
@@ -175,12 +206,90 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
             _LOGGER,
             name=DOMAIN,
             config_entry=config_entry,
-            update_interval=SCAN_INTERVAL,
+            update_interval=timedelta(minutes=MIN_UPDATE_INTERVAL_MINUTES),
         )
         self.client = client
         self._origin = config_entry.data[CONF_ORIGIN]
         self._destination = config_entry.data[CONF_DESTINATION]
 
+    @callback
+    @override
+    def async_add_listener(
+        self, update_callback: CALLBACK_TYPE, context: object = None
+    ) -> Callable[[], None]:
+        """Update intervals when this coordinator starts calling the API."""
+        remove_listener = super().async_add_listener(update_callback, context)
+        if not self.config_entry.pref_disable_polling:
+            coordinators = self.hass.data.setdefault(POLLING_COORDINATORS, set())
+            if self not in coordinators:
+                coordinators.add(self)
+                self._async_update_intervals()
+        return remove_listener
+
+    @callback
+    @override
+    def _unschedule_refresh(self) -> None:
+        """Update intervals when this coordinator stops calling the API."""
+        super()._unschedule_refresh()
+        self._async_remove_polling_coordinator()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Update intervals when the config_entry is unloaded or setup fails."""
+        await super().async_shutdown()
+        self._async_remove_polling_coordinator()
+
+    @callback
+    def _async_remove_polling_coordinator(self) -> None:
+        """Remove this coordinator from the interval calculation."""
+        if coordinators := self.hass.data.get(POLLING_COORDINATORS):
+            coordinators.discard(self)
+            self._async_update_intervals()
+
+    @callback
+    def _async_update_intervals(self) -> None:
+        """Apply the shared routing budget to all automatically polled routes.
+
+        Automatic polling reserves 10% of an empirically observed routing quota per
+        public IP. Each route update makes one routing request, including alternatives.
+        Manual refreshes, get_travel_times service calls, startup requests, and other
+        consumers sharing the public IP can still exhaust the quota. Dynamic intervals
+        are preventive and do not guarantee protection against 429 responses.
+        """
+        coordinators = self.hass.data[POLLING_COORDINATORS]
+        request_budget = ROUTING_REQUEST_QUOTA * (1 - ROUTING_QUOTA_RESERVE)
+        if len(coordinators) > request_budget:
+            async_create_issue(
+                self.hass,
+                DOMAIN,
+                "too_many_polling_routes",
+                is_fixable=False,
+                severity=IssueSeverity.WARNING,
+                translation_key="too_many_polling_routes",
+                translation_placeholders={"max_routes": str(floor(request_budget))},
+                learn_more_url="https://www.home-assistant.io/integrations/waze_travel_time/#defining-a-custom-polling-interval",
+            )
+        else:
+            async_delete_issue(self.hass, DOMAIN, "too_many_polling_routes")
+
+        if not coordinators:
+            return
+
+        polling_rounds = floor(request_budget / len(coordinators))
+        if polling_rounds > 0:
+            # Keep another round beyond the window boundary, allowing for timer rounding.
+            minutes = floor(ROUTING_QUOTA_WINDOW_MINUTES / polling_rounds) + 1
+        else:
+            minutes = ceil(
+                ROUTING_QUOTA_WINDOW_MINUTES * len(coordinators) / request_budget
+            )
+        interval = timedelta(minutes=max(MIN_UPDATE_INTERVAL_MINUTES, minutes))
+        for coordinator in coordinators:
+            if coordinator.update_interval != interval:
+                coordinator.update_interval = interval
+                coordinator._schedule_refresh()  # noqa: SLF001
+
+    @override
     async def _async_update_data(self) -> WazeTravelTimeData:
         """Get the latest data from Waze."""
         origin_coordinates = find_coordinates(self.hass, self._origin)
@@ -192,10 +301,13 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
             self._origin,
             self._destination,
         )
-        await self.hass.data[DOMAIN][SEMAPHORE].acquire()
+        await self.hass.data[SEMAPHORE_KEY].acquire()
         try:
             if origin_coordinates is None or destination_coordinates is None:
-                raise UpdateFailed("Unable to determine origin or destination")
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="unknown_origin_or_destination",
+                )
 
             # Grab options on every update
             incl_filter = self.config_entry.options[CONF_INCL_FILTER]
@@ -211,6 +323,9 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
                 timedelta(**self.config_entry.options[CONF_TIME_DELTA]).total_seconds()
                 / 60
             )
+            base_coordinates = base_coordinates_to_tuple(
+                self.config_entry.options.get(CONF_BASE_COORDINATES)
+            )
 
             routes = await async_get_travel_times(
                 self.client,
@@ -225,6 +340,7 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
                 incl_filter,
                 excl_filter,
                 time_delta,
+                base_coordinates,
             )
             if len(routes) < 1:
                 travel_data = WazeTravelTimeData(
@@ -249,6 +365,6 @@ class WazeTravelTimeCoordinator(DataUpdateCoordinator[WazeTravelTimeData]):
             await asyncio.sleep(SECONDS_BETWEEN_API_CALLS)
 
         finally:
-            self.hass.data[DOMAIN][SEMAPHORE].release()
+            self.hass.data[SEMAPHORE_KEY].release()
 
         return travel_data

@@ -1,7 +1,5 @@
 """Voice over IP (VoIP) implementation."""
 
-from __future__ import annotations
-
 import asyncio
 from functools import partial
 import logging
@@ -17,6 +15,7 @@ from voip_utils import (
     VoipDatagramProtocol,
 )
 
+from homeassistant.components import conversation
 from homeassistant.components.assist_pipeline import (
     Pipeline,
     PipelineNotFound,
@@ -24,7 +23,7 @@ from homeassistant.components.assist_pipeline import (
     select as pipeline_select,
 )
 from homeassistant.const import __version__
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 from .const import CHANNELS, DOMAIN, RATE, RTP_AUDIO_SETTINGS, WIDTH
 
@@ -32,6 +31,24 @@ if TYPE_CHECKING:
     from .devices import VoIPDevices
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@callback
+def _pipeline_handles_audio(hass: HomeAssistant, pipeline: Pipeline) -> bool:
+    """Return whether the pipeline can hear the caller and speak a response."""
+    if pipeline.stt_engine is not None and pipeline.tts_engine is not None:
+        return True
+
+    # A conversation entity that hears and speaks itself runs without engines,
+    # but not with only one
+    if pipeline.stt_engine is not None or pipeline.tts_engine is not None:
+        return False
+    agent_info = conversation.async_get_agent_info(hass, pipeline.conversation_engine)
+    return (
+        agent_info is not None
+        and agent_info.supports_audio_input
+        and agent_info.supports_audio_output
+    )
 
 
 def make_protocol(
@@ -49,11 +66,7 @@ def make_protocol(
     except PipelineNotFound:
         pipeline = None
 
-    if (
-        (pipeline is None)
-        or (pipeline.stt_engine is None)
-        or (pipeline.tts_engine is None)
-    ):
+    if pipeline is None or not _pipeline_handles_audio(hass, pipeline):
         # Play pre-recorded message instead of failing
         return PreRecordMessageProtocol(
             hass,
@@ -65,8 +78,7 @@ def make_protocol(
     if (protocol := voip_device.protocol) is None:
         raise ValueError("VoIP satellite not found")
 
-    protocol._rtp_input.opus_payload_type = call_info.opus_payload_type  # noqa: SLF001
-    protocol._rtp_output.opus_payload_type = call_info.opus_payload_type  # noqa: SLF001
+    protocol.opus_payload_type = call_info.opus_payload_type
 
     protocol.rtcp_state = rtcp_state
     if protocol.rtcp_state is not None:
@@ -150,11 +162,6 @@ class PreRecordMessageProtocol(RtpDatagramProtocol):
         if self.transport is None:
             return
 
-        if self._audio_bytes is None:
-            # 16Khz, 16-bit mono audio message
-            file_path = Path(__file__).parent / self.file_name
-            self._audio_bytes = file_path.read_bytes()
-
         if self._audio_task is None:
             self._audio_task = self.hass.async_create_background_task(
                 self._play_message(),
@@ -162,6 +169,11 @@ class PreRecordMessageProtocol(RtpDatagramProtocol):
             )
 
     async def _play_message(self) -> None:
+        if self._audio_bytes is None:
+            _LOGGER.debug("Loading audio from file %s", self.file_name)
+            self._audio_bytes = await self._load_audio()
+            _LOGGER.debug("Read %s bytes", len(self._audio_bytes))
+
         await self.hass.async_add_executor_job(
             partial(
                 self.send_audio,
@@ -175,3 +187,8 @@ class PreRecordMessageProtocol(RtpDatagramProtocol):
 
         # Allow message to play again
         self._audio_task = None
+
+    async def _load_audio(self) -> bytes:
+        # 16Khz, 16-bit mono audio message
+        file_path = Path(__file__).parent / self.file_name
+        return await self.hass.async_add_executor_job(file_path.read_bytes)

@@ -1,19 +1,19 @@
 """Config flow for Airthings BlE integration."""
 
-from __future__ import annotations
-
 import dataclasses
 import logging
-from typing import Any
+import struct
+from typing import Any, override
 
 from airthings_ble import (
     AirthingsBluetoothDeviceData,
     AirthingsDevice,
+    DisconnectedError,
     UnsupportedDeviceError,
 )
 from bleak import BleakError
 from habluetooth import BluetoothServiceInfoBleak
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
@@ -63,6 +63,7 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Airthings BLE."""
 
     VERSION = 1
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -81,23 +82,20 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
 
         try:
             device = await data.update_device(ble_device)
-        except BleakError as err:
-            _LOGGER.error(
-                "Error connecting to and getting data from %s: %s",
-                discovery_info.address,
-                err,
-            )
+        except (BleakError, DisconnectedError, OSError) as err:
             raise AirthingsDeviceUpdateError("Failed getting device data") from err
         except UnsupportedDeviceError:
             _LOGGER.debug("Skipping unsupported device: %s", discovery_info.name)
             raise
-        except Exception as err:
+        except (ValueError, struct.error) as err:
             _LOGGER.error(
-                "Unknown error occurred from %s: %s", discovery_info.address, err
+                "Invalid Airthings data (%s)",
+                "struct.error" if isinstance(err, struct.error) else type(err).__name__,
             )
             raise
         return device
 
+    @override
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfo
     ) -> ConfigFlowResult:
@@ -114,8 +112,7 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="cannot_connect")
         except UnsupportedDeviceError:
             return self.async_abort(reason="unsupported_device")
-        except Exception:
-            _LOGGER.exception("Unknown error occurred")
+        except ValueError, struct.error:
             return self.async_abort(reason="unknown")
 
         name = get_name(device)
@@ -139,12 +136,12 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
                 data={DEVICE_MODEL: self._discovered_device.device.model.value},
             )
 
-        self._set_confirm_only()
         return self.async_show_form(
             step_id="bluetooth_confirm",
             description_placeholders=self.context["title_placeholders"],
         )
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -203,8 +200,7 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
                     discovery_info.address,
                 )
                 continue
-            except Exception:
-                _LOGGER.exception("Unknown error occurred")
+            except ValueError, struct.error:
                 return self.async_abort(reason="unknown")
             name = get_name(device)
             _LOGGER.debug("Discovered Airthings device: %s (%s)", name, address)
@@ -221,9 +217,9 @@ class AirthingsConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_ADDRESS): vol.In(titles),
+                    probatio.Required(CONF_ADDRESS): probatio.In(titles),
                 },
             ),
         )

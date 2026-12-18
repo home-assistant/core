@@ -1,7 +1,5 @@
 """Rainforest data."""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 
@@ -32,9 +30,10 @@ class InvalidAuth(RainforestError):
     """Error to indicate bad auth."""
 
 
-async def async_get_type(hass, cloud_id, install_code, host):
-    """Try API call 'get_network_info' to see if target device is Eagle-100 or Eagle-200."""
-    # For EAGLE-200, fetch the hardware address of the meter too.
+async def async_get_type(
+    hass, cloud_id, install_code, host, required_hardware_address: str | None = None
+):
+    """Try API call 'get_network_info' to see if target is Eagle-100 or Eagle-200."""
     hub = aioeagle.EagleHub(
         aiohttp_client.async_get_clientsession(hass), cloud_id, install_code, host=host
     )
@@ -49,11 +48,18 @@ async def async_get_type(hass, cloud_id, install_code, host):
         meters = None
 
     if meters is not None:
-        if meters:
-            hardware_address = meters[0].hardware_address
-        else:
-            hardware_address = None
-
+        hardware_address = next(
+            (
+                meter.hardware_address
+                for meter in meters
+                if getattr(meter, "connection_status", None) == "Connected"
+                and (
+                    required_hardware_address is None
+                    or meter.hardware_address == required_hardware_address
+                )
+            ),
+            None,
+        )
         return TYPE_EAGLE_200, hardware_address
 
     reader = Eagle100Reader(cloud_id, install_code, host)
@@ -61,7 +67,8 @@ async def async_get_type(hass, cloud_id, install_code, host):
     try:
         response = await hass.async_add_executor_job(reader.get_network_info)
     except ValueError as err:
-        # This could be invalid auth because it doesn't check 401 and tries to read JSON.
+        # This could be invalid auth because it doesn't check
+        # 401 and tries to read JSON.
         raise InvalidAuth from err
     except UPDATE_100_ERRORS as error:
         _LOGGER.error("Failed to connect during setup: %s", error)

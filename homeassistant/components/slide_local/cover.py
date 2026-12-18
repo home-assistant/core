@@ -1,11 +1,13 @@
 """Support for Slide covers."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.cover import ATTR_POSITION, CoverDeviceClass, CoverEntity
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntity,
+    CoverServiceArgument,
+)
 from homeassistant.const import STATE_CLOSED, STATE_CLOSING, STATE_OPENING
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -57,21 +59,25 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
         self._attr_unique_id = coordinator.data["mac"]
 
     @property
+    @override
     def is_opening(self) -> bool:
         """Return if the cover is opening or not."""
         return self.coordinator.data["state"] == STATE_OPENING
 
     @property
+    @override
     def is_closing(self) -> bool:
         """Return if the cover is closing or not."""
         return self.coordinator.data["state"] == STATE_CLOSING
 
     @property
+    @override
     def is_closed(self) -> bool:
         """Return None if status is unknown, True if closed, else False."""
         return self.coordinator.data["state"] == STATE_CLOSED
 
     @property
+    @override
     def current_cover_position(self) -> int | None:
         """Return the current position of cover shutter."""
         pos = self.coordinator.data["pos"]
@@ -81,30 +87,40 @@ class SlideCoverLocal(SlideEntity, CoverEntity):
             pos = int(pos * 100)
         return pos
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        self.coordinator.data["state"] = STATE_OPENING
         await self.coordinator.slide.slide_open(self.coordinator.host)
+        self.coordinator.data["state"] = STATE_OPENING
+        self.async_write_ha_state()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        self.coordinator.data["state"] = STATE_CLOSING
         await self.coordinator.slide.slide_close(self.coordinator.host)
+        self.coordinator.data["state"] = STATE_CLOSING
+        self.async_write_ha_state()
 
+    @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         await self.coordinator.slide.slide_stop(self.coordinator.host)
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        position = kwargs[ATTR_POSITION] / 100
-        if not self.invert:
-            position = 1 - position
+        position = kwargs[CoverServiceArgument.POSITION]
+        target = position / 100
+        device_position = target if self.invert else 1 - target
 
-        if self.coordinator.data["pos"] is not None:
-            if position > self.coordinator.data["pos"]:
+        await self.coordinator.slide.slide_set_position(
+            self.coordinator.host, device_position
+        )
+
+        current = self.coordinator.data["pos"]
+        if current is not None and position != self.current_cover_position:
+            if target < current:
                 self.coordinator.data["state"] = STATE_CLOSING
-            else:
+            elif target > current:
                 self.coordinator.data["state"] = STATE_OPENING
-
-        await self.coordinator.slide.slide_set_position(self.coordinator.host, position)
+        self.async_write_ha_state()

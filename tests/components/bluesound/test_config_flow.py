@@ -4,6 +4,8 @@ from ipaddress import IPv4Address, IPv6Address
 from unittest.mock import AsyncMock
 
 from pyblu.errors import PlayerUnreachableError
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bluesound.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
@@ -13,8 +15,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .conftest import PlayerMocks
-
-from tests.common import MockConfigEntry
 
 
 async def test_user_flow_success(
@@ -114,8 +114,20 @@ async def test_user_flow_aleady_configured(
     player_mocks.player_data_for_already_configured.player.sync_status.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("port", "expected_port"),
+    [
+        pytest.param(None, 11000, id="missing-port"),
+        pytest.param(11000, 11000, id="default-port"),
+        pytest.param(11001, 11001, id="custom-port"),
+    ],
+)
 async def test_zeroconf_flow_success(
-    hass: HomeAssistant, mock_setup_entry: AsyncMock, player_mocks: PlayerMocks
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    player_mocks: PlayerMocks,
+    port: int | None,
+    expected_port: int,
 ) -> None:
     """Test we get the form."""
     result = await hass.config_entries.flow.async_init(
@@ -124,7 +136,7 @@ async def test_zeroconf_flow_success(
         data=ZeroconfServiceInfo(
             ip_address=IPv4Address("1.1.1.1"),
             ip_addresses=[IPv4Address("1.1.1.1")],
-            port=11000,
+            port=port,
             hostname="player-name1111",
             type="_musc._tcp.local.",
             name="player-name._musc._tcp.local.",
@@ -144,8 +156,8 @@ async def test_zeroconf_flow_success(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "player-name1111"
-    assert result["data"] == {CONF_HOST: "1.1.1.1", CONF_PORT: 11000}
-    assert result["result"].unique_id == "ff:ff:01:01:01:01-11000"
+    assert result["data"] == {CONF_HOST: "1.1.1.1", CONF_PORT: expected_port}
+    assert result["result"].unique_id == f"ff:ff:01:01:01:01-{expected_port}"
 
     mock_setup_entry.assert_called_once()
 
@@ -224,3 +236,79 @@ async def test_zeroconf_flow_no_ipv4_address(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_ipv4_address"
+
+
+async def test_reconfigure_flow_success(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    player_mocks: PlayerMocks,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring the host of a player."""
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "1.1.1.2"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data == {CONF_HOST: "1.1.1.2", CONF_PORT: 11000}
+
+    player_mocks.player_data_for_already_configured.player.sync_status.assert_called_once()
+
+
+async def test_reconfigure_flow_cannot_connect(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    player_mocks: PlayerMocks,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring recovers after a connection error."""
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    sync_status_mock = (
+        player_mocks.player_data_for_already_configured.sync_status_long_polling_mock
+    )
+    sync_status_mock.set_error(PlayerUnreachableError("Player not reachable"))
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "1.1.1.2"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert config_entry.data[CONF_HOST] == "1.1.1.1"
+
+    sync_status_mock.set_error(None)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "1.1.1.2"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert config_entry.data[CONF_HOST] == "1.1.1.2"
+
+
+async def test_reconfigure_flow_wrong_device(
+    hass: HomeAssistant,
+    player_mocks: PlayerMocks,
+    config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring aborts when the host is a different player."""
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "2.2.2.2"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+    assert config_entry.data[CONF_HOST] == "1.1.1.1"

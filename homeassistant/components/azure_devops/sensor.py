@@ -1,12 +1,10 @@
 """Support for Azure DevOps sensors."""
 
-from __future__ import annotations
-
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
-from typing import Any
+from typing import override
 
 from aioazuredevops.helper import WorkItemState, WorkItemTypeAndState
 from aioazuredevops.models.build import Build
@@ -31,7 +29,6 @@ _LOGGER = logging.getLogger(__name__)
 class AzureDevOpsBuildSensorEntityDescription(SensorEntityDescription):
     """Class describing Azure DevOps build sensor entities."""
 
-    attr_fn: Callable[[Build], dict[str, Any] | None] = lambda _: None
     value_fn: Callable[[Build], datetime | StateType]
 
 
@@ -43,24 +40,9 @@ class AzureDevOpsWorkItemSensorEntityDescription(SensorEntityDescription):
 
 
 BASE_BUILD_SENSOR_DESCRIPTIONS: tuple[AzureDevOpsBuildSensorEntityDescription, ...] = (
-    # Attributes are deprecated in 2024.7 and can be removed in 2025.1
     AzureDevOpsBuildSensorEntityDescription(
         key="latest_build",
         translation_key="latest_build",
-        attr_fn=lambda build: {
-            "definition_id": (build.definition.build_id if build.definition else None),
-            "definition_name": (build.definition.name if build.definition else None),
-            "id": build.build_id,
-            "reason": build.reason,
-            "result": build.result,
-            "source_branch": build.source_branch,
-            "source_version": build.source_version,
-            "status": build.status,
-            "url": build.links.web if build.links else None,
-            "queue_time": build.queue_time,
-            "start_time": build.start_time,
-            "finish_time": build.finish_time,
-        },
         value_fn=lambda build: build.build_number,
     ),
     AzureDevOpsBuildSensorEntityDescription(
@@ -208,14 +190,10 @@ class AzureDevOpsBuildSensor(AzureDevOpsEntity, SensorEntity):
         return self.coordinator.data.builds[self.item_key]
 
     @property
+    @override
     def native_value(self) -> datetime | StateType:
         """Return the state."""
         return self.entity_description.value_fn(self.build)
-
-    @property
-    def extra_state_attributes(self) -> Mapping[str, Any] | None:
-        """Return the state attributes of the entity."""
-        return self.entity_description.attr_fn(self.build)
 
 
 class AzureDevOpsWorkItemSensor(AzureDevOpsEntity, SensorEntity):
@@ -258,6 +236,7 @@ class AzureDevOpsWorkItemSensor(AzureDevOpsEntity, SensorEntity):
         return self.work_item_type.state_items[self.state_key]
 
     @property
+    @override
     def native_value(self) -> datetime | StateType:
         """Return the state."""
         return self.entity_description.value_fn(self.work_item_state)

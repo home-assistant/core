@@ -1,41 +1,38 @@
 """Config flow for GitHub integration."""
 
-from __future__ import annotations
-
 import asyncio
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+import logging
+from typing import Any, override
 
-from aiogithubapi import (
-    GitHubAPI,
-    GitHubDeviceAPI,
-    GitHubException,
-    GitHubLoginDeviceModel,
-    GitHubLoginOauthModel,
-)
-from aiogithubapi.const import OAUTH_USER_LOGIN
-import voluptuous as vol
+from aiogithubapi import GitHubAPI, GitHubException
+import probatio
 
 from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigFlow,
+    SOURCE_REAUTH,
     ConfigFlowResult,
-    OptionsFlowWithReload,
+    ConfigSubentryFlow,
+    SubentryFlowResult,
 )
-from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import (
-    SERVER_SOFTWARE,
-    async_get_clientsession,
-)
+from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 
-from .const import CLIENT_ID, CONF_REPOSITORIES, DEFAULT_REPOSITORIES, DOMAIN, LOGGER
+from .const import (
+    CONF_REPOSITORY,
+    DEFAULT_REPOSITORIES,
+    DOMAIN,
+    LOGGER,
+    SUBENTRY_TYPE_REPOSITORY,
+)
+from .coordinator import GithubConfigEntry
 
 
 async def get_repositories(hass: HomeAssistant, access_token: str) -> list[str]:
     """Return a list of repositories that the user owns or has starred."""
     client = GitHubAPI(token=access_token, session=async_get_clientsession(hass))
-    repositories = set()
+    repositories: set[str] = set()
 
     async def _get_starred_repositories() -> None:
         response = await client.user.starred(params={"per_page": 100})
@@ -53,7 +50,7 @@ async def get_repositories(hass: HomeAssistant, access_token: str) -> list[str]:
             for result in results:
                 response.data.extend(result.data)
 
-        repositories.update(response.data)
+        repositories.update(repo.full_name for repo in response.data)
 
     async def _get_personal_repositories() -> None:
         response = await client.user.repos(params={"per_page": 100})
@@ -71,7 +68,7 @@ async def get_repositories(hass: HomeAssistant, access_token: str) -> list[str]:
             for result in results:
                 response.data.extend(result.data)
 
-        repositories.update(response.data)
+        repositories.update(repo.full_name for repo in response.data)
 
     try:
         await asyncio.gather(
@@ -82,30 +79,46 @@ async def get_repositories(hass: HomeAssistant, access_token: str) -> list[str]:
         )
 
     except GitHubException:
-        return DEFAULT_REPOSITORIES
+        repositories.update(DEFAULT_REPOSITORIES)
 
     if len(repositories) == 0:
-        return DEFAULT_REPOSITORIES
+        repositories.update(DEFAULT_REPOSITORIES)
 
-    return sorted(
-        (repo.full_name for repo in repositories),
-        key=str.casefold,
-    )
+    current_repositories = {
+        subentry.data[CONF_REPOSITORY]
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == SUBENTRY_TYPE_REPOSITORY
+    }
+    repositories = repositories - current_repositories
+
+    return sorted(repositories, key=str.casefold)
 
 
-class GitHubConfigFlow(ConfigFlow, domain=DOMAIN):
+class GitHubConfigFlow(
+    config_entry_oauth2_flow.AbstractOAuth2DeviceFlowHandler, domain=DOMAIN
+):
     """Handle a config flow for GitHub."""
 
-    VERSION = 1
+    DOMAIN = DOMAIN
+    VERSION = 2
 
-    login_task: asyncio.Task | None = None
+    @property
+    @override
+    def logger(self) -> logging.Logger:
+        """Return logger."""
+        return LOGGER
 
-    def __init__(self) -> None:
-        """Initialize."""
-        self._device: GitHubDeviceAPI | None = None
-        self._login: GitHubLoginOauthModel | None = None
-        self._login_device: GitHubLoginDeviceModel | None = None
+    @classmethod
+    @callback
+    @override
+    def async_get_supported_subentry_types(
+        cls, config_entry: GithubConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """Return subentries supported by this handler."""
+        return {SUBENTRY_TYPE_REPOSITORY: RepositoryFlowHandler}
 
+    @override
     async def async_step_user(
         self,
         user_input: dict[str, Any] | None = None,
@@ -114,137 +127,65 @@ class GitHubConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._async_current_entries():
             return self.async_abort(reason="already_configured")
 
-        return await self.async_step_device(user_input)
+        return await super().async_step_user(user_input)
 
-    async def async_step_device(
-        self,
-        user_input: dict[str, Any] | None = None,
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Handle device steps."""
+        """Handle reauthentication when the token is no longer valid."""
+        return await self.async_step_reauth_confirm()
 
-        async def _wait_for_login() -> None:
-            if TYPE_CHECKING:
-                # mypy is not aware that we can't get here without having these set already
-                assert self._device is not None
-                assert self._login_device is not None
-
-            response = await self._device.activation(
-                device_code=self._login_device.device_code
-            )
-            self._login = response.data
-
-        if not self._device:
-            self._device = GitHubDeviceAPI(
-                client_id=CLIENT_ID,
-                session=async_get_clientsession(self.hass),
-                client_name=SERVER_SOFTWARE,
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm reauthentication."""
+        if user_input is None:
+            # The entry has no title to name in the dialog
+            return self.async_show_form(
+                step_id="reauth_confirm", description_placeholders={"name": "GitHub"}
             )
 
-            try:
-                response = await self._device.register()
-                self._login_device = response.data
-            except GitHubException as exception:
-                LOGGER.exception(exception)
-                return self.async_abort(reason="could_not_register")
-
-        if self.login_task is None:
-            self.login_task = self.hass.async_create_task(_wait_for_login())
-
-        if self.login_task.done():
-            if self.login_task.exception():
-                return self.async_show_progress_done(next_step_id="could_not_register")
-            return self.async_show_progress_done(next_step_id="repositories")
-
-        if TYPE_CHECKING:
-            # mypy is not aware that we can't get here without having this set already
-            assert self._login_device is not None
-
-        return self.async_show_progress(
-            step_id="device",
-            progress_action="wait_for_device",
-            description_placeholders={
-                "url": OAUTH_USER_LOGIN,
-                "code": self._login_device.user_code,
-            },
-            progress_task=self.login_task,
+        return await self.async_step_pick_implementation(
+            {"implementation": self._get_reauth_entry().data["auth_implementation"]}
         )
 
-    async def async_step_repositories(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> ConfigFlowResult:
-        """Handle repositories step."""
+    @override
+    async def async_oauth_create_entry(self, data: dict) -> ConfigFlowResult:
+        """Create the entry, or update it during reauthentication."""
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+            # A loaded entry has an update listener that reloads it
+            if entry.update_listeners:
+                return self.async_update_and_abort(entry, data_updates=data)
+            return self.async_update_reload_and_abort(entry, data_updates=data)
 
-        if TYPE_CHECKING:
-            # mypy is not aware that we can't get here without having this set already
-            assert self._login is not None
+        return self.async_create_entry(title="", data=data)
 
+
+class RepositoryFlowHandler(ConfigSubentryFlow):
+    """Handle repository subentry flow."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Handle repository subentry flow."""
         if not user_input:
-            repositories = await get_repositories(self.hass, self._login.access_token)
+            repositories = await get_repositories(
+                self.hass, self._get_entry().data["token"]["access_token"]
+            )
+
             return self.async_show_form(
-                step_id="repositories",
-                data_schema=vol.Schema(
+                step_id="user",
+                data_schema=probatio.Schema(
                     {
-                        vol.Required(CONF_REPOSITORIES): cv.multi_select(
-                            {k: k for k in repositories}
+                        probatio.Required(CONF_REPOSITORY): SelectSelector(
+                            SelectSelectorConfig(sort=True, options=repositories)
                         ),
                     }
                 ),
             )
+        repository = user_input[CONF_REPOSITORY]
 
         return self.async_create_entry(
-            title="",
-            data={CONF_ACCESS_TOKEN: self._login.access_token},
-            options={CONF_REPOSITORIES: user_input[CONF_REPOSITORIES]},
+            title=repository, data=user_input, unique_id=repository
         )
-
-    async def async_step_could_not_register(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> ConfigFlowResult:
-        """Handle issues that need transition await from progress step."""
-        return self.async_abort(reason="could_not_register")
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(
-        config_entry: ConfigEntry,
-    ) -> OptionsFlowHandler:
-        """Get the options flow for this handler."""
-        return OptionsFlowHandler()
-
-
-class OptionsFlowHandler(OptionsFlowWithReload):
-    """Handle a option flow for GitHub."""
-
-    async def async_step_init(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> ConfigFlowResult:
-        """Handle options flow."""
-        if not user_input:
-            configured_repositories: list[str] = self.config_entry.options[
-                CONF_REPOSITORIES
-            ]
-            repositories = await get_repositories(
-                self.hass, self.config_entry.data[CONF_ACCESS_TOKEN]
-            )
-
-            # In case the user has removed a starred repository that is already tracked
-            for repository in configured_repositories:
-                if repository not in repositories:
-                    repositories.append(repository)
-
-            return self.async_show_form(
-                step_id="init",
-                data_schema=vol.Schema(
-                    {
-                        vol.Required(
-                            CONF_REPOSITORIES,
-                            default=configured_repositories,
-                        ): cv.multi_select({k: k for k in repositories}),
-                    }
-                ),
-            )
-
-        return self.async_create_entry(title="", data=user_input)

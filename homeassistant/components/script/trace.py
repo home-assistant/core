@@ -1,7 +1,5 @@
 """Trace support for script."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
@@ -9,6 +7,7 @@ from typing import Any
 from homeassistant.components.trace import (
     CONF_STORED_TRACES,
     ActionTrace,
+    async_move_trace_to_final_bucket,
     async_store_trace,
 )
 from homeassistant.core import Context, HomeAssistant
@@ -44,3 +43,4 @@ def trace_script(
     finally:
         if item_id:
             trace.finished()
+            async_move_trace_to_final_bucket(hass, trace)

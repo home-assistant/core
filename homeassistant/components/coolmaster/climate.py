@@ -1,9 +1,7 @@
 """CoolMasterNet platform to control of CoolMasterNet Climate Devices."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 from pycoolmasternet_async import SWING_MODES
 
@@ -12,16 +10,18 @@ from homeassistant.components.climate import (
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
+    FAN_TOP,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_SUPPORTED_MODES
+from .const import CONF_SUPPORTED_MODES, DOMAIN
 from .coordinator import CoolmasterConfigEntry, CoolmasterDataUpdateCoordinator
 from .entity import CoolmasterEntity
 
@@ -35,10 +35,15 @@ CM_TO_HA_STATE = {
 
 HA_STATE_TO_CM = {value: key for key, value in CM_TO_HA_STATE.items()}
 
+# No Home Assistant constant for the slowest CoolMasterNet speed
+FAN_VERY_LOW = "vlow"
+
 CM_TO_HA_FAN = {
+    "vlow": FAN_VERY_LOW,
     "low": FAN_LOW,
     "med": FAN_MEDIUM,
     "high": FAN_HIGH,
+    "top": FAN_TOP,
     "auto": FAN_AUTO,
 }
 
@@ -69,10 +74,7 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
     """Representation of a coolmaster climate device."""
 
     _attr_name = None
-
-    # TODO(2026.7.0): When support for unknown fan speeds is removed, delete this variable.
-    # Holds unknown fan speeds we have already warned about.
-    warned_unknown_fan_speeds: set[str] = set()
+    _attr_translation_key = DOMAIN
 
     def __init__(
         self,
@@ -83,9 +85,10 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
         """Initialize the climate device."""
         super().__init__(coordinator, unit_id)
         self._attr_hvac_modes = supported_modes
-        self._attr_unique_id = unit_id
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}-{unit_id}"
 
     @property
+    @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
         supported_features = (
@@ -99,24 +102,28 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
         return supported_features
 
     @property
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement."""
+    @override
+    def native_temperature_unit(self) -> str:
+        """Return the unit of measurement the device natively reports in."""
         if self._unit.temperature_unit == "celsius":
             return UnitOfTemperature.CELSIUS
 
         return UnitOfTemperature.FAHRENHEIT
 
     @property
-    def current_temperature(self) -> float:
+    @override
+    def native_current_temperature(self) -> float:
         """Return the current temperature."""
         return self._unit.temperature
 
     @property
-    def target_temperature(self) -> float:
+    @override
+    def native_target_temperature(self) -> float:
         """Return the temperature we are trying to reach."""
         return self._unit.thermostat
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return hvac target hvac state."""
         mode = self._unit.mode
@@ -126,52 +133,45 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
         return CM_TO_HA_STATE[mode]
 
     @property
-    def fan_mode(self) -> str:
+    @override
+    def fan_mode(self) -> str | None:
         """Return the fan setting."""
-
-        # Normalize to lowercase for lookup, and pass unknown lowercase values through.
-        fan_speed_lower = self._unit.fan_speed.lower()
-        if fan_speed_lower not in CM_TO_HA_FAN:
-            # TODO(2026.7.0): Stop supporting unknown fan speeds.
-            if fan_speed_lower not in CoolmasterClimate.warned_unknown_fan_speeds:
-                CoolmasterClimate.warned_unknown_fan_speeds.add(fan_speed_lower)
-                _LOGGER.warning(
-                    "Detected unknown fan speed value from HVAC unit: %s. "
-                    "Support for unknown fan speeds will be removed in 2026.7.0",
-                    fan_speed_lower,
-                )
-            return fan_speed_lower
-
-        return CM_TO_HA_FAN[fan_speed_lower]
+        return CM_TO_HA_FAN.get(self._unit.fan_speed.lower())
 
     @property
+    @override
     def fan_modes(self) -> list[str]:
         """Return the list of available fan modes."""
         return FAN_MODES
 
     @property
+    @override
     def swing_mode(self) -> str | None:
         """Return the swing mode setting."""
         return self._unit.swing
 
     @property
+    @override
     def swing_modes(self) -> list[str] | None:
         """Return swing modes if supported."""
         return SWING_MODES if self.swing_mode is not None else None
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             _LOGGER.debug("Setting temp of %s to %s", self.unique_id, str(temp))
             self._unit = await self._unit.set_thermostat(temp)
             self.async_write_ha_state()
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new fan mode."""
         _LOGGER.debug("Setting fan mode of %s to %s", self.unique_id, fan_mode)
         self._unit = await self._unit.set_fan_speed(HA_FAN_TO_CM[fan_mode])
         self.async_write_ha_state()
 
+    @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
         """Set new swing mode."""
         _LOGGER.debug("Setting swing mode of %s to %s", self.unique_id, swing_mode)
@@ -181,6 +181,7 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
             raise HomeAssistantError(error) from error
         self.async_write_ha_state()
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new operation mode."""
         _LOGGER.debug("Setting operation mode of %s to %s", self.unique_id, hvac_mode)
@@ -191,12 +192,14 @@ class CoolmasterClimate(CoolmasterEntity, ClimateEntity):
             self._unit = await self._unit.set_mode(HA_STATE_TO_CM[hvac_mode])
             await self.async_turn_on()
 
+    @override
     async def async_turn_on(self) -> None:
         """Turn on."""
         _LOGGER.debug("Turning %s on", self.unique_id)
         self._unit = await self._unit.turn_on()
         self.async_write_ha_state()
 
+    @override
     async def async_turn_off(self) -> None:
         """Turn off."""
         _LOGGER.debug("Turning %s off", self.unique_id)

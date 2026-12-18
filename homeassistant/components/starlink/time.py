@@ -1,16 +1,16 @@
 """Contains time pickers exposed by the Starlink integration."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, tzinfo
+from datetime import UTC, time, tzinfo
 import math
+from typing import override
 
 from homeassistant.components.time import TimeEntity, TimeEntityDescription
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import StarlinkConfigEntry, StarlinkData, StarlinkUpdateCoordinator
 from .entity import StarlinkEntity
@@ -22,6 +22,8 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up all time entities for this entry."""
+    if config_entry.runtime_data.data.sleep is None:
+        return
     async_add_entities(
         StarlinkTimeEntity(config_entry.runtime_data, description)
         for description in TIMES
@@ -43,6 +45,7 @@ class StarlinkTimeEntity(StarlinkEntity, TimeEntity):
     entity_description: StarlinkTimeEntityDescription
 
     @property
+    @override
     def native_value(self) -> time | None:
         """Return the value reported by the time."""
         return self.entity_description.value_fn(
@@ -50,10 +53,14 @@ class StarlinkTimeEntity(StarlinkEntity, TimeEntity):
         )
 
     @property
+    @override
     def available(self) -> bool:
         """Return True if entity is available."""
-        return self.entity_description.available_fn(self.coordinator.data)
+        return super().available and self.entity_description.available_fn(
+            self.coordinator.data
+        )
 
+    @override
     async def async_set_value(self, value: time) -> None:
         """Change the time."""
         return await self.entity_description.update_fn(self.coordinator, value)
@@ -65,7 +72,7 @@ def _utc_minutes_to_time(utc_minutes: int, timezone: tzinfo) -> time:
         hour -= 24
     minute = utc_minutes % 60
     try:
-        utc = datetime.now(UTC).replace(
+        utc = dt_util.utcnow().replace(
             hour=hour, minute=minute, second=0, microsecond=0
         )
     except ValueError as exc:
@@ -75,7 +82,7 @@ def _utc_minutes_to_time(utc_minutes: int, timezone: tzinfo) -> time:
 
 def _time_to_utc_minutes(t: time, timezone: tzinfo) -> int:
     try:
-        zoned_time = datetime.now(timezone).replace(
+        zoned_time = dt_util.now(timezone).replace(
             hour=t.hour, minute=t.minute, second=0, microsecond=0
         )
     except ValueError as exc:
@@ -88,21 +95,25 @@ TIMES = [
     StarlinkTimeEntityDescription(
         key="sleep_start",
         translation_key="sleep_start",
-        value_fn=lambda data, timezone: _utc_minutes_to_time(data.sleep[0], timezone),
+        value_fn=lambda data, timezone: (
+            _utc_minutes_to_time(data.sleep[0], timezone) if data.sleep else None
+        ),
         update_fn=lambda coordinator, time: coordinator.async_set_sleep_start(
             _time_to_utc_minutes(time, coordinator.timezone)
         ),
-        available_fn=lambda data: data.sleep[2],
+        available_fn=lambda data: data.sleep is not None and data.sleep[2],
     ),
     StarlinkTimeEntityDescription(
         key="sleep_end",
         translation_key="sleep_end",
-        value_fn=lambda data, timezone: _utc_minutes_to_time(
-            data.sleep[0] + data.sleep[1], timezone
+        value_fn=lambda data, timezone: (
+            _utc_minutes_to_time(data.sleep[0] + data.sleep[1], timezone)
+            if data.sleep
+            else None
         ),
         update_fn=lambda coordinator, time: coordinator.async_set_sleep_duration(
             _time_to_utc_minutes(time, coordinator.timezone)
         ),
-        available_fn=lambda data: data.sleep[2],
+        available_fn=lambda data: data.sleep is not None and data.sleep[2],
     ),
 ]

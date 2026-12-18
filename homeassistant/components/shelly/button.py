@@ -1,13 +1,10 @@
 """Button for Shelly."""
 
-from __future__ import annotations
-
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from functools import partial
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, override
 
-from aioshelly.const import BLU_TRV_IDENTIFIER, MODEL_BLU_GATEWAY_G3, RPC_GENERATIONS
+from aioshelly.const import RPC_GENERATIONS
 from aioshelly.exceptions import DeviceConnectionError, InvalidAuthError, RpcCallError
 
 from homeassistant.components.button import (
@@ -17,20 +14,18 @@ from homeassistant.components.button import (
     ButtonEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_SLEEP_PERIOD,
     DOMAIN,
-    LOGGER,
     MODEL_FRANKEVER_WATER_VALVE,
     ROLE_GENERIC,
     SHELLY_GAS_MODELS,
-    SHELLY_WALL_DISPLAY_MODELS,
+    SHELLY_WALL_DISPLAY_MODEL_PREFIX,
 )
 from .coordinator import ShellyBlockCoordinator, ShellyConfigEntry, ShellyRpcCoordinator
 from .entity import (
@@ -39,19 +34,20 @@ from .entity import (
     ShellySleepingRpcAttributeEntity,
     async_setup_entry_rpc,
     get_entity_block_device_info,
+    get_entity_blu_trv_device_info,
     get_entity_rpc_device_info,
     rpc_call,
 )
 from .utils import (
+    async_get_stale_rpc_ircode_entries,
     async_remove_orphaned_entities,
     async_remove_shelly_entity,
     format_ble_addr,
-    get_blu_trv_device_info,
     get_device_entry_gen,
+    get_ir_device_info,
+    get_rpc_custom_name,
     get_rpc_key_id,
-    get_rpc_key_ids,
     get_rpc_key_instances,
-    get_rpc_role_by_key,
     get_virtual_component_ids,
 )
 
@@ -64,8 +60,7 @@ class ShellyButtonDescription[
 ](ButtonEntityDescription):
     """Class to describe a Button entity."""
 
-    press_action: str
-    params: dict[str, Any] | None = None
+    press_action: Callable[[_ShellyCoordinatorT], Awaitable[None]]
 
     supported: Callable[[_ShellyCoordinatorT], bool] = lambda _: True
 
@@ -80,115 +75,53 @@ BUTTONS: Final[list[ShellyButtonDescription[Any]]] = [
         key="reboot",
         device_class=ButtonDeviceClass.RESTART,
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_reboot",
+        press_action=lambda coordinator: coordinator.device.trigger_reboot(),
         supported=lambda coordinator: coordinator.sleep_period == 0,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="self_test",
         translation_key="self_test",
         entity_category=EntityCategory.DIAGNOSTIC,
-        press_action="trigger_shelly_gas_self_test",
+        press_action=lambda coordinator: (
+            coordinator.device.trigger_shelly_gas_self_test()
+        ),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="mute",
         translation_key="mute_alarm",
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_shelly_gas_mute",
+        press_action=lambda coordinator: coordinator.device.trigger_shelly_gas_mute(),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyBlockCoordinator](
         key="unmute",
         translation_key="unmute_alarm",
         entity_category=EntityCategory.CONFIG,
-        press_action="trigger_shelly_gas_unmute",
+        press_action=lambda coordinator: coordinator.device.trigger_shelly_gas_unmute(),
         supported=lambda coordinator: coordinator.model in SHELLY_GAS_MODELS,
     ),
     ShellyButtonDescription[ShellyRpcCoordinator](
         key="turn_on_screen",
         translation_key="turn_on_the_screen",
-        press_action="wall_display_set_screen",
-        params={"value": True},
-        supported=lambda coordinator: coordinator.model in SHELLY_WALL_DISPLAY_MODELS,
+        press_action=lambda coordinator: coordinator.device.wall_display_set_screen(
+            value=True
+        ),
+        supported=lambda coordinator: coordinator.model.startswith(
+            SHELLY_WALL_DISPLAY_MODEL_PREFIX
+        ),
     ),
     ShellyButtonDescription[ShellyRpcCoordinator](
         key="turn_off_screen",
         translation_key="turn_off_the_screen",
-        press_action="wall_display_set_screen",
-        params={"value": False},
-        supported=lambda coordinator: coordinator.model in SHELLY_WALL_DISPLAY_MODELS,
+        press_action=lambda coordinator: coordinator.device.wall_display_set_screen(
+            value=False
+        ),
+        supported=lambda coordinator: coordinator.model.startswith(
+            SHELLY_WALL_DISPLAY_MODEL_PREFIX
+        ),
     ),
 ]
-
-
-@callback
-def async_migrate_unique_ids(
-    coordinator: ShellyRpcCoordinator | ShellyBlockCoordinator,
-    entity_entry: er.RegistryEntry,
-) -> dict[str, Any] | None:
-    """Migrate button unique IDs."""
-    if not entity_entry.entity_id.startswith("button"):
-        return None
-
-    for key in ("reboot", "self_test", "mute", "unmute"):
-        old_unique_id = f"{coordinator.mac}_{key}"
-        if entity_entry.unique_id == old_unique_id:
-            new_unique_id = f"{coordinator.mac}-{key}"
-            LOGGER.debug(
-                "Migrating unique_id for %s entity from [%s] to [%s]",
-                entity_entry.entity_id,
-                old_unique_id,
-                new_unique_id,
-            )
-            return {
-                "new_unique_id": entity_entry.unique_id.replace(
-                    old_unique_id, new_unique_id
-                )
-            }
-
-    if not isinstance(coordinator, ShellyRpcCoordinator):
-        return None
-
-    if blutrv_key_ids := get_rpc_key_ids(coordinator.device.status, BLU_TRV_IDENTIFIER):
-        for _id in blutrv_key_ids:
-            key = f"{BLU_TRV_IDENTIFIER}:{_id}"
-            ble_addr: str = coordinator.device.config[key]["addr"]
-            old_unique_id = f"{ble_addr}_calibrate"
-            if entity_entry.unique_id == old_unique_id:
-                new_unique_id = f"{format_ble_addr(ble_addr)}-{key}-calibrate"
-                LOGGER.debug(
-                    "Migrating unique_id for %s entity from [%s] to [%s]",
-                    entity_entry.entity_id,
-                    old_unique_id,
-                    new_unique_id,
-                )
-                return {
-                    "new_unique_id": entity_entry.unique_id.replace(
-                        old_unique_id, new_unique_id
-                    )
-                }
-
-    if virtual_button_keys := get_rpc_key_instances(
-        coordinator.device.config, "button"
-    ):
-        for key in virtual_button_keys:
-            old_unique_id = f"{coordinator.mac}-{key}"
-            if entity_entry.unique_id == old_unique_id:
-                role = get_rpc_role_by_key(coordinator.device.config, key)
-                new_unique_id = f"{coordinator.mac}-{key}-button_{role}"
-                LOGGER.debug(
-                    "Migrating unique_id for %s entity from [%s] to [%s]",
-                    entity_entry.entity_id,
-                    old_unique_id,
-                    new_unique_id,
-                )
-                return {
-                    "new_unique_id": entity_entry.unique_id.replace(
-                        old_unique_id, new_unique_id
-                    )
-                }
-
-    return None
 
 
 async def async_setup_entry(
@@ -207,11 +140,6 @@ async def async_setup_entry(
 
     if TYPE_CHECKING:
         assert coordinator is not None
-
-    if coordinator.device.initialized:
-        await er.async_migrate_entries(
-            hass, config_entry.entry_id, partial(async_migrate_unique_ids, coordinator)
-        )
 
     # Remove the 'restart' button for sleeping devices as it was mistakenly
     # added in https://github.com/home-assistant/core/pull/154673
@@ -242,6 +170,14 @@ async def async_setup_entry(
             RpcSleepingSmokeMuteButton,
         )
     else:
+        # A deleted IR code's id can be given to a new code. If that happens
+        # while Home Assistant is not connected, there is no reload to remove
+        # the old entity, so remove entities whose uid is no longer on the device.
+        for entry in async_get_stale_rpc_ircode_entries(
+            hass, config_entry.entry_id, coordinator.mac, coordinator.device.status
+        ):
+            async_remove_shelly_entity(hass, BUTTON_DOMAIN, entry.unique_id)
+
         async_setup_entry_rpc(
             hass, config_entry, async_add_entities, RPC_BUTTONS, RpcVirtualButton
         )
@@ -256,7 +192,10 @@ async def async_setup_entry(
             config_entry.entry_id,
             coordinator.mac,
             BUTTON_DOMAIN,
-            virtual_button_component_ids,
+            [
+                *virtual_button_component_ids,
+                *get_rpc_key_instances(coordinator.device.status, "ledstrip"),
+            ],
         )
 
 
@@ -282,6 +221,7 @@ class ShellyBaseButton(
 
         self.entity_description = description
 
+    @override
     async def async_press(self) -> None:
         """Triggers the Shelly button press service."""
         try:
@@ -332,14 +272,10 @@ class ShellyButton(ShellyBaseButton):
         else:
             self._attr_device_info = get_entity_rpc_device_info(coordinator)
 
+    @override
     async def _press_method(self) -> None:
         """Press method."""
-        method = getattr(self.coordinator.device, self.entity_description.press_action)
-
-        if TYPE_CHECKING:
-            assert method is not None
-
-        await method(**(self.entity_description.params or {}))
+        await self.entity_description.press_action(self.coordinator)
 
 
 class ShellyBluTrvButton(ShellyRpcAttributeEntity, ButtonEntity):
@@ -358,16 +294,13 @@ class ShellyBluTrvButton(ShellyRpcAttributeEntity, ButtonEntity):
         """Initialize button."""
         super().__init__(coordinator, key, attribute, description)
 
-        config = coordinator.device.config[key]
-        ble_addr: str = config["addr"]
-        fw_ver = coordinator.device.status[key].get("fw_ver")
+        ble_addr: str = coordinator.device.config[key]["addr"]
 
         self._attr_unique_id = f"{format_ble_addr(ble_addr)}-{key}-{attribute}"
-        self._attr_device_info = get_blu_trv_device_info(
-            config, ble_addr, coordinator.mac, fw_ver
-        )
+        self._attr_device_info = get_entity_blu_trv_device_info(coordinator, key)
 
     @rpc_call
+    @override
     async def async_press(self) -> None:
         """Triggers the Shelly button press service."""
         await self.coordinator.device.trigger_blu_trv_calibration(self._id)
@@ -380,6 +313,7 @@ class RpcVirtualButton(ShellyRpcAttributeEntity, ButtonEntity):
     _id: int
 
     @rpc_call
+    @override
     async def async_press(self) -> None:
         """Triggers the Shelly button press service."""
         if TYPE_CHECKING:
@@ -388,12 +322,77 @@ class RpcVirtualButton(ShellyRpcAttributeEntity, ButtonEntity):
         await self.coordinator.device.button_trigger(self._id, "single_push")
 
 
+class RpcIrCodeButton(ShellyRpcAttributeEntity, ButtonEntity):
+    """Defines a Shelly IRCode button."""
+
+    entity_description: RpcButtonDescription
+
+    def __init__(
+        self,
+        coordinator: ShellyRpcCoordinator,
+        key: str,
+        attribute: str,
+        description: RpcButtonDescription,
+    ) -> None:
+        """Initialize IRCode button."""
+        super().__init__(coordinator, key, attribute, description)
+
+        # uid is null for IR codes stored by firmware older than 2.2.2
+        self._uid: str | None = self.status["uid"]
+        if self._uid is not None:
+            self._attr_unique_id = f"{super().unique_id}-{self._uid}"
+
+        if (custom_name := get_rpc_custom_name(coordinator.device, key)) is not None:
+            self._attr_name = custom_name
+        else:
+            self._attr_translation_key = "ir_code"
+            self._attr_translation_placeholders = {"id": str(self._id)}
+        self._attr_device_info = get_ir_device_info(
+            coordinator.hass,
+            coordinator.config_entry.entry_id,
+            coordinator.device,
+            coordinator.mac,
+            key,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return False while the device holds a different code under this id."""
+        status = self.coordinator.device.status.get(self.key)
+        return super().available and (status is None or status["uid"] == self._uid)
+
+    @rpc_call
+    @override
+    async def async_press(self) -> None:
+        """Emit IR code."""
+        if TYPE_CHECKING:
+            assert isinstance(self.coordinator, ShellyRpcCoordinator)
+            assert self._id is not None
+
+        await self.coordinator.device.ircode_emit(self._id)
+
+
+class RpcLedStripNextEffectButton(ShellyRpcAttributeEntity, ButtonEntity):
+    """Defines a Shelly LED strip next effect button."""
+
+    entity_description: RpcButtonDescription
+    _id: int
+
+    @rpc_call
+    @override
+    async def async_press(self) -> None:
+        """Switch the LED strip to the next effect."""
+        await self.coordinator.device.ledstrip_next_effect(self._id)
+
+
 class RpcSleepingSmokeMuteButton(ShellySleepingRpcAttributeEntity, ButtonEntity):
     """Defines a Shelly RPC Smoke mute alarm button."""
 
     entity_description: RpcButtonDescription
 
     @rpc_call
+    @override
     async def async_press(self) -> None:
         """Triggers the Shelly button press service."""
         if TYPE_CHECKING:
@@ -402,6 +401,7 @@ class RpcSleepingSmokeMuteButton(ShellySleepingRpcAttributeEntity, ButtonEntity)
         await self.coordinator.device.smoke_mute_alarm(get_rpc_key_id(self.key))
 
     @property
+    @override
     def available(self) -> bool:
         """Available."""
         available = super().available
@@ -412,35 +412,50 @@ class RpcSleepingSmokeMuteButton(ShellySleepingRpcAttributeEntity, ButtonEntity)
         return False
 
 
-RPC_BUTTONS = {
-    "button_generic": RpcButtonDescription(
-        key="button",
+RPC_BUTTONS = (
+    RpcButtonDescription(
+        key="button_generic",
+        components=("button",),
         role=ROLE_GENERIC,
     ),
-    "button_open": RpcButtonDescription(
-        key="button",
+    RpcButtonDescription(
+        key="button_open",
+        components=("button",),
         translation_key="open",
         entity_registry_enabled_default=False,
         role="open",
         models={MODEL_FRANKEVER_WATER_VALVE},
     ),
-    "button_close": RpcButtonDescription(
-        key="button",
+    RpcButtonDescription(
+        key="button_close",
+        components=("button",),
         translation_key="close",
         entity_registry_enabled_default=False,
         role="close",
         models={MODEL_FRANKEVER_WATER_VALVE},
     ),
-    "calibrate": RpcButtonDescription(
-        key="blutrv",
+    RpcButtonDescription(
+        key="calibrate",
+        components=("blutrv",),
         translation_key="calibrate",
         entity_category=EntityCategory.CONFIG,
         entity_class=ShellyBluTrvButton,
-        models={MODEL_BLU_GATEWAY_G3},
     ),
-    "smoke_mute": RpcButtonDescription(
-        key="smoke",
+    RpcButtonDescription(
+        key="smoke_mute",
+        components=("smoke",),
         sub_key="mute",
         translation_key="mute_alarm",
     ),
-}
+    RpcButtonDescription(
+        key="ircode",
+        components=("ircode",),
+        entity_class=RpcIrCodeButton,
+    ),
+    RpcButtonDescription(
+        key="ledstrip_next_effect",
+        components=("ledstrip",),
+        translation_key="next_effect",
+        entity_class=RpcLedStripNextEffectButton,
+    ),
+)

@@ -1,44 +1,45 @@
 """Offer Z-Wave JS event listening automation trigger."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import functools
-from typing import Any
+from typing import Any, override
 
+import probatio
 from pydantic import ValidationError
-import voluptuous as vol
 from zwave_js_server.model.controller import CONTROLLER_EVENT_MODEL_MAP
 from zwave_js_server.model.driver import DRIVER_EVENT_MODEL_MAP, Driver
 from zwave_js_server.model.node import NODE_EVENT_MODEL_MAP
 
-from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
-    CONF_OPTIONS,
-)
+from homeassistant.const import CONF_DEVICE_ID, CONF_ENTITY_ID, CONF_OPTIONS
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv, device_registry as dr
-from homeassistant.helpers.automation import move_top_level_schema_fields_to_options
+from homeassistant.helpers.automation import validate_top_level_schema_fields_in_options
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers.trigger import Trigger, TriggerActionRunner, TriggerConfig
+from homeassistant.helpers.trigger import (
+    Trigger,
+    TriggerActionRunner,
+    TriggerConfig,
+    TriggerNotTriggeredReporter,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from ..const import (
+    ATTR_DEVICE_ID,
     ATTR_EVENT,
     ATTR_EVENT_DATA,
     ATTR_EVENT_SOURCE,
     ATTR_NODE_ID,
     ATTR_PARTIAL_DICT_MATCH,
+    CONF_CONFIG_ENTRY_ID,
     DOMAIN,
 )
 from ..helpers import (
+    async_bypass_dynamic_config_validation,
+    async_get_config_entry_from_node,
     async_get_nodes_from_targets,
     get_device_id,
     get_home_and_node_id_from_device_entry,
 )
-from .trigger_helpers import async_bypass_dynamic_config_validation
 
 # Relative platform type should be <SUBMODULE_NAME>
 RELATIVE_PLATFORM_TYPE = f"{__name__.rsplit('.', maxsplit=1)[-1]}"
@@ -47,11 +48,25 @@ RELATIVE_PLATFORM_TYPE = f"{__name__.rsplit('.', maxsplit=1)[-1]}"
 PLATFORM_TYPE = f"{DOMAIN}.{RELATIVE_PLATFORM_TYPE}"
 
 
-def validate_non_node_event_source(obj: dict) -> dict:
-    """Validate that a trigger for a non node event source has a config entry."""
-    if obj[ATTR_EVENT_SOURCE] != "node" and ATTR_CONFIG_ENTRY_ID in obj:
+def validate_event_source_targets(obj: dict) -> dict:
+    """Validate that the targets match the event source."""
+    if obj[ATTR_EVENT_SOURCE] == "node":
+        if CONF_DEVICE_ID not in obj and CONF_ENTITY_ID not in obj:
+            raise probatio.Invalid(
+                f"Node event triggers must contain {CONF_DEVICE_ID} or "
+                f"{CONF_ENTITY_ID}."
+            )
         return obj
-    raise vol.Invalid(f"Non node event triggers must contain {ATTR_CONFIG_ENTRY_ID}.")
+    if CONF_CONFIG_ENTRY_ID not in obj:
+        raise probatio.Invalid(
+            f"Non node event triggers must contain {CONF_CONFIG_ENTRY_ID}."
+        )
+    if CONF_DEVICE_ID in obj or CONF_ENTITY_ID in obj:
+        raise probatio.Invalid(
+            f"Non node event triggers must not contain {CONF_DEVICE_ID} or "
+            f"{CONF_ENTITY_ID}."
+        )
+    return obj
 
 
 def validate_event_name(obj: dict) -> dict:
@@ -60,11 +75,11 @@ def validate_event_name(obj: dict) -> dict:
     event_name = obj[ATTR_EVENT]
     # the keys to the event source's model map are the event names
     if event_source == "controller":
-        vol.In(CONTROLLER_EVENT_MODEL_MAP)(event_name)
+        probatio.In(CONTROLLER_EVENT_MODEL_MAP)(event_name)
     elif event_source == "driver":
-        vol.In(DRIVER_EVENT_MODEL_MAP)(event_name)
+        probatio.In(DRIVER_EVENT_MODEL_MAP)(event_name)
     else:
-        vol.In(NODE_EVENT_MODEL_MAP)(event_name)
+        probatio.In(NODE_EVENT_MODEL_MAP)(event_name)
     return obj
 
 
@@ -88,30 +103,27 @@ def validate_event_data(obj: dict) -> dict:
         # Filter out required field errors if keys can be missing, and if there are
         # still errors, raise an exception
         if [error for error in exc.errors() if error["type"] != "missing"]:
-            raise vol.MultipleInvalid from exc
+            raise probatio.MultipleInvalid from exc
     return obj
 
 
 _OPTIONS_SCHEMA_DICT = {
-    vol.Optional(ATTR_CONFIG_ENTRY_ID): str,
-    vol.Optional(ATTR_DEVICE_ID): vol.All(cv.ensure_list, [cv.string]),
-    vol.Optional(ATTR_ENTITY_ID): cv.entity_ids,
-    vol.Required(ATTR_EVENT_SOURCE): vol.In(["controller", "driver", "node"]),
-    vol.Required(ATTR_EVENT): cv.string,
-    vol.Optional(ATTR_EVENT_DATA): dict,
-    vol.Optional(ATTR_PARTIAL_DICT_MATCH, default=False): bool,
+    probatio.Optional(CONF_CONFIG_ENTRY_ID): str,
+    probatio.Optional(CONF_DEVICE_ID): probatio.All(probatio.EnsureList(), [cv.string]),
+    probatio.Optional(CONF_ENTITY_ID): cv.entity_ids,
+    probatio.Required(ATTR_EVENT_SOURCE): probatio.In(["controller", "driver", "node"]),
+    probatio.Required(ATTR_EVENT): cv.string,
+    probatio.Optional(ATTR_EVENT_DATA): dict,
+    probatio.Optional(ATTR_PARTIAL_DICT_MATCH, default=False): bool,
 }
 
-_CONFIG_SCHEMA = vol.Schema(
+_CONFIG_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_OPTIONS): vol.All(
+        probatio.Required(CONF_OPTIONS): probatio.All(
             _OPTIONS_SCHEMA_DICT,
             validate_event_name,
             validate_event_data,
-            vol.Any(
-                validate_non_node_event_source,
-                cv.has_at_least_one_key(ATTR_DEVICE_ID, ATTR_ENTITY_ID),
-            ),
+            validate_event_source_targets,
         )
     }
 )
@@ -129,16 +141,18 @@ class EventTrigger(Trigger):
     _action_runner: TriggerActionRunner
 
     @classmethod
+    @override
     async def async_validate_complete_config(
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     @classmethod
+    @override
     async def async_validate_config(
         cls, hass: HomeAssistant, config: ConfigType
     ) -> ConfigType:
@@ -146,22 +160,24 @@ class EventTrigger(Trigger):
         config = _CONFIG_SCHEMA(config)
         options = config[CONF_OPTIONS]
 
-        if ATTR_CONFIG_ENTRY_ID in options:
-            entry_id = options[ATTR_CONFIG_ENTRY_ID]
+        if CONF_CONFIG_ENTRY_ID in options:
+            entry_id = options[CONF_CONFIG_ENTRY_ID]
             if hass.config_entries.async_get_entry(entry_id) is None:
-                raise vol.Invalid(f"Config entry '{entry_id}' not found")
+                raise probatio.Invalid(f"Config entry '{entry_id}' not found")
 
         if async_bypass_dynamic_config_validation(hass, options):
-            return config
+            return config  # type: ignore[no-any-return]
 
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            hass, options
+            hass,
+            entity_ids=options.get(CONF_ENTITY_ID, []),
+            device_ids=options.get(CONF_DEVICE_ID, []),
         ):
-            raise vol.Invalid(
-                f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
+            raise probatio.Invalid(
+                f"No nodes found for given {CONF_DEVICE_ID}s or {CONF_ENTITY_ID}s."
             )
 
-        return config
+        return config  # type: ignore[no-any-return]
 
     def __init__(self, hass: HomeAssistant, config: TriggerConfig) -> None:
         """Initialize trigger."""
@@ -169,17 +185,23 @@ class EventTrigger(Trigger):
         assert config.options is not None
         self._options = config.options
 
+    @override
     async def async_attach_runner(
-        self, run_action: TriggerActionRunner
+        self,
+        run_action: TriggerActionRunner,
+        did_not_trigger: TriggerNotTriggeredReporter | None = None,
     ) -> CALLBACK_TYPE:
         """Attach a trigger."""
         dev_reg = dr.async_get(self._hass)
         options = self._options
         if options[ATTR_EVENT_SOURCE] == "node" and not async_get_nodes_from_targets(
-            self._hass, options, dev_reg=dev_reg
+            self._hass,
+            entity_ids=options.get(CONF_ENTITY_ID, []),
+            device_ids=options.get(CONF_DEVICE_ID, []),
+            dev_reg=dev_reg,
         ):
             raise ValueError(
-                f"No nodes found for given {ATTR_DEVICE_ID}s or {ATTR_ENTITY_ID}s."
+                f"No nodes found for given {CONF_DEVICE_ID}s or {CONF_ENTITY_ID}s."
             )
 
         self._event_source = options[ATTR_EVENT_SOURCE]
@@ -250,10 +272,13 @@ class EventTrigger(Trigger):
         dev_reg = dr.async_get(self._hass)
         if not (
             nodes := async_get_nodes_from_targets(
-                self._hass, self._options, dev_reg=dev_reg
+                self._hass,
+                entity_ids=self._options.get(CONF_ENTITY_ID, []),
+                device_ids=self._options.get(CONF_DEVICE_ID, []),
+                dev_reg=dev_reg,
             )
         ):
-            entry_id = self._options[ATTR_CONFIG_ENTRY_ID]
+            entry_id = self._options[CONF_CONFIG_ENTRY_ID]
             entry = self._hass.config_entries.async_get_entry(entry_id)
             assert entry
             client = entry.runtime_data.client
@@ -271,8 +296,11 @@ class EventTrigger(Trigger):
             driver = node.client.driver
             assert driver is not None  # The node comes from the driver.
             drivers.add(driver)
+            node_entry = async_get_config_entry_from_node(self._hass, node)
             device_identifier = get_device_id(driver, node)
-            device = dev_reg.async_get_device(identifiers={device_identifier})
+            device = dev_reg.async_get_device_by_identifier(
+                device_identifier, node_entry.entry_id
+            )
             assert device
             # We need to store the device for the callback
             self._unsubs.append(

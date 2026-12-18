@@ -1,7 +1,9 @@
 """Constants for the FRITZ!Box Tools integration."""
 
 from enum import StrEnum
+import logging
 from typing import Literal
+from xml.etree.ElementTree import ParseError
 
 from fritzconnection.core.exceptions import (
     FritzActionError,
@@ -13,9 +15,11 @@ from fritzconnection.core.exceptions import (
     FritzSecurityError,
     FritzServiceError,
 )
-from requests.exceptions import ConnectionError
+from requests.exceptions import ConnectionError, Timeout
 
 from homeassistant.const import Platform
+
+LOGGER = logging.getLogger(__package__)
 
 
 class MeshRoles(StrEnum):
@@ -45,6 +49,9 @@ DEFAULT_CONF_OLD_DISCOVERY = False
 CONF_FEATURE_DEVICE_TRACKING = "feature_device_tracking"
 DEFAULT_CONF_FEATURE_DEVICE_TRACKING = True
 
+CONF_ALLOW_MESH_INFO_NON_ADMIN = "allow_mesh_info_non_admin"
+DEFAULT_CONF_ALLOW_MESH_INFO_NON_ADMIN = False
+
 DSL_CONNECTION: Literal["dsl"] = "dsl"
 
 DEFAULT_DEVICE_NAME = "Unknown device"
@@ -66,8 +73,6 @@ SWITCH_TYPE_WIFINETWORK = "WiFiNetwork"
 
 BUTTON_TYPE_WOL = "WakeOnLan"
 
-UPTIME_DEVIATION = 5
-
 FRITZ_EXCEPTIONS = (
     ConnectionError,
     FritzActionError,
@@ -80,6 +85,10 @@ FRITZ_EXCEPTIONS = (
 
 FRITZ_AUTH_EXCEPTIONS = (FritzAuthorizationError, FritzSecurityError)
 
-WIFI_STANDARD = {1: "2.4Ghz", 2: "5Ghz", 3: "5Ghz", 4: "Guest"}
+# Errors a FRITZ!Box can cause while it is still booting: it may answer too
+# slowly or with incomplete descriptions. Setup is retried on these.
+FRITZ_SETUP_EXCEPTIONS = (*FRITZ_EXCEPTIONS, ParseError, Timeout)
+
 
 CONNECTION_TYPE_LAN = "LAN"
+CONNECTION_TYPE_WLAN = "WLAN"

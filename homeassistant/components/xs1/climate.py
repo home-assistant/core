@@ -1,8 +1,6 @@
 """Support for XS1 climate devices."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from xs1_api_client.api_constants import ActuatorType
 from xs1_api_client.device.actuator import XS1Actuator
@@ -11,9 +9,9 @@ from xs1_api_client.device.sensor import XS1Sensor
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -64,12 +62,14 @@ class XS1ThermostatEntity(XS1DeviceEntity, ClimateEntity):
         self.sensor = sensor
 
     @property
+    @override
     def name(self) -> str:
         """Return the name of the device if any."""
         return self.device.name()
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if self.sensor is None:
             return None
@@ -77,27 +77,32 @@ class XS1ThermostatEntity(XS1DeviceEntity, ClimateEntity):
         return self.sensor.value()
 
     @property
-    def temperature_unit(self) -> str:
-        """Return the unit of measurement used by the platform."""
+    @override
+    def native_temperature_unit(self) -> str:
+        """Return the native unit of measurement used by the device."""
         return self.device.unit()
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the current target temperature."""
         return self.device.new_value()
 
+    @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         self.device.set_value(temp)
 
         if self.sensor is not None:
             self.schedule_update_ha_state()
 
+    @override
     def set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
 
+    @override
     async def async_update(self) -> None:
         """Also update the sensor when available."""
         await super().async_update()

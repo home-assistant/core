@@ -1,14 +1,12 @@
 """Support for Modbus lights."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
     ColorMode,
     LightEntity,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_LIGHTS, CONF_NAME
 from homeassistant.core import HomeAssistant
@@ -74,16 +72,23 @@ class ModbusLight(ModbusToggleEntity, LightEntity):
                 CONF_MAX_TEMP, LIGHT_DEFAULT_MAX_KELVIN
             )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
         await super().async_added_to_hass()
         if (state := await self.async_get_last_state()) is None:
             return
 
-        if (brightness := state.attributes.get(ATTR_BRIGHTNESS)) is not None:
+        if (
+            brightness := state.attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        ) is not None:
             self._attr_brightness = brightness
 
-        if (color_temp := state.attributes.get(ATTR_COLOR_TEMP_KELVIN)) is not None:
+        if (
+            color_temp := state.attributes.get(
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN
+            )
+        ) is not None:
             self._attr_color_temp_kelvin = color_temp
 
     @staticmethod
@@ -95,16 +100,18 @@ class ModbusLight(ModbusToggleEntity, LightEntity):
             return ColorMode.BRIGHTNESS
         return ColorMode.ONOFF
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn light on and set brightness if provided."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
         if brightness and isinstance(brightness, int):
             await self.async_set_brightness(brightness)
-        color_temp = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        color_temp = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
         if color_temp and isinstance(color_temp, int):
             await self.async_set_color_temp(color_temp)
         await self.async_turn(self.command_on)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
         await self.async_turn(self._command_off)
@@ -141,6 +148,7 @@ class ModbusLight(ModbusToggleEntity, LightEntity):
         if not self._verify_active:
             self._attr_color_temp_kelvin = color_temp_kelvin
 
+    @override
     async def _async_update(self) -> None:
         """Update the entity state, including brightness and color temperature."""
         await super()._async_update()
@@ -193,7 +201,7 @@ class ModbusLight(ModbusToggleEntity, LightEntity):
         )
 
     def _convert_modbus_percent_to_temperature(self, percent: int) -> int:
-        """Convert Modbus scale (0-100) to the color temperature in Kelvin (2000-7000 К)."""
+        """Convert Modbus scale (0-100) to color temp in Kelvin (2000-7000 K)."""
         return round(
             self._attr_min_color_temp_kelvin
             + (

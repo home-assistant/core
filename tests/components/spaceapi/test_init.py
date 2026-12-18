@@ -1,10 +1,10 @@
 """The tests for the Home Assistant SpaceAPI component."""
 
 from http import HTTPStatus
-from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient
 import pytest
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.spaceapi import (
     ATTR_SENSOR_LOCATION,
@@ -12,11 +12,9 @@ from homeassistant.components.spaceapi import (
     SPACEAPI_VERSION,
     URL_API_SPACEAPI,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, EntityStateAttribute, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.typing import ClientSessionGenerator
 
 CONFIG = {
     DOMAIN: {
@@ -98,34 +96,41 @@ async def mock_client(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> TestClient:
     """Start the Home Assistant HTTP component."""
-    with patch("homeassistant.components.spaceapi", return_value=True):
-        await async_setup_component(hass, "spaceapi", CONFIG)
+    await async_setup_component(hass, DOMAIN, CONFIG)
 
     hass.states.async_set(
         "test.temp1",
         25,
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
         "test.temp2",
         23,
         attributes={
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
             ATTR_SENSOR_LOCATION: "outside",
         },
     )
     hass.states.async_set(
         "test.temp3",
         "foo",
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
         "test.temp3",
         "foo",
-        attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        attributes={
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS
+        },
     )
     hass.states.async_set(
-        "test.hum1", 88, attributes={ATTR_UNIT_OF_MEASUREMENT: PERCENTAGE}
+        "test.hum1",
+        88,
+        attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: PERCENTAGE},
     )
 
     return await hass_client()
@@ -195,3 +200,39 @@ async def test_spaceapi_sensors_get(
 
     data = await resp.json()
     assert data["sensors"] == SENSOR_OUTPUT
+
+
+async def test_spaceapi_no_auth_required(
+    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
+) -> None:
+    """Test SpaceAPI is accessible without authentication."""
+    assert await async_setup_component(hass, DOMAIN, CONFIG)
+
+    hass.states.async_set("test.test_door", "on")
+
+    client = await hass_client_no_auth()
+    resp = await client.get(URL_API_SPACEAPI)
+    assert resp.status == HTTPStatus.OK
+
+    data = await resp.json()
+    assert data["space"] == "Home"
+
+
+async def test_spaceapi_cors_headers(
+    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
+) -> None:
+    """Test CORS headers are present on SpaceAPI responses."""
+    assert await async_setup_component(hass, DOMAIN, CONFIG)
+
+    hass.states.async_set("test.test_door", "on")
+
+    client = await hass_client_no_auth()
+    resp = await client.options(
+        URL_API_SPACEAPI,
+        headers={
+            "origin": "http://example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert resp.headers["Access-Control-Allow-Origin"] == "http://example.com"
+    assert "GET" in resp.headers["Access-Control-Allow-Methods"]

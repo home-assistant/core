@@ -1,10 +1,8 @@
 """Support for Litter-Robot selects."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, override
 
 from pylitterbot import FeederRobot, LitterRobot, LitterRobot4, LitterRobot5, Robot
 from pylitterbot.robot.litterrobot4 import BrightnessLevel, NightLightMode
@@ -24,7 +22,8 @@ _CastTypeT = TypeVar("_CastTypeT", int, float, str)
 
 @dataclass(frozen=True, kw_only=True)
 class RobotSelectEntityDescription(
-    SelectEntityDescription, Generic[_WhiskerEntityT, _CastTypeT]
+    SelectEntityDescription,
+    Generic[_WhiskerEntityT, _CastTypeT],  # noqa: UP046
 ):
     """A class that describes robot select entities."""
 
@@ -123,8 +122,9 @@ async def async_setup_entry(
     known_robots: set[str] = set()
 
     def _check_robots() -> None:
-        all_robots = coordinator.account.robots
+        all_robots = coordinator.all_robots()
         current_robots = {robot.serial for robot in all_robots}
+        known_robots.intersection_update(current_robots)
         new_robots = current_robots - known_robots
         if new_robots:
             known_robots.update(new_robots)
@@ -146,7 +146,7 @@ async def async_setup_entry(
 class LitterRobotSelectEntity(
     LitterRobotEntity[_WhiskerEntityT],
     SelectEntity,
-    Generic[_WhiskerEntityT, _CastTypeT],
+    Generic[_WhiskerEntityT, _CastTypeT],  # noqa: UP046
 ):
     """Litter-Robot Select."""
 
@@ -164,11 +164,14 @@ class LitterRobotSelectEntity(
         self._attr_options = list(map(str, options))
 
     @property
+    @override
     def current_option(self) -> str | None:
         """Return the selected entity option to represent the entity state."""
-        return str(self.entity_description.current_fn(self.robot))
+        option = self.entity_description.current_fn(self.robot)
+        return None if option is None else str(option)
 
     @whisker_command
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         await self.entity_description.select_fn(self.robot, option)

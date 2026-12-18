@@ -1,14 +1,16 @@
 {
   "entity": {
     "binary_sensor": {
-      "has_game_pass": {
-        "default": "mdi:microsoft-xbox"
-      },
       "in_game": {
         "default": "mdi:microsoft-xbox-controller"
       },
       "online": {
         "default": "mdi:account"
+      }
+    },
+    "event": {
+      "achievement_unlocked": {
+        "default": "mdi:trophy"
       }
     },
     "media_player": {

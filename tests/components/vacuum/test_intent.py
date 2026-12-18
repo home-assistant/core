@@ -3,20 +3,17 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.vacuum import (
     DOMAIN,
-    SERVICE_CLEAN_AREA,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_START,
     VacuumEntityFeature,
+    VacuumService,
     intent as vacuum_intent,
 )
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_IDLE
+from homeassistant.const import STATE_IDLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, intent
-
-from tests.common import async_mock_service
 
 
 async def test_start(hass: HomeAssistant) -> None:
@@ -25,9 +22,11 @@ async def test_start(hass: HomeAssistant) -> None:
 
     entity_id = f"{DOMAIN}.test_vacuum"
     hass.states.async_set(
-        entity_id, STATE_IDLE, {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.START}
+        entity_id,
+        STATE_IDLE,
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START},
     )
-    calls = async_mock_service(hass, DOMAIN, SERVICE_START)
+    calls = async_mock_service(hass, DOMAIN, VacuumService.START)
 
     response = await intent.async_handle(
         hass,
@@ -37,11 +36,11 @@ async def test_start(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == DOMAIN
-    assert call.service == SERVICE_START
+    assert call.service == VacuumService.START
     assert call.data == {"entity_id": entity_id}
 
 
@@ -51,20 +50,22 @@ async def test_start_without_name(hass: HomeAssistant) -> None:
 
     entity_id = f"{DOMAIN}.test_vacuum"
     hass.states.async_set(
-        entity_id, STATE_IDLE, {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.START}
+        entity_id,
+        STATE_IDLE,
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START},
     )
-    calls = async_mock_service(hass, DOMAIN, SERVICE_START)
+    calls = async_mock_service(hass, DOMAIN, VacuumService.START)
 
     response = await intent.async_handle(
         hass, "test", vacuum_intent.INTENT_VACUUM_START, {}
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == DOMAIN
-    assert call.service == SERVICE_START
+    assert call.service == VacuumService.START
     assert call.data == {"entity_id": entity_id}
 
 
@@ -76,9 +77,9 @@ async def test_return_to_base(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         STATE_IDLE,
-        {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME},
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME},
     )
-    calls = async_mock_service(hass, DOMAIN, SERVICE_RETURN_TO_BASE)
+    calls = async_mock_service(hass, DOMAIN, VacuumService.RETURN_TO_BASE)
 
     response = await intent.async_handle(
         hass,
@@ -88,11 +89,11 @@ async def test_return_to_base(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == DOMAIN
-    assert call.service == SERVICE_RETURN_TO_BASE
+    assert call.service == VacuumService.RETURN_TO_BASE
     assert call.data == {"entity_id": entity_id}
 
 
@@ -104,29 +105,28 @@ async def test_return_to_base_without_name(hass: HomeAssistant) -> None:
     hass.states.async_set(
         entity_id,
         STATE_IDLE,
-        {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME},
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.RETURN_HOME},
     )
-    calls = async_mock_service(hass, DOMAIN, SERVICE_RETURN_TO_BASE)
+    calls = async_mock_service(hass, DOMAIN, VacuumService.RETURN_TO_BASE)
 
     response = await intent.async_handle(
         hass, "test", vacuum_intent.INTENT_VACUUM_RETURN_TO_BASE, {}
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     call = calls[0]
     assert call.domain == DOMAIN
-    assert call.service == SERVICE_RETURN_TO_BASE
+    assert call.service == VacuumService.RETURN_TO_BASE
     assert call.data == {"entity_id": entity_id}
 
 
-async def test_clean_area(hass: HomeAssistant) -> None:
+async def test_clean_area(hass: HomeAssistant, area_registry: ar.AreaRegistry) -> None:
     """Test HassVacuumCleanArea intent."""
     await vacuum_intent.async_setup_intents(hass)
 
-    area_reg = ar.async_get(hass)
-    kitchen = area_reg.async_create("Kitchen")
+    kitchen = area_registry.async_create("Kitchen")
 
     vacuum_1 = f"{DOMAIN}.vacuum_1"
     vacuum_2 = f"{DOMAIN}.vacuum_2"
@@ -134,9 +134,9 @@ async def test_clean_area(hass: HomeAssistant) -> None:
         hass.states.async_set(
             entity_id,
             STATE_IDLE,
-            {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
+            {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
         )
-    calls = async_mock_service(hass, DOMAIN, SERVICE_CLEAN_AREA)
+    calls = async_mock_service(hass, DOMAIN, VacuumService.CLEAN_AREA)
 
     # Without name: all vacuums receive the service call
     response = await intent.async_handle(
@@ -147,7 +147,7 @@ async def test_clean_area(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     assert set(calls[0].data["entity_id"]) == {vacuum_1, vacuum_2}
     assert calls[0].data["cleaning_area_id"] == [kitchen.id]
@@ -171,7 +171,7 @@ async def test_clean_area(hass: HomeAssistant) -> None:
     )
     await hass.async_block_till_done()
 
-    assert response.response_type == intent.IntentResponseType.ACTION_DONE
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
     assert len(calls) == 1
     assert calls[0].data == {
         "entity_id": [vacuum_1],
@@ -179,12 +179,13 @@ async def test_clean_area(hass: HomeAssistant) -> None:
     }
 
 
-async def test_clean_area_no_matching_vacuum(hass: HomeAssistant) -> None:
+async def test_clean_area_no_matching_vacuum(
+    hass: HomeAssistant, area_registry: ar.AreaRegistry
+) -> None:
     """Test HassVacuumCleanArea intent with no matching vacuum."""
     await vacuum_intent.async_setup_intents(hass)
 
-    area_reg = ar.async_get(hass)
-    area_reg.async_create("Kitchen")
+    area_registry.async_create("Kitchen")
 
     # No vacuums at all
     with pytest.raises(intent.MatchFailedError) as err:
@@ -194,13 +195,13 @@ async def test_clean_area_no_matching_vacuum(hass: HomeAssistant) -> None:
             vacuum_intent.INTENT_VACUUM_CLEAN_AREA,
             {"area": {"value": "Kitchen"}},
         )
-    assert err.value.result.no_match_reason == intent.MatchFailedReason.DOMAIN
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.DOMAIN
 
     # Vacuum without CLEAN_AREA feature
     hass.states.async_set(
         f"{DOMAIN}.test_vacuum",
         STATE_IDLE,
-        {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.START},
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.START},
     )
 
     with pytest.raises(intent.MatchFailedError) as err:
@@ -210,7 +211,7 @@ async def test_clean_area_no_matching_vacuum(hass: HomeAssistant) -> None:
             vacuum_intent.INTENT_VACUUM_CLEAN_AREA,
             {"area": {"value": "Kitchen"}},
         )
-    assert err.value.result.no_match_reason == intent.MatchFailedReason.FEATURE
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.FEATURE
 
 
 async def test_clean_area_invalid_area(hass: HomeAssistant) -> None:
@@ -220,7 +221,7 @@ async def test_clean_area_invalid_area(hass: HomeAssistant) -> None:
     hass.states.async_set(
         f"{DOMAIN}.test_vacuum",
         STATE_IDLE,
-        {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
     )
 
     with pytest.raises(intent.MatchFailedError) as err:
@@ -230,25 +231,26 @@ async def test_clean_area_invalid_area(hass: HomeAssistant) -> None:
             vacuum_intent.INTENT_VACUUM_CLEAN_AREA,
             {"area": {"value": "Nonexistent room"}},
         )
-    assert err.value.result.no_match_reason == intent.MatchFailedReason.INVALID_AREA
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.INVALID_AREA
     assert err.value.result.no_match_name == "Nonexistent room"
 
 
-async def test_clean_area_service_failure(hass: HomeAssistant) -> None:
+async def test_clean_area_service_failure(
+    hass: HomeAssistant, area_registry: ar.AreaRegistry
+) -> None:
     """Test HassVacuumCleanArea intent when the service call fails."""
     await vacuum_intent.async_setup_intents(hass)
 
-    area_reg = ar.async_get(hass)
-    area_reg.async_create("Kitchen")
+    area_registry.async_create("Kitchen")
 
     entity_id = f"{DOMAIN}.test_vacuum"
     hass.states.async_set(
         entity_id,
         STATE_IDLE,
-        {ATTR_SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
+        {EntityStateAttribute.SUPPORTED_FEATURES: VacuumEntityFeature.CLEAN_AREA},
     )
 
-    kitchen = area_reg.async_get_area_by_name("Kitchen")
+    kitchen = area_registry.async_get_area_by_name("Kitchen")
     assert kitchen is not None
 
     with (
@@ -266,6 +268,6 @@ async def test_clean_area_service_failure(hass: HomeAssistant) -> None:
         )
 
     assert str(err.value) == (
-        f"Failed to call {SERVICE_CLEAN_AREA} for areas: ['{kitchen.id}']"
+        f"Failed to call {VacuumService.CLEAN_AREA} for areas: ['{kitchen.id}']"
         f" with vacuums: ['{entity_id}']"
     )

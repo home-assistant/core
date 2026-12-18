@@ -4,21 +4,23 @@ from collections.abc import Callable, Coroutine
 from unittest.mock import patch
 
 import pytest
-from zigpy.device import Device
+from zhaquirks.builder import QuirkBuilder
+from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
-from zigpy.quirks.v2 import QuirkBuilder
 from zigpy.zcl import Cluster
 from zigpy.zcl.clusters import general, homeautomation, hvac, measurement, smartenergy
 from zigpy.zcl.clusters.hvac import Thermostat
 
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+)
 from homeassistant.components.zha.helpers import get_zha_gateway
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     LIGHT_LUX,
     PERCENTAGE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     UnitOfApparentPower,
     UnitOfElectricCurrent,
@@ -141,7 +143,7 @@ async def async_test_smart_energy_summation_delivered(
     assert hass.states.get(entity_id).attributes["status"] == "NO_ALARMS"
     assert hass.states.get(entity_id).attributes["device_type"] == "Electric Metering"
     assert (
-        hass.states.get(entity_id).attributes[ATTR_DEVICE_CLASS]
+        hass.states.get(entity_id).attributes[EntityStateAttribute.DEVICE_CLASS]
         == SensorDeviceClass.ENERGY
     )
 
@@ -158,7 +160,7 @@ async def async_test_smart_energy_summation_received(
     assert hass.states.get(entity_id).attributes["status"] == "NO_ALARMS"
     assert hass.states.get(entity_id).attributes["device_type"] == "Electric Metering"
     assert (
-        hass.states.get(entity_id).attributes[ATTR_DEVICE_CLASS]
+        hass.states.get(entity_id).attributes[EntityStateAttribute.DEVICE_CLASS]
         == SensorDeviceClass.ENERGY
     )
 
@@ -308,6 +310,15 @@ async def async_test_setpoint_change_source(
     )
     hass_state = hass.states.get(entity_id)
     assert hass_state.state == "Schedule"
+    assert (
+        hass_state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == SensorDeviceClass.ENUM
+    )
+    assert hass_state.attributes[SensorEntityCapabilityAttribute.OPTIONS] == [
+        "Manual",
+        "Schedule",
+        "External",
+    ]
 
 
 async def async_test_pi_heating_demand(
@@ -520,7 +531,7 @@ async def async_test_pi_heating_demand(
 async def test_sensor(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
     cluster_id,
     entity_suffix,
     test_func,
@@ -636,7 +647,7 @@ async def test_sensor(
 async def test_sensor_name(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_device_mock: Callable[..., Device],
+    zigpy_device_mock: Callable[..., ZigbeeDevice],
     translation_key: str | None,
     fallback_name: str,
     device_class: SensorDeviceClass | None,
@@ -708,4 +719,7 @@ def assert_state(hass: HomeAssistant, entity_id, state, unit_of_measurement):
     """
     hass_state = hass.states.get(entity_id)
     assert hass_state.state == state
-    assert hass_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == unit_of_measurement
+    assert (
+        hass_state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == unit_of_measurement
+    )

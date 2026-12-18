@@ -1,14 +1,15 @@
 """Support to interface with Sonos players."""
 
-from __future__ import annotations
-
-import datetime
+import datetime as dt
 from functools import partial
 import logging
-from typing import TYPE_CHECKING, Any
+import os
+from typing import TYPE_CHECKING, Any, override
+from urllib.parse import quote, urlparse
 
-from soco import SoCo, alarms
+from soco import SoCo
 from soco.core import (
+    MUSIC_SRC_LIBRARY,
     MUSIC_SRC_LINE_IN,
     MUSIC_SRC_RADIO,
     PLAY_MODE_BY_MEANING,
@@ -17,31 +18,23 @@ from soco.core import (
 from soco.data_structures import DidlFavorite, DidlMusicTrack
 from soco.exceptions import SoCoException
 from soco.ms_data_structures import MusicServiceItem
+from sonos_websocket import CLIP_ID_KEY
 from sonos_websocket.exception import SonosWebsocketError
 
-from homeassistant.components import media_source, spotify
+from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_ALBUM_NAME,
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_ENQUEUE,
-    ATTR_MEDIA_EXTRA,
-    ATTR_MEDIA_TITLE,
     BrowseMedia,
     MediaPlayerDeviceClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
     MediaType,
     RepeatMode,
+    SearchMedia,
+    SearchMediaQuery,
     async_process_play_media_url,
-)
-from homeassistant.components.plex import PLEX_URI_SCHEME
-from homeassistant.components.plex.services import (  # pylint: disable=hass-component-root-import
-    process_plex_payload,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -61,7 +54,9 @@ from .const import (
     MODELS_LINEIN_ONLY,
     MODELS_TV_ONLY,
     PLAYABLE_MEDIA_TYPES,
+    PLEX_URI_SCHEME,
     SONOS_CREATE_MEDIA_PLAYER,
+    SONOS_FAVORITES_UPDATED,
     SONOS_MEDIA_UPDATED,
     SONOS_STATE_PLAYING,
     SONOS_STATE_TRANSITIONING,
@@ -70,7 +65,8 @@ from .const import (
 )
 from .entity import SonosEntity
 from .helpers import UnjoinData, soco_error
-from .speaker import SonosMedia, SonosSpeaker
+from .media import SonosMedia
+from .speaker import SonosSpeaker
 
 if TYPE_CHECKING:
     from .helpers import SonosConfigEntry
@@ -90,6 +86,7 @@ SONOS_TO_REPEAT = {meaning: mode for mode, meaning in REPEAT_TO_SONOS.items()}
 
 UPNP_ERRORS_TO_IGNORE = ["701", "711", "712"]
 ANNOUNCE_NOT_SUPPORTED_ERRORS: list[str] = ["globalError"]
+ANNOUNCE_AUDIOCLIP_SUPPORTED_FORMATS: frozenset[str] = frozenset({".mp3", ".wav"})
 
 
 async def async_setup_entry(
@@ -126,8 +123,8 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         | MediaPlayerEntityFeature.PLAY_MEDIA
         | MediaPlayerEntityFeature.PREVIOUS_TRACK
         | MediaPlayerEntityFeature.REPEAT_SET
+        | MediaPlayerEntityFeature.SEARCH_MEDIA
         | MediaPlayerEntityFeature.SEEK
-        | MediaPlayerEntityFeature.SELECT_SOURCE
         | MediaPlayerEntityFeature.SHUFFLE_SET
         | MediaPlayerEntityFeature.STOP
         | MediaPlayerEntityFeature.VOLUME_MUTE
@@ -141,6 +138,16 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         super().__init__(speaker, config_entry)
         self._attr_unique_id = self.soco.uid
 
+    @property
+    @override
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        """Flag media player features that are supported."""
+        features = self._attr_supported_features
+        if self.source_list:
+            features |= MediaPlayerEntityFeature.SELECT_SOURCE
+        return features
+
+    @override
     async def async_added_to_hass(self) -> None:
         """Handle common setup when added to hass."""
         await super().async_added_to_hass()
@@ -151,6 +158,13 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                 self.async_write_media_state,
             )
         )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                f"{SONOS_FAVORITES_UPDATED}-{self.speaker.household_id}",
+                self.async_write_ha_state,
+            )
+        )
 
     @callback
     def async_write_media_state(self, uid: str) -> None:
@@ -159,6 +173,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             self.async_write_ha_state()
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the media_player is available."""
         return (
@@ -173,15 +188,18 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         return self.speaker.coordinator or self.speaker
 
     @property
+    @override
     def group_members(self) -> list[str] | None:
         """List of entity_ids which are currently grouped together."""
         return self.speaker.sonos_group_entities
 
+    @override
     def __hash__(self) -> int:
         """Return a hash of self."""
         return hash(self.unique_id)
 
     @property
+    @override
     def state(self) -> MediaPlayerState:
         """Return the state of the entity."""
         if self.media.playback_status in (
@@ -201,6 +219,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             return MediaPlayerState.PLAYING
         return MediaPlayerState.IDLE
 
+    @override
     async def _async_fallback_poll(self) -> None:
         """Retrieve latest state by polling."""
         favorites = self.config_entry.runtime_data.favorites[self.speaker.household_id]
@@ -216,21 +235,25 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             self.media.poll_media()
 
     @property
+    @override
     def volume_level(self) -> float | None:
         """Volume level of the media player (0..1)."""
         return self.speaker.volume and self.speaker.volume / 100
 
     @property
+    @override
     def is_volume_muted(self) -> bool | None:
         """Return true if volume is muted."""
         return self.speaker.muted
 
     @property
+    @override
     def shuffle(self) -> bool | None:
         """Shuffling state."""
         return PLAY_MODES[self.media.play_mode][0]
 
     @property
+    @override
     def repeat(self) -> RepeatMode | None:
         """Return current repeat mode."""
         sonos_repeat = PLAY_MODES[self.media.play_mode][1]
@@ -242,56 +265,67 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         return self.coordinator.media
 
     @property
+    @override
     def media_content_id(self) -> str | None:
         """Content id of current playing media."""
         return self.media.uri
 
     @property
+    @override
     def media_duration(self) -> int | None:
         """Duration of current playing media in seconds."""
         return int(self.media.duration) if self.media.duration else None
 
     @property
+    @override
     def media_position(self) -> int | None:
         """Position of current playing media in seconds."""
         return self.media.position
 
     @property
-    def media_position_updated_at(self) -> datetime.datetime | None:
+    @override
+    def media_position_updated_at(self) -> dt.datetime | None:
         """When was the position of the current playing media valid."""
         return self.media.position_updated_at
 
     @property
+    @override
     def media_image_url(self) -> str | None:
         """Image url of current playing media."""
         return self.media.image_url or None
 
     @property
+    @override
     def media_channel(self) -> str | None:
         """Channel currently playing."""
         return self.media.channel or None
 
     @property
+    @override
     def media_playlist(self) -> str | None:
         """Title of playlist currently playing."""
         return self.media.playlist_name
 
     @property
+    @override
     def media_artist(self) -> str | None:
         """Artist of current playing media, music track only."""
         return self.media.artist or None
 
     @property
+    @override
     def media_album_name(self) -> str | None:
         """Album name of current playing media, music track only."""
         return self.media.album_name or None
 
     @property
+    @override
     def media_title(self) -> str | None:
         """Title of current playing media."""
         return self.media.title or None
 
     @property
+    @override
     def source(self) -> str | None:
         """Name of the current input source."""
         return self.media.source_name or None
@@ -307,11 +341,13 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         self.soco.volume -= VOLUME_INCREMENT
 
     @soco_error()
+    @override
     def set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
-        self.soco.volume = int(round(volume * 100))
+        self.soco.volume = round(volume * 100)
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def set_shuffle(self, shuffle: bool) -> None:
         """Enable/Disable shuffle mode."""
         sonos_shuffle = shuffle
@@ -321,6 +357,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         ]
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def set_repeat(self, repeat: RepeatMode) -> None:
         """Set repeat mode."""
         sonos_shuffle = PLAY_MODES[self.media.play_mode][0]
@@ -330,11 +367,13 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         ]
 
     @soco_error()
+    @override
     def mute_volume(self, mute: bool) -> None:
         """Mute (true) or unmute (false) media player."""
         self.soco.mute = mute
 
     @soco_error()
+    @override
     def select_source(self, source: str) -> None:
         """Select input source."""
         soco = self.coordinator.soco
@@ -388,52 +427,65 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             soco.play_from_queue(0)
 
     @property
+    @override
     def source_list(self) -> list[str]:
         """List of available input sources."""
+        sources: list[str] = []
         model = self.coordinator.model_name.split()[-1].upper()
         if model in MODELS_LINEIN_ONLY:
-            return [SOURCE_LINEIN]
-        if model in MODELS_TV_ONLY:
-            return [SOURCE_TV]
-        if model in MODELS_LINEIN_AND_TV:
-            return [SOURCE_LINEIN, SOURCE_TV]
-        return []
+            sources = [SOURCE_LINEIN]
+        elif model in MODELS_TV_ONLY:
+            sources = [SOURCE_TV]
+        elif model in MODELS_LINEIN_AND_TV:
+            sources = [SOURCE_LINEIN, SOURCE_TV]
+        sources.extend(
+            fav.title for fav in self.speaker.favorites if fav.title not in sources
+        )
+        return sources
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_play(self) -> None:
         """Send play command."""
         self.coordinator.soco.play()
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_stop(self) -> None:
         """Send stop command."""
         self.coordinator.soco.stop()
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_pause(self) -> None:
         """Send pause command."""
         self.coordinator.soco.pause()
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_next_track(self) -> None:
         """Send next track command."""
         self.coordinator.soco.next()
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_previous_track(self) -> None:
         """Send next track command."""
         self.coordinator.soco.previous()
 
     @soco_error(UPNP_ERRORS_TO_IGNORE)
+    @override
     def media_seek(self, position: float) -> None:
         """Send seek command."""
-        self.coordinator.soco.seek(str(datetime.timedelta(seconds=int(position))))
+        self.coordinator.soco.seek(str(dt.timedelta(seconds=int(position))))
 
     @soco_error()
+    @override
     def clear_playlist(self) -> None:
         """Clear players playlist."""
         self.coordinator.soco.clear_queue()
 
+    @override
     async def async_play_media(
         self, media_type: MediaType | str, media_id: str, **kwargs: Any
     ) -> None:
@@ -448,6 +500,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         Playlist name.  Otherwise, media_id should be a URI.
         """
         is_radio = False
+        mime_type: str | None = None
 
         if media_source.is_media_source_id(media_id):
             is_radio = media_id.startswith("media-source://radio_browser/")
@@ -456,21 +509,34 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                 self.hass, media_id, self.entity_id
             )
             media_id = async_process_play_media_url(self.hass, media.url)
+            mime_type = media.mime_type
 
-        if kwargs.get(ATTR_MEDIA_ANNOUNCE):
-            volume = kwargs.get("extra", {}).get("volume")
+        if kwargs.get(MediaPlayerServiceArgument.ANNOUNCE):
+            volume = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("volume")
+            ext = os.path.splitext(urlparse(media_id).path)[1].lower()
+            if ext and ext not in ANNOUNCE_AUDIOCLIP_SUPPORTED_FORMATS:
+                _LOGGER.warning(
+                    "Sonos AudioClip announce only supports MP3 and WAV; "
+                    "%s has extension %s and will be attempted as a clip anyway on %s",
+                    media_id,
+                    ext,
+                    self.speaker.zone_name,
+                )
             _LOGGER.debug("Playing %s using websocket audioclip", media_id)
             try:
                 assert self.speaker.websocket
-                response, _ = await self.speaker.websocket.play_clip(
+                response, data = await self.speaker.websocket.play_clip(
                     async_process_play_media_url(self.hass, media_id),
                     volume=volume,
                 )
             except SonosWebsocketError as exc:
                 raise HomeAssistantError(
-                    f"Error when calling Sonos websocket: {exc}"
+                    translation_domain=DOMAIN,
+                    translation_key="websocket_error",
                 ) from exc
             if response.get("success"):
+                if data:
+                    self.speaker.last_announce_id = data.get(CLIP_ID_KEY)
                 return
             if response.get("type") in ANNOUNCE_NOT_SUPPORTED_ERRORS:
                 # If the speaker does not support announce do not raise and
@@ -491,21 +557,42 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                     },
                 )
 
-        if spotify.is_spotify_media_type(media_type):
-            media_type = spotify.resolve_spotify_media_type(media_type)
-            media_id = spotify.spotify_uri_from_media_browser_url(media_id)
+        # Spotify is only imported once set up, as it is heavy to load
+        if "spotify" in self.hass.config.components:
+            from homeassistant.components import spotify  # noqa: PLC0415
+
+            if spotify.is_spotify_media_type(media_type):
+                media_type = spotify.resolve_spotify_media_type(media_type)
+                media_id = spotify.spotify_uri_from_media_browser_url(media_id)
 
         await self.hass.async_add_executor_job(
-            partial(self._play_media, media_type, media_id, is_radio, **kwargs)
+            partial(
+                self._play_media,
+                media_type,
+                media_id,
+                is_radio,
+                mime_type,
+                **kwargs,
+            )
         )
 
     @soco_error()
     def _play_media(
-        self, media_type: MediaType | str, media_id: str, is_radio: bool, **kwargs: Any
+        self,
+        media_type: MediaType | str,
+        media_id: str,
+        is_radio: bool,
+        mime_type: str | None,
+        **kwargs: Any,
     ) -> None:
         """Wrap sync calls to async_play_media."""
         _LOGGER.debug("_play_media media_type %s media_id %s", media_type, media_id)
-        enqueue = kwargs.get(ATTR_MEDIA_ENQUEUE, MediaPlayerEnqueue.REPLACE)
+        enqueue = kwargs.get(
+            MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
+        )
+        mime_type_kwargs = (
+            {} if mime_type is None or is_radio else {"mime_type": mime_type}
+        )
 
         if media_type == "favorite_item_id":
             favorite = self.speaker.favorites.lookup_by_item_id(media_id)
@@ -516,6 +603,9 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
 
         soco = self.coordinator.soco
         if media_id and media_id.startswith(PLEX_URI_SCHEME):
+            # Runs in the executor, only load Plex when playing Plex media
+            from homeassistant.components.plex.services import process_plex_payload  # noqa: PLC0415 # pylint: disable=home-assistant-component-root-import
+
             plex_plugin = self.speaker.plex_plugin
             result = process_plex_payload(
                 self.hass, media_type, media_id, supports_playqueues=False
@@ -542,7 +632,7 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
 
         share_link = self.coordinator.share_link
         if share_link.is_share_link(media_id):
-            title = kwargs.get(ATTR_MEDIA_EXTRA, {}).get("title", "")
+            title = kwargs.get(MediaPlayerServiceArgument.EXTRA, {}).get("title", "")
             self._play_media_sharelink(
                 soco=soco,
                 media_type=media_type,
@@ -559,19 +649,24 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             media_id = async_process_play_media_url(self.hass, media_id)
 
             if enqueue == MediaPlayerEnqueue.ADD:
-                soco.add_uri_to_queue(media_id, timeout=LONG_SERVICE_TIMEOUT)
+                soco.add_uri_to_queue(
+                    media_id, timeout=LONG_SERVICE_TIMEOUT, **mime_type_kwargs
+                )
             elif enqueue in (
                 MediaPlayerEnqueue.NEXT,
                 MediaPlayerEnqueue.PLAY,
             ):
                 pos = (self.media.queue_position or 0) + 1
                 new_pos = soco.add_uri_to_queue(
-                    media_id, position=pos, timeout=LONG_SERVICE_TIMEOUT
+                    media_id,
+                    position=pos,
+                    timeout=LONG_SERVICE_TIMEOUT,
+                    **mime_type_kwargs,
                 )
                 if enqueue == MediaPlayerEnqueue.PLAY:
                     soco.play_from_queue(new_pos - 1)
             elif enqueue == MediaPlayerEnqueue.REPLACE:
-                soco.play_uri(media_id, force_radio=is_radio)
+                soco.play_uri(media_id, force_radio=is_radio, **mime_type_kwargs)
         elif media_type == MediaType.PLAYLIST:
             if media_id.startswith("S:"):
                 playlist = media_browser.get_media(
@@ -703,17 +798,15 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
     def set_alarm(
         self,
         alarm_id: int,
-        time: datetime.datetime | None = None,
+        time: dt.datetime | None = None,
         volume: float | None = None,
         enabled: bool | None = None,
         include_linked_zones: bool | None = None,
     ) -> None:
         """Set the alarm clock on the player."""
-        alarm: alarms.Alarm | None = None
-        for one_alarm in alarms.get_alarms(self.coordinator.soco):
-            if one_alarm.alarm_id == str(alarm_id):
-                alarm = one_alarm
-        if alarm is None:
+        household_alarms = self.speaker.alarms.alarms
+        household_alarms.update(self.coordinator.soco)
+        if (alarm := household_alarms.get(str(alarm_id))) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="invalid_alarm_id",
@@ -747,15 +840,16 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         queue: list[DidlMusicTrack] = self.coordinator.soco.get_queue(max_items=0)
         return [
             {
-                ATTR_MEDIA_TITLE: getattr(track, "title", None),
-                ATTR_MEDIA_ALBUM_NAME: getattr(track, "album", None),
-                ATTR_MEDIA_ARTIST: getattr(track, "creator", None),
-                ATTR_MEDIA_CONTENT_ID: track.get_uri(),
+                "media_title": getattr(track, "title", None),
+                "media_album_name": getattr(track, "album", None),
+                "media_artist": getattr(track, "creator", None),
+                "media_content_id": track.get_uri(),
             }
             for track in queue
         ]
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return entity specific state attributes."""
         attributes: dict[str, Any] = {}
@@ -766,11 +860,9 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
         if self.media.queue_size:
             attributes["queue_size"] = self.media.queue_size
 
-        if self.source:
-            attributes[ATTR_INPUT_SOURCE] = self.source
-
         return attributes
 
+    @override
     async def async_get_browse_image(
         self,
         media_content_type: MediaType | str,
@@ -790,9 +882,21 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             )
             if image_url := getattr(item, "album_art_uri", None):
                 return await self._async_fetch_image(image_url)
+        elif media_content_type == MediaType.TRACK and media_content_id:
+            # The speaker serves a track's art from its URI; music service
+            # tracks need s=1, local library tracks must not have it.
+            is_library = (
+                SoCo.music_source_from_uri(media_content_id) == MUSIC_SRC_LIBRARY
+            )
+            service = "" if is_library else "s=1&"
+            image_url = self.media.library.build_album_art_full_uri(
+                f"/getaa?{service}u={quote(media_content_id, safe='')}"
+            )
+            return await self._async_fetch_image(image_url)
 
         return (None, None)
 
+    @override
     async def async_browse_media(
         self,
         media_content_type: MediaType | str | None = None,
@@ -808,6 +912,20 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             media_content_type,
         )
 
+    @override
+    async def async_search_media(
+        self,
+        query: SearchMediaQuery,
+    ) -> SearchMedia:
+        """Search the music library for media matching the query."""
+        return await media_browser.async_search_media(
+            self.hass,
+            self.media,
+            self.get_browse_image_url,
+            query,
+        )
+
+    @override
     async def async_join_players(self, group_members: list[str]) -> None:
         """Join `group_members` as a player group with the current player."""
         speakers = []
@@ -831,6 +949,15 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
                     translation_key="speaker_not_found",
                     translation_placeholders={"entity_id": entity_id},
                 )
+            if speaker.household_id != self.speaker.household_id:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="join_different_household",
+                    translation_placeholders={
+                        "entity_id": entity_id,
+                        "target_entity_id": self.entity_id,
+                    },
+                )
 
             speakers.append(speaker)
 
@@ -838,18 +965,21 @@ class SonosMediaPlayerEntity(SonosEntity, MediaPlayerEntity):
             self.hass, self.config_entry, self.speaker, speakers
         )
 
+    @override
     async def async_unjoin_player(self) -> None:
         """Remove this player from any group.
 
-        Coalesces all calls within UNJOIN_SERVICE_TIMEOUT to allow use of SonosSpeaker.unjoin_multi()
-        which optimizes the order in which speakers are removed from their groups.
-        Removing coordinators last better preserves playqueues on the speakers.
+        Coalesces all calls within UNJOIN_SERVICE_TIMEOUT to
+        allow use of SonosSpeaker.unjoin_multi() which
+        optimizes the order in which speakers are removed
+        from their groups. Removing coordinators last better
+        preserves playqueues on the speakers.
         """
         sonos_data = self.config_entry.runtime_data
         household_id = self.speaker.household_id
 
-        async def async_process_unjoin(now: datetime.datetime) -> None:
-            """Process the unjoin with all remove requests within the coalescing period."""
+        async def async_process_unjoin(now: dt.datetime) -> None:
+            """Process the unjoin with all remove requests."""
             unjoin_data = sonos_data.unjoin_data.pop(household_id)
             _LOGGER.debug(
                 "Processing unjoins for %s", [x.zone_name for x in unjoin_data.speakers]

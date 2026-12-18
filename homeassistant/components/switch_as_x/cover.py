@@ -1,23 +1,15 @@
 """Cover support for switch entities."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.cover import (
     DOMAIN as COVER_DOMAIN,
     CoverEntity,
     CoverEntityFeature,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    CONF_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_ON,
-)
+from homeassistant.const import CONF_ENTITY_ID, STATE_ON, TargetKey
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -56,27 +48,30 @@ class CoverSwitch(BaseInvertableEntity, CoverEntity):
 
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self.hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF if self._invert_state else SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: self._switch_entity_id},
+            SwitchService.TURN_OFF if self._invert_state else SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: self._switch_entity_id},
             blocking=True,
             context=self._context,
         )
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close cover."""
         await self.hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON if self._invert_state else SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: self._switch_entity_id},
+            SwitchService.TURN_ON if self._invert_state else SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: self._switch_entity_id},
             blocking=True,
             context=self._context,
         )
 
     @callback
+    @override
     def async_state_changed_listener(
         self, event: Event[EventStateChangedData] | None = None
     ) -> None:

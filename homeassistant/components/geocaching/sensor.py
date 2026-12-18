@@ -1,27 +1,29 @@
 """Platform for sensor integration."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-import datetime
-from typing import cast
+import datetime as dt
+from typing import cast, override
 
-from geocachingapi.models import GeocachingCache, GeocachingStatus
+from geocachingapi.models import GeocachingCache
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_CODE
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
-from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import DOMAIN
-from .coordinator import GeocachingConfigEntry, GeocachingDataUpdateCoordinator
+from .const import DOMAIN, SUBENTRY_TYPE_TRACKED_CACHE
+from .coordinator import (
+    GeocachingConfigEntry,
+    GeocachingCoordinatorData,
+    GeocachingDataUpdateCoordinator,
+)
 from .entity import GeocachingBaseEntity, GeocachingCacheEntity
 
 
@@ -29,7 +31,7 @@ from .entity import GeocachingBaseEntity, GeocachingCacheEntity
 class GeocachingSensorEntityDescription(SensorEntityDescription):
     """Define Sensor entity description class."""
 
-    value_fn: Callable[[GeocachingStatus], str | int | None]
+    value_fn: Callable[[GeocachingCoordinatorData], str | int | None]
 
 
 PROFILE_SENSORS: tuple[GeocachingSensorEntityDescription, ...] = (
@@ -68,7 +70,7 @@ PROFILE_SENSORS: tuple[GeocachingSensorEntityDescription, ...] = (
 class GeocachingCacheSensorDescription(SensorEntityDescription):
     """Define Sensor entity description class."""
 
-    value_fn: Callable[[GeocachingCache], StateType | datetime.date]
+    value_fn: Callable[[GeocachingCache], StateType | dt.date]
 
 
 CACHE_SENSORS: tuple[GeocachingCacheSensorDescription, ...] = (
@@ -97,27 +99,58 @@ async def async_setup_entry(
     """Set up a Geocaching sensor entry."""
     coordinator = entry.runtime_data
 
-    entities: list[Entity] = []
-
-    entities.extend(
+    async_add_entities(
         GeocachingProfileSensor(coordinator, description)
         for description in PROFILE_SENSORS
     )
 
-    status = coordinator.data
+    added_cache_codes: set[str] = set()
 
-    # Add entities for tracked caches
-    entities.extend(
-        GeoEntityCacheSensorEntity(coordinator, cache, description)
-        for cache in status.tracked_caches
-        for description in CACHE_SENSORS
-    )
+    @callback
+    def _async_add_tracked_entities() -> None:
+        """Add entities for configured caches once available.
 
-    async_add_entities(entities)
+        This listener is not needed for subentry changes: adding or
+        removing a tracked cache always reloads the config entry, which
+        reruns platform setup. It is needed because a successful batch
+        API response can still omit a reference code that is already
+        configured (see GeocachingApi._update_tracked_caches), without
+        raising an error or failing the refresh. Registering this as a
+        coordinator listener lets entities be added as soon as such a
+        cache becomes resolvable, without waiting for a reload. A fully
+        failed update (connection error, rate limit, ...) is handled
+        separately by the coordinator and keeps the previous data.
+        """
+        if coordinator.data is None:
+            # DataUpdateCoordinator.data is typed as non-optional, but it can
+            # genuinely be None, e.g. after coordinator.async_set_updated_data(None).
+            return  # type: ignore[unreachable]
+
+        for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_TRACKED_CACHE):
+            reference_code = subentry.data[CONF_CODE].strip().upper()
+            if reference_code in added_cache_codes:
+                continue
+            if (cache := coordinator.data.tracked_caches.get(reference_code)) is None:
+                continue
+            added_cache_codes.add(reference_code)
+            async_add_entities(
+                (
+                    GeoEntityCacheSensorEntity(
+                        coordinator, cache, reference_code, description
+                    )
+                    for description in CACHE_SENSORS
+                ),
+                config_subentry_id=subentry.subentry_id,
+            )
+
+    _async_add_tracked_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_tracked_entities))
 
 
 # Base class for a cache entity.
-# Sets the device, ID and translation settings to correctly group the entity to the correct cache device and give it the correct name.
+# Sets the device, ID and translation settings to correctly
+# group the entity to the correct cache device and give it
+# the correct name.
 class GeoEntityBaseCache(GeocachingCacheEntity, SensorEntity):
     """Base class for cache entities."""
 
@@ -125,14 +158,18 @@ class GeoEntityBaseCache(GeocachingCacheEntity, SensorEntity):
         self,
         coordinator: GeocachingDataUpdateCoordinator,
         cache: GeocachingCache,
+        reference_code: str,
         key: str,
     ) -> None:
         """Initialize the Geocaching sensor."""
-        super().__init__(coordinator, cache)
+        super().__init__(coordinator, cache, reference_code)
 
-        self._attr_unique_id = f"{cache.reference_code}_{key}"
+        self._attr_unique_id = (
+            f"{coordinator.data.user.reference_code}_{self._reference_code}_{key}"
+        )
 
-        # The translation key determines the name of the entity as this is the lookup for the `strings.json` file.
+        # The translation key determines the name of the entity
+        # as this is the lookup for the `strings.json` file.
         self._attr_translation_key = f"cache_{key}"
 
 
@@ -145,14 +182,16 @@ class GeoEntityCacheSensorEntity(GeoEntityBaseCache, SensorEntity):
         self,
         coordinator: GeocachingDataUpdateCoordinator,
         cache: GeocachingCache,
+        reference_code: str,
         description: GeocachingCacheSensorDescription,
     ) -> None:
         """Initialize the Geocaching sensor."""
-        super().__init__(coordinator, cache, description.key)
+        super().__init__(coordinator, cache, reference_code, description.key)
         self.entity_description = description
 
     @property
-    def native_value(self) -> StateType | datetime.date:
+    @override
+    def native_value(self) -> StateType | dt.date:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.cache)
 
@@ -183,6 +222,13 @@ class GeocachingProfileSensor(GeocachingBaseEntity, SensorEntity):
         )
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return whether profile data is available."""
+        return super().available and self.coordinator.data is not None
+
+    @property
+    @override
     def native_value(self) -> str | int | None:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

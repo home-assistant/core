@@ -1,16 +1,15 @@
 """Support for MQTT message handling."""
 
-from __future__ import annotations
-
 import asyncio
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from itertools import chain, groupby
 import logging
 from operator import attrgetter
+import queue
 import socket
 import ssl
 import time
@@ -18,13 +17,15 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import certifi
+from cryptography.x509 import Certificate
+import paho.mqtt.client as mqtt
+from paho.mqtt.matcher import MQTTMatcher
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_CLIENT_ID,
     CONF_PASSWORD,
     CONF_PORT,
-    CONF_PROTOCOL,
     CONF_USERNAME,
     EVENT_HOMEASSISTANT_STOP,
 )
@@ -37,25 +38,30 @@ from homeassistant.core import (
     callback,
     get_hassjob_callable_job_type,
 )
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
 )
+from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.helpers.importlib import async_import_module
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import bind_hass
 from homeassistant.setup import SetupPhases, async_pause_setup
 from homeassistant.util.collection import chunked_or_all
 from homeassistant.util.logging import catch_log_exception, log_exception
 
+from .async_client import AsyncMQTTClient
 from .const import (
     CONF_BIRTH_MESSAGE,
     CONF_BROKER,
     CONF_CERTIFICATE,
+    CONF_CERTIFICATE_FILE,
     CONF_CLIENT_CERT,
+    CONF_CLIENT_CERT_FILE,
     CONF_CLIENT_KEY,
+    CONF_CLIENT_KEY_FILE,
     CONF_KEEPALIVE,
     CONF_TLS_INSECURE,
     CONF_TRANSPORT,
@@ -66,37 +72,36 @@ from .const import (
     DEFAULT_ENCODING,
     DEFAULT_KEEPALIVE,
     DEFAULT_PORT,
-    DEFAULT_PROTOCOL,
     DEFAULT_QOS,
     DEFAULT_TRANSPORT,
     DEFAULT_WILL,
-    DEFAULT_WS_HEADERS,
     DEFAULT_WS_PATH,
     DOMAIN,
     MQTT_CONNECTION_STATE,
     MQTT_PROCESSED_SUBSCRIPTIONS,
-    PROTOCOL_5,
-    PROTOCOL_31,
     TRANSPORT_WEBSOCKETS,
 )
 from .models import (
     DATA_MQTT,
+    LAST_PAYLOAD_JSON,
     MessageCallbackType,
     MqttData,
     PublishMessage,
     PublishPayloadType,
     ReceiveMessage,
 )
-from .util import EnsureJobAfterCooldown, get_file_path, mqtt_config_entry_enabled
-
-if TYPE_CHECKING:
-    # Only import for paho-mqtt type checking here, imports are done locally
-    # because integrations should be able to optionally rely on MQTT.
-    import paho.mqtt.client as mqtt
-
-    from .async_client import AsyncMQTTClient
+from .util import (
+    EnsureJobAfterCooldown,
+    get_file_path,
+    load_certificate_file,
+    mqtt_config_entry_enabled,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+MQTT_TIMEOUT = 5
+
+UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID = "unsupported_protocol_version"
 
 MIN_BUFFER_SIZE = 131072  # Minimum buffer size to use if preferred size fails
 PREFERRED_BUFFER_SIZE = 8 * 1024 * 1024  # Set receive buffer size to 8MiB
@@ -116,7 +121,6 @@ TIMEOUT_ACK = 10
 SUBSCRIBE_TIMEOUT = 10
 RECONNECT_INTERVAL_SECONDS = 10
 
-MAX_WILDCARD_SUBSCRIBES_PER_CALL = 1
 MAX_SUBSCRIBES_PER_CALL = 500
 MAX_UNSUBSCRIBES_PER_CALL = 500
 
@@ -131,26 +135,39 @@ def publish(
     hass: HomeAssistant,
     topic: str,
     payload: PublishPayloadType,
-    qos: int | None = 0,
-    retain: bool | None = False,
+    qos: int = 0,
+    retain: bool = False,
     encoding: str | None = DEFAULT_ENCODING,
+    *,
+    message_expiry_interval: int | None = None,
 ) -> None:
     """Publish message to a MQTT topic."""
-    hass.create_task(async_publish(hass, topic, payload, qos, retain, encoding))
+    hass.create_task(
+        async_publish(
+            hass,
+            topic,
+            payload,
+            qos,
+            retain,
+            encoding,
+            message_expiry_interval=message_expiry_interval,
+        )
+    )
 
 
 async def async_publish(
     hass: HomeAssistant,
     topic: str,
     payload: PublishPayloadType,
-    qos: int | None = 0,
-    retain: bool | None = False,
+    qos: int = 0,
+    retain: bool = False,
     encoding: str | None = DEFAULT_ENCODING,
+    *,
+    message_expiry_interval: int | None = None,
 ) -> None:
     """Publish message to a MQTT topic."""
     if not mqtt_config_entry_enabled(hass):
         raise HomeAssistantError(
-            f"Cannot publish to topic '{topic}', MQTT is not enabled",
             translation_key="mqtt_not_setup_cannot_publish",
             translation_domain=DOMAIN,
             translation_placeholders={"topic": topic},
@@ -184,8 +201,27 @@ async def async_publish(
                 )
                 return
 
+    # Passing None for qos or retain args was deprecated.
+    # Custom integrations should update there code.
+    # Check for fallback to `None` values can be removed with HA Core 2027.6
+    if qos is None or retain is None:
+        report_usage(  # type: ignore[unreachable]
+            "that calls the MQTT publish API with `None` for qos or retain. "
+            "The `qos` argument must be an `int`, "
+            "and the `retain` argument must be a `bool`",
+            breaks_in_ha_version="2027.6.0",
+            core_behavior=ReportBehavior.LOG,
+            exclude_integrations={DOMAIN},
+        )
+        qos = qos or 0
+        retain = retain or False
+
     await mqtt_data.client.async_publish(
-        topic, outgoing_payload, qos or 0, retain or False
+        topic,
+        outgoing_payload,
+        qos,
+        retain,
+        message_expiry_interval=message_expiry_interval,
     )
 
 
@@ -221,7 +257,6 @@ def async_on_subscribe_done(
     )
 
 
-@bind_hass
 async def async_subscribe(
     hass: HomeAssistant,
     topic: str,
@@ -257,7 +292,6 @@ def async_subscribe_internal(
         mqtt_data = hass.data[DATA_MQTT]
     except KeyError as exc:
         raise HomeAssistantError(
-            f"Cannot subscribe to topic '{topic}', make sure MQTT is set up correctly",
             translation_key="mqtt_not_setup_cannot_subscribe",
             translation_domain=DOMAIN,
             translation_placeholders={"topic": topic},
@@ -265,15 +299,13 @@ def async_subscribe_internal(
     client = mqtt_data.client
     if not mqtt_config_entry_enabled(hass):
         raise HomeAssistantError(
-            f"Cannot subscribe to topic '{topic}', MQTT is not enabled",
-            translation_key="mqtt_not_setup_cannot_subscribe",
+            translation_key="mqtt_not_enabled_cannot_subscribe",
             translation_domain=DOMAIN,
             translation_placeholders={"topic": topic},
         )
     return client.async_subscribe(topic, msg_callback, qos, encoding, job_type)
 
 
-@bind_hass
 def subscribe(
     hass: HomeAssistant,
     topic: str,
@@ -288,10 +320,11 @@ def subscribe(
 
     def remove() -> None:
         """Remove listener convert."""
-        # MQTT messages tend to be high volume,
-        # and since they come in via a thread and need to be processed in the event loop,
-        # we want to avoid hass.add_job since most of the time is spent calling
-        # inspect to figure out how to run the callback.
+        # MQTT messages tend to be high volume, and since they
+        # come in via a thread and need to be processed in the
+        # event loop, we want to avoid hass.add_job since most
+        # of the time is spent calling inspect to figure out
+        # how to run the callback.
         hass.loop.call_soon_threadsafe(async_remove)
 
     return remove
@@ -305,8 +338,10 @@ class Subscription:
     is_simple_match: bool
     complex_matcher: Callable[[str], bool] | None
     job: HassJob[[ReceiveMessage], Coroutine[Any, Any, None] | None]
-    qos: int = 0
-    encoding: str | None = "utf-8"
+    qos: int
+    encoding: str | None
+    # Excluded from comparison so a subscription matches its restored copy
+    subscription_id: int = field(compare=False)
 
 
 class MqttClientSetup:
@@ -321,6 +356,7 @@ class MqttClientSetup:
         """
 
         self._config = config
+        self.client_certificate: Certificate | None = None
 
     def setup(self) -> None:
         """Set up the MQTT client.
@@ -328,46 +364,15 @@ class MqttClientSetup:
         The setup of the MQTT client should be run in an executor job,
         because it accesses files, so it does IO.
         """
-        # We don't import on the top because some integrations
-        # should be able to optionally rely on MQTT.
-        from paho.mqtt import client as mqtt  # noqa: PLC0415
-
-        from .async_client import AsyncMQTTClient  # noqa: PLC0415
-
         config = self._config
-        clean_session: bool | None = None
-        if (protocol := config.get(CONF_PROTOCOL, DEFAULT_PROTOCOL)) == PROTOCOL_31:
-            proto = mqtt.MQTTv31
-            clean_session = True
-        elif protocol == PROTOCOL_5:
-            proto = mqtt.MQTTv5
-        else:
-            proto = mqtt.MQTTv311
-            clean_session = True
-
         if (client_id := config.get(CONF_CLIENT_ID)) is None:
-            # PAHO MQTT relies on the MQTT server to generate random client ID
-            # for protocol version 3.1, however, that feature is not mandatory
-            # so we generate our own.
+            # Paho sends an empty client ID, which some brokers reject
             client_id = mqtt._base62(uuid4().int, padding=22)  # noqa: SLF001
         transport: str = config.get(CONF_TRANSPORT, DEFAULT_TRANSPORT)
         self._client = AsyncMQTTClient(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
             client_id=client_id,
-            # See: https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html
-            # clean_session (bool defaults to None)
-            # a boolean that determines the client type.
-            # If True, the broker will remove all information about this client when it
-            # disconnects. If False, the client is a persistent client and subscription
-            # information and queued messages will be retained when the client
-            # disconnects. Note that a client will never discard its own outgoing
-            # messages on disconnect. Calling connect() or reconnect() will cause the
-            # messages to be resent. Use reinitialise() to reset a client to its
-            # original state. The clean_session argument only applies to MQTT versions
-            # v3.1.1 and v3.1. It is not accepted if the MQTT version is v5.0 - use the
-            # clean_start argument on connect() instead.
-            clean_session=clean_session,
-            protocol=proto,
+            protocol=mqtt.MQTTv5,
             transport=transport,  # type: ignore[arg-type]
             reconnect_on_failure=False,
         )
@@ -382,18 +387,27 @@ class MqttClientSetup:
             self._client.username_pw_set(username, password)
 
         if (
-            certificate := get_file_path(CONF_CERTIFICATE, config.get(CONF_CERTIFICATE))
+            certificate := config.get(CONF_CERTIFICATE_FILE)
+            or get_file_path(CONF_CERTIFICATE, config.get(CONF_CERTIFICATE))
         ) == "auto":
             certificate = certifi.where()
 
-        client_key = get_file_path(CONF_CLIENT_KEY, config.get(CONF_CLIENT_KEY))
-        client_cert = get_file_path(CONF_CLIENT_CERT, config.get(CONF_CLIENT_CERT))
+        client_key = config.get(CONF_CLIENT_KEY_FILE) or get_file_path(
+            CONF_CLIENT_KEY, config.get(CONF_CLIENT_KEY)
+        )
+        client_cert = config.get(CONF_CLIENT_CERT_FILE) or get_file_path(
+            CONF_CLIENT_CERT, config.get(CONF_CLIENT_CERT)
+        )
         tls_insecure = config.get(CONF_TLS_INSECURE)
         if transport == TRANSPORT_WEBSOCKETS:
             ws_path: str = config.get(CONF_WS_PATH, DEFAULT_WS_PATH)
-            ws_headers: dict[str, str] = config.get(CONF_WS_HEADERS, DEFAULT_WS_HEADERS)
+            ws_headers: dict[str, str] = config.get(CONF_WS_HEADERS, {})
             self._client.ws_set_options(ws_path, ws_headers)
         if certificate is not None:
+            # Read the client certificate right before paho loads it, so the
+            # expiry check tracks the certificate that is used, also during a renewal
+            if client_cert:
+                self.client_certificate = load_certificate_file(client_cert)
             self._client.tls_set(
                 certificate,
                 certfile=client_cert,
@@ -410,12 +424,47 @@ class MqttClientSetup:
         return self._client
 
 
+def try_connection(
+    user_input: dict[str, Any],
+) -> bool:
+    """Test if we can connect to an MQTT broker."""
+    mqtt_client_setup = MqttClientSetup(user_input)
+    mqtt_client_setup.setup()
+    client = mqtt_client_setup.client
+
+    result: queue.Queue[bool] = queue.Queue(maxsize=1)
+
+    def on_connect(
+        _mqttc: mqtt.Client,
+        _userdata: None,
+        _connect_flags: mqtt.ConnectFlags,
+        reason_code: mqtt.ReasonCode,
+        _properties: mqtt.Properties | None = None,
+    ) -> None:
+        """Handle connection result."""
+        result.put(not reason_code.is_failure)
+
+    client.on_connect = on_connect
+
+    client.connect_async(user_input[CONF_BROKER], user_input[CONF_PORT])
+    client.loop_start()
+
+    try:
+        return result.get(timeout=MQTT_TIMEOUT)
+    except queue.Empty:
+        return False
+    finally:
+        client.disconnect()
+        client.loop_stop()
+
+
 class MQTT:
     """Home Assistant MQTT client."""
 
     _mqttc: AsyncMQTTClient
     _last_subscribe: float
     _mqtt_data: MqttData
+    _supports_subscription_identifiers: bool = False
 
     def __init__(
         self, hass: HomeAssistant, config_entry: ConfigEntry, conf: ConfigType
@@ -425,7 +474,6 @@ class MQTT:
         self.loop = hass.loop
         self.config_entry = config_entry
         self.conf = conf
-        self.is_mqttv5 = conf.get(CONF_PROTOCOL, DEFAULT_PROTOCOL) == PROTOCOL_5
 
         self._simple_subscriptions: defaultdict[str, set[Subscription]] = defaultdict(
             set
@@ -451,6 +499,7 @@ class MQTT:
         self._reconnect_task: asyncio.Task | None = None
         self._should_reconnect: bool = True
         self._available_future: asyncio.Future[bool] | None = None
+        self.client_initialized = False
 
         self._max_qos: defaultdict[str, int] = defaultdict(int)  # topic, max qos
         self._pending_subscriptions: dict[str, int] = {}  # topic, qos
@@ -520,7 +569,16 @@ class MQTT:
             )
 
         mqttc_setup = MqttClientSetup(self.conf)
-        await self.hass.async_add_executor_job(mqttc_setup.setup)
+        try:
+            await self.hass.async_add_executor_job(mqttc_setup.setup)
+        except OSError as err:
+            # Certificate files can be missing or replaced while being renewed
+            self.cleanup()
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="cannot_load_certificates",
+                translation_placeholders={"broker": self.conf[CONF_BROKER]},
+            ) from err
         mqttc = mqttc_setup.client
         # on_socket_unregister_write and _async_on_socket_close
         # are only ever called in the event loop
@@ -548,6 +606,8 @@ class MQTT:
             )
 
         self._mqttc = mqttc
+        self._mqtt_data.client_certificate = mqttc_setup.client_certificate
+        self.client_initialized = True
 
     @callback
     def _async_reader_callback(self, client: mqtt.Client) -> None:
@@ -560,7 +620,6 @@ class MQTT:
         """Start the misc periodic."""
         assert self._misc_timer is None, "Misc periodic already started"
         _LOGGER.debug("%s: Starting client misc loop", self.config_entry.title)
-        import paho.mqtt.client as mqtt  # noqa: PLC0415
 
         # Inner function to avoid having to check late import
         # each time the function is called.
@@ -688,23 +747,40 @@ class MQTT:
         return topic in self._pending_subscriptions
 
     async def async_publish(
-        self, topic: str, payload: PublishPayloadType, qos: int, retain: bool
+        self,
+        topic: str,
+        payload: PublishPayloadType,
+        qos: int,
+        retain: bool,
+        *,
+        message_expiry_interval: int | None = None,
     ) -> None:
         """Publish a MQTT message."""
-        msg_info = self._mqttc.publish(topic, payload, qos, retain)
+        # The paho client is not set while the setup is retried
+        if not self.client_initialized:
+            raise HomeAssistantError(
+                translation_key="mqtt_not_setup_cannot_publish",
+                translation_domain=DOMAIN,
+                translation_placeholders={"topic": topic},
+            )
+        properties = mqtt.Properties(mqtt.PacketTypes.PUBLISH)  # type: ignore[no-untyped-call]
+        if message_expiry_interval is not None:
+            properties.MessageExpiryInterval = message_expiry_interval
+        msg_info = self._mqttc.publish(topic, payload, qos, retain, properties)
         _LOGGER.debug(
-            "Transmitting%s message on %s: '%s', mid: %s, qos: %s",
+            "Transmitting%s message on %s: '%s', mid: %s, qos: %s,"
+            " message_expiry_interval: %s",
             " retained" if retain else "",
             topic,
             payload,
             msg_info.mid,
             qos,
+            message_expiry_interval,
         )
         await self._async_wait_for_mid_or_raise(msg_info.mid, msg_info.rc)
 
     async def async_connect(self, client_available: asyncio.Future[bool]) -> None:
         """Connect to the host. Does not process messages yet."""
-        import paho.mqtt.client as mqtt  # noqa: PLC0415
 
         result: int | None = None
         self._available_future = client_available
@@ -714,16 +790,7 @@ class MQTT:
             host=self.conf[CONF_BROKER],
             port=self.conf.get(CONF_PORT, DEFAULT_PORT),
             keepalive=self.conf.get(CONF_KEEPALIVE, DEFAULT_KEEPALIVE),
-            # See:
-            # https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html
-            # `clean_start` (bool) – (MQTT v5.0 only) `True`, `False` or
-            # `MQTT_CLEAN_START_FIRST_ONLY`. Sets the MQTT v5.0 clean_start flag
-            #  always, never or on the first successful connect only,
-            # respectively. MQTT session data (such as outstanding messages and
-            # subscriptions) is cleared on successful connect when the
-            # clean_start flag is set. For MQTT v3.1.1, the clean_session
-            # argument of Client should be used for similar result.
-            clean_start=True if self.is_mqttv5 else mqtt.MQTT_CLEAN_START_FIRST_ONLY,
+            clean_start=True,
         )
         try:
             async with self._connection_lock, self._async_connect_in_executor():
@@ -762,7 +829,6 @@ class MQTT:
 
     async def _reconnect_loop(self) -> None:
         """Reconnect to the MQTT server."""
-        import paho.mqtt.client as mqtt  # noqa: PLC0415
 
         while True:
             if not self.connected:
@@ -811,7 +877,24 @@ class MQTT:
     ) -> None:
         """Restore tracked subscriptions after reload."""
         for subscription in subscriptions:
-            self._async_track_subscription(subscription)
+            subscription_id = (
+                1
+                if subscription.is_simple_match
+                else self._mqtt_data.subscription_id_generator.get_subscription_id(
+                    subscription.topic
+                )
+            )
+            self._async_track_subscription(
+                Subscription(
+                    subscription.topic,
+                    subscription.is_simple_match,
+                    subscription.complex_matcher,
+                    subscription.job,
+                    subscription.qos,
+                    subscription.encoding,
+                    subscription_id,
+                )
+            )
         self._matching_subscriptions.cache_clear()
 
     @callback
@@ -916,7 +999,17 @@ class MQTT:
         is_simple_match = not ("+" in topic or "#" in topic)
         matcher = None if is_simple_match else _matcher_for_topic(topic)
 
-        subscription = Subscription(topic, is_simple_match, matcher, job, qos, encoding)
+        if is_simple_match:
+            subscription_id = 1
+        else:
+            subscription_id = self._mqtt_data.subscription_id_generator.get_or_generate(
+                topic
+            )
+
+        subscription = Subscription(
+            topic, is_simple_match, matcher, job, qos, encoding, subscription_id
+        )
+
         self._async_track_subscription(subscription)
         self._matching_subscriptions.cache_clear()
 
@@ -928,22 +1021,38 @@ class MQTT:
 
     @callback
     def _async_remove(self, subscription: Subscription) -> None:
-        """Remove subscription."""
+        """Remove subscription from the current client.
+
+        The client is replaced when the config entry is reloaded,
+        so the subscription may be tracked by another instance.
+        """
+        mqtt_data = self._mqtt_data
+        if subscription in mqtt_data.subscriptions_to_restore:
+            # Not restored on the current client yet
+            mqtt_data.subscriptions_to_restore.remove(subscription)
+            return
+        client: MQTT = mqtt_data.client
+        client._async_remove_tracked_subscription(subscription)
+
+    @callback
+    def _async_remove_tracked_subscription(self, subscription: Subscription) -> None:
+        """Remove a subscription tracked by this client."""
         self._async_untrack_subscription(subscription)
         self._matching_subscriptions.cache_clear()
         if subscription in self._retained_topics:
             del self._retained_topics[subscription]
         # Only unsubscribe if currently connected
-        if self.connected:
-            self._async_unsubscribe(subscription.topic)
+        if not self.connected:
+            return
+        self._async_unsubscribe(subscription.topic, subscription.subscription_id)
 
     @callback
-    def _async_unsubscribe(self, topic: str) -> None:
+    def _async_unsubscribe(self, topic: str, subscription_id: int) -> None:
         """Unsubscribe from a topic."""
         if self.is_active_subscription(topic):
             if self._max_qos[topic] == 0:
                 return
-            subs = self._matching_subscriptions(topic)
+            subs = self._matching_subscriptions(topic, (subscription_id,))
             self._max_qos[topic] = max(sub.qos for sub in subs)
             # Other subscriptions on topic remaining - don't unsubscribe.
             return
@@ -959,43 +1068,72 @@ class MQTT:
     async def _async_perform_subscriptions(self) -> None:
         """Perform MQTT client subscriptions."""
         # Section 3.3.1.3 in the specification:
-        # http://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html
-        # When sending a PUBLISH Packet to a Client the Server MUST
-        # set the RETAIN flag to 1 if a message is sent as a result of a
-        # new subscription being made by a Client [MQTT-3.3.1-8].
-        # It MUST set the RETAIN flag to 0 when a PUBLISH Packet is sent to
-        # a Client because it matches an established subscription regardless
-        # of how the flag was set in the message it received [MQTT-3.3.1-9].
+        # https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html
+        # With the default subscription options, the Server sends retained
+        # messages with the RETAIN flag set to 1 when a new subscription is
+        # made [MQTT-3.3.1-9]. It MUST set the RETAIN flag to 0 when forwarding
+        # a message that matches an established subscription, regardless of
+        # how the flag was set in the message it received [MQTT-3.3.1-12].
         #
         # Since we do not know if a published value is retained we need to
         # (re)subscribe, to ensure retained messages are replayed
-
         if not self._pending_subscriptions:
             return
 
         # Split out the wildcard subscriptions, we subscribe to them one by one
+        debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
         pending_subscriptions: dict[str, int] = self._pending_subscriptions
         pending_wildcard_subscriptions = {
             subscription.topic: pending_subscriptions.pop(subscription.topic)
             for subscription in self._wildcard_subscriptions
             if subscription.topic in pending_subscriptions
         }
+        subscribe_chain = chunked_or_all(
+            pending_subscriptions.items(), MAX_SUBSCRIBES_PER_CALL
+        )
+        if self._supports_subscription_identifiers and pending_subscriptions:
+            bulk_properties = mqtt.Properties(packetType=mqtt.PacketTypes.SUBSCRIBE)  # type: ignore[no-untyped-call]
+            bulk_properties.SubscriptionIdentifier = 1
+        else:
+            bulk_properties = None
 
         self._pending_subscriptions = {}
 
-        debug_enabled = _LOGGER.isEnabledFor(logging.DEBUG)
+        for topic, qos in pending_wildcard_subscriptions.items():
+            # Skip topics that were unsubscribed while waiting for a SUBACK
+            if not self.is_active_subscription(topic):
+                continue
+            if self._supports_subscription_identifiers:
+                properties = mqtt.Properties(packetType=mqtt.PacketTypes.SUBSCRIBE)  # type: ignore[no-untyped-call]
+                properties.SubscriptionIdentifier = (
+                    self._mqtt_data.subscription_id_generator.get_subscription_id(topic)
+                )
+            else:
+                properties = None
 
-        for chunk in chain(
-            chunked_or_all(
-                pending_wildcard_subscriptions.items(), MAX_WILDCARD_SUBSCRIBES_PER_CALL
-            ),
-            chunked_or_all(pending_subscriptions.items(), MAX_SUBSCRIBES_PER_CALL),
-        ):
+            result, mid = self._mqttc.subscribe(topic, qos, properties=properties)
+            if debug_enabled:
+                _LOGGER.debug(
+                    "Subscribing with mid: %s to topic %s "
+                    "with qos: %s and properties: %s",
+                    mid,
+                    topic,
+                    qos,
+                    properties,
+                )
+            self._last_subscribe = time.monotonic()
+
+            await self._async_wait_for_mid_or_raise(mid, result)
+            async_dispatcher_send(
+                self.hass, MQTT_PROCESSED_SUBSCRIPTIONS, [(topic, qos)]
+            )
+
+        for chunk in subscribe_chain:
             chunk_list = list(chunk)
             if not chunk_list:
                 continue
 
-            result, mid = self._mqttc.subscribe(chunk_list)
+            result, mid = self._mqttc.subscribe(chunk_list, properties=bulk_properties)
 
             if debug_enabled:
                 _LOGGER.debug(
@@ -1026,6 +1164,12 @@ class MQTT:
 
             await self._async_wait_for_mid_or_raise(mid, result)
 
+        # Remove stored subscription identifiers for topics that were just unsubscribed
+        # Keep the ID if the topic was subscribed again while waiting for the UNSUBACK
+        for topic in topics:
+            if not self.is_active_subscription(topic):
+                self._mqtt_data.subscription_id_generator.release(topic)
+
     async def _async_resubscribe_and_publish_birth_message(
         self, birth_message: PublishMessage
     ) -> None:
@@ -1053,13 +1197,31 @@ class MQTT:
         _userdata: None,
         _connect_flags: mqtt.ConnectFlags,
         reason_code: mqtt.ReasonCode,
-        _properties: mqtt.Properties | None = None,
+        properties: mqtt.Properties | None = None,
     ) -> None:
         """On connect callback.
 
         Resubscribe to all topics we were subscribed to and publish birth
         message.
         """
+        # Check if the server explicitly disabled Subscription Identifiers
+        if (
+            properties is not None
+            and hasattr(properties, "SubscriptionIdentifierAvailable")
+            and properties.SubscriptionIdentifierAvailable == 0
+        ):
+            _LOGGER.warning(
+                "Your MQTT broker reports it does not support "
+                "Subscription Identifiers, see "
+                "https://docs.oasis-open.org/"
+                "mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901092. "
+                "Please use a supported MQTT broker; got broker properties: %s",
+                properties,
+            )
+            self._supports_subscription_identifiers = False
+        else:
+            self._supports_subscription_identifiers = True
+
         if reason_code.is_failure:
             # 24: Continue authentication
             # 25: Re-authenticate
@@ -1070,6 +1232,22 @@ class MQTT:
                 self._should_reconnect = False
                 self.hass.async_create_task(self.async_disconnect())
                 self.config_entry.async_start_reauth(self.hass)
+            # 132: Unsupported protocol version, the broker does not support MQTT v5
+            elif reason_code.value == 132:
+                self._should_reconnect = False
+                self.hass.async_create_task(self.async_disconnect())
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID,
+                    config_entry_id=self.config_entry.entry_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.ERROR,
+                    learn_more_url="https://www.home-assistant.io/integrations/mqtt/"
+                    "#mqtt-protocol",
+                    translation_key=UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID,
+                    translation_placeholders={"broker": self.conf[CONF_BROKER]},
+                )
             _LOGGER.error(
                 "Unable to connect to the MQTT broker: %s",
                 reason_code.getName(),  # type: ignore[no-untyped-call]
@@ -1077,6 +1255,7 @@ class MQTT:
             self._async_connection_result(False)
             return
 
+        ir.async_delete_issue(self.hass, DOMAIN, UNSUPPORTED_PROTOCOL_VERSION_ISSUE_ID)
         self.connected = True
         async_dispatcher_send(self.hass, MQTT_CONNECTION_STATE, True)
         _LOGGER.debug(
@@ -1124,9 +1303,15 @@ class MQTT:
         )
 
     @lru_cache(None)  # pylint: disable=method-cache-max-size-none
-    def _matching_subscriptions(self, topic: str) -> list[Subscription]:
+    def _matching_subscriptions(
+        self, topic: str, identifiers: tuple[int, ...] | None
+    ) -> list[Subscription]:
         subscriptions: list[Subscription] = []
-        if topic in self._simple_subscriptions:
+        if topic in self._simple_subscriptions and (
+            identifiers is None or 1 in identifiers
+        ):
+            # The subscription identifier is always 1 for simple subscriptions,
+            # so only include them when no identifiers are provided or 1 matches.
             subscriptions.extend(self._simple_subscriptions[topic])
         subscriptions.extend(
             subscription
@@ -1134,6 +1319,7 @@ class MQTT:
             # mypy doesn't know that complex_matcher is always set when
             # is_simple_match is False
             if subscription.complex_matcher(topic)  # type: ignore[misc]
+            and (identifiers is None or subscription.subscription_id in identifiers)
         )
         return subscriptions
 
@@ -1141,6 +1327,18 @@ class MQTT:
     def _async_mqtt_on_message(
         self, _mqttc: mqtt.Client, _userdata: None, msg: mqtt.MQTTMessage
     ) -> None:
+        identifiers: tuple[int, ...] | None = None
+        if self._supports_subscription_identifiers:
+            # It is possible we have multiple messages if there
+            # are overlapping wildcard subscriptions.
+            # So we assigned all wildcard subscriptions with a
+            # unique SubscriptionIdentifier. Simple subscriptions are assigned
+            # with SubscriptionIdentifier 1.
+            if TYPE_CHECKING:
+                assert msg.properties is not None
+                assert hasattr(msg.properties, "SubscriptionIdentifier")
+            with contextlib.suppress(AttributeError):
+                identifiers = tuple(msg.properties.SubscriptionIdentifier)
         try:
             # msg.topic is a property that decodes the topic to a string
             # every time it is accessed. Save the result to avoid
@@ -1156,17 +1354,20 @@ class MQTT:
                 msg.payload[0:8192],
             )
             return
-        _LOGGER.debug(
-            "Received%s message on %s (qos=%s): %s",
-            " retained" if msg.retain else "",
-            topic,
-            msg.qos,
-            msg.payload[0:8192],
-        )
-        subscriptions = self._matching_subscriptions(topic)
-        msg_cache_by_subscription_topic: dict[str, ReceiveMessage] = {}
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            # Guard the debug log so the payload is not sliced (copied) on
+            # every received message when debug logging is disabled.
+            _LOGGER.debug(
+                "Received%s message on %s (qos=%s) IDs=%s: %s",
+                " retained" if msg.retain else "",
+                topic,
+                msg.qos,
+                identifiers,
+                msg.payload[0:8192],
+            )
+        msg_cache_by_subscription: dict[tuple[str, str | None], ReceiveMessage] = {}
 
-        for subscription in subscriptions:
+        for subscription in self._matching_subscriptions(topic, identifiers):
             if msg.retain:
                 retained_topics = self._retained_topics[subscription]
                 # Skip if the subscription already received a retained message
@@ -1179,7 +1380,7 @@ class MQTT:
             if subscription.encoding is not None:
                 try:
                     payload = msg.payload.decode(subscription.encoding)
-                except AttributeError, UnicodeDecodeError:
+                except AttributeError, LookupError, UnicodeDecodeError:
                     _LOGGER.warning(
                         "Can't decode payload %s on %s with encoding %s (for %s)",
                         msg.payload[0:8192],
@@ -1189,9 +1390,10 @@ class MQTT:
                     )
                     continue
             subscription_topic = subscription.topic
-            if subscription_topic not in msg_cache_by_subscription_topic:
+            cache_key = (subscription_topic, subscription.encoding)
+            if cache_key not in msg_cache_by_subscription:
                 # Only make one copy of the message
-                # per topic so we avoid storing a separate
+                # per topic and encoding so we avoid storing a separate
                 # dataclass in memory for each subscriber
                 # to the same topic for retained messages
                 receive_msg = ReceiveMessage(
@@ -1202,9 +1404,9 @@ class MQTT:
                     subscription_topic,
                     msg.timestamp,
                 )
-                msg_cache_by_subscription_topic[subscription_topic] = receive_msg
+                msg_cache_by_subscription[cache_key] = receive_msg
             else:
-                receive_msg = msg_cache_by_subscription_topic[subscription_topic]
+                receive_msg = msg_cache_by_subscription[cache_key]
             job = subscription.job
             if job.job_type is HassJobType.Callback:
                 # We do not wrap Callback jobs in catch_log_exception since
@@ -1217,6 +1419,7 @@ class MQTT:
                     )
             else:
                 self.hass.async_run_hass_job(job, receive_msg)
+        LAST_PAYLOAD_JSON.clear()
         self._mqtt_data.state_write_requests.process_write_state_requests(msg)
 
     @callback
@@ -1264,9 +1467,6 @@ class MQTT:
     @callback
     def _async_handle_callback_exception(self, status: mqtt.MQTTErrorCode) -> None:
         """Handle a callback exception."""
-        # We don't import on the top because some integrations
-        # should be able to optionally rely on MQTT.
-        import paho.mqtt.client as mqtt  # noqa: PLC0415
 
         _LOGGER.warning(
             "Error returned from MQTT server: %s",
@@ -1311,8 +1511,6 @@ class MQTT:
     ) -> None:
         """Wait for ACK from broker or raise on error."""
         if result_code != 0:
-            import paho.mqtt.client as mqtt  # noqa: PLC0415
-
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="mqtt_broker_error",
@@ -1359,8 +1557,6 @@ class MQTT:
 
 
 def _matcher_for_topic(subscription: str) -> Callable[[str], bool]:
-    from paho.mqtt.matcher import MQTTMatcher  # noqa: PLC0415
-
     matcher = MQTTMatcher()  # type: ignore[no-untyped-call]
     matcher[subscription] = True
 

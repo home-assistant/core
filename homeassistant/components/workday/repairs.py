@@ -1,15 +1,15 @@
 """Repairs platform for the Workday integration."""
 
-from __future__ import annotations
-
 from typing import Any, cast
 
 from holidays import list_supported_countries
-import voluptuous as vol
+import probatio
 
-from homeassistant import data_entry_flow
-from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.repairs import (
+    ConfirmRepairFlow,
+    RepairsFlow,
+    RepairsFlowResult,
+)
 from homeassistant.const import CONF_COUNTRY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.selector import (
@@ -18,22 +18,40 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
+from . import WorkdayConfigEntry
 from .config_flow import validate_custom_dates
-from .const import CONF_PROVINCE, CONF_REMOVE_HOLIDAYS
+from .const import (
+    CONF_PROVINCE,
+    CONF_REMOVE_HOLIDAYS,
+    SECTION_COUNTRY_SETTINGS,
+    SECTION_CUSTOM_HOLIDAYS,
+)
 
 
 class CountryFixFlow(RepairsFlow):
     """Handler for an issue fixing flow."""
 
-    def __init__(self, entry: ConfigEntry, country: str | None) -> None:
+    def __init__(self, entry: WorkdayConfigEntry, country: str | None) -> None:
         """Create flow."""
         self.entry = entry
         self.country: str | None = country
         super().__init__()
 
+    def _options_with_country(
+        self, country: str | None, province: str | None
+    ) -> dict[str, Any]:
+        """Return the entry options with a new country and province."""
+        options = dict(self.entry.options)
+        options[CONF_COUNTRY] = country
+        options[SECTION_COUNTRY_SETTINGS] = {
+            **options.get(SECTION_COUNTRY_SETTINGS, {}),
+            CONF_PROVINCE: province,
+        }
+        return options
+
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the first step of a fix flow."""
         if self.country:
             return await self.async_step_province()
@@ -41,15 +59,14 @@ class CountryFixFlow(RepairsFlow):
 
     async def async_step_country(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the country step of a fix flow."""
         if user_input is not None:
             all_countries = list_supported_countries(include_aliases=False)
             if not all_countries[user_input[CONF_COUNTRY]]:
-                options = dict(self.entry.options)
-                new_options = {**options, **user_input, CONF_PROVINCE: None}
                 self.hass.config_entries.async_update_entry(
-                    self.entry, options=new_options
+                    self.entry,
+                    options=self._options_with_country(user_input[CONF_COUNTRY], None),
                 )
                 await self.hass.config_entries.async_reload(self.entry.entry_id)
                 return self.async_create_entry(data={})
@@ -58,9 +75,9 @@ class CountryFixFlow(RepairsFlow):
 
         return self.async_show_form(
             step_id="country",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_COUNTRY): SelectSelector(
+                    probatio.Required(CONF_COUNTRY): SelectSelector(
                         SelectSelectorConfig(
                             options=sorted(
                                 list_supported_countries(include_aliases=False)
@@ -75,13 +92,15 @@ class CountryFixFlow(RepairsFlow):
 
     async def async_step_province(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the province step of a fix flow."""
         if user_input is not None:
-            user_input.setdefault(CONF_PROVINCE, None)
-            options = dict(self.entry.options)
-            new_options = {**options, **user_input, CONF_COUNTRY: self.country}
-            self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+            self.hass.config_entries.async_update_entry(
+                self.entry,
+                options=self._options_with_country(
+                    self.country, user_input.get(CONF_PROVINCE)
+                ),
+            )
             await self.hass.config_entries.async_reload(self.entry.entry_id)
             return self.async_create_entry(data={})
 
@@ -91,9 +110,9 @@ class CountryFixFlow(RepairsFlow):
         ]
         return self.async_show_form(
             step_id="province",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Optional(CONF_PROVINCE): SelectSelector(
+                    probatio.Optional(CONF_PROVINCE): SelectSelector(
                         SelectSelectorConfig(
                             options=country_provinces,
                             mode=SelectSelectorMode.DROPDOWN,
@@ -103,7 +122,7 @@ class CountryFixFlow(RepairsFlow):
                 }
             ),
             description_placeholders={
-                CONF_COUNTRY: self.country,
+                "country": self.country,
                 "title": self.entry.title,
             },
         )
@@ -113,7 +132,7 @@ class HolidayFixFlow(RepairsFlow):
     """Handler for an issue fixing flow."""
 
     def __init__(
-        self, entry: ConfigEntry, country: str | None, named_holiday: str
+        self, entry: WorkdayConfigEntry, country: str | None, named_holiday: str
     ) -> None:
         """Create flow."""
         self.entry = entry
@@ -123,18 +142,24 @@ class HolidayFixFlow(RepairsFlow):
 
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the first step of a fix flow."""
         return await self.async_step_fix_remove_holiday()
 
     async def async_step_fix_remove_holiday(
         self, user_input: dict[str, Any] | None = None
-    ) -> data_entry_flow.FlowResult:
+    ) -> RepairsFlowResult:
         """Handle the options step of a fix flow."""
         errors: dict[str, str] = {}
         if user_input:
             options = dict(self.entry.options)
-            new_options = {**options, **user_input}
+            new_options = {
+                **options,
+                SECTION_CUSTOM_HOLIDAYS: {
+                    **options[SECTION_CUSTOM_HOLIDAYS],
+                    **user_input,
+                },
+            }
             try:
                 await self.hass.async_add_executor_job(
                     validate_custom_dates, new_options
@@ -148,14 +173,16 @@ class HolidayFixFlow(RepairsFlow):
                 await self.hass.config_entries.async_reload(self.entry.entry_id)
                 return self.async_create_entry(data={})
 
-        remove_holidays = self.entry.options[CONF_REMOVE_HOLIDAYS]
+        remove_holidays = self.entry.options[SECTION_CUSTOM_HOLIDAYS][
+            CONF_REMOVE_HOLIDAYS
+        ]
         removed_named_holiday = [
             value for value in remove_holidays if value != self.named_holiday
         ]
         new_schema = self.add_suggested_values_to_schema(
-            vol.Schema(
+            probatio.Schema(
                 {
-                    vol.Optional(CONF_REMOVE_HOLIDAYS, default=[]): SelectSelector(
+                    probatio.Optional(CONF_REMOVE_HOLIDAYS, default=[]): SelectSelector(
                         SelectSelectorConfig(
                             options=[],
                             multiple=True,
@@ -171,8 +198,8 @@ class HolidayFixFlow(RepairsFlow):
             step_id="fix_remove_holiday",
             data_schema=new_schema,
             description_placeholders={
-                CONF_COUNTRY: self.country or "-",
-                CONF_REMOVE_HOLIDAYS: self.named_holiday,
+                "country": self.country or "-",
+                "remove_holidays": self.named_holiday,
                 "title": self.entry.title,
             },
             errors=errors,

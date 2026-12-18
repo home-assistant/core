@@ -1,10 +1,9 @@
 """Platform for Kostal Plenticore numbers."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+from typing import override
 
 from pykoplenti import SettingsData
 
@@ -42,7 +41,7 @@ NUMBER_SETTINGS_DATA = [
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         icon="mdi:battery-negative",
-        name="Battery min SoC",
+        translation_key="battery_min_soc",
         native_unit_of_measurement=PERCENTAGE,
         native_max_value=100,
         native_min_value=5,
@@ -57,7 +56,7 @@ NUMBER_SETTINGS_DATA = [
         device_class=NumberDeviceClass.POWER,
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
-        name="Battery min Home Consumption",
+        translation_key="battery_min_home_consumption",
         native_unit_of_measurement=UnitOfPower.WATT,
         native_max_value=38000,
         native_min_value=50,
@@ -73,7 +72,7 @@ NUMBER_SETTINGS_DATA = [
         entity_category=EntityCategory.CONFIG,
         entity_registry_enabled_default=False,
         icon="mdi:solar-power",
-        name="Active Power Limitation",
+        translation_key="active_power_limitation",
         native_unit_of_measurement=UnitOfPower.WATT,
         native_max_value=10000,
         native_min_value=0,
@@ -126,7 +125,6 @@ async def async_setup_entry(
             PlenticoreDataNumber(
                 settings_data_update_coordinator,
                 entry.entry_id,
-                entry.title,
                 plenticore.device_info,
                 description,
                 setting_data,
@@ -141,13 +139,13 @@ class PlenticoreDataNumber(
 ):
     """Representation of a Kostal Plenticore Number entity."""
 
+    _attr_has_entity_name = True
     entity_description: PlenticoreNumberEntityDescription
 
     def __init__(
         self,
         coordinator: SettingDataUpdateCoordinator,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
         description: PlenticoreNumberEntityDescription,
         setting_data: SettingsData,
@@ -160,7 +158,6 @@ class PlenticoreDataNumber(
 
         self._attr_device_info = device_info
         self._attr_unique_id = f"{self.entry_id}_{self.module_id}_{self.data_id}"
-        self._attr_name = f"{platform_name} {description.name}"
         self._attr_mode = NumberMode.BOX
 
         self._formatter = PlenticoreDataFormatter.get_method(description.fmt_from)
@@ -183,6 +180,7 @@ class PlenticoreDataNumber(
         return self.entity_description.data_id
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return (
@@ -192,6 +190,7 @@ class PlenticoreDataNumber(
             and self.data_id in self.coordinator.data[self.module_id]
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register this entity on the Update Coordinator."""
         await super().async_added_to_hass()
@@ -199,12 +198,14 @@ class PlenticoreDataNumber(
             self.coordinator.start_fetch_data(self.module_id, self.data_id)
         )
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Unregister this entity from the Update Coordinator."""
         self.coordinator.stop_fetch_data(self.module_id, self.data_id)
         await super().async_will_remove_from_hass()
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return the current value."""
         if self.available:
@@ -213,6 +214,7 @@ class PlenticoreDataNumber(
 
         return None
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set a new value."""
         str_value = self._formatter_back(value)

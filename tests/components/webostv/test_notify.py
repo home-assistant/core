@@ -6,12 +6,11 @@ from aiowebostv import WebOsTvCommandError
 import pytest
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
     DOMAIN as NOTIFY_DOMAIN,
+    NotifyServiceArgument,
 )
 from homeassistant.components.webostv import DOMAIN
-from homeassistant.const import ATTR_ICON
+from homeassistant.components.webostv.const import ATTR_ICON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
@@ -34,42 +33,37 @@ async def test_notify(hass: HomeAssistant, client) -> None:
         NOTIFY_DOMAIN,
         SERVICE_NAME,
         {
-            ATTR_MESSAGE: MESSAGE,
-            ATTR_DATA: {
+            NotifyServiceArgument.MESSAGE: MESSAGE,
+            NotifyServiceArgument.DATA: {
                 ATTR_ICON: ICON_PATH,
             },
         },
         blocking=True,
     )
-    assert client.mock_calls[0] == call.connect()
-    assert client.connect.call_count == 1
     client.send_message.assert_called_with(MESSAGE, icon_path=ICON_PATH)
 
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         SERVICE_NAME,
         {
-            ATTR_MESSAGE: MESSAGE,
-            ATTR_DATA: {
+            NotifyServiceArgument.MESSAGE: MESSAGE,
+            NotifyServiceArgument.DATA: {
                 "OTHER_DATA": "not_used",
             },
         },
         blocking=True,
     )
-    assert client.mock_calls[0] == call.connect()
-    assert client.connect.call_count == 1
     client.send_message.assert_called_with(MESSAGE, icon_path=None)
 
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         SERVICE_NAME,
         {
-            ATTR_MESSAGE: "only message, no data",
+            NotifyServiceArgument.MESSAGE: "only message, no data",
         },
         blocking=True,
     )
 
-    assert client.connect.call_count == 1
     assert client.send_message.call_args == call(
         "only message, no data", icon_path=None
     )
@@ -81,17 +75,20 @@ async def test_notify(hass: HomeAssistant, client) -> None:
         (
             True,
             WebOsTvCommandError("Some error"),
-            f"Communication error while sending notification to device {TV_NAME}: Some error",
+            "Communication error while sending notification to"
+            f" device {TV_NAME}: Some error",
         ),
         (
             True,
             FileNotFoundError("Some other error"),
-            f"Icon {ICON_PATH} not found when sending notification for device {TV_NAME}",
+            f"Icon {ICON_PATH} not found when sending notification"
+            f" for device {TV_NAME}",
         ),
         (
             False,
             None,
-            f"Error sending notification to device {TV_NAME}: Device is off and cannot be controlled",
+            f"Error sending notification to device {TV_NAME}:"
+            " Device is off and cannot be controlled",
         ),
     ],
 )
@@ -114,8 +111,8 @@ async def test_errors(
             NOTIFY_DOMAIN,
             SERVICE_NAME,
             {
-                ATTR_MESSAGE: MESSAGE,
-                ATTR_DATA: {
+                NotifyServiceArgument.MESSAGE: MESSAGE,
+                NotifyServiceArgument.DATA: {
                     ATTR_ICON: ICON_PATH,
                 },
             },

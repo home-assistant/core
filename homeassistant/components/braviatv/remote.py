@@ -1,16 +1,16 @@
 """Remote control support for Bravia TV."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.remote import ATTR_NUM_REPEATS, RemoteEntity
+from homeassistant.components.remote import RemoteEntity, RemoteServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import BraviaTVConfigEntry
 from .entity import BraviaTVEntity
+
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -33,19 +33,23 @@ class BraviaTVRemote(BraviaTVEntity, RemoteEntity):
     _attr_name = None
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if device is on."""
         return self.coordinator.is_on
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
         await self.coordinator.async_turn_on()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         await self.coordinator.async_turn_off()
 
+    @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a command to device."""
-        repeats = kwargs[ATTR_NUM_REPEATS]
+        repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
         await self.coordinator.async_send_command(command, repeats)

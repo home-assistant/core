@@ -2,9 +2,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
-from switchbot_api import Device, Remote, SwitchBotAPI
+from switchbot_api import Device, Remote, SwitchBotAPI, SwitchbotCloudDeviceLockState
+from switchbot_api.vacuum import VacuumTaskType, VacuumWorkingStatus
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -12,21 +13,20 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONCENTRATION_PARTS_PER_MILLION,
-    PERCENTAGE,
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
     UnitOfPower,
+    UnitOfRatio,
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SwitchbotCloudData
+from . import SwitchbotCloudConfigEntry
 from .const import DOMAIN
 from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
@@ -47,6 +47,8 @@ RELAY_SWITCH_2PM_SENSOR_TYPE_POWER = "Power"
 RELAY_SWITCH_2PM_SENSOR_TYPE_VOLTAGE = "Voltage"
 RELAY_SWITCH_2PM_SENSOR_TYPE_CURRENT = "ElectricCurrent"
 RELAY_SWITCH_2PM_SENSOR_TYPE_ELECTRICITY = "UsedElectricity"
+
+LOCK_SENSOR_TYPE_LOCK_STATE = "lockState"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,14 +79,14 @@ HUMIDITY_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     key=SENSOR_TYPE_HUMIDITY,
     device_class=SensorDeviceClass.HUMIDITY,
     state_class=SensorStateClass.MEASUREMENT,
-    native_unit_of_measurement=PERCENTAGE,
+    native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
 )
 
 BATTERY_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     key=SENSOR_TYPE_BATTERY,
     device_class=SensorDeviceClass.BATTERY,
     state_class=SensorStateClass.MEASUREMENT,
-    native_unit_of_measurement=PERCENTAGE,
+    native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
 )
 
 POWER_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
@@ -119,7 +121,7 @@ CO2_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     key=SENSOR_TYPE_CO2,
     device_class=SensorDeviceClass.CO2,
     state_class=SensorStateClass.MEASUREMENT,
-    native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+    native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
 )
 
 POWER_CONSUMPTION_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
@@ -166,10 +168,71 @@ LIGHTLEVEL_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
     state_class=SensorStateClass.MEASUREMENT,
 )
 
+
+LOCK_SENSOR_TYPE_LOCK_STATE_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
+    key=LOCK_SENSOR_TYPE_LOCK_STATE,
+    device_class=SensorDeviceClass.ENUM,
+    translation_key="lock_state",
+    options=[
+        value.name.lower() for value in SwitchbotCloudDeviceLockState.get_states()
+    ],
+    value_fn=lambda value: (
+        SwitchbotCloudDeviceLockState(value).name.lower()
+        if value in SwitchbotCloudDeviceLockState.get_values()
+        else None
+    ),
+)
+
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#webhook-events
+K11_PLUS_PRO_TASK_STATES = {
+    task.value: task.name.lower()
+    for task in (
+        VacuumTaskType.STANDBY,
+        VacuumTaskType.EXPLORE,
+        VacuumTaskType.CLEAN_ALL,
+        VacuumTaskType.CLEAN_AREA,
+        VacuumTaskType.CLEAN_ROOM,
+        VacuumTaskType.DEEP_WASHING,
+        VacuumTaskType.BACK_TO_CHARGE,
+        VacuumTaskType.DRYING,
+        VacuumTaskType.COLLECT_DUST,
+        VacuumTaskType.REMOTE_CONTROL,
+        VacuumTaskType.CLEAN_WITH_EXPLORER,
+    )
+}
+
+# https://github.com/OpenWonderLabs/SwitchBotAPI/blob/main/devices/robot-vacuum/robot-vacuum-k11-pro.md#device-status
+K11_PLUS_PRO_ROBOT_STATES = {
+    status.value: status.name.lower() for status in VacuumWorkingStatus
+}
+
+K11_PLUS_PRO_TASK_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
+    key="taskType",
+    device_class=SensorDeviceClass.ENUM,
+    translation_key="vacuum_task",
+    options=list(K11_PLUS_PRO_TASK_STATES.values()),
+    value_fn=K11_PLUS_PRO_TASK_STATES.get,
+)
+
+K11_PLUS_PRO_ROBOT_STATUS_DESCRIPTION = SwitchbotCloudSensorEntityDescription(
+    key="workingStatus",
+    device_class=SensorDeviceClass.ENUM,
+    entity_category=EntityCategory.DIAGNOSTIC,
+    translation_key="vacuum_robot_status",
+    options=list(K11_PLUS_PRO_ROBOT_STATES.values()),
+    value_fn=K11_PLUS_PRO_ROBOT_STATES.get,
+)
+
 SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Bot": (BATTERY_DESCRIPTION,),
     "Battery Circulator Fan": (BATTERY_DESCRIPTION,),
     "Standing Fan": (BATTERY_DESCRIPTION,),
+    "Battery Circulator Fan 2 Pro": (BATTERY_DESCRIPTION,),
+    "Robot Vacuum Cleaner K11 Plus Pro": (
+        BATTERY_DESCRIPTION,
+        K11_PLUS_PRO_TASK_DESCRIPTION,
+        K11_PLUS_PRO_ROBOT_STATUS_DESCRIPTION,
+    ),
     "Meter": (
         TEMPERATURE_DESCRIPTION,
         HUMIDITY_DESCRIPTION,
@@ -225,12 +288,24 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Smart Lock": (BATTERY_DESCRIPTION,),
     "Smart Lock Lite": (BATTERY_DESCRIPTION,),
     "Smart Lock Pro": (BATTERY_DESCRIPTION,),
-    "Smart Lock Ultra": (BATTERY_DESCRIPTION,),
+    "Smart Lock Ultra": (
+        BATTERY_DESCRIPTION,
+        LOCK_SENSOR_TYPE_LOCK_STATE_DESCRIPTION,
+    ),
+    "Smart Lock Ultra Max": (
+        BATTERY_DESCRIPTION,
+        LOCK_SENSOR_TYPE_LOCK_STATE_DESCRIPTION,
+    ),
     "Smart Lock Vision": (BATTERY_DESCRIPTION,),
     "Smart Lock Vision Pro": (BATTERY_DESCRIPTION,),
     "Lock Vision": (BATTERY_DESCRIPTION,),
     "Lock Vision Pro": (BATTERY_DESCRIPTION,),
     "Smart Lock Pro Wifi": (BATTERY_DESCRIPTION,),
+    "Smart SwitchBot UWB Lock": (BATTERY_DESCRIPTION,),
+    "Smart Lock Nano": (BATTERY_DESCRIPTION,),
+    "Keypad Touch": (BATTERY_DESCRIPTION,),
+    "Keypad Vision": (BATTERY_DESCRIPTION,),
+    "Keypad Vision Pro": (BATTERY_DESCRIPTION,),
     "Relay Switch 2PM": (
         RELAY_SWITCH_2PM_POWER_DESCRIPTION,
         RELAY_SWITCH_2PM_VOLTAGE_DESCRIPTION,
@@ -239,9 +314,15 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     ),
     "Curtain": (BATTERY_DESCRIPTION,),
     "Curtain3": (BATTERY_DESCRIPTION,),
+    "Curtain4": (BATTERY_DESCRIPTION,),
     "Roller Shade": (BATTERY_DESCRIPTION,),
     "Blind Tilt": (BATTERY_DESCRIPTION,),
     "Hub 3": (
+        TEMPERATURE_DESCRIPTION,
+        HUMIDITY_DESCRIPTION,
+        LIGHTLEVEL_DESCRIPTION,
+    ),
+    "Hub 4": (
         TEMPERATURE_DESCRIPTION,
         HUMIDITY_DESCRIPTION,
         LIGHTLEVEL_DESCRIPTION,
@@ -250,7 +331,7 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Contact Sensor": (BATTERY_DESCRIPTION,),
     "Water Detector": (BATTERY_DESCRIPTION,),
     "Humidifier": (TEMPERATURE_DESCRIPTION,),
-    "Climate Panel": (
+    "Home Climate Panel": (
         TEMPERATURE_DESCRIPTION,
         HUMIDITY_DESCRIPTION,
         BATTERY_DESCRIPTION,
@@ -267,14 +348,17 @@ SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigEntry,
+    config: SwitchbotCloudConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up SwitchBot Cloud entry."""
-    data: SwitchbotCloudData = hass.data[DOMAIN][config.entry_id]
+    data = config.runtime_data
     entities: list[SwitchBotCloudSensor] = []
     for device, coordinator in data.devices.sensors:
-        for description in SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES[device.device_type]:
+        if device.device_type not in SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES:
+            continue
+        descriptions = SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES[device.device_type]
+        for description in descriptions:
             if device.device_type == "Relay Switch 2PM":
                 entities.append(
                     SwitchBotCloudRelaySwitch2PMSensor(
@@ -310,12 +394,12 @@ class SwitchBotCloudSensor(SwitchBotCloudEntity, SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{device.device_id}_{description.key}"
 
+    @override
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
         if not self.coordinator.data:
             return
         value = self.coordinator.data.get(self.entity_description.key)
-
         self._attr_native_value = self.entity_description.value_fn(value)
 
 
@@ -344,6 +428,7 @@ class SwitchBotCloudRelaySwitch2PMSensor(SwitchBotCloudSensor):
             name=f"{device.device_name} Channel {channel}",
         )
 
+    @override
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
         if not self.coordinator.data:

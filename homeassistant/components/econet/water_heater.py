@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 from pyeconet.equipment import EquipmentType
 from pyeconet.equipment.water_heater import WaterHeater, WaterHeaterOperationMode
@@ -16,8 +16,9 @@ from homeassistant.components.water_heater import (
     STATE_PERFORMANCE,
     WaterHeaterEntity,
     WaterHeaterEntityFeature,
+    WaterHeaterServiceArgument,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_OFF, UnitOfTemperature
+from homeassistant.const import STATE_OFF, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -72,7 +73,7 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
     """Define an Econet water heater."""
 
     _attr_should_poll = True  # Override False default from EcoNetEntity
-    _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
+    _attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
 
     def __init__(self, water_heater: WaterHeater) -> None:
         """Initialize."""
@@ -80,16 +81,19 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
         self.water_heater = water_heater
 
     @property
+    @override
     def is_away_mode_on(self) -> bool:
         """Return true if away mode is on."""
         return self._econet.away
 
     @property
+    @override
     def current_operation(self) -> str:
         """Return current operation."""
         return _operation_mode_to_ha(self.water_heater.mode)
 
     @property
+    @override
     def operation_list(self) -> list[str]:
         """List of available operation modes."""
         return list(
@@ -105,6 +109,7 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
         )
 
     @property
+    @override
     def supported_features(self) -> WaterHeaterEntityFeature:
         """Return the list of supported features."""
         if self.water_heater.modes:
@@ -118,13 +123,17 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
             )
         return WaterHeaterEntityFeature.TARGET_TEMPERATURE
 
+    @override
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (target_temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (
+            target_temp := kwargs.get(WaterHeaterServiceArgument.TEMPERATURE)
+        ) is not None:
             self.water_heater.set_set_point(target_temp)
         else:
             _LOGGER.error("A target temperature must be provided")
 
+    @override
     def set_operation_mode(self, operation_mode: str) -> None:
         """Set operation mode."""
         op_mode_to_set = HA_STATE_TO_ECONET.get(operation_mode)
@@ -134,16 +143,19 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
             _LOGGER.error("Invalid operation mode: %s", operation_mode)
 
     @property
-    def target_temperature(self) -> int:
+    @override
+    def native_target_temperature(self) -> int:
         """Return the temperature we try to reach."""
         return self.water_heater.set_point
 
     @property
+    @override
     def min_temp(self) -> float:
         """Return the minimum temperature."""
         return self.water_heater.set_point_limits[0]
 
     @property
+    @override
     def max_temp(self) -> float:
         """Return the maximum temperature."""
         return self.water_heater.set_point_limits[1]
@@ -153,10 +165,12 @@ class EcoNetWaterHeater(EcoNetEntity[WaterHeater], WaterHeaterEntity):
         await self.water_heater.get_energy_usage()
         await self.water_heater.get_water_usage()
 
+    @override
     def turn_away_mode_on(self) -> None:
         """Turn away mode on."""
         self.water_heater.set_away_mode(True)
 
+    @override
     def turn_away_mode_off(self) -> None:
         """Turn away mode off."""
         self.water_heater.set_away_mode(False)

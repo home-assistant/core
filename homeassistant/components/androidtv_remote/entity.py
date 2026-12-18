@@ -1,15 +1,17 @@
 """Base entity for Android TV Remote."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from androidtvremote2 import AndroidTVRemote, ConnectionClosed
 
 from homeassistant.const import CONF_MAC, CONF_NAME
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.device_registry import (
+    CONNECTION_BLUETOOTH,
+    DeviceInfo,
+    format_mac,
+)
 from homeassistant.helpers.entity import Entity
 
 from .const import CONF_APPS, DOMAIN
@@ -35,7 +37,9 @@ class AndroidTVRemoteBaseEntity(Entity):
         assert config_entry.unique_id
         assert device_info
         self._attr_device_info = DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, config_entry.data[CONF_MAC])},
+            connections={
+                (CONNECTION_BLUETOOTH, format_mac(config_entry.data[CONF_MAC]).upper())
+            },
             identifiers={(DOMAIN, config_entry.unique_id)},
             name=config_entry.data[CONF_NAME],
             manufacturer=device_info["manufacturer"],
@@ -44,7 +48,7 @@ class AndroidTVRemoteBaseEntity(Entity):
 
     @callback
     def _is_available_updated(self, is_available: bool) -> None:
-        """Update the state when the device is ready to receive commands or is unavailable."""
+        """Update the state when the device is ready or unavailable."""
         self._attr_available = is_available
         self.async_write_ha_state()
 
@@ -54,11 +58,13 @@ class AndroidTVRemoteBaseEntity(Entity):
         self._attr_is_on = is_on
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         self._api.add_is_available_updated_callback(self._is_available_updated)
         self._api.add_is_on_updated_callback(self._is_on_updated)
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Remove callbacks."""
         self._api.remove_is_available_updated_callback(self._is_available_updated)
@@ -67,7 +73,8 @@ class AndroidTVRemoteBaseEntity(Entity):
     def _send_key_command(self, key_code: str, direction: str = "SHORT") -> None:
         """Send a key press to Android TV.
 
-        This does not block; it buffers the data and arranges for it to be sent out asynchronously.
+        This does not block; it buffers the data and arranges
+        for it to be sent out asynchronously.
         """
         try:
             self._api.send_key_command(key_code, direction)
@@ -79,7 +86,8 @@ class AndroidTVRemoteBaseEntity(Entity):
     def _send_launch_app_command(self, app_link: str) -> None:
         """Launch an app on Android TV.
 
-        This does not block; it buffers the data and arranges for it to be sent out asynchronously.
+        This does not block; it buffers the data and arranges
+        for it to be sent out asynchronously.
         """
         try:
             self._api.send_launch_app_command(app_link)

@@ -1,16 +1,13 @@
 """Component providing support for Reolink siren entities."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -45,7 +42,7 @@ SIREN_ENTITIES = (
         key="siren",
         cmd_id=547,
         translation_key="siren",
-        supported=lambda api, ch: api.supported(ch, "siren_play"),
+        supported=lambda api, ch, sub: api.supported(ch, "siren_play", sub),
     ),
 )
 
@@ -67,10 +64,11 @@ async def async_setup_entry(
     reolink_data: ReolinkData = config_entry.runtime_data
 
     entities: list[SirenEntity] = [
-        ReolinkSirenEntity(reolink_data, channel, entity_description)
+        ReolinkSirenEntity(reolink_data, channel, sub_channel, entity_description)
         for entity_description in SIREN_ENTITIES
         for channel in reolink_data.host.api.channels
-        if entity_description.supported(reolink_data.host.api, channel)
+        for sub_channel in reolink_data.host.api.sub_channels(channel)
+        if entity_description.supported(reolink_data.host.api, channel, sub_channel)
     ]
     entities.extend(
         ReolinkHostSirenEntity(reolink_data, entity_description)
@@ -95,26 +93,30 @@ class ReolinkSirenEntity(ReolinkChannelCoordinatorEntity, SirenEntity):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkSirenEntityDescription,
     ) -> None:
         """Initialize Reolink siren entity."""
         self.entity_description = entity_description
-        super().__init__(reolink_data, channel)
+        super().__init__(reolink_data, channel, sub_channel)
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """State of the siren."""
         return self._host.api.baichuan.siren_state(self._channel)
 
     @raise_translated_error
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the siren."""
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             await self._host.api.set_volume(self._channel, int(volume * 100))
-        duration = kwargs.get(ATTR_DURATION)
+        duration = kwargs.get(SirenServiceArgument.DURATION)
         await self._host.api.set_siren(self._channel, True, duration)
 
     @raise_translated_error
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the siren."""
         await self._host.api.set_siren(self._channel, False, None)
@@ -138,9 +140,10 @@ class ReolinkHostSirenEntity(ReolinkHostCoordinatorEntity, SirenEntity):
         super().__init__(reolink_data)
 
     @raise_translated_error
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the siren."""
-        if (volume := kwargs.get(ATTR_VOLUME_LEVEL)) is not None:
+        if (volume := kwargs.get(SirenServiceArgument.VOLUME_LEVEL)) is not None:
             await self._host.api.set_hub_audio(alarm_volume=int(volume * 100))
         else:
             await self._host.api.set_siren()

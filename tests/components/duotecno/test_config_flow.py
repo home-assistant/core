@@ -4,13 +4,12 @@ from unittest.mock import AsyncMock, patch
 
 from duotecno.exceptions import InvalidPassword
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.duotecno.const import DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-
-from tests.common import MockConfigEntry
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -52,6 +51,8 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     [
         (InvalidPassword, "invalid_auth"),
         (ConnectionError, "cannot_connect"),
+        (TimeoutError, "cannot_connect"),
+        (OSError, "cannot_connect"),
         (Exception, "unknown"),
     ],
 )
@@ -94,7 +95,7 @@ async def test_invalid(
     }
 
 
-async def test_already_setup(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
+async def test_already_setup(hass: HomeAssistant) -> None:
     """Test duoteco flow - already setup."""
     entry = MockConfigEntry(
         domain=DOMAIN,

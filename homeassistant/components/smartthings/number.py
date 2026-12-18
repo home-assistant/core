@@ -1,11 +1,11 @@
 """Support for number entities through the SmartThings cloud API."""
 
-from __future__ import annotations
+from typing import override
 
 from pysmartthings import Attribute, Capability, Command, SmartThings
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.const import EntityCategory
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -48,7 +48,52 @@ async def async_setup_entry(
         ].value
         is not None
     )
+    entities.extend(
+        SmartThingsAirConditionerVolumeNumberEntity(entry_data.client, device)
+        for device in entry_data.devices.values()
+        if Capability.AUDIO_VOLUME in device.status[MAIN]
+        and all(
+            capability in device.status[MAIN]
+            for capability in (
+                Capability.AIR_CONDITIONER_MODE,
+                Capability.THERMOSTAT_COOLING_SETPOINT,
+            )
+        )
+    )
     async_add_entities(entities)
+
+
+class SmartThingsAirConditionerVolumeNumberEntity(SmartThingsEntity, NumberEntity):
+    """Define the sound volume of a SmartThings air conditioner."""
+
+    _attr_translation_key = "audio_volume"
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, client: SmartThings, device: FullDevice) -> None:
+        """Initialize the instance."""
+        super().__init__(client, device, {Capability.AUDIO_VOLUME})
+        self._attr_unique_id = (
+            f"{device.device.device_id}_{MAIN}"
+            f"_{Capability.AUDIO_VOLUME}_{Attribute.VOLUME}_{Attribute.VOLUME}"
+        )
+
+    @property
+    @override
+    def native_value(self) -> float | None:
+        """Return the current volume."""
+        return self.get_attribute_value(Capability.AUDIO_VOLUME, Attribute.VOLUME)
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the volume."""
+        await self.execute_device_command(
+            Capability.AUDIO_VOLUME, Command.SET_VOLUME, int(value)
+        )
 
 
 class SmartThingsWasherRinseCyclesNumberEntity(SmartThingsEntity, NumberEntity):
@@ -62,7 +107,12 @@ class SmartThingsWasherRinseCyclesNumberEntity(SmartThingsEntity, NumberEntity):
     def __init__(self, client: SmartThings, device: FullDevice) -> None:
         """Initialize the instance."""
         super().__init__(client, device, {Capability.CUSTOM_WASHER_RINSE_CYCLES})
-        self._attr_unique_id = f"{device.device.device_id}_{MAIN}_{Capability.CUSTOM_WASHER_RINSE_CYCLES}_{Attribute.WASHER_RINSE_CYCLES}_{Attribute.WASHER_RINSE_CYCLES}"
+        self._attr_unique_id = (
+            f"{device.device.device_id}_{MAIN}"
+            f"_{Capability.CUSTOM_WASHER_RINSE_CYCLES}"
+            f"_{Attribute.WASHER_RINSE_CYCLES}"
+            f"_{Attribute.WASHER_RINSE_CYCLES}"
+        )
 
     @property
     def options(self) -> list[int]:
@@ -74,6 +124,7 @@ class SmartThingsWasherRinseCyclesNumberEntity(SmartThingsEntity, NumberEntity):
         return [int(value) for value in values] if values else []
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return the current value."""
         return int(
@@ -83,15 +134,18 @@ class SmartThingsWasherRinseCyclesNumberEntity(SmartThingsEntity, NumberEntity):
         )
 
     @property
+    @override
     def native_min_value(self) -> float:
         """Return the minimum value."""
         return min(self.options)
 
     @property
+    @override
     def native_max_value(self) -> float:
         """Return the maximum value."""
         return max(self.options)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
         await self.execute_device_command(
@@ -114,7 +168,12 @@ class SmartThingsHoodNumberEntity(SmartThingsEntity, NumberEntity):
         super().__init__(
             client, device, {Capability.SAMSUNG_CE_HOOD_FAN_SPEED}, component="hood"
         )
-        self._attr_unique_id = f"{device.device.device_id}_hood_{Capability.SAMSUNG_CE_HOOD_FAN_SPEED}_{Attribute.HOOD_FAN_SPEED}_{Attribute.HOOD_FAN_SPEED}"
+        self._attr_unique_id = (
+            f"{device.device.device_id}_hood"
+            f"_{Capability.SAMSUNG_CE_HOOD_FAN_SPEED}"
+            f"_{Attribute.HOOD_FAN_SPEED}"
+            f"_{Attribute.HOOD_FAN_SPEED}"
+        )
 
     @property
     def options(self) -> list[int]:
@@ -130,6 +189,7 @@ class SmartThingsHoodNumberEntity(SmartThingsEntity, NumberEntity):
         return list(range(min_value, max_value + 1))
 
     @property
+    @override
     def native_value(self) -> int:
         """Return the current value."""
         return int(
@@ -139,15 +199,18 @@ class SmartThingsHoodNumberEntity(SmartThingsEntity, NumberEntity):
         )
 
     @property
+    @override
     def native_min_value(self) -> float:
         """Return the minimum value."""
         return min(self.options)
 
     @property
+    @override
     def native_max_value(self) -> float:
         """Return the maximum value."""
         return max(self.options)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
         await self.execute_device_command(
@@ -171,7 +234,12 @@ class SmartThingsRefrigeratorTemperatureNumberEntity(SmartThingsEntity, NumberEn
             {Capability.THERMOSTAT_COOLING_SETPOINT},
             component=component,
         )
-        self._attr_unique_id = f"{device.device.device_id}_{component}_{Capability.THERMOSTAT_COOLING_SETPOINT}_{Attribute.COOLING_SETPOINT}_{Attribute.COOLING_SETPOINT}"
+        self._attr_unique_id = (
+            f"{device.device.device_id}_{component}"
+            f"_{Capability.THERMOSTAT_COOLING_SETPOINT}"
+            f"_{Attribute.COOLING_SETPOINT}"
+            f"_{Attribute.COOLING_SETPOINT}"
+        )
         unit = self._internal_state[Capability.THERMOSTAT_COOLING_SETPOINT][
             Attribute.COOLING_SETPOINT
         ].unit
@@ -192,6 +260,7 @@ class SmartThingsRefrigeratorTemperatureNumberEntity(SmartThingsEntity, NumberEn
         )
 
     @property
+    @override
     def native_value(self) -> int:
         """Return the current value."""
         return int(
@@ -201,20 +270,24 @@ class SmartThingsRefrigeratorTemperatureNumberEntity(SmartThingsEntity, NumberEn
         )
 
     @property
+    @override
     def native_min_value(self) -> float:
         """Return the minimum value."""
         return self.range["minimum"]
 
     @property
+    @override
     def native_max_value(self) -> float:
         """Return the maximum value."""
         return self.range["maximum"]
 
     @property
+    @override
     def native_step(self) -> float:
         """Return the step value."""
         return self.range["step"]
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set the value."""
         await self.execute_device_command(

@@ -4,26 +4,21 @@ from collections.abc import AsyncGenerator
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from growattServer import GrowattV1ApiError
+from growattServer import GrowattV1ApiError, GrowattV1ApiErrorCode
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.growatt_server.coordinator import SCAN_INTERVAL
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 
 DOMAIN = "growatt_server"
 
@@ -53,8 +48,8 @@ async def test_switch_entities(
 @pytest.mark.parametrize(
     ("service", "expected_value"),
     [
-        (SERVICE_TURN_ON, 1),
-        (SERVICE_TURN_OFF, 0),
+        (SwitchService.TURN_ON, 1),
+        (SwitchService.TURN_OFF, 0),
     ],
 )
 async def test_switch_service_call_success(
@@ -67,7 +62,7 @@ async def test_switch_service_call_success(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "switch.min123456_charge_from_grid"},
+        {TargetKey.ENTITY_ID: "switch.min123456_charge_from_grid"},
         blocking=True,
     )
 
@@ -80,7 +75,7 @@ async def test_switch_service_call_success(
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
 @pytest.mark.parametrize(
     "service",
-    [SERVICE_TURN_ON, SERVICE_TURN_OFF],
+    [SwitchService.TURN_ON, SwitchService.TURN_OFF],
 )
 async def test_switch_service_call_api_error(
     hass: HomeAssistant,
@@ -89,7 +84,11 @@ async def test_switch_service_call_api_error(
 ) -> None:
     """Test handling API error when calling switch services."""
     # Mock API to raise error
-    mock_growatt_v1_api.min_write_parameter.side_effect = GrowattV1ApiError("API Error")
+    mock_growatt_v1_api.min_write_parameter.side_effect = GrowattV1ApiError(
+        message="Error during writing parameter",
+        error_code=GrowattV1ApiErrorCode.NO_PRIVILEGE,
+        error_msg="API Error",
+    )
 
     with pytest.raises(HomeAssistantError) as excinfo:
         await hass.services.async_call(
@@ -99,8 +98,11 @@ async def test_switch_service_call_api_error(
             blocking=True,
         )
     assert excinfo.value.translation_domain == "growatt_server"
-    assert excinfo.value.translation_key == "api_error"
-    assert "error" in excinfo.value.translation_placeholders
+    assert excinfo.value.translation_key == "api_error_with_code"
+    assert excinfo.value.translation_placeholders == {
+        "error": "API Error",
+        "code": "10011",
+    }
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

@@ -1,25 +1,19 @@
 """Support for Osram Lightify."""
 
-from __future__ import annotations
-
 import logging
 import random
-from typing import Any
+from typing import Any, override
 
 from lightify import Lightify
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     EFFECT_RANDOM,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     brightness_supported,
 )
 from homeassistant.const import CONF_HOST
@@ -47,23 +41,23 @@ DEFAULT_INTERVAL_LIGHTIFY_CONF = 3600
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Optional(
             CONF_ALLOW_LIGHTIFY_NODES, default=DEFAULT_ALLOW_LIGHTIFY_NODES
         ): cv.boolean,
-        vol.Optional(
+        probatio.Optional(
             CONF_ALLOW_LIGHTIFY_GROUPS, default=DEFAULT_ALLOW_LIGHTIFY_GROUPS
         ): cv.boolean,
-        vol.Optional(
+        probatio.Optional(
             CONF_ALLOW_LIGHTIFY_SENSORS, default=DEFAULT_ALLOW_LIGHTIFY_SENSORS
         ): cv.boolean,
-        vol.Optional(
+        probatio.Optional(
             CONF_ALLOW_LIGHTIFY_SWITCHES, default=DEFAULT_ALLOW_LIGHTIFY_SWITCHES
         ): cv.boolean,
-        vol.Optional(
+        probatio.Optional(
             CONF_INTERVAL_LIGHTIFY_STATUS, default=DEFAULT_INTERVAL_LIGHTIFY_STATUS
         ): cv.positive_int,
-        vol.Optional(
+        probatio.Optional(
             CONF_INTERVAL_LIGHTIFY_CONF, default=DEFAULT_INTERVAL_LIGHTIFY_CONF
         ): cv.positive_int,
     }
@@ -239,11 +233,13 @@ class Luminary(LightEntity):
         return effects
 
     @property
+    @override
     def name(self):
         """Return the name of the luminary."""
         return self._luminary.name()
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float]:
         """Return last hs color value set."""
         return color_util.color_RGB_to_hs(*self._rgb_color)
@@ -262,34 +258,38 @@ class Luminary(LightEntity):
 
         return False
 
+    @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
-        transition = int(kwargs.get(ATTR_TRANSITION, 0) * 10)
-        if ATTR_EFFECT in kwargs:
-            self.play_effect(kwargs[ATTR_EFFECT], transition)
+        transition = int(kwargs.get(LightServiceArgument.TRANSITION, 0) * 10)
+        if LightServiceArgument.EFFECT in kwargs:
+            self.play_effect(kwargs[LightServiceArgument.EFFECT], transition)
             return
 
-        if ATTR_HS_COLOR in kwargs:
-            self._rgb_color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            self._rgb_color = color_util.color_hs_to_RGB(
+                *kwargs[LightServiceArgument.HS_COLOR]
+            )
             self._luminary.set_rgb(*self._rgb_color, transition)
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
-            color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+            color_temp_kelvin = kwargs[LightServiceArgument.COLOR_TEMP_KELVIN]
             self._attr_color_temp_kelvin = color_temp_kelvin
             self._luminary.set_temperature(color_temp_kelvin, transition)
 
         self._attr_is_on = True
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             self._luminary.set_luminance(int(self._attr_brightness / 2.55), transition)
         else:
             self._luminary.set_onoff(True)
 
+    @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         self._attr_is_on = False
-        if ATTR_TRANSITION in kwargs:
-            transition = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            transition = int(kwargs[LightServiceArgument.TRANSITION] * 10)
             self._attr_brightness = DEFAULT_BRIGHTNESS
             self._luminary.set_luminance(0, transition)
         else:
@@ -350,10 +350,12 @@ class Luminary(LightEntity):
 class OsramLightifyLight(Luminary):
     """Representation of an Osram Lightify Light."""
 
+    @override
     def _get_unique_id(self):
         """Get a unique ID."""
         return self._luminary.addr()
 
+    @override
     def update_static_attributes(self):
         """Update static attributes of the luminary."""
         super().update_static_attributes()
@@ -372,6 +374,7 @@ class OsramLightifyLight(Luminary):
 class OsramLightifyGroup(Luminary):
     """Representation of an Osram Lightify Group."""
 
+    @override
     def _get_unique_id(self):
         """Get a unique ID for the group."""
         #       Actually, it's a wrong choice for a unique ID, because a combination of
@@ -383,6 +386,7 @@ class OsramLightifyGroup(Luminary):
         #       users.
         return f"{self._luminary.lights()}"
 
+    @override
     def _get_supported_features(self) -> LightEntityFeature:
         """Get list of supported features."""
         features = super()._get_supported_features()
@@ -391,12 +395,14 @@ class OsramLightifyGroup(Luminary):
 
         return features
 
+    @override
     def _get_effect_list(self):
         """Get list of supported effects."""
         effects = super()._get_effect_list()
         effects.extend(self._luminary.scenes())
         return sorted(effects)
 
+    @override
     def play_effect(self, effect, transition):
         """Play selected effect."""
         if super().play_effect(effect, transition):
@@ -408,6 +414,7 @@ class OsramLightifyGroup(Luminary):
 
         return False
 
+    @override
     def update_static_attributes(self):
         """Update static attributes of the luminary."""
         super().update_static_attributes()

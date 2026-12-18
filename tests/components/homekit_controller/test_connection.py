@@ -1,20 +1,25 @@
 """Tests for HKDevice."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 import dataclasses
 from typing import Any
 from unittest import mock
 
 from aiohomekit.controller import TransportType
+from aiohomekit.hkjson import loads as hkloads
 from aiohomekit.model import Accessories, Accessory
 from aiohomekit.model.characteristics import CharacteristicsTypes
 from aiohomekit.model.services import Service, ServicesTypes
 from aiohomekit.testing import FakeController
+import attr
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
-from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE
+from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.components.homekit_controller.connection import (
+    IDENTIFIER_SERVICE_ID,
     MAX_CHARACTERISTICS_PER_REQUEST,
+    HKDevice,
 )
 from homeassistant.components.homekit_controller.const import (
     DEBOUNCE_COOLDOWN,
@@ -27,10 +32,16 @@ from homeassistant.components.thread import async_add_dataset, dataset_store
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_component import async_update_entity
 
 from .common import (
+    device_config_changed,
     setup_accessories_from_file,
     setup_platform,
     setup_test_accessories,
@@ -38,12 +49,10 @@ from .common import (
     time_changed,
 )
 
-from tests.common import MockConfigEntry
-
 
 @dataclasses.dataclass
 class DeviceMigrationTest:
-    """Holds the expected state before and after testing a device identifier migration."""
+    """Holds expected state before and after device identifier migration."""
 
     fixture: str
     manufacturer: str
@@ -52,7 +61,8 @@ class DeviceMigrationTest:
 
 
 DEVICE_MIGRATION_TESTS = [
-    # 0401.3521.0679 was incorrectly treated as a serial number, it should be stripped out during migration
+    # 0401.3521.0679 was incorrectly treated as a serial number, it should be stripped
+    # out during migration
     DeviceMigrationTest(
         fixture="ryse_smart_bridge_four_shades.json",
         manufacturer="RYSE Inc.",
@@ -61,7 +71,8 @@ DEVICE_MIGRATION_TESTS = [
         },
         after={(IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:1")},
     ),
-    # This shade has a serial of 1.0.0, which we should already ignore. Make sure it gets migrated to a 2-tuple
+    # This shade has a serial of 1.0.0, which we should already ignore. Make sure it
+    # gets migrated to a 2-tuple
     DeviceMigrationTest(
         fixture="ryse_smart_bridge_four_shades.json",
         manufacturer="RYSE Inc.",
@@ -93,7 +104,8 @@ DEVICE_MIGRATION_TESTS = [
             (IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:6623462389072572"),
         },
     ),
-    # Test migrating a Koogeek LS1. This is just for completeness (testing hub and hub-less devices)
+    # Test migrating a Koogeek LS1. This is just for completeness (testing hub and
+    # hub-less devices)
     DeviceMigrationTest(
         fixture="koogeek_ls1.json",
         manufacturer="Koogeek",
@@ -138,7 +150,7 @@ async def test_migrate_device_id_no_serial_skip_if_other_owner(
     bridge = device_registry.async_get(bridge.id)
 
     assert bridge.identifiers == variant.before
-    assert bridge.config_entries == {entry.entry_id}
+    assert bridge.config_entry_id == entry.entry_id
 
 
 @pytest.mark.parametrize("variant", DEVICE_MIGRATION_TESTS)
@@ -147,14 +159,14 @@ async def test_migrate_device_id_no_serial(
     device_registry: dr.DeviceRegistry,
     variant: DeviceMigrationTest,
 ) -> None:
-    """Test that a Ryse smart bridge with four shades can be migrated correctly in HA."""
+    """Test Ryse smart bridge with four shades can be migrated in HA."""
     accessories = await setup_accessories_from_file(hass, variant.fixture)
 
     fake_controller = await setup_platform(hass)
     await fake_controller.add_paired_device(accessories, "00:00:00:00:00:00")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "00:00:00:00:00:00"},
         title="test",
@@ -180,6 +192,92 @@ async def test_migrate_device_id_no_serial(
     assert device.manufacturer == variant.manufacturer
 
 
+@pytest.fixture
+def allow_deprecated_device_registry_apis() -> Generator[None]:
+    """Allow tests to call the deprecated device registry APIs without raising.
+
+    A restored composite device can only be retrieved with async_get_device, so tests
+    exercising composite devices keep calling it; downgrade the deprecation report to a
+    log instead of raising.
+    """
+    real_report_usage = dr.report_usage
+
+    def _log_only(what: str, **kwargs: Any) -> None:
+        kwargs["core_behavior"] = dr.ReportBehavior.LOG
+        kwargs["core_integration_behavior"] = dr.ReportBehavior.LOG
+        kwargs["custom_integration_behavior"] = dr.ReportBehavior.LOG
+        real_report_usage(what, **kwargs)
+
+    with mock.patch.object(dr, "report_usage", _log_only):
+        yield
+
+
+@pytest.mark.usefixtures("allow_deprecated_device_registry_apis")
+async def test_migrate_device_id_shared_identifier_only_migrates_own(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Migrate this config entry's own split when the legacy identifier is shared.
+
+    When several homekit config entries own a device with the same legacy identifier the
+    registry resolves the identifier to a read-only composite. The migration must still
+    rename this config entry's own device and leave the other entry's device untouched.
+    """
+    before = {(DOMAIN, IDENTIFIER_LEGACY_ACCESSORY_ID, "00:00:00:00:00:00")}
+    after = {(IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:1")}
+
+    accessories = await setup_accessories_from_file(
+        hass, "ryse_smart_bridge_four_shades.json"
+    )
+    fake_controller = await setup_platform(hass)
+    await fake_controller.add_paired_device(accessories, "00:00:00:00:00:00")
+    config_entry = MockConfigEntry(
+        version=1,
+        domain=DOMAIN,
+        entry_id="TestData",
+        data={"AccessoryPairingID": "00:00:00:00:00:00"},
+        title="test",
+    )
+    config_entry.add_to_hass(hass)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers=before,
+        manufacturer="Dummy Manufacturer",
+        model="Dummy Model",
+        name="Dummy Name",
+    )
+    # A second homekit config entry owns a device with the same legacy identifier; both
+    # are splits of one pre-migration composite.
+    other_entry = MockConfigEntry(domain=DOMAIN)
+    other_entry.add_to_hass(hass)
+    other_device = device_registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        identifiers=before,
+        manufacturer="Other",
+        model="Other",
+        name="Other",
+    )
+    old_id = "composite00000000000000000000ab"
+    device_registry._devices[device.id] = attr.evolve(
+        device, composite_device_id=old_id
+    )
+    device_registry._devices[other_device.id] = attr.evolve(
+        other_device, composite_device_id=old_id
+    )
+    # The shared identifier now resolves to the read-only composite
+    resolved = device_registry.async_get_device(identifiers=before)  # type: ignore[arg-type]
+    assert resolved is not None
+    assert resolved.id == old_id
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # This entry's own device was migrated; the other entry's device was left untouched.
+    assert device_registry.async_get(device.id).identifiers == after
+    assert device_registry.async_get(other_device.id).identifiers == before
+
+
 async def test_migrate_ble_unique_id(hass: HomeAssistant) -> None:
     """Test that a config entry with incorrect unique_id is repaired."""
     accessories = await setup_accessories_from_file(hass, "anker_eufycam.json")
@@ -188,7 +286,7 @@ async def test_migrate_ble_unique_id(hass: HomeAssistant) -> None:
     await fake_controller.add_paired_device(accessories, "02:03:EF:02:03:EF")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "02:03:EF:02:03:EF"},
         title="test",
@@ -212,7 +310,7 @@ async def test_thread_provision_no_creds(hass: HomeAssistant) -> None:
     await fake_controller.add_paired_device(accessories, "02:03:EF:02:03:EF")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "02:03:EF:02:03:EF"},
         title="test",
@@ -230,7 +328,9 @@ async def test_thread_provision_no_creds(hass: HomeAssistant) -> None:
             "button",
             "press",
             {
-                "entity_id": "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+                "entity_id": (
+                    "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+                )
             },
             blocking=True,
         )
@@ -257,7 +357,7 @@ async def test_thread_provision(
     await fake_controller.add_paired_device(accessories, "00:00:00:00:00:00")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "00:00:00:00:00:00"},
         title="test",
@@ -289,7 +389,9 @@ async def test_thread_provision(
         "button",
         "press",
         {
-            "entity_id": "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+            "entity_id": (
+                "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+            )
         },
         blocking=True,
     )
@@ -306,7 +408,7 @@ async def test_thread_provision(
 
 
 async def test_thread_provision_migration_failed(hass: HomeAssistant) -> None:
-    """Test that when a device 'migrates' but doesn't show up in CoAP, we remain in BLE mode."""
+    """Test device remains in BLE mode when CoAP migration fails."""
     await async_add_dataset(
         hass,
         "Tests",
@@ -321,7 +423,7 @@ async def test_thread_provision_migration_failed(hass: HomeAssistant) -> None:
     await fake_controller.add_paired_device(accessories, "00:00:00:00:00:00")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "00:00:00:00:00:00", "Connection": "BLE"},
         title="test",
@@ -345,7 +447,9 @@ async def test_thread_provision_migration_failed(hass: HomeAssistant) -> None:
             "button",
             "press",
             {
-                "entity_id": "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+                "entity_id": (
+                    "button.nanoleaf_strip_3b32_provision_preferred_thread_credentials"
+                )
             },
             blocking=True,
         )
@@ -356,7 +460,7 @@ async def test_thread_provision_migration_failed(hass: HomeAssistant) -> None:
 async def test_poll_firmware_version_only_all_watchable_accessory_mode(
     hass: HomeAssistant, get_next_aid: Callable[[], int]
 ) -> None:
-    """Test that we only poll firmware if available and all chars are watchable accessory mode."""
+    """Test firmware poll only when all chars are watchable."""
 
     def _create_accessory(accessory: Accessory) -> Service:
         service = accessory.add_service(ServicesTypes.LIGHTBULB, name="TestDevice")
@@ -380,7 +484,8 @@ async def test_poll_firmware_version_only_all_watchable_accessory_mode(
         state = await helper.poll_and_get_state()
         assert state.state == STATE_OFF
         assert mock_get_characteristics.call_count == 2
-        # Verify everything is polled (convert to set for comparison since batching changes the type)
+        # Verify everything is polled (convert to set for comparison since batching
+        # changes the type)
         assert set(mock_get_characteristics.call_args_list[0][0][0]) == {
             (1, 10),
             (1, 11),
@@ -511,7 +616,7 @@ async def test_poll_all_on_startup_refreshes_stale_values(
     await fake_controller.add_paired_device(accessories, "00:00:00:00:00:00")
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "00:00:00:00:00:00"},
         title="test",
@@ -531,16 +636,17 @@ async def test_poll_all_on_startup_refreshes_stale_values(
         len(polled_chars) == 79
     )  # The Ecobee fixture has exactly 79 readable characteristics
 
-    # Check that the climate entity has the fresh temperature (22.5°C) not the stale fixture value (21.8°C)
+    # Check that the climate entity has the fresh temperature (22.5°C) not the stale
+    # fixture value (21.8°C)
     state = hass.states.get("climate.homew")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 22.5
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 22.5
 
 
 async def test_characteristic_polling_batching(
     hass: HomeAssistant, get_next_aid: Callable[[], int]
 ) -> None:
-    """Test that characteristic polling is batched to MAX_CHARACTERISTICS_PER_REQUEST."""
+    """Test characteristic polling is batched to max per request."""
 
     # Create a large accessory with many characteristics (more than 49)
     def create_large_accessory_with_many_chars(accessory: Accessory) -> None:
@@ -596,7 +702,8 @@ async def test_characteristic_polling_batching(
     # Check that no batch exceeded MAX_CHARACTERISTICS_PER_REQUEST
     for i, batch in enumerate(get_chars_calls):
         assert len(batch) <= MAX_CHARACTERISTICS_PER_REQUEST, (
-            f"Batch {i} size {len(batch)} exceeded maximum {MAX_CHARACTERISTICS_PER_REQUEST}"
+            f"Batch {i} size {len(batch)} exceeded maximum"
+            f" {MAX_CHARACTERISTICS_PER_REQUEST}"
         )
 
     # Verify the total number of characteristics polled
@@ -609,12 +716,14 @@ async def test_characteristic_polling_batching(
 
     # The first batch should be full (49 characteristics)
     assert len(get_chars_calls[0]) == 49, (
-        f"First batch should have exactly 49 characteristics, got {len(get_chars_calls[0])}"
+        "First batch should have exactly 49 characteristics,"
+        f" got {len(get_chars_calls[0])}"
     )
 
     # The second batch should have exactly 1 characteristic
     assert len(get_chars_calls[1]) == 1, (
-        f"Second batch should have exactly 1 characteristic, got {len(get_chars_calls[1])}"
+        "Second batch should have exactly 1 characteristic,"
+        f" got {len(get_chars_calls[1])}"
     )
 
 
@@ -645,7 +754,7 @@ async def test_async_setup_handles_unparsable_response(
 
     config_entry = MockConfigEntry(
         version=1,
-        domain="homekit_controller",
+        domain=DOMAIN,
         entry_id="TestData",
         data={"AccessoryPairingID": "00:00:00:00:00:00"},
         title="test",
@@ -670,3 +779,246 @@ async def test_async_setup_handles_unparsable_response(
     # though initial polling failed
     state = hass.states.get("light.testdevice")
     assert state is not None
+
+
+async def test_device_via_device_links(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test bridged accessories link to the bridge via via_device_id."""
+    accessories = await setup_accessories_from_file(
+        hass, "ryse_smart_bridge_four_shades.json"
+    )
+    config_entry, _ = await setup_test_accessories(hass, accessories)
+
+    bridge_device = device_registry.async_get_device_by_identifier(
+        (IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:1"), config_entry.entry_id
+    )
+    assert bridge_device is not None
+    assert bridge_device.via_device_id is None
+
+    for aid in (2, 3, 4, 5):
+        shade_device = device_registry.async_get_device_by_identifier(
+            (IDENTIFIER_ACCESSORY_ID, f"00:00:00:00:00:00:aid:{aid}"),
+            config_entry.entry_id,
+        )
+        assert shade_device is not None
+        assert shade_device.via_device_id == bridge_device.id
+
+
+OUTLET_A_ENTITY_ID = "switch.inwall_outlet_0394de_outlet_a"
+
+
+@pytest.mark.parametrize(
+    ("user_name", "parent_friendly_name", "child_friendly_name"),
+    [
+        pytest.param(None, "InWall Outlet-0394DE Outlet A", "Outlet A", id="default"),
+        pytest.param(
+            "Kettle", "InWall Outlet-0394DE Kettle", "Outlet A Kettle", id="renamed"
+        ),
+    ],
+)
+async def test_child_devices_follow_service_changes(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    user_name: str | None,
+    parent_friendly_name: str,
+    child_friendly_name: str,
+) -> None:
+    """Test outlets move between the parent and child devices as services change."""
+    accessories = await setup_accessories_from_file(hass, "connectsense.json")
+    config_entry, _ = await setup_test_accessories(hass, accessories)
+    parent_device = device_registry.async_get_device_by_identifier(
+        (IDENTIFIER_ACCESSORY_ID, "00:00:00:00:00:00:aid:1"), config_entry.entry_id
+    )
+    assert parent_device is not None
+    entity_registry.async_update_entity(OUTLET_A_ENTITY_ID, name=user_name)
+
+    # Removing outlet B leaves a single outlet, which needs no child device
+    accessories_json = hkloads(
+        await hass.async_add_executor_job(
+            load_fixture, "homekit_controller/connectsense.json"
+        )
+    )
+    accessories_json[0]["services"] = [
+        service for service in accessories_json[0]["services"] if service["iid"] != 25
+    ]
+    await device_config_changed(hass, Accessories.from_list(accessories_json))
+    await hass.async_block_till_done()
+
+    assert not dr.async_entries_for_parent_device(device_registry, parent_device.id)
+    entity_entry = entity_registry.async_get(OUTLET_A_ENTITY_ID)
+    assert entity_entry is not None
+    assert entity_entry.device_id == parent_device.id
+    assert entity_entry.name == user_name
+    assert entity_entry.has_entity_name is False
+    state = hass.states.get(OUTLET_A_ENTITY_ID)
+    assert state is not None
+    assert state.attributes["friendly_name"] == parent_friendly_name
+    assert entity_registry.async_get("switch.inwall_outlet_0394de_outlet_b") is None
+
+    accessories = await setup_accessories_from_file(hass, "connectsense.json")
+    await device_config_changed(hass, accessories)
+    await hass.async_block_till_done()
+
+    child_device = device_registry.async_get_child_device_by_identifier(
+        (IDENTIFIER_SERVICE_ID, "00:00:00:00:00:00:aid:1:iid:13"),
+        config_entry.entry_id,
+    )
+    assert child_device is not None
+    assert child_device.parent_device_id == parent_device.id
+    entity_entry = entity_registry.async_get(OUTLET_A_ENTITY_ID)
+    assert entity_entry is not None
+    assert entity_entry.device_id == child_device.id
+    assert entity_entry.name == user_name
+    assert entity_entry.has_entity_name is True
+    state = hass.states.get(OUTLET_A_ENTITY_ID)
+    assert state is not None
+    assert state.attributes["friendly_name"] == child_friendly_name
+
+
+async def test_entity_area_moves_to_new_child_device(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test the area of an existing outlet entity moves to its new child device."""
+    area = area_registry.async_create("Kitchen")
+    accessories = await setup_accessories_from_file(hass, "connectsense.json")
+    # Set up without child devices, like before they were added
+    with mock.patch.object(HKDevice, "child_device_services", return_value=[]):
+        config_entry, _ = await setup_test_accessories(hass, accessories)
+        entity_registry.async_update_entity(OUTLET_A_ENTITY_ID, area_id=area.id)
+        await hass.config_entries.async_unload(config_entry.entry_id)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    child_device = device_registry.async_get_child_device_by_identifier(
+        (IDENTIFIER_SERVICE_ID, "00:00:00:00:00:00:aid:1:iid:13"),
+        config_entry.entry_id,
+    )
+    assert child_device is not None
+    assert child_device.area_id == area.id
+    entity_entry = entity_registry.async_get(OUTLET_A_ENTITY_ID)
+    assert entity_entry is not None
+    assert entity_entry.device_id == child_device.id
+    assert entity_entry.area_id is None
+    assert not issue_registry.issues
+
+
+def create_lightbulbs(
+    names: tuple[str | None, str | None], label_indexes: tuple[int | None, int | None]
+) -> Callable[[Accessory], None]:
+    """Return a function that defines two lightbulbs."""
+
+    def _create_lightbulbs(accessory: Accessory) -> None:
+        for name, label_index in zip(names, label_indexes, strict=True):
+            service = accessory.add_service(ServicesTypes.LIGHTBULB)
+            on_char = service.add_char(CharacteristicsTypes.ON)
+            on_char.value = False
+            if name is not None:
+                name_char = service.add_char(CharacteristicsTypes.NAME)
+                name_char.value = name
+            if label_index is not None:
+                label_char = service.add_char(CharacteristicsTypes.SERVICE_LABEL_INDEX)
+                label_char.value = label_index
+
+    return _create_lightbulbs
+
+
+@pytest.mark.parametrize(
+    ("names", "label_indexes", "expected_names"),
+    [
+        pytest.param((None, None), (None, None), ["Light 1", "Light 2"], id="position"),
+        pytest.param((None, None), (3, 4), ["Light 3", "Light 4"], id="label_index"),
+        pytest.param(
+            ("Left", "TestDevice Right"),
+            (None, None),
+            ["Left", "Right"],
+            id="service_name",
+        ),
+        pytest.param(
+            ("TestDevice 3", "4"),
+            (None, None),
+            ["Light 3", "Light 4"],
+            id="service_name_only_number",
+        ),
+        pytest.param(
+            ("TestDevices A", "TestDevice"),
+            (None, None),
+            ["Light 2", "TestDevices A"],
+            id="accessory_name_not_stripped_within_word",
+        ),
+    ],
+)
+async def test_child_device_names(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    get_next_aid: Callable[[], int],
+    names: tuple[str | None, str | None],
+    label_indexes: tuple[int | None, int | None],
+    expected_names: list[str],
+) -> None:
+    """Test child devices are named after their service, its type or position."""
+    helper = await setup_test_component(
+        hass, get_next_aid(), create_lightbulbs(names, label_indexes)
+    )
+
+    child_devices = dr.async_child_entries_for_config_entry(
+        device_registry, helper.config_entry.entry_id
+    )
+    assert sorted(device.name for device in child_devices) == expected_names
+    states = hass.states.async_all("light")
+    assert sorted(state.attributes["friendly_name"] for state in states) == (
+        expected_names
+    )
+
+
+def create_two_switches(accessory: Accessory) -> None:
+    """Define two switches."""
+    for _ in range(2):
+        service = accessory.add_service(ServicesTypes.SWITCH)
+        on_char = service.add_char(CharacteristicsTypes.ON)
+        on_char.value = False
+
+
+def create_lightbulbs_with_linked_lightbulb(accessory: Accessory) -> None:
+    """Define three lightbulbs, of which the first links to the last."""
+    services = []
+    for _ in range(3):
+        service = accessory.add_service(ServicesTypes.LIGHTBULB)
+        on_char = service.add_char(CharacteristicsTypes.ON)
+        on_char.value = False
+        services.append(service)
+    services[0].add_linked_service(services[2])
+
+
+@pytest.mark.parametrize(
+    ("setup_accessory", "expected_names"),
+    [
+        pytest.param(create_two_switches, [], id="switches"),
+        pytest.param(
+            create_lightbulbs_with_linked_lightbulb,
+            ["Light 1", "Light 2"],
+            id="linked_lightbulb",
+        ),
+    ],
+)
+async def test_services_without_child_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    get_next_aid: Callable[[], int],
+    setup_accessory: Callable[[Accessory], None],
+    expected_names: list[str],
+) -> None:
+    """Test switches and linked services don't get a child device."""
+    helper = await setup_test_component(hass, get_next_aid(), setup_accessory)
+
+    child_devices = dr.async_child_entries_for_config_entry(
+        device_registry, helper.config_entry.entry_id
+    )
+    assert sorted(device.name for device in child_devices) == expected_names

@@ -1,11 +1,12 @@
 """Custom data update coordinator for the GitHub integration."""
 
-from __future__ import annotations
-
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, override
 
 from aiogithubapi import (
     GitHubAPI,
+    GitHubAuthenticatedUserModel,
+    GitHubAuthenticationException,
     GitHubConnectionException,
     GitHubEventModel,
     GitHubException,
@@ -16,9 +17,10 @@ from aiogithubapi import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import FALLBACK_UPDATE_INTERVAL, LOGGER, REFRESH_EVENT_TYPES
+from .const import DOMAIN, FALLBACK_UPDATE_INTERVAL, LOGGER, REFRESH_EVENT_TYPES
 
 GRAPHQL_REPOSITORY_QUERY = """
 query ($owner: String!, $repository: String!) {
@@ -88,6 +90,11 @@ query ($owner: String!, $repository: String!) {
       name
       url
       tag: tagName
+      assets: releaseAssets(first: 100) {
+        nodes {
+          download_count: downloadCount
+        }
+      }
     }
     refs(
       first: 1
@@ -105,7 +112,58 @@ query ($owner: String!, $repository: String!) {
 }
 """
 
-type GithubConfigEntry = ConfigEntry[dict[str, GitHubDataUpdateCoordinator]]
+type GithubConfigEntry = ConfigEntry[GitHubRuntimeData]
+
+
+@dataclass
+class GitHubRuntimeData:
+    """Runtime data for the GitHub integration."""
+
+    user_coordinator: GitHubUserDataUpdateCoordinator
+    repositories: dict[str, GitHubDataUpdateCoordinator]
+
+
+class GitHubUserDataUpdateCoordinator(
+    DataUpdateCoordinator[GitHubAuthenticatedUserModel]
+):
+    """Data update coordinator for the authenticated GitHub user."""
+
+    config_entry: GithubConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: GithubConfigEntry,
+        client: GitHubAPI,
+    ) -> None:
+        """Initialize GitHub user data update coordinator."""
+        self._client = client
+
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name="user",
+            update_interval=FALLBACK_UPDATE_INTERVAL,
+        )
+
+    @override
+    async def _async_update_data(self) -> GitHubAuthenticatedUserModel:
+        """Update data."""
+        try:
+            response = await self._client.user.get()
+        except GitHubAuthenticationException as exception:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from exception
+        except (GitHubConnectionException, GitHubRatelimitException) as exception:
+            raise UpdateFailed(exception) from exception
+        except GitHubException as exception:
+            # pylint: disable-next=home-assistant-log-and-raise
+            LOGGER.exception(exception)
+            raise UpdateFailed(exception) from exception
+
+        return response.data
 
 
 class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -135,6 +193,7 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=FALLBACK_UPDATE_INTERVAL,
         )
 
+    @override
     async def _async_update_data(self) -> GitHubResponseModel[dict[str, Any]]:
         """Update data."""
         owner, repository = self.repository.split("/")
@@ -143,11 +202,16 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 query=GRAPHQL_REPOSITORY_QUERY,
                 variables={"owner": owner, "repository": repository},
             )
+        except GitHubAuthenticationException as exception:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="authentication_failed"
+            ) from exception
         except (GitHubConnectionException, GitHubRatelimitException) as exception:
             # These are expected and we dont log anything extra
             raise UpdateFailed(exception) from exception
         except GitHubException as exception:
             # These are unexpected and we log the trace to help with troubleshooting
+            # pylint: disable-next=home-assistant-log-and-raise
             LOGGER.exception(exception)
             raise UpdateFailed(exception) from exception
 
@@ -159,10 +223,11 @@ class GitHubDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if event.type in REFRESH_EVENT_TYPES:
             await self.async_request_refresh()
 
-    @staticmethod
-    async def _handle_error(error: GitHubException) -> None:
+    async def _handle_error(self, error: GitHubException) -> None:
         """Handle an error."""
         LOGGER.error("An error occurred while processing new events - %s", error)
+        if isinstance(error, GitHubAuthenticationException):
+            self.config_entry.async_start_reauth(self.hass)
 
     async def subscribe(self) -> None:
         """Subscribe to repository events."""

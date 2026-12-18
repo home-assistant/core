@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 from habluetooth import BluetoothServiceInfoBleak
 from HueBLE import ConnectionError, HueBleError, PairingError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.bluetooth import BLEDevice, generate_ble_device
 
 from homeassistant.components.hue_ble.config_flow import Error
 from homeassistant.components.hue_ble.const import (
@@ -25,10 +27,9 @@ from . import (
     TEST_DEVICE_NAME,
 )
 
-from tests.common import MockConfigEntry
-from tests.components.bluetooth import BLEDevice, generate_ble_device
-
-AUTH_ERROR = ConnectionError()
+AUTH_ERROR = ConnectionError(
+    generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME), None
+)
 AUTH_ERROR.__cause__ = PairingError()
 
 
@@ -72,7 +73,7 @@ async def test_user_form(
     with (
         patch(
             "homeassistant.components.hue_ble.config_flow.async_ble_device_from_address",
-            return_value=generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            return_value=generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
         ),
         patch(
             "homeassistant.components.hue_ble.config_flow.async_scanner_count",
@@ -81,6 +82,11 @@ async def test_user_form(
         patch(
             "homeassistant.components.hue_ble.config_flow.HueBleLight.connect",
             side_effect=[True],
+        ),
+        patch(
+            "homeassistant.components.hue_ble.config_flow.HueBleLight.supports_on_off",
+            new_callable=PropertyMock,
+            return_value=True,
         ),
         patch(
             "homeassistant.components.hue_ble.config_flow.HueBleLight.poll_state",
@@ -101,10 +107,9 @@ async def test_user_form(
 
 
 @pytest.mark.parametrize("discovery_info", [[NOT_HUE_BLE_DISCOVERY_INFO], []])
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_form_no_device(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    discovery_info: list[BluetoothServiceInfoBleak],
+    hass: HomeAssistant, discovery_info: list[BluetoothServiceInfoBleak]
 ) -> None:
     """Test user form with no devices."""
 
@@ -148,7 +153,7 @@ async def test_user_form_no_device(
             Error.NOT_FOUND,
         ),
         (
-            generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             1,
             AUTH_ERROR,
             True,
@@ -156,15 +161,17 @@ async def test_user_form_no_device(
             Error.INVALID_AUTH,
         ),
         (
-            generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             1,
-            ConnectionError,
+            ConnectionError(
+                generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME), None
+            ),
             True,
             None,
             Error.CANNOT_CONNECT,
         ),
         (
-            generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             1,
             None,
             False,
@@ -172,7 +179,7 @@ async def test_user_form_no_device(
             Error.NOT_SUPPORTED,
         ),
         (
-            generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             1,
             None,
             True,
@@ -180,7 +187,7 @@ async def test_user_form_no_device(
             Error.UNKNOWN,
         ),
         (
-            generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
             1,
             HueBleError,
             None,
@@ -198,9 +205,9 @@ async def test_user_form_no_device(
         "unknown",
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_form_exception(
     hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
     mock_return_device: BLEDevice | None,
     mock_scanner_count: int,
     mock_connect: Exception | None,
@@ -269,7 +276,7 @@ async def test_user_form_exception(
     with (
         patch(
             "homeassistant.components.hue_ble.config_flow.async_ble_device_from_address",
-            return_value=generate_ble_device(TEST_DEVICE_NAME, TEST_DEVICE_MAC),
+            return_value=generate_ble_device(TEST_DEVICE_MAC, TEST_DEVICE_NAME),
         ),
         patch(
             "homeassistant.components.hue_ble.config_flow.async_scanner_count",
@@ -278,6 +285,11 @@ async def test_user_form_exception(
         patch(
             "homeassistant.components.hue_ble.config_flow.HueBleLight.connect",
             side_effect=[True],
+        ),
+        patch(
+            "homeassistant.components.hue_ble.config_flow.HueBleLight.supports_on_off",
+            new_callable=PropertyMock,
+            return_value=True,
         ),
         patch(
             "homeassistant.components.hue_ble.config_flow.HueBleLight.poll_state",
@@ -292,10 +304,8 @@ async def test_user_form_exception(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_bluetooth_discovery_aborts(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-) -> None:
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_bluetooth_discovery_aborts(hass: HomeAssistant) -> None:
     """Test bluetooth form aborts."""
 
     result = await hass.config_entries.flow.async_init(
@@ -307,10 +317,9 @@ async def test_bluetooth_discovery_aborts(
     assert result["reason"] == "discovery_unsupported"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_bluetooth_form_exception_already_set_up(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test bluetooth discovery form when device is already set up."""
 
@@ -325,10 +334,9 @@ async def test_bluetooth_form_exception_already_set_up(
     assert result["reason"] == "discovery_unsupported"
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_user_form_exception_already_set_up(
-    hass: HomeAssistant,
-    mock_setup_entry: AsyncMock,
-    mock_config_entry: MockConfigEntry,
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test user form when device is already set up."""
 

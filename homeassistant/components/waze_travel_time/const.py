@@ -1,10 +1,18 @@
 """Constants for waze_travel_time."""
 
-from __future__ import annotations
+import asyncio
+
+from homeassistant.util.hass_dict import HassKey
 
 DOMAIN = "waze_travel_time"
-SEMAPHORE = "semaphore"
+SEMAPHORE_KEY: HassKey[asyncio.Semaphore] = HassKey(DOMAIN)
 
+ROUTING_REQUEST_QUOTA = 100
+ROUTING_QUOTA_WINDOW_MINUTES = 120
+ROUTING_QUOTA_RESERVE = 0.1
+MIN_UPDATE_INTERVAL_MINUTES = 5
+
+CONF_BASE_COORDINATES = "base_coordinates"
 CONF_DESTINATION = "destination"
 CONF_ORIGIN = "origin"
 CONF_INCL_FILTER = "incl_filter"
@@ -24,7 +32,7 @@ DEFAULT_VEHICLE_TYPE = "car"
 DEFAULT_AVOID_TOLL_ROADS = False
 DEFAULT_AVOID_SUBSCRIPTION_ROADS = False
 DEFAULT_AVOID_FERRIES = False
-DEFAULT_FILTER = [""]
+DEFAULT_FILTER: list[str] = []
 
 IMPERIAL_UNITS = "imperial"
 METRIC_UNITS = "metric"
@@ -33,7 +41,9 @@ UNITS = [METRIC_UNITS, IMPERIAL_UNITS]
 REGIONS = ["us", "na", "eu", "il", "au"]
 VEHICLE_TYPES = ["car", "taxi", "motorcycle"]
 
-DEFAULT_OPTIONS: dict[str, str | bool | list[str] | dict[str, int]] = {
+DEFAULT_OPTIONS: dict[
+    str, str | bool | list[str] | dict[str, int] | dict[str, float]
+] = {
     CONF_REALTIME: DEFAULT_REALTIME,
     CONF_VEHICLE_TYPE: DEFAULT_VEHICLE_TYPE,
     CONF_UNITS: METRIC_UNITS,

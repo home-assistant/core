@@ -1,26 +1,18 @@
 """Support for Google Maps location sharing."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 import logging
 
 from locationsharinglib import Service
 from locationsharinglib.locationsharinglibexceptions import InvalidCookies
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.device_tracker import (
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
     SeeCallback,
     SourceType,
 )
-from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
-    ATTR_ID,
-    CONF_SCAN_INTERVAL,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_SCAN_INTERVAL, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import track_time_interval
@@ -28,11 +20,6 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util, slugify
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_ADDRESS = "address"
-ATTR_FULL_NAME = "full_name"
-ATTR_LAST_SEEN = "last_seen"
-ATTR_NICKNAME = "nickname"
 
 CONF_MAX_GPS_ACCURACY = "max_gps_accuracy"
 
@@ -42,8 +29,10 @@ CREDENTIALS_FILE = ".google_maps_location_sharing.cookies"
 # need to be refactored as part of a bigger rewrite.
 PLATFORM_SCHEMA = DEVICE_TRACKER_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_USERNAME): cv.string,
-        vol.Optional(CONF_MAX_GPS_ACCURACY, default=100000): vol.Coerce(float),
+        probatio.Required(CONF_USERNAME): cv.string,
+        probatio.Optional(CONF_MAX_GPS_ACCURACY, default=100000): probatio.Coerce(
+            float
+        ),
     }
 )
 
@@ -130,13 +119,13 @@ class GoogleMapsScanner:
             self._prev_seen[dev_id] = last_seen
 
             attrs = {
-                ATTR_ADDRESS: person.address,
-                ATTR_FULL_NAME: person.full_name,
-                ATTR_ID: person.id,
-                ATTR_LAST_SEEN: last_seen,
-                ATTR_NICKNAME: person.nickname,
-                ATTR_BATTERY_CHARGING: person.charging,
-                ATTR_BATTERY_LEVEL: person.battery_level,
+                "address": person.address,
+                "full_name": person.full_name,
+                "id": person.id,
+                "last_seen": last_seen,
+                "nickname": person.nickname,
+                "battery_charging": person.charging,
+                "battery_level": person.battery_level,
             }
             self.see(
                 dev_id=dev_id,

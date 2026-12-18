@@ -5,9 +5,11 @@ automatic sensor creation.
 """
 
 from datetime import timedelta
+from unittest.mock import MagicMock
 
 from freezegun import freeze_time
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed, mock_restore_cache
 
 from homeassistant.components.rflink import CONF_RECONNECT_INTERVAL
 from homeassistant.const import (
@@ -22,24 +24,22 @@ from homeassistant.util import dt as dt_util
 
 from .test_init import mock_rflink
 
-from tests.common import async_fire_time_changed, mock_restore_cache
-
 DOMAIN = "binary_sensor"
+
 
 CONFIG = {
     "rflink": {
         "port": "/dev/ttyABC0",
         "ignore_devices": ["ignore_wildcard_*", "ignore_sensor"],
-    },
-    DOMAIN: {
-        "platform": "rflink",
-        "devices": {
-            "test": {"name": "test", "device_class": "door"},
-            "test2": {
-                "name": "test2",
-                "device_class": "motion",
-                "off_delay": 30,
-                "force_update": True,
+        DOMAIN: {
+            "devices": {
+                "test": {"name": "test", "device_class": "door"},
+                "test2": {
+                    "name": "test2",
+                    "device_class": "motion",
+                    "off_delay": 30,
+                    "force_update": True,
+                },
             },
         },
     },
@@ -87,20 +87,76 @@ async def test_default_setup(
     assert hass.states.get("binary_sensor.test").state == STATE_OFF
 
 
+async def test_deprecated_config(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_create_issue: MagicMock,
+) -> None:
+    """Test that deprecated config creates an issue."""
+
+    CONFIG_DEPRECATED = {
+        "rflink": {
+            "port": "/dev/ttyABC0",
+            "ignore_devices": ["ignore_wildcard_*", "ignore_sensor"],
+        },
+        DOMAIN: {
+            "platform": "rflink",
+            "devices": {
+                "test": {"name": "test", "device_class": "door"},
+                "test2": {
+                    "name": "test2",
+                    "device_class": "motion",
+                    "off_delay": 30,
+                    "force_update": True,
+                },
+            },
+        },
+    }
+
+    _, _, _, _ = await mock_rflink(
+        hass, CONFIG_DEPRECATED, DOMAIN, monkeypatch, old_yaml=True
+    )
+
+    mock_create_issue.assert_called_once_with(
+        hass,
+        "rflink",
+        DOMAIN,
+        yaml_config_under_integration_supported=True,
+        learn_more_url="https://www.home-assistant.io/integrations/rflink/#migrating-from-legacy-configuration-format",
+    )
+
+
+async def test_supported_config(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_create_issue: MagicMock,
+) -> None:
+    """Test that supported config creates an issue."""
+    _, _, _, _ = await mock_rflink(hass, CONFIG, DOMAIN, monkeypatch)
+
+    mock_create_issue.assert_not_called()
+
+
 async def test_entity_availability(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """If Rflink device is disconnected, entities should become unavailable."""
-    # Make sure Rflink mock does not 'recover' to quickly from the
+    # Make sure Rflink mock does not 'recover' too quickly from the
     # disconnect or else the unavailability cannot be measured
-    config = CONFIG
-    failures = [True, True]
-    config[CONF_RECONNECT_INTERVAL] = 60
+    config = {
+        **CONFIG,
+        "rflink": {
+            **CONFIG["rflink"],
+            CONF_RECONNECT_INTERVAL: 60,
+        },
+    }
+    failures = [False, True, False]
 
     # Create platform and entities
     event_callback, _, _, disconnect_callback = await mock_rflink(
         hass, config, DOMAIN, monkeypatch, failures=failures
     )
+    await hass.async_block_till_done()
 
     # Entities are unknown by default
     assert hass.states.get("binary_sensor.test").state == STATE_UNKNOWN

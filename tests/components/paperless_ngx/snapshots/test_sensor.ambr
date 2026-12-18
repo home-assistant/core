@@ -6,12 +6,12 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -44,10 +44,10 @@
 # name: test_sensor_platform[sensor.paperless_ngx_available_storage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'data_size',
-      'friendly_name': 'Paperless-ngx Available storage',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': <UnitOfInformation.GIGABYTES: 'GB'>,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'data_size',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Available storage',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfInformation.GIGABYTES: 'GB'>,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_available_storage',
@@ -64,13 +64,13 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.paperless_ngx_correspondents',
@@ -99,9 +99,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_correspondents-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Correspondents',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'correspondents',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Correspondents',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'correspondents',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_correspondents',
@@ -118,13 +118,13 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.paperless_ngx_document_types',
@@ -153,9 +153,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_document_types-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Document types',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'document types',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Document types',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'document types',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_document_types',
@@ -172,12 +172,12 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -207,9 +207,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_documents_in_inbox-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Documents in inbox',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'documents',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Documents in inbox',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'documents',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_documents_in_inbox',
@@ -219,6 +219,56 @@
     'state': '9',
   })
 # ---
+# name: test_sensor_platform[sensor.paperless_ngx_next_archive_serial_number-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.paperless_ngx_next_archive_serial_number',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Next archive serial number',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Next archive serial number',
+    'platform': 'paperless_ngx',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'next_archive_serial_number',
+    'unique_id': '0KLG00V55WEVTJ0CJHM0GADNGH_next_asn',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_sensor_platform[sensor.paperless_ngx_next_archive_serial_number-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Next archive serial number',
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.paperless_ngx_next_archive_serial_number',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '100',
+  })
+# ---
 # name: test_sensor_platform[sensor.paperless_ngx_status_celery-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -226,17 +276,17 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.paperless_ngx_status_celery',
@@ -265,9 +315,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_celery-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status Celery',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status Celery',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -288,17 +338,17 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.paperless_ngx_status_classifier',
@@ -327,9 +377,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_classifier-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status classifier',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status classifier',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -350,16 +400,16 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -389,9 +439,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_database-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status database',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status database',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -412,17 +462,17 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
     'entity_id': 'sensor.paperless_ngx_status_index',
@@ -451,9 +501,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_index-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status index',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status index',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -474,16 +524,16 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -513,9 +563,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_redis-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status Redis',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status Redis',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -536,16 +586,16 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'options': list([
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
       ]),
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -575,9 +625,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_status_sanity-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'enum',
-      'friendly_name': 'Paperless-ngx Status sanity',
-      'options': list([
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Status sanity',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'ok',
         'error',
         'warning',
@@ -598,13 +648,13 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.paperless_ngx_tags',
@@ -633,9 +683,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_tags-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Tags',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'tags',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Tags',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'tags',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_tags',
@@ -652,13 +702,13 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
-    'disabled_by': None,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.paperless_ngx_total_characters',
@@ -687,9 +737,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_total_characters-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Total characters',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'characters',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Total characters',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'characters',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_total_characters',
@@ -706,12 +756,12 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -741,9 +791,9 @@
 # name: test_sensor_platform[sensor.paperless_ngx_total_documents-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'Paperless-ngx Total documents',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': 'documents',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Total documents',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'documents',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_total_documents',
@@ -760,12 +810,12 @@
     ]),
     'area_id': None,
     'capabilities': dict({
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('paperless_ngx', '0KLG00V55WEVTJ0CJHM0GADNGH')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
@@ -798,10 +848,10 @@
 # name: test_sensor_platform[sensor.paperless_ngx_total_storage-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'data_size',
-      'friendly_name': 'Paperless-ngx Total storage',
-      'state_class': <SensorStateClass.MEASUREMENT: 'measurement'>,
-      'unit_of_measurement': <UnitOfInformation.GIGABYTES: 'GB'>,
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'data_size',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Paperless-ngx Total storage',
+      <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfInformation.GIGABYTES: 'GB'>,
     }),
     'context': <ANY>,
     'entity_id': 'sensor.paperless_ngx_total_storage',

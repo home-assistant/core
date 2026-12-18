@@ -39,6 +39,7 @@ from .services import async_setup_services
 PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.CLIMATE,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.WATER_HEATER,
@@ -60,7 +61,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None:
     """Set up Tado from a config entry."""
     if CONF_REFRESH_TOKEN not in entry.data:
         raise ConfigEntryAuthFailed
@@ -73,11 +74,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool
         entry.data[CONF_REFRESH_TOKEN],
     )
 
+    @callback
+    def _async_save_refresh_token(refresh_token: str) -> None:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_REFRESH_TOKEN: refresh_token}
+        )
+
+    def _save_refresh_token(refresh_token: str) -> None:
+        hass.add_job(_async_save_refresh_token, refresh_token)
+
     def create_tado_instance() -> tuple[Tado, str]:
-        """Create a Tado instance, this time with a previously obtained refresh token."""
+        """Create a Tado instance with a previously obtained refresh token."""
         tado = Tado(
             saved_refresh_token=entry.data[CONF_REFRESH_TOKEN],
             user_agent=f"{APPLICATION_NAME}/{HA_VERSION}",
+            token_update_callback=_save_refresh_token,
         )
         return tado, tado.device_activation_status()
 
@@ -97,7 +108,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool
     coordinator = TadoDataUpdateCoordinator(hass, entry, tado)
     await coordinator.async_config_entry_first_refresh()
 
-    # Pre-register the bridge device to ensure it exists before other devices reference it
+    # Pre-register the bridge device to ensure it exists
+    # before other devices reference it
     device_registry = dr.async_get(hass)
     for device in coordinator.data["device"].values():
         if device["deviceType"] in TADO_BRIDGE_MODELS:
@@ -115,10 +127,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_migrate_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None:
     """Migrate old entry."""
 
     if entry.version < 2:
@@ -128,7 +138,6 @@ async def async_migrate_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bo
         data.pop(CONF_PASSWORD, None)
         hass.config_entries.async_update_entry(entry=entry, data=data, version=2)
         _LOGGER.debug("Migration to version 2 successful")
-    return True
 
 
 @callback
@@ -150,6 +159,6 @@ def _async_import_options_from_data_if_missing(
         hass.config_entries.async_update_entry(entry, options=options)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: TadoConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)

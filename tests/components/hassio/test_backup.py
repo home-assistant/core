@@ -12,6 +12,7 @@ from collections.abc import (
 from dataclasses import replace
 import datetime as dt
 from datetime import datetime
+import inspect
 from io import StringIO
 import os
 from pathlib import PurePath
@@ -31,8 +32,11 @@ from aiohasupervisor.models import (
 )
 from aiohasupervisor.models.backups import LOCATION_CLOUD_BACKUP, LOCATION_LOCAL_STORAGE
 from aiohasupervisor.models.mounts import MountsInfo
+from aiohttp import FormData
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_load_json_object_fixture, mock_platform
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.backup import (
@@ -52,9 +56,6 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from .test_init import MOCK_ENVIRON
-
-from tests.common import async_load_json_object_fixture, mock_platform
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 TEST_BACKUP = supervisor_backups.Backup(
     compressed=False,
@@ -455,6 +456,25 @@ async def _setup_backup_platform(
             ),
             [mock_backup_agent("local", DOMAIN)],
         ),
+        pytest.param(
+            MountsInfo(
+                default_backup_mount=None,
+                mounts=[
+                    supervisor_mounts.DiskMountResponse(
+                        uuid="0a1b2c3d-4e5f-6789-abcd-ef0123456789",
+                        filesystem="ext4",
+                        name="test",
+                        read_only=False,
+                        state=supervisor_mounts.MountState.ACTIVE,
+                        user_path=None,
+                        usage=supervisor_mounts.MountUsage.BACKUP,
+                        type=supervisor_mounts.MountType.DISK,
+                    )
+                ],
+            ),
+            [mock_backup_agent("local", DOMAIN), mock_backup_agent("test", DOMAIN)],
+            id="disk_backup_mount",
+        ),
     ],
 )
 async def test_agent_info(
@@ -687,6 +707,43 @@ async def test_agent_upload(
     )
 
 
+@pytest.mark.parametrize(
+    "suggested_filename",
+    [
+        "../traversal.tar",
+        "../../etc/passwd",
+        "subdir/backup.tar",
+        ".",
+        "..",
+        "../..",
+        "..\\traversal.tar",
+        "C:\\fakepath\\backup.tar",
+    ],
+)
+@pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
+async def test_agent_upload_path_traversal(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    suggested_filename: str,
+) -> None:
+    """Test agent upload rejects filenames with path traversal."""
+    client = await hass_client()
+
+    data = FormData(quote_fields=False)
+    data.add_field(
+        "file",
+        "test",
+        filename=suggested_filename,
+        content_type="application/octet-stream",
+    )
+    resp = await client.post(
+        "/api/backup/upload?agent_id=hassio.local",
+        data=data,
+    )
+
+    assert resp.status == 400
+
+
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_agent_get_backup(
     hass: HomeAssistant,
@@ -708,6 +765,7 @@ async def test_agent_get_backup(
 
     assert response["success"]
     assert response["result"] == {
+        "agent_error_translations": {},
         "agent_errors": {},
         "backup": {
             "addons": [
@@ -739,14 +797,22 @@ async def test_agent_get_backup(
             SupervisorBadRequestError("blah"),
             {
                 "success": True,
-                "result": {"agent_errors": {"hassio.local": "blah"}, "backup": None},
+                "result": {
+                    "agent_error_translations": {},
+                    "agent_errors": {"hassio.local": "blah"},
+                    "backup": None,
+                },
             },
         ),
         (
             SupervisorNotFoundError(),
             {
                 "success": True,
-                "result": {"agent_errors": {}, "backup": None},
+                "result": {
+                    "agent_error_translations": {},
+                    "agent_errors": {},
+                    "backup": None,
+                },
             },
         ),
     ],
@@ -794,7 +860,7 @@ async def test_agent_delete_backup(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == {"agent_errors": {}}
+    assert response["result"] == {"agent_error_translations": {}, "agent_errors": {}}
     supervisor_client.backups.remove_backup.assert_called_once_with(
         backup_id,
         options=supervisor_backups.RemoveBackupOptions(
@@ -811,14 +877,17 @@ async def test_agent_delete_backup(
             SupervisorBadRequestError("blah"),
             {
                 "success": True,
-                "result": {"agent_errors": {"hassio.local": "blah"}},
+                "result": {
+                    "agent_error_translations": {},
+                    "agent_errors": {"hassio.local": "blah"},
+                },
             },
         ),
         (
             SupervisorNotFoundError(),
             {
                 "success": True,
-                "result": {"agent_errors": {}},
+                "result": {"agent_error_translations": {}, "agent_errors": {}},
             },
         ),
     ],
@@ -896,13 +965,13 @@ async def test_agent_delete_with_error(
 )
 async def test_agents_notify_on_mount_added_removed(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     event_data: dict[str, Any],
     mount_info_calls: int,
 ) -> None:
     """Test the listener is called when mounts are added or removed."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     assert supervisor_client.mounts.info.call_count == 1
     assert supervisor_client.mounts.info.call_args[0] == ()
     supervisor_client.mounts.info.reset_mock()
@@ -923,7 +992,7 @@ DEFAULT_BACKUP_OPTIONS = supervisor_backups.PartialBackupOptions(
         "supervisor.backup_request_date": "2025-01-30T05:42:12.345678-08:00",
         "with_automatic_settings": False,
     },
-    filename=PurePath("Test_2025-01-30_05.42_12345678.tar"),
+    filename=PurePath("test_2025-01-30_05.42_12345678.tar"),
     folders={supervisor_backups.Folder("ssl")},
     homeassistant_exclude_database=False,
     homeassistant=True,
@@ -977,18 +1046,28 @@ DEFAULT_BACKUP_OPTIONS = supervisor_backups.PartialBackupOptions(
                 homeassistant_exclude_database=True,
             ),
         ),
+        (
+            {"name": "Nabu Casa / Webhook Proxy for HA MCP"},
+            replace(
+                DEFAULT_BACKUP_OPTIONS,
+                name="Nabu Casa / Webhook Proxy for HA MCP",
+                filename=PurePath(
+                    "nabu_casa_webhook_proxy_for_ha_mcp_2025-01-30_05.42_12345678.tar"
+                ),
+            ),
+        ),
     ],
 )
 async def test_reader_writer_create(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     extra_generate_options: dict[str, Any],
     expected_supervisor_options: supervisor_backups.PartialBackupOptions,
 ) -> None:
     """Test generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     freezer.move_to("2025-01-30 13:42:12.345678")
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -1074,7 +1153,8 @@ async def test_reader_writer_create(
 )
 async def test_reader_writer_create_addon_folder_error(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    issue_registry: ir.IssueRegistry,
+    hass_supervisor_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     addon_info_side_effect: list[Any],
@@ -1083,7 +1163,7 @@ async def test_reader_writer_create_addon_folder_error(
     addon_info_side_effect[0].name = "Advanced SSH & Web Terminal"
     assert dt.datetime.__name__ == "HAFakeDatetime"
     assert dt.HAFakeDatetime.__name__ == "HAFakeDatetime"
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     freezer.move_to("2025-01-30 13:42:12.345678")
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -1098,7 +1178,6 @@ async def test_reader_writer_create_addon_folder_error(
         ),
     ]
 
-    issue_registry = ir.async_get(hass)
     assert not issue_registry.issues
 
     await client.send_json_auto_id({"type": "backup/subscribe_events"})
@@ -1204,12 +1283,12 @@ async def test_reader_writer_create_addon_folder_error(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_create_report_progress(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     freezer.move_to("2025-01-30 13:42:12.345678")
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -1535,7 +1614,7 @@ async def test_reader_writer_create_job_done(
 )
 async def test_reader_writer_create_per_agent_encryption(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
     commands: list[dict[str, Any]],
@@ -1547,7 +1626,7 @@ async def test_reader_writer_create_per_agent_encryption(
     upload_locations: list[str | None],
 ) -> None:
     """Test generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     freezer.move_to("2025-01-30 13:42:12.345678")
     mounts = MountsInfo(
         default_backup_mount=None,
@@ -1663,7 +1742,7 @@ async def test_reader_writer_create_per_agent_encryption(
         upload_locations
     )
     for call in supervisor_client.backups.upload_backup.mock_calls:
-        assert call.args[1].filename == PurePath("Test_2025-01-30_05.42_12345678.tar")
+        assert call.args[1].filename == PurePath("test_2025-01-30_05.42_12345678.tar")
         upload_call_locations: set = call.args[1].location
         assert len(upload_call_locations) == 1
         assert upload_call_locations.pop() in upload_locations
@@ -1771,12 +1850,12 @@ async def test_reader_writer_create_partial_backup_error(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_create_missing_reference_error(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     supervisor_event: dict[str, Any],
 ) -> None:
     """Test missing reference error when generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.jobs.get_job.return_value = TEST_JOB_NOT_DONE
 
@@ -1876,7 +1955,7 @@ async def test_reader_writer_create_missing_reference_error(
 )
 async def test_reader_writer_create_download_remove_error(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     exception: Exception,
     method: str,
@@ -1885,7 +1964,7 @@ async def test_reader_writer_create_download_remove_error(
     expected_events_before_failed: list[dict[str, str]],
 ) -> None:
     """Test download and remove error when generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS_5
     supervisor_client.jobs.get_job.return_value = TEST_JOB_NOT_DONE
@@ -1973,12 +2052,12 @@ async def test_reader_writer_create_download_remove_error(
 @pytest.mark.parametrize("exception", [SupervisorError("Boom!"), Exception("Boom!")])
 async def test_reader_writer_create_info_error(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     exception: Exception,
 ) -> None:
     """Test backup info error when generating a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.side_effect = exception
     supervisor_client.jobs.get_job.return_value = TEST_JOB_NOT_DONE
@@ -2049,12 +2128,12 @@ async def test_reader_writer_create_info_error(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_create_remote_backup(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     freezer: FrozenDateTimeFactory,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test generating a backup which will be uploaded to a remote agent."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     freezer.move_to("2025-01-30 13:42:12.345678")
     supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS_5
@@ -2149,7 +2228,9 @@ async def test_reader_writer_create_remote_backup(
             {"include_homeassistant": False},
             {
                 "code": "home_assistant_error",
-                "message": "Cannot create a backup with database but without Home Assistant",
+                "message": (
+                    "Cannot create a backup with database but without Home Assistant"
+                ),
             },
         ),
         (
@@ -2263,13 +2344,13 @@ async def test_agent_receive_remote_backup(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_restore(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
     get_job_result: supervisor_jobs.Job,
     supervisor_events: list[dict[str, Any]],
 ) -> None:
     """Test restoring a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_restore.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.list.return_value = [TEST_BACKUP]
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -2330,11 +2411,11 @@ async def test_reader_writer_restore(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_restore_remote_backup(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test restoring a backup from a remote agent."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_restore.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.list.return_value = [TEST_BACKUP_5]
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS_5
@@ -2355,6 +2436,16 @@ async def test_reader_writer_restore_remote_backup(
         size=0,
     )
     remote_agent = mock_backup_agent("remote", backups=[test_backup])
+    download_backup = remote_agent.async_download_backup.side_effect
+    streams: list[AsyncGenerator[bytes]] = []
+
+    async def download_and_track(backup_id: str, **kwargs: Any) -> AsyncIterator[bytes]:
+        """Download a backup and keep track of the stream."""
+        stream = await download_backup(backup_id, **kwargs)
+        streams.append(stream)
+        return stream
+
+    remote_agent.async_download_backup.side_effect = download_and_track
     await _setup_backup_platform(
         hass,
         domain="test",
@@ -2384,6 +2475,8 @@ async def test_reader_writer_restore_remote_backup(
     }
 
     remote_agent.async_download_backup.assert_called_once_with(backup_id)
+    # The supervisor client is mocked and doesn't consume the stream
+    assert inspect.getasyncgenstate(streams[0]) == inspect.AGEN_CLOSED
     assert len(remote_agent.async_get_backup.mock_calls) == 2
     for call in remote_agent.async_get_backup.mock_calls:
         assert call.args[0] == backup_id
@@ -2427,11 +2520,11 @@ async def test_reader_writer_restore_remote_backup(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_restore_report_progress(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test restoring a backup."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_restore.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.list.return_value = [TEST_BACKUP]
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -2608,11 +2701,11 @@ async def test_reader_writer_restore_error(
 @pytest.mark.usefixtures("hassio_client", "setup_backup_integration")
 async def test_reader_writer_restore_late_error(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test restoring a backup with error."""
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
     supervisor_client.backups.partial_restore.return_value.job_id = UUID(TEST_JOB_ID)
     supervisor_client.backups.list.return_value = [TEST_BACKUP]
     supervisor_client.backups.backup_info.return_value = TEST_BACKUP_DETAILS
@@ -2800,7 +2893,7 @@ async def test_restore_progress_after_restart(
 @pytest.mark.usefixtures("hassio_client")
 async def test_restore_progress_after_restart_report_progress(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
+    hass_supervisor_ws_client: WebSocketGenerator,
     supervisor_client: AsyncMock,
 ) -> None:
     """Test restore backup progress after restart."""
@@ -2810,7 +2903,7 @@ async def test_restore_progress_after_restart_report_progress(
     with patch.dict(os.environ, MOCK_ENVIRON | {RESTORE_JOB_ID_ENV: TEST_JOB_ID}):
         assert await async_setup_component(hass, BACKUP_DOMAIN, {BACKUP_DOMAIN: {}})
 
-    client = await hass_ws_client(hass)
+    client = await hass_supervisor_ws_client()
 
     await client.send_json_auto_id({"type": "backup/subscribe_events"})
     response = await client.receive_json()
@@ -2925,6 +3018,7 @@ async def test_restore_progress_after_restart_unknown_job(
                         "retention": {"copies": None, "days": None},
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
+                        "last_completed_automatic_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -2957,6 +3051,7 @@ async def test_restore_progress_after_restart_unknown_job(
                         "retention": {"copies": None, "days": None},
                         "last_attempted_automatic_backup": None,
                         "last_completed_automatic_backup": None,
+                        "last_completed_automatic_backup_size": None,
                         "schedule": {
                             "days": [],
                             "recurrence": "never",
@@ -2993,3 +3088,133 @@ async def test_config_load_config_info(
 
     await client.send_json_auto_id({"type": "backup/config/info"})
     assert await client.receive_json() == snapshot
+
+
+@pytest.mark.usefixtures("hassio_client")
+@pytest.mark.parametrize(
+    ("created_locations", "expected_uploads", "expected_event"),
+    [
+        pytest.param(
+            ["share1", "share2"],
+            ["share0"],
+            {
+                "manager_state": "create_backup",
+                "reason": None,
+                "stage": None,
+                "state": "completed",
+            },
+            id="created_in_later_locations",
+        ),
+        pytest.param(
+            [],
+            [],
+            {
+                "manager_state": "create_backup",
+                "reason": "upload_failed",
+                "stage": None,
+                "state": "failed",
+            },
+            id="not_created_in_any_location",
+        ),
+    ],
+)
+async def test_reader_writer_create_location_fallback(
+    hass: HomeAssistant,
+    hass_supervisor_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+    supervisor_client: AsyncMock,
+    created_locations: list[str],
+    expected_uploads: list[str],
+    expected_event: dict[str, Any],
+) -> None:
+    """Test generating a backup which Supervisor did not create in the first location."""
+    client = await hass_supervisor_ws_client()
+    freezer.move_to("2025-01-30 13:42:12.345678")
+    mounts = MountsInfo(
+        default_backup_mount=None,
+        mounts=[
+            supervisor_mounts.CIFSMountResponse(
+                share=f"share{i}",
+                name=f"share{i}",
+                read_only=False,
+                state=supervisor_mounts.MountState.ACTIVE,
+                user_path=PurePath(f"share{i}"),
+                usage=supervisor_mounts.MountUsage.BACKUP,
+                server=f"share{i}",
+                type=supervisor_mounts.MountType.CIFS,
+            )
+            for i in range(3)
+        ],
+    )
+    supervisor_client.backups.partial_backup.return_value.job_id = UUID(TEST_JOB_ID)
+    supervisor_client.backups.backup_info.return_value = replace(
+        TEST_BACKUP_DETAILS,
+        extra=DEFAULT_BACKUP_OPTIONS.extra,
+        location_attributes={
+            location: supervisor_backups.BackupLocationAttributes(
+                protected=False, size_bytes=1048576
+            )
+            for location in created_locations
+        },
+    )
+    supervisor_client.jobs.get_job.return_value = TEST_JOB_NOT_DONE
+    supervisor_client.mounts.info.return_value = mounts
+    assert await async_setup_component(hass, BACKUP_DOMAIN, {BACKUP_DOMAIN: {}})
+
+    await client.send_json_auto_id({"type": "backup/subscribe_events"})
+    response = await client.receive_json()
+    assert response["event"] == {"manager_state": "idle"}
+    response = await client.receive_json()
+    assert response["success"]
+
+    await client.send_json_auto_id(
+        {
+            "type": "backup/generate",
+            "agent_ids": ["hassio.share0", "hassio.share1", "hassio.share2"],
+            "name": "Test",
+        }
+    )
+    response = await client.receive_json()
+    assert response["event"] == {
+        "manager_state": "create_backup",
+        "reason": None,
+        "stage": None,
+        "state": "in_progress",
+    }
+
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] == {"backup_job_id": TEST_JOB_ID}
+
+    supervisor_client.backups.partial_backup.assert_called_once_with(
+        replace(DEFAULT_BACKUP_OPTIONS, location=["share0", "share1", "share2"])
+    )
+
+    await client.send_json_auto_id(
+        {
+            "type": "supervisor/event",
+            "data": {
+                "event": "job",
+                "data": {"done": True, "uuid": TEST_JOB_ID, "reference": "test_slug"},
+            },
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"]
+
+    response = await client.receive_json()
+    while "uploaded_bytes" in response["event"] or response["event"]["stage"] in (
+        "upload_to_agents",
+        "cleaning_up",
+    ):
+        response = await client.receive_json()
+    assert response["event"] == expected_event
+
+    assert [
+        next(iter(call.args[1].location))
+        for call in supervisor_client.backups.upload_backup.mock_calls
+    ] == expected_uploads
+    supervisor_client.backups.remove_backup.assert_not_called()
+
+    response = await client.receive_json()
+    assert response["event"] == {"manager_state": "idle"}

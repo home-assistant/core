@@ -1,22 +1,17 @@
 """Support for Lagute LW-12 WiFi LED Controller."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 import lw12
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     PLATFORM_SCHEMA as LIGHT_PLATFORM_SCHEMA,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -33,9 +28,9 @@ DEFAULT_PORT = 5000
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_HOST): cv.string,
-        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Required(CONF_HOST): cv.string,
+        probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
     }
 )
 
@@ -78,11 +73,13 @@ class LW12WiFi(LightEntity):
         self._attr_brightness = 255
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float]:
         """Read back the hue-saturation of the light."""
         return color_util.color_RGB_to_hs(*self._rgb_color)
 
     @property
+    @override
     def effect(self) -> str | None:
         """Return current light effect."""
         if self._effect is None:
@@ -90,6 +87,7 @@ class LW12WiFi(LightEntity):
         return self._effect.replace("_", " ").title()
 
     @property
+    @override
     def effect_list(self) -> list[str]:
         """Return a list of available effects.
 
@@ -97,19 +95,22 @@ class LW12WiFi(LightEntity):
         """
         return [effect.name.replace("_", " ").title() for effect in lw12.LW12_EFFECT]
 
+    @override
     def turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         self._light.light_on()
-        if ATTR_HS_COLOR in kwargs:
-            self._rgb_color = color_util.color_hs_to_RGB(*kwargs[ATTR_HS_COLOR])
+        if LightServiceArgument.HS_COLOR in kwargs:
+            self._rgb_color = color_util.color_hs_to_RGB(
+                *kwargs[LightServiceArgument.HS_COLOR]
+            )
             self._light.set_color(*self._rgb_color)
             self._effect = None
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             brightness = int(self._attr_brightness / 255 * 100)
             self._light.set_light_option(lw12.LW12_LIGHT.BRIGHTNESS, brightness)
-        if ATTR_EFFECT in kwargs:
-            self._effect = kwargs[ATTR_EFFECT].replace(" ", "_").upper()
+        if LightServiceArgument.EFFECT in kwargs:
+            self._effect = kwargs[LightServiceArgument.EFFECT].replace(" ", "_").upper()
             # Check if a known and supported effect was selected.
             if self._effect in [eff.name for eff in lw12.LW12_EFFECT]:
                 # Selected effect is supported and will be applied.
@@ -119,11 +120,12 @@ class LW12WiFi(LightEntity):
                 # mode and log an error.
                 _LOGGER.error("Unknown effect selected: %s", self._effect)
                 self._effect = None
-        if ATTR_TRANSITION in kwargs:
-            transition_speed = int(kwargs[ATTR_TRANSITION])
+        if LightServiceArgument.TRANSITION in kwargs:
+            transition_speed = int(kwargs[LightServiceArgument.TRANSITION])
             self._light.set_light_option(lw12.LW12_LIGHT.FLASH, transition_speed)
         self._attr_is_on = True
 
+    @override
     def turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         self._light.light_off()

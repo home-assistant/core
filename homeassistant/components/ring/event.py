@@ -1,12 +1,14 @@
 """Component providing support for ring events."""
 
 from dataclasses import dataclass
-from typing import Generic
+from typing import Generic, override
 
 from ring_doorbell import RingCapability, RingEvent as RingAlert
 from ring_doorbell.const import KIND_DING, KIND_INTERCOM_UNLOCK, KIND_MOTION
+from ring_doorbell.event import RingEventKey
 
 from homeassistant.components.event import (
+    DoorbellEventType,
     EventDeviceClass,
     EventEntity,
     EventEntityDescription,
@@ -14,8 +16,7 @@ from homeassistant.components.event import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import RingConfigEntry
-from .coordinator import RingListenCoordinator
+from .coordinator import RingConfigEntry, RingListenCoordinator
 from .entity import RingBaseEntity, RingDeviceT
 
 # Event entity does not perform updates or actions.
@@ -23,7 +24,7 @@ PARALLEL_UPDATES = 0
 
 
 @dataclass(frozen=True, kw_only=True)
-class RingEventEntityDescription(EventEntityDescription, Generic[RingDeviceT]):
+class RingEventEntityDescription(EventEntityDescription, Generic[RingDeviceT]):  # noqa: UP046
     """Base class for event entity description."""
 
     capability: RingCapability
@@ -34,7 +35,7 @@ EVENT_DESCRIPTIONS: tuple[RingEventEntityDescription, ...] = (
         key=KIND_DING,
         translation_key=KIND_DING,
         device_class=EventDeviceClass.DOORBELL,
-        event_types=[KIND_DING],
+        event_types=[DoorbellEventType.RING],
         capability=RingCapability.DING,
     ),
     RingEventEntityDescription(
@@ -85,12 +86,9 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
         """Initialize a event entity for Ring device."""
         super().__init__(device, coordinator)
         self.entity_description = description
+        self._event_key: RingEventKey | None = None
+        self._event_details: dict[str, str] = {}
         self._attr_unique_id = f"{device.id}-{description.key}"
-
-    @callback
-    def _async_handle_event(self, event: str) -> None:
-        """Handle the event."""
-        self._trigger_event(event)
 
     def _get_coordinator_alert(self) -> RingAlert | None:
         return self.coordinator.alerts.get(
@@ -98,15 +96,39 @@ class RingEvent(RingBaseEntity[RingListenCoordinator, RingDeviceT], EventEntity)
         )
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
-        if (alert := self._get_coordinator_alert()) and not alert.is_update:
-            self._async_handle_event(alert.kind)
+        if alert := self._get_coordinator_alert():
+            key = alert.get_key()
+            if key == self._event_key:
+                self._event_details.update(self._details(alert))
+            elif not alert.is_update:
+                self._event_key = key
+                self._event_details = self._details(alert)
+                self._trigger_event(
+                    DoorbellEventType.RING if alert.kind == KIND_DING else alert.kind,
+                    self._event_details,
+                )
         super()._handle_coordinator_update()
 
+    @staticmethod
+    def _details(alert: RingAlert) -> dict[str, str]:
+        return {
+            name: value
+            for name, value in (
+                ("detection_type", alert.detection_type),
+                ("description", alert.description),
+                ("description_provider", alert.description_provider),
+            )
+            if value is not None
+        }
+
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
-        return self.coordinator.event_listener.started
+        return self.coordinator.event_listener.connected
 
+    @override
     async def async_update(self) -> None:
         """All updates are passive."""

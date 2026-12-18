@@ -3,17 +3,27 @@
 from datetime import timedelta
 import time
 
+import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from pytest_homeassistant.components.bluetooth import (
+    inject_bluetooth_service_info,
+    patch_all_discovered_devices,
+    patch_bluetooth_time,
+)
+from syrupy.assertion import SnapshotAssertion
+
 from homeassistant.components.bluetooth import (
     FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS,
 )
 from homeassistant.components.govee_ble.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
-from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_UNAVAILABLE,
-)
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service_info.bluetooth import BluetoothServiceInfo
 from homeassistant.util import dt as dt_util
 
 from . import (
@@ -23,17 +33,17 @@ from . import (
     GVH5178_PRIMARY_SERVICE_INFO,
     GVH5178_REMOTE_SERVICE_INFO,
     GVH5178_SERVICE_INFO_ERROR,
-)
-
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.components.bluetooth import (
-    inject_bluetooth_service_info,
-    patch_all_discovered_devices,
-    patch_bluetooth_time,
+    GVH5184_SERVICE_INFO,
+    GVH5198_SERVICE_INFO,
 )
 
 
-async def test_sensors(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -47,14 +57,7 @@ async def test_sensors(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, GVH5075_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
-
-    temp_sensor = hass.states.get("sensor.h5075_2762_temperature")
-    temp_sensor_attribtes = temp_sensor.attributes
-    assert temp_sensor.state == "21.3"
-    assert temp_sensor_attribtes[ATTR_FRIENDLY_NAME] == "H5075 2762 Temperature"
-    assert temp_sensor_attribtes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attribtes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -164,7 +167,12 @@ async def test_gvh5178_multi_sensor(hass: HomeAssistant) -> None:
     assert primary_temp_sensor.state == STATE_UNAVAILABLE
 
 
-async def test_gv5140(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_gv5140(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test CO2, temperature and humidity sensors for a GV5140 device."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -178,34 +186,51 @@ async def test_gv5140(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, GV5140_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
-
-    temp_sensor = hass.states.get("sensor.5140eeff_temperature")
-    temp_sensor_attributes = temp_sensor.attributes
-    assert temp_sensor.state == "21.6"
-    assert temp_sensor_attributes[ATTR_FRIENDLY_NAME] == "5140EEFF Temperature"
-    assert temp_sensor_attributes[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attributes[ATTR_STATE_CLASS] == "measurement"
-
-    humidity_sensor = hass.states.get("sensor.5140eeff_humidity")
-    humidity_sensor_attributes = humidity_sensor.attributes
-    assert humidity_sensor.state == "67.8"
-    assert humidity_sensor_attributes[ATTR_FRIENDLY_NAME] == "5140EEFF Humidity"
-    assert humidity_sensor_attributes[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humidity_sensor_attributes[ATTR_STATE_CLASS] == "measurement"
-
-    co2_sensor = hass.states.get("sensor.5140eeff_carbon_dioxide")
-    co2_sensor_attributes = co2_sensor.attributes
-    assert co2_sensor.state == "531"
-    assert co2_sensor_attributes[ATTR_FRIENDLY_NAME] == "5140EEFF Carbon Dioxide"
-    assert co2_sensor_attributes[ATTR_UNIT_OF_MEASUREMENT] == "ppm"
-    assert co2_sensor_attributes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
-async def test_gvh5106(hass: HomeAssistant) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "service_info",
+    [
+        pytest.param(GVH5184_SERVICE_INFO, id="h5184"),
+        pytest.param(GVH5198_SERVICE_INFO, id="h5198"),
+    ],
+)
+async def test_probe_sensors(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    service_info: BluetoothServiceInfo,
+) -> None:
+    """Test grill thermometer probe sensors."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="4125DDBA-2774-4851-9889-6AADDD4CAC3D",
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert len(hass.states.async_all()) == 0
+    inject_bluetooth_service_info(hass, service_info)
+    await hass.async_block_till_done()
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_gvh5106(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
     """Test setting up creates the sensors for a device with PM25."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -219,14 +244,7 @@ async def test_gvh5106(hass: HomeAssistant) -> None:
     assert len(hass.states.async_all()) == 0
     inject_bluetooth_service_info(hass, GVH5106_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all()) == 3
-
-    pm25_sensor = hass.states.get("sensor.h5106_4e05_pm25")
-    pm25_sensor_attributes = pm25_sensor.attributes
-    assert pm25_sensor.state == "0"
-    assert pm25_sensor_attributes[ATTR_FRIENDLY_NAME] == "H5106 4E05 Pm25"
-    assert pm25_sensor_attributes[ATTR_UNIT_OF_MEASUREMENT] == "μg/m³"
-    assert pm25_sensor_attributes[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

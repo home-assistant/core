@@ -1,9 +1,7 @@
 """Support for the for Danfoss Air HRV sswitches."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 from pydanfossair.commands import ReadCommand, UpdateCommand
 
@@ -42,8 +40,8 @@ def setup_platform(
         [
             "Danfoss Air Automatic Bypass",
             ReadCommand.automatic_bypass,
-            UpdateCommand.bypass_activate,
-            UpdateCommand.bypass_deactivate,
+            UpdateCommand.automatic_bypass_activate,
+            UpdateCommand.automatic_bypass_deactivate,
         ],
     ]
 
@@ -64,11 +62,13 @@ class DanfossAir(SwitchEntity):
         self._on_command = on_command
         self._off_command = off_command
 
+    @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         _LOGGER.debug("Turning on switch with command %s", self._on_command)
         self._data.update_state(self._on_command, self._state_command)
 
+    @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         _LOGGER.debug("Turning off switch with command %s", self._off_command)
@@ -77,6 +77,7 @@ class DanfossAir(SwitchEntity):
     def update(self) -> None:
         """Update the switch's state."""
         self._data.update()
+        self._attr_available = self._data.available
 
         self._attr_is_on = self._data.get_value(self._state_command)
         if self._attr_is_on is None:

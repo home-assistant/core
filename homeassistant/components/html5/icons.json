@@ -7,11 +7,11 @@
     }
   },
   "services": {
-    "dismiss": {
-      "service": "mdi:bell-off"
+    "dismiss_message": {
+      "service": "mdi:comment-remove"
     },
     "send_message": {
-      "service": "mdi:message-arrow-right"
+      "service": "mdi:comment-arrow-right"
     }
   }
 }

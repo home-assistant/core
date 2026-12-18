@@ -4,6 +4,10 @@ from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
+from matter_server.common.custom_clusters import (
+    AqaraAmbientSensingConfigurationCluster,
+    HeimanCluster,
+)
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -12,6 +16,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import snapshot_matter_entities
+
+
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.BUTTON
 
 
 @pytest.mark.usefixtures("matter_devices")
@@ -83,6 +93,40 @@ async def test_operational_state_buttons(
 
 
 @pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+async def test_heiman_temporary_mute_button(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test button entity for Heiman SmokeCoAlarm temporary mute request."""
+    state = hass.states.get("button.smoke_sensor_temporary_mute")
+    assert state
+    assert state.attributes["friendly_name"] == "Smoke sensor Temporary mute"
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": "button.smoke_sensor_temporary_mute"},
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=HeimanCluster.Commands.MutingSensor(),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
+@pytest.mark.parametrize("attributes", [{"1/302775297/65529": []}])
+@pytest.mark.usefixtures("matter_node")
+async def test_heiman_temporary_mute_button_not_discovered_without_muting_command(
+    hass: HomeAssistant,
+) -> None:
+    """Test mute button not created when MutingSensor absent from commands."""
+    assert hass.states.get("button.smoke_sensor_temporary_mute") is None
+
+
+@pytest.mark.parametrize("node_fixture", ["heiman_smoke_detector"])
 async def test_smoke_detector_self_test(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -106,4 +150,29 @@ async def test_smoke_detector_self_test(
         node_id=matter_node.node_id,
         endpoint_id=1,
         command=clusters.SmokeCoAlarm.Commands.SelfTestRequest(),
+    )
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+async def test_aqara_presence_fp400_buttons(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test AI spatial learning button on Aqara Spatial Multi-Sensor FP400."""
+    entity_id = "button.aqara_spatial_multi_sensor_fp400_start_ai_spatial_learning"
+    assert hass.states.get(entity_id)
+
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning(),
     )

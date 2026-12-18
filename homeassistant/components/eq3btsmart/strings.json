@@ -9,7 +9,7 @@
     "flow_title": "eQ-3 Device [{mac}]",
     "step": {
       "init": {
-        "title": "Configure new eQ-3 device"
+        "title": "[%key:component::eq3btsmart::config::step::user::title%]"
       },
       "user": {
         "data": {
@@ -60,6 +60,17 @@
       "lock": {
         "name": "Lock"
       }
+    }
+  },
+  "exceptions": {
+    "device_not_found": {
+      "message": "[{mac_address}] Device could not be found: {reason}"
+    },
+    "set_hvac_mode_failed": {
+      "message": "Failed to set the HVAC mode."
+    },
+    "set_temperature_failed": {
+      "message": "Failed to set the target temperature."
     }
   }
 }

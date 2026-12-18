@@ -1,10 +1,11 @@
 """Support for Google Assistant SDK broadcast notifications."""
 
-from __future__ import annotations
+from typing import Any, override
 
-from typing import Any
-
-from homeassistant.components.notify import ATTR_TARGET, BaseNotificationService
+from homeassistant.components.notify import (
+    BaseNotificationService,
+    NotifyServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
@@ -14,6 +15,8 @@ from .helpers import (
     async_send_text_commands,
     default_language_code,
 )
+
+PARALLEL_UPDATES = 0
 
 # https://support.google.com/assistant/answer/9071582?hl=en
 LANG_TO_BROADCAST_COMMAND = {
@@ -56,6 +59,7 @@ class BroadcastNotificationService(BaseNotificationService):
         """Initialize the service."""
         self.hass = hass
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message."""
         if not message:
@@ -70,7 +74,7 @@ class BroadcastNotificationService(BaseNotificationService):
         )
 
         commands: list[str] = []
-        targets = kwargs.get(ATTR_TARGET)
+        targets = kwargs.get(NotifyServiceArgument.TARGET)
         if not targets:
             commands.append(broadcast_commands(language_code)[0].format(message))
         else:

@@ -1,9 +1,8 @@
 """Select entities for Sonos."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 import logging
+from typing import override
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.core import HomeAssistant
@@ -11,9 +10,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    ATTR_DIALOG_LEVEL,
     ATTR_DIALOG_LEVEL_ENUM,
-    MODEL_SONOS_ARC_ULTRA,
+    MODELS_ULTRA_SOUNDBARS,
     SONOS_CREATE_SELECTS,
     SPEECH_DIALOG_LEVEL,
 )
@@ -28,16 +26,16 @@ class SonosSelectEntityDescription(SelectEntityDescription):
 
     soco_attribute: str
     speaker_attribute: str
-    speaker_model: str
+    speaker_models: tuple[str, ...]
 
 
 SELECT_TYPES: list[SonosSelectEntityDescription] = [
     SonosSelectEntityDescription(
         key=SPEECH_DIALOG_LEVEL,
         translation_key=SPEECH_DIALOG_LEVEL,
-        soco_attribute=ATTR_DIALOG_LEVEL,
+        soco_attribute="speech_enhance_level",
         speaker_attribute=ATTR_DIALOG_LEVEL_ENUM,
-        speaker_model=MODEL_SONOS_ARC_ULTRA,
+        speaker_models=MODELS_ULTRA_SOUNDBARS,
         options=["off", "low", "medium", "high", "max"],
     ),
 ]
@@ -57,7 +55,7 @@ async def async_setup_entry(
     ) -> list[SonosSelectEntityDescription]:
         features: list[SonosSelectEntityDescription] = []
         for select_data in SELECT_TYPES:
-            if select_data.speaker_model == speaker.model_name.upper():
+            if speaker.model_name.upper() in select_data.speaker_models:
                 if (
                     speaker.update_soco_int_attribute(
                         select_data.soco_attribute, select_data.speaker_attribute
@@ -99,6 +97,7 @@ class SonosSelectEntity(SonosEntity, SelectEntity):
         self.speaker_attribute = select_data.speaker_attribute
         self.soco_attribute = select_data.soco_attribute
 
+    @override
     async def _async_fallback_poll(self) -> None:
         """Poll the value if subscriptions are not working."""
         await self.hass.async_add_executor_job(self.poll_state)
@@ -112,6 +111,7 @@ class SonosSelectEntity(SonosEntity, SelectEntity):
         )
 
     @property
+    @override
     def current_option(self) -> str | None:
         """Return the current option for the entity."""
         option = getattr(self.speaker, self.speaker_attribute, None)
@@ -126,6 +126,7 @@ class SonosSelectEntity(SonosEntity, SelectEntity):
         return self._attr_options[option]
 
     @soco_error()
+    @override
     def select_option(self, option: str) -> None:
         """Set a new value."""
         dialog_level = self._attr_options.index(option)

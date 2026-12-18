@@ -1,11 +1,9 @@
 """Test the Liebherr switch platform."""
 
 import copy
-from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from freezegun.api import FrozenDateTimeFactory
 from pyliebherrhomeapi import (
     Device,
     DeviceState,
@@ -17,24 +15,22 @@ from pyliebherrhomeapi import (
 )
 from pyliebherrhomeapi.exceptions import LiebherrConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
-from .conftest import MOCK_DEVICE
-
-from tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
+from .conftest import MOCK_DEVICE, SSEStreamHelper
 
 
 @pytest.fixture
@@ -64,31 +60,31 @@ async def test_switches(
     [
         (
             "switch.test_fridge_top_zone_supercool",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_super_cool",
             {"device_id": "test_device_id", "zone_id": 1, "value": True},
         ),
         (
             "switch.test_fridge_top_zone_supercool",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_super_cool",
             {"device_id": "test_device_id", "zone_id": 1, "value": False},
         ),
         (
             "switch.test_fridge_bottom_zone_superfrost",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_super_frost",
             {"device_id": "test_device_id", "zone_id": 2, "value": True},
         ),
         (
             "switch.test_fridge_partymode",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "set_party_mode",
             {"device_id": "test_device_id", "value": True},
         ),
         (
             "switch.test_fridge_nightmode",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "set_night_mode",
             {"device_id": "test_device_id", "value": False},
         ),
@@ -104,19 +100,34 @@ async def test_switch_service_calls(
     kwargs: dict[str, Any],
 ) -> None:
     """Test switch turn on/off service calls."""
-    initial_call_count = mock_liebherr_client.get_device_state.call_count
-
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
     getattr(mock_liebherr_client, method).assert_called_once_with(**kwargs)
 
-    # Verify coordinator refresh was triggered
-    assert mock_liebherr_client.get_device_state.call_count > initial_call_count
+
+@pytest.mark.usefixtures("init_integration")
+async def test_switch_updates_optimistically(hass: HomeAssistant) -> None:
+    """Test switch state updates before an SSE event arrives."""
+    entity_id = "switch.test_fridge_partymode"
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
 
 
 @pytest.mark.parametrize(
@@ -144,8 +155,8 @@ async def test_switch_failure(
     ):
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: entity_id},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -154,7 +165,7 @@ async def test_switch_failure(
 async def test_switch_when_control_missing(
     hass: HomeAssistant,
     mock_liebherr_client: MagicMock,
-    freezer: FrozenDateTimeFactory,
+    sse_helper: SSEStreamHelper,
 ) -> None:
     """Test switch entity behavior when toggle control is removed."""
     entity_id = "switch.test_fridge_top_zone_supercool"
@@ -168,9 +179,7 @@ async def test_switch_when_control_missing(
         device=MOCK_DEVICE, controls=[]
     )
 
-    freezer.tick(timedelta(seconds=61))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await sse_helper.async_reconnect()
 
     state = hass.states.get(entity_id)
     assert state is not None

@@ -1,8 +1,5 @@
 """Google Report State implementation."""
 
-from __future__ import annotations
-
-from collections import deque
 import logging
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -44,28 +41,22 @@ def async_enable_report_state(
     """Enable state and notification reporting."""
     checker = None
     unsub_pending: CALLBACK_TYPE | None = None
-    pending: deque[dict[str, Any]] = deque([{}])
+    stopped = False
+    pending: dict[str, Any] = {}
 
     async def report_states(now=None):
         """Report the states."""
         nonlocal pending
         nonlocal unsub_pending
 
-        pending.append({})
+        states, pending = pending, {}
+        await google_config.async_report_state_all({"devices": {"states": states}})
 
-        # We will report all batches except last one because those are finalized.
-        while len(pending) > 1:
-            await google_config.async_report_state_all(
-                {"devices": {"states": pending.popleft()}}
-            )
-
-        # If things got queued up in last batch while we were reporting, schedule ourselves again
-        if pending[0]:
-            unsub_pending = async_call_later(
-                hass, REPORT_STATE_WINDOW, report_states_job
-            )
-        else:
-            unsub_pending = None
+        unsub_pending = (
+            async_call_later(hass, REPORT_STATE_WINDOW, report_states_job)
+            if pending
+            else None
+        )
 
     report_states_job = HassJob(report_states)
 
@@ -74,7 +65,7 @@ def async_enable_report_state(
         return bool(
             hass.is_running
             and (new_state := data["new_state"])
-            and google_config.should_expose(new_state)
+            and google_config.should_expose(new_state.entity_id)
             and async_get_google_entity_if_supported_cached(
                 hass, google_config, new_state
             )
@@ -113,8 +104,8 @@ def async_enable_report_state(
             result = await google_config.async_sync_notification_all(event_id, payload)
             if result != 200:
                 _LOGGER.error(
-                    "Unable to send notification with result code: %s, check log for more"
-                    " info",
+                    "Unable to send notification with result"
+                    " code: %s, check log for more info",
                     result,
                 )
 
@@ -131,12 +122,8 @@ def async_enable_report_state(
 
         _LOGGER.debug("Scheduling report state for %s: %s", changed_entity, entity_data)
 
-        # If a significant change is already scheduled and we have another significant one,
-        # let's create a new batch of changes
-        if changed_entity in pending[-1]:
-            pending.append({})
-
-        pending[-1][changed_entity] = entity_data
+        # Only the latest state of each entity within the window is reported
+        pending[changed_entity] = entity_data
 
         if unsub_pending is None:
             unsub_pending = async_call_later(
@@ -186,6 +173,10 @@ def async_enable_report_state(
 
         await google_config.async_report_state_all({"devices": {"states": entities}})
 
+        # Reporting may have been disabled while awaiting the initial report
+        if stopped:
+            return
+
         unsub = hass.bus.async_listen(
             EVENT_STATE_CHANGED,
             _async_entity_state_listener,
@@ -198,6 +189,8 @@ def async_enable_report_state(
 
     @callback
     def unsub_all():
+        nonlocal stopped
+        stopped = True
         unsub()
         if unsub_pending:
             unsub_pending()

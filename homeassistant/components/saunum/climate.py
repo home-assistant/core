@@ -1,10 +1,8 @@
 """Climate platform for Saunum Leil Sauna Control Unit."""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import timedelta
-from typing import Any
+from typing import Any, override
 
 from pysaunum import (
     DEFAULT_DURATION,
@@ -22,15 +20,16 @@ from homeassistant.components.climate import (
     FAN_OFF,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import LeilSaunaConfigEntry, LeilSaunaCoordinator
+from . import LeilSaunaConfigEntry
 from .const import (
     DEFAULT_PRESET_NAME_TYPE_1,
     DEFAULT_PRESET_NAME_TYPE_2,
@@ -41,6 +40,7 @@ from .const import (
     OPT_PRESET_NAME_TYPE_2,
     OPT_PRESET_NAME_TYPE_3,
 )
+from .coordinator import LeilSaunaCoordinator
 from .entity import LeilSaunaEntity
 
 PARALLEL_UPDATES = 1
@@ -76,7 +76,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.PRESET_MODE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_WHOLE
     _attr_target_temperature_step = 1.0
     _attr_min_temp = MIN_TEMPERATURE
@@ -99,6 +99,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         }
         self._attr_preset_modes = list(self._preset_name_map.values())
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added to hass."""
         await super().async_added_to_hass()
@@ -116,16 +117,19 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         self.async_write_ha_state()
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature in Celsius."""
         return self.coordinator.data.current_temperature
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature in Celsius."""
         return self.coordinator.data.target_temperature
 
     @property
+    @override
     def fan_mode(self) -> str | None:
         """Return the current fan mode."""
         fan_speed = self.coordinator.data.fan_speed
@@ -134,12 +138,14 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         return None
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return current HVAC mode."""
         session_active = self.coordinator.data.session_active
         return HVACMode.HEAT if session_active else HVACMode.OFF
 
     @property
+    @override
     def hvac_action(self) -> HVACAction | None:
         """Return current HVAC action."""
         if not self.coordinator.data.session_active:
@@ -153,6 +159,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         )
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode."""
         sauna_type = self.coordinator.data.sauna_type
@@ -160,6 +167,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
             return self._preset_name_map[sauna_type]
         return self._preset_name_map[0]
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new HVAC mode."""
         if hvac_mode == HVACMode.HEAT and self.coordinator.data.door_open:
@@ -186,21 +194,25 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
         await asyncio.sleep(DELAYED_REFRESH_SECONDS.total_seconds())
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         try:
             await self.coordinator.client.async_set_target_temperature(
-                int(kwargs[ATTR_TEMPERATURE])
+                int(kwargs[ClimateServiceArgument.TEMPERATURE])
             )
         except SaunumException as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="set_temperature_failed",
-                translation_placeholders={"temperature": str(kwargs[ATTR_TEMPERATURE])},
+                translation_placeholders={
+                    "temperature": str(kwargs[ClimateServiceArgument.TEMPERATURE])
+                },
             ) from err
 
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new fan mode."""
         if not self.coordinator.data.session_active:
@@ -221,6 +233,7 @@ class LeilSaunaClimate(LeilSaunaEntity, ClimateEntity):
 
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new preset mode (sauna type)."""
         if self.coordinator.data.session_active:

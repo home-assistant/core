@@ -1,8 +1,7 @@
 """Support for bond buttons."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
+from typing import override
 
 from bond_async import Action
 
@@ -25,11 +24,12 @@ STEP_SIZE = 10
 class BondButtonEntityDescription(ButtonEntityDescription):
     """Class to describe a Bond Button entity."""
 
-    # BondEntity does not support UNDEFINED,
+    # BondEntity does not support Undefined,
     # restrict the type to str | None
     name: str | None = None
     mutually_exclusive: Action | None
     argument: int | None
+    available_when_untrusted: bool = False
 
 
 STOP_BUTTON = BondButtonEntityDescription(
@@ -48,6 +48,7 @@ BUTTONS: tuple[BondButtonEntityDescription, ...] = (
         translation_key="toggle_power",
         mutually_exclusive=Action.TURN_ON,
         argument=None,
+        available_when_untrusted=True,
     ),
     BondButtonEntityDescription(
         key=Action.TOGGLE_LIGHT,
@@ -260,6 +261,14 @@ BUTTONS: tuple[BondButtonEntityDescription, ...] = (
     ),
 )
 
+PRESET_BUTTON = BondButtonEntityDescription(
+    key=Action.PRESET,
+    name="Preset",
+    translation_key="preset",
+    mutually_exclusive=None,
+    argument=None,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -278,13 +287,22 @@ async def async_setup_entry(
             and (
                 description.mutually_exclusive is None
                 or not device.has_action(description.mutually_exclusive)
+                or (
+                    description.available_when_untrusted
+                    and data.hub.is_bridge
+                    and not device.trust_state
+                )
             )
         ]
-        if device_entities and device.has_action(STOP_BUTTON.key):
+        if device.has_action(STOP_BUTTON.key) and any(
+            entity.entity_registry_enabled_default for entity in device_entities
+        ):
             # Most devices have the stop action available, but
             # we only add the stop action button if we add actions
             # since its not so useful if there are no actions to stop
             device_entities.append(BondButtonEntity(data, device, STOP_BUTTON))
+        if device.has_action(PRESET_BUTTON.key):
+            device_entities.append(BondButtonEntity(data, device, PRESET_BUTTON))
         entities.extend(device_entities)
 
     async_add_entities(entities)
@@ -304,7 +322,14 @@ class BondButtonEntity(BondEntity, ButtonEntity):
         """Init Bond button."""
         self.entity_description = description
         super().__init__(data, device, description.name, description.key.lower())
+        if (
+            description.available_when_untrusted
+            and description.mutually_exclusive is not None
+            and device.has_action(description.mutually_exclusive)
+        ):
+            self._attr_entity_registry_enabled_default = False
 
+    @override
     async def async_press(self) -> None:
         """Press the button."""
         description = self.entity_description
@@ -315,5 +340,6 @@ class BondButtonEntity(BondEntity, ButtonEntity):
             action = Action(key)
         await self._bond.action(self._device_id, action)
 
+    @override
     def _apply_state(self) -> None:
         """Apply the state."""

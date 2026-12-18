@@ -1,12 +1,9 @@
 """Diagnostics support for the GitHub integration."""
 
-from __future__ import annotations
-
 from typing import Any
 
 from aiogithubapi import GitHubAPI, GitHubException
 
-from homeassistant.const import CONF_ACCESS_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import (
     SERVER_SOFTWARE,
@@ -21,9 +18,9 @@ async def async_get_config_entry_diagnostics(
     config_entry: GithubConfigEntry,
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    data = {"options": {**config_entry.options}}
+    data: dict[str, Any] = {}
     client = GitHubAPI(
-        token=config_entry.data[CONF_ACCESS_TOKEN],
+        token=config_entry.data["token"]["access_token"],
         session=async_get_clientsession(hass),
         client_name=SERVER_SOFTWARE,
     )
@@ -35,10 +32,10 @@ async def async_get_config_entry_diagnostics(
     else:
         data["rate_limit"] = rate_limit_response.data.as_dict
 
-    repositories = config_entry.runtime_data
+    repositories = config_entry.runtime_data.repositories
     data["repositories"] = {}
 
-    for repository, coordinator in repositories.items():
-        data["repositories"][repository] = coordinator.data
+    for coordinator in repositories.values():
+        data["repositories"][coordinator.data["full_name"]] = coordinator.data
 
     return data

@@ -1,9 +1,7 @@
 """Provide pre-made queries on top of the recorder component."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Collection, Iterable
-from typing import Any
+from typing import Any, override
 
 from sqlalchemy import Column, Text, cast, not_, or_
 from sqlalchemy.sql.elements import ColumnElement
@@ -13,7 +11,7 @@ from homeassistant.helpers.entityfilter import CONF_ENTITY_GLOBS
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.typing import ConfigType
 
-from .db_schema import ENTITY_ID_IN_EVENT, OLD_ENTITY_ID_IN_EVENT, States, StatesMeta
+from .db_schema import ENTITY_ID_IN_EVENT, OLD_ENTITY_ID_IN_EVENT, StatesMeta
 
 DOMAIN = "history"
 HISTORY_FILTERS = "history_filters"
@@ -101,6 +99,7 @@ class Filters:
         self._included_domains = included_domains or []
         self._included_entity_globs = included_entity_globs or []
 
+    @override
     def __repr__(self) -> str:
         """Return human readable excludes/includes."""
         return (
@@ -159,7 +158,8 @@ class Filters:
         # - All entities included
         if not have_include and not have_exclude:
             raise RuntimeError(
-                "No filter configuration provided, check has_config before calling this method."
+                "No filter configuration provided, check"
+                " has_config before calling this method."
             )
 
         # Case 2 - Only includes
@@ -205,19 +205,6 @@ class Filters:
         # - Otherwise: exclude
         return i_entities
 
-    def states_entity_filter(self) -> ColumnElement:
-        """Generate the States.entity_id filter query.
-
-        This is no longer used except by the legacy queries.
-        """
-
-        def _encoder(data: Any) -> Any:
-            """Nothing to encode for states since there is no json."""
-            return data
-
-        # The type annotation should be improved so the type ignore can be removed
-        return self._generate_filter_for_columns((States.entity_id,), _encoder)  # type: ignore[arg-type]
-
     def states_metadata_entity_filter(self) -> ColumnElement:
         """Generate the StatesMeta.entity_id filter query."""
 
@@ -239,9 +226,13 @@ class Filters:
             # For MySQL and PostgreSQL it will resolve to a literal
             # NULL when its empty
             #
-            ((ENTITY_ID_IN_EVENT == JSON_NULL) | ENTITY_ID_IN_EVENT.is_(None))
+            (
+                (cast(ENTITY_ID_IN_EVENT, Text()) == JSON_NULL)
+                | ENTITY_ID_IN_EVENT.is_(None)
+            )
             & (
-                (OLD_ENTITY_ID_IN_EVENT == JSON_NULL) | OLD_ENTITY_ID_IN_EVENT.is_(None)
+                (cast(OLD_ENTITY_ID_IN_EVENT, Text()) == JSON_NULL)
+                | OLD_ENTITY_ID_IN_EVENT.is_(None)
             ),
             # Needs https://github.com/bdraco/home-assistant/commit/bba91945006a46f3a01870008eb048e4f9cbb1ef
             self._generate_filter_for_columns(

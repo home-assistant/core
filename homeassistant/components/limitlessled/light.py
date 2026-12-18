@@ -1,10 +1,8 @@
 """Support for LimitlessLED bulbs."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import logging
-from typing import Any, Concatenate, cast
+from typing import Any, Concatenate, cast, override
 
 from limitlessled import Color
 from limitlessled.bridge import Bridge
@@ -15,15 +13,9 @@ from limitlessled.group.rgbww import RgbwwGroup
 from limitlessled.group.white import WhiteGroup
 from limitlessled.pipeline import Pipeline
 from limitlessled.presets import COLORLOOP
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     EFFECT_COLORLOOP,
     EFFECT_WHITE,
     FLASH_LONG,
@@ -31,6 +23,8 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightEntityStateAttribute,
+    LightServiceArgument,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT, CONF_TYPE, STATE_ON
 from homeassistant.core import HomeAssistant
@@ -77,25 +71,25 @@ SUPPORT_LIMITLESSLED_RGBWW = (
 
 PLATFORM_SCHEMA = LIGHT_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_BRIDGES): vol.All(
-            cv.ensure_list,
+        probatio.Required(CONF_BRIDGES): probatio.All(
+            probatio.EnsureList(),
             [
                 {
-                    vol.Required(CONF_HOST): cv.string,
-                    vol.Optional(
+                    probatio.Required(CONF_HOST): cv.string,
+                    probatio.Optional(
                         CONF_VERSION, default=DEFAULT_VERSION
                     ): cv.positive_int,
-                    vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-                    vol.Required(CONF_GROUPS): vol.All(
-                        cv.ensure_list,
+                    probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
+                    probatio.Required(CONF_GROUPS): probatio.All(
+                        probatio.EnsureList(),
                         [
                             {
-                                vol.Required(CONF_NAME): cv.string,
-                                vol.Optional(
+                                probatio.Required(CONF_NAME): cv.string,
+                                probatio.Optional(
                                     CONF_TYPE, default=DEFAULT_LED_TYPE
-                                ): vol.In(LED_TYPE),
-                                vol.Required(CONF_NUMBER): cv.positive_int,
-                                vol.Optional(
+                                ): probatio.In(LED_TYPE),
+                                probatio.Required(CONF_NUMBER): cv.positive_int,
+                                probatio.Optional(
                                     CONF_FADE, default=DEFAULT_FADE
                                 ): cv.boolean,
                             }
@@ -199,8 +193,10 @@ def state[_LimitlessLEDGroupT: LimitlessLEDGroup, **_P](
                 self.led_group.stop()
             self._attr_effect = None
             # Set transition time.
-            if ATTR_TRANSITION in kwargs:
-                transition_time = int(cast(float, kwargs[ATTR_TRANSITION]))
+            if LightServiceArgument.TRANSITION in kwargs:
+                transition_time = int(
+                    cast(float, kwargs[LightServiceArgument.TRANSITION])
+                )
             # Do group type-specific work.
             function(self, transition_time, pipeline, *args, **kwargs)
             # Update state.
@@ -255,18 +251,24 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
         self.config = config
         self._attr_is_on = False
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Handle entity about to be added to hass event."""
         await super().async_added_to_hass()
         if last_state := await self.async_get_last_state():
             self._attr_is_on = last_state.state == STATE_ON
-            self._attr_brightness = last_state.attributes.get("brightness")
-            self._attr_color_temp_kelvin = last_state.attributes.get(
-                "color_temp_kelvin"
+            self._attr_brightness = last_state.attributes.get(
+                LightEntityStateAttribute.BRIGHTNESS
             )
-            self._attr_hs_color = last_state.attributes.get("hs_color")
+            self._attr_color_temp_kelvin = last_state.attributes.get(
+                LightEntityStateAttribute.COLOR_TEMP_KELVIN
+            )
+            self._attr_hs_color = last_state.attributes.get(
+                LightEntityStateAttribute.HS_COLOR
+            )
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return the brightness property."""
         if self.effect == EFFECT_NIGHT:
@@ -275,6 +277,7 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
         return self._attr_brightness
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         if self._fixed_color_mode:
@@ -290,6 +293,7 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
         return ColorMode.HS
 
     @state(False)
+    @override
     def turn_off(self, transition_time: int, pipeline: Pipeline, **kwargs: Any) -> None:
         """Turn off a group."""
         if self.config[CONF_FADE]:
@@ -297,10 +301,11 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
         pipeline.off()
 
     @state(True)
+    @override
     def turn_on(self, transition_time: int, pipeline: Pipeline, **kwargs: Any) -> None:
         """Turn on (or adjust property of) a group."""
         # The night effect does not need a turned on light
-        if kwargs.get(ATTR_EFFECT) == EFFECT_NIGHT:
+        if kwargs.get(LightServiceArgument.EFFECT) == EFFECT_NIGHT:
             if self.effect_list and EFFECT_NIGHT in self.effect_list:
                 pipeline.night_light()
                 self._attr_effect = EFFECT_NIGHT
@@ -313,12 +318,12 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
         if self.config[CONF_FADE] and not self.is_on and self.brightness:
             args["brightness"] = self.limitlessled_brightness()
 
-        if ATTR_BRIGHTNESS in kwargs:
-            self._attr_brightness = kwargs[ATTR_BRIGHTNESS]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            self._attr_brightness = kwargs[LightServiceArgument.BRIGHTNESS]
             args["brightness"] = self.limitlessled_brightness()
 
-        if ATTR_HS_COLOR in kwargs:
-            self._attr_hs_color = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            self._attr_hs_color = kwargs[LightServiceArgument.HS_COLOR]
             # White is a special case.
             assert self.hs_color is not None
             if self.hs_color[1] < MIN_SATURATION:
@@ -327,30 +332,35 @@ class LimitlessLEDGroup(LightEntity, RestoreEntity):
             else:
                 args["color"] = self.limitlessled_color()
 
-        if ATTR_COLOR_TEMP_KELVIN in kwargs:
+        if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             assert self.supported_color_modes
             if ColorMode.HS in self.supported_color_modes:
                 pipeline.white()
             self._attr_hs_color = WHITE
-            self._attr_color_temp_kelvin = kwargs[ATTR_COLOR_TEMP_KELVIN]
+            self._attr_color_temp_kelvin = kwargs[
+                LightServiceArgument.COLOR_TEMP_KELVIN
+            ]
             args["temperature"] = self.limitlessled_temperature()
 
         if args:
             pipeline.transition(transition_time, **args)
 
         # Flash.
-        if ATTR_FLASH in kwargs and self.supported_features & LightEntityFeature.FLASH:
+        if (
+            LightServiceArgument.FLASH in kwargs
+            and self.supported_features & LightEntityFeature.FLASH
+        ):
             duration = 0
-            if kwargs[ATTR_FLASH] == FLASH_LONG:
+            if kwargs[LightServiceArgument.FLASH] == FLASH_LONG:
                 duration = 1
             pipeline.flash(duration=duration)
 
         # Add effects.
-        if ATTR_EFFECT in kwargs and self.effect_list:
-            if kwargs[ATTR_EFFECT] == EFFECT_COLORLOOP:
+        if LightServiceArgument.EFFECT in kwargs and self.effect_list:
+            if kwargs[LightServiceArgument.EFFECT] == EFFECT_COLORLOOP:
                 self._attr_effect = EFFECT_COLORLOOP
                 pipeline.append(COLORLOOP)
-            if kwargs[ATTR_EFFECT] == EFFECT_WHITE:
+            if kwargs[LightServiceArgument.EFFECT] == EFFECT_WHITE:
                 pipeline.white()
                 self._attr_hs_color = WHITE
 

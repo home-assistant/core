@@ -1,26 +1,31 @@
 """Tests for miele sensor module."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
+import http
+from unittest.mock import MagicMock, Mock
 
+from aiohttp import ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
-from pymiele import MieleDevices
+from pymiele import MieleDevices, MieleTemperature
 import pytest
-from syrupy.assertion import SnapshotAssertion
-
-from homeassistant.components.miele.const import DOMAIN
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_load_json_object_fixture,
     mock_restore_cache_with_extra_data,
     snapshot_platform,
 )
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.miele.const import DOMAIN
+from homeassistant.components.miele.sensor import _convert_temperature, _get_plate_count
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
+
+from . import get_data_callback, setup_integration
 
 
 @pytest.mark.freeze_time("2025-05-31 12:30:00+00:00")
@@ -51,6 +56,29 @@ async def test_sensor_states_api_push(
 ) -> None:
     """Test sensor state when the API pushes data via SSE."""
 
+    await snapshot_platform(hass, entity_registry, snapshot, setup_platform.entry_id)
+
+
+@pytest.mark.freeze_time("2025-05-31 12:30:00+00:00")
+@pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensor_states_api_push_one_device(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    setup_platform: MockConfigEntry,
+    push_data_and_actions: None,
+) -> None:
+    """Test sensor state when the API pushes data for one device only via SSE."""
+
+    dev_file = await async_load_json_object_fixture(hass, "1_device.json", DOMAIN)
+    data_callback = get_data_callback(mock_miele_client)
+    await data_callback(dev_file)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.refrigerator_temperature").state != "unavailable"
+    assert hass.states.get("sensor.freezer_temperature").state == "-19.0"
     await snapshot_platform(hass, entity_registry, snapshot, setup_platform.entry_id)
 
 
@@ -96,7 +124,8 @@ async def test_oven_temperatures_scenario(
 ) -> None:
     """Parametrized test for verifying temperature sensors for oven devices."""
 
-    # Initial state when the oven is and created for the first time - don't know if it supports core temperature (probe)
+    # Initial state when oven is created for the first time
+    # — no core probe entities yet
     check_sensor_state(hass, "sensor.oven_temperature", "unknown", 0)
     check_sensor_state(hass, "sensor.oven_target_temperature", "unknown", 0)
     check_sensor_state(hass, "sensor.oven_core_temperature", None, 0)
@@ -208,6 +237,95 @@ def check_sensor_state(
 
 @pytest.mark.parametrize("load_device_file", ["oven.json"])
 @pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
+async def test_oven_core_probe_sensors_unknown_when_inactive(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    setup_platform: None,
+    device_fixture: MieleDevices,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Oven food-probe sensors must not expose API inactive sentinels.
+
+    Miele uses raw value -32768 (centidegrees) when the probe is not in use. After the
+    probe has reported a valid reading once, those entities must stay in the UI but
+    their state must be unknown—not a bogus numeric temperature.
+    """
+    core_temp = "sensor.oven_core_temperature"
+    core_target = "sensor.oven_core_target_temperature"
+
+    assert hass.states.get(core_temp) is None
+    assert hass.states.get(core_target) is None
+
+    device_fixture["DummyOven"]["state"]["coreTargetTemperature"][0]["value_raw"] = 3000
+    device_fixture["DummyOven"]["state"]["coreTargetTemperature"][0][
+        "value_localized"
+    ] = 30.0
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_raw"] = 2200
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_localized"] = 22.0
+
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(core_temp) is not None
+    assert hass.states.get(core_temp).state == "22.0"
+    assert hass.states.get(core_target) is not None
+    assert hass.states.get(core_target).state == "30.0"
+
+    device_fixture["DummyOven"]["state"]["coreTargetTemperature"][0][
+        "value_raw"
+    ] = -32768
+    device_fixture["DummyOven"]["state"]["coreTargetTemperature"][0][
+        "value_localized"
+    ] = None
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_raw"] = -32768
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_localized"] = None
+
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(core_temp).state == STATE_UNKNOWN
+    assert hass.states.get(core_target).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("load_device_file", ["oven.json"])
+@pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
+async def test_oven_core_probe_unknown_when_inactive_raw_scaled(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    setup_platform: None,
+    device_fixture: MieleDevices,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Some ovens report int16-min differently; both must be unknown.
+
+    Both must map to unknown, not a numeric sensor state.
+    """
+    core_temp = "sensor.oven_core_temperature"
+
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_raw"] = 2200
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_localized"] = 22.0
+
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(core_temp) is not None
+    assert hass.states.get(core_temp).state == "22.0"
+
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_raw"] = -3276800
+    device_fixture["DummyOven"]["state"]["coreTemperature"][0]["value_localized"] = None
+
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(core_temp).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("load_device_file", ["oven.json"])
+@pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
 async def test_temperature_sensor_registry_lookup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -216,7 +334,7 @@ async def test_temperature_sensor_registry_lookup(
     device_fixture: MieleDevices,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that core temperature sensor is provided by the integration after looking up in entity registry."""
+    """Test core temperature sensor provided after entity registry lookup."""
 
     # Initial state, the oven is showing core temperature (probe)
     freezer.tick(timedelta(seconds=130))
@@ -301,7 +419,7 @@ async def test_laundry_wash_scenario(
     device_fixture: MieleDevices,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Parametrized test for verifying time sensors for wahsing machine devices when API glitches at program end."""
+    """Test time sensors for washing machine when API glitches at end."""
 
     step = 0
     freezer.move_to("2025-05-31T12:00:00+00:00")
@@ -318,7 +436,8 @@ async def test_laundry_wash_scenario(
     check_sensor_state(hass, "sensor.washing_machine_spin_speed", "unknown", step)
     # OFF -> remaining forced to unknown
     check_sensor_state(hass, "sensor.washing_machine_remaining_time", "unknown", step)
-    # OFF -> elapsed forced to unknown (some devices continue reporting last value of last cycle)
+    # OFF -> elapsed forced to unknown (some devices continue
+    # reporting last value of last cycle)
     check_sensor_state(hass, "sensor.washing_machine_elapsed_time", "unknown", step)
     check_sensor_state(hass, "sensor.washing_machine_start", "unknown", step)
     check_sensor_state(hass, "sensor.washing_machine_finish", "unknown", step)
@@ -366,7 +485,8 @@ async def test_laundry_wash_scenario(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    # at this point, appliance is working, but it started reporting a value from last cycle, so it is forced to 0
+    # at this point, appliance is working, but it started reporting a
+    # value from last cycle, so it is forced to 0
     check_sensor_state(hass, "sensor.washing_machine_energy_consumption", "0", step)
     check_sensor_state(hass, "sensor.washing_machine_water_consumption", "0", step)
 
@@ -488,7 +608,8 @@ async def test_laundry_wash_scenario(
     check_sensor_state(hass, "sensor.washing_machine_spin_speed", "1200", step)
     # PROGRAM_ENDED -> remaining time forced to 0
     check_sensor_state(hass, "sensor.washing_machine_remaining_time", "0", step)
-    # PROGRAM_ENDED -> elapsed time kept from last program (some devices immediately go to 0)
+    # PROGRAM_ENDED -> elapsed time kept from last program
+    # (some devices immediately go to 0)
     check_sensor_state(hass, "sensor.washing_machine_elapsed_time", "109", step)
     check_sensor_state(
         hass, "sensor.washing_machine_start", "2025-05-31T12:18:00+00:00", step
@@ -496,7 +617,8 @@ async def test_laundry_wash_scenario(
     check_sensor_state(
         hass, "sensor.washing_machine_finish", "2025-05-31T14:15:00+00:00", step
     )
-    # consumption values now are reporting last known value, API might start reporting null object
+    # consumption values now report last known value,
+    # API might start reporting null object
     check_sensor_state(hass, "sensor.washing_machine_energy_consumption", "0.1", step)
     check_sensor_state(hass, "sensor.washing_machine_water_consumption", "7", step)
 
@@ -547,7 +669,7 @@ async def test_laundry_dry_scenario(
     device_fixture: MieleDevices,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Parametrized test for verifying time sensors for tumble dryer devices when API reports time value from last cycle, when device is off."""
+    """Test time sensors for tumble dryer when API reports stale time."""
 
     step = 0
     freezer.move_to("2025-05-31T12:00:00+00:00")
@@ -557,7 +679,8 @@ async def test_laundry_dry_scenario(
     check_sensor_state(hass, "sensor.tumble_dryer_program", "no_program", step)
     check_sensor_state(hass, "sensor.tumble_dryer_program_phase", "not_running", step)
     check_sensor_state(hass, "sensor.tumble_dryer_drying_step", "unknown", step)
-    # OFF -> elapsed, remaining forced to unknown (some devices continue reporting last value of last cycle)
+    # OFF -> elapsed, remaining forced to unknown (some devices
+    # continue reporting last value of last cycle)
     check_sensor_state(hass, "sensor.tumble_dryer_remaining_time", "unknown", step)
     check_sensor_state(hass, "sensor.tumble_dryer_elapsed_time", "unknown", step)
     check_sensor_state(hass, "sensor.tumble_dryer_start", "unknown", step)
@@ -621,7 +744,8 @@ async def test_laundry_dry_scenario(
     check_sensor_state(hass, "sensor.tumble_dryer_drying_step", "normal", step)
     # PROGRAM_ENDED -> remaining time forced to 0
     check_sensor_state(hass, "sensor.tumble_dryer_remaining_time", "0", step)
-    # PROGRAM_ENDED -> elapsed time kept from last program (some devices immediately go to 0)
+    # PROGRAM_ENDED -> elapsed time kept from last program
+    # (some devices immediately go to 0)
     check_sensor_state(hass, "sensor.tumble_dryer_elapsed_time", "20", step)
     check_sensor_state(
         hass, "sensor.tumble_dryer_start", "2025-05-31T12:10:00+00:00", step
@@ -747,3 +871,103 @@ async def test_elapsed_time_sensor_restored(
     state = hass.states.get(entity_id_abs)
     assert state is not None
     assert state.state == "2025-05-31T14:15:00+00:00"
+
+
+def _core_temperature_entry(value_raw: object | None) -> MieleTemperature:
+    """Build a MieleTemperature like the API returns for core/zone readings."""
+    return MieleTemperature({"value_raw": value_raw})
+
+
+@pytest.mark.parametrize(
+    ("entries", "index", "expected"),
+    [
+        ([], 0, None),
+        ([_core_temperature_entry(2200)], 1, None),
+        ([_core_temperature_entry(None)], 0, None),
+        ([_core_temperature_entry(-32768)], 0, None),
+        ([_core_temperature_entry(-32766)], 0, None),
+        ([_core_temperature_entry(-3276800)], 0, None),
+        ([_core_temperature_entry(-3276600)], 0, None),
+        ([_core_temperature_entry(2150)], 0, 21.5),
+    ],
+)
+def test_convert_temperature(
+    entries: list[MieleTemperature],
+    index: int,
+    expected: float | None,
+) -> None:
+    """Cover _convert_temperature branches."""
+    assert _convert_temperature(entries, index) == expected
+
+
+def test_convert_temperature_invalid_raw_types() -> None:
+    """int() must not raise: bad API payloads become unknown."""
+    assert _convert_temperature([_core_temperature_entry("n/a")], 0) is None
+    assert _convert_temperature([_core_temperature_entry([1])], 0) is None
+
+
+@pytest.mark.parametrize(
+    ("tech_type", "expected"),
+    [
+        ("KM7575", 6),
+        ("KM7699", 5),
+        ("KM7899", 5),
+        ("KM7999 FR/R01", 5),
+        ("KMX 123", 6),
+        ("KMDA7774-1 R01", 5),
+        ("Unknown model", 4),
+    ],
+)
+def test_get_plate_count(tech_type: str, expected: int) -> None:
+    """Cover _get_plate_count prefix matching, including the KM7999 entry."""
+    assert _get_plate_count(tech_type) == expected
+
+
+async def test_filling_level_sensors_added_after_recovery(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test filling level sensors are added once the endpoint recovers."""
+    mock_miele_client.get_filling_levels.side_effect = ClientResponseError(
+        Mock(), Mock(), status=http.HTTPStatus.SERVICE_UNAVAILABLE
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.washing_machine_twindos_1_level") is None
+
+    mock_miele_client.get_filling_levels.side_effect = None
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.washing_machine_twindos_1_level").state == "63"
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_filling_levels_polling_stops_without_sensors_after_recovery(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling stops after recovery when no filling level sensors exist."""
+    mock_miele_client.get_filling_levels.side_effect = TimeoutError
+    await setup_integration(hass, mock_config_entry)
+
+    mock_miele_client.get_filling_levels.side_effect = None
+    mock_miele_client.get_filling_levels.return_value = []
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_miele_client.get_filling_levels.call_count == 2
+
+    freezer.tick(timedelta(seconds=120))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_miele_client.get_filling_levels.call_count == 2

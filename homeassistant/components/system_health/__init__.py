@@ -1,7 +1,5 @@
 """Support for System health ."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 import dataclasses
@@ -10,17 +8,14 @@ import logging
 from typing import Any, Protocol
 
 import aiohttp
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import (
-    aiohttp_client,
-    config_validation as cv,
-    integration_platform,
-)
+from homeassistant.helpers import aiohttp_client, config_validation as cv
+from homeassistant.helpers.integration_platform import LazyIntegrationPlatforms
 from homeassistant.helpers.typing import ConfigType
-from homeassistant.loader import bind_hass
+from homeassistant.util.hass_dict import HassKey
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,6 +24,17 @@ DOMAIN = "system_health"
 INFO_CALLBACK_TIMEOUT = 5
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+
+DATA_SYSTEM_HEALTH_PLATFORMS: HassKey[
+    LazyIntegrationPlatforms[SystemHealthRegistration]
+] = HassKey("system_health_platforms")
+
+__all__ = [
+    "DOMAIN",
+    "SystemHealthRegistration",
+    "async_check_can_reach_url",
+    "get_info",
+]
 
 
 class SystemHealthProtocol(Protocol):
@@ -40,43 +46,24 @@ class SystemHealthProtocol(Protocol):
         """Register system health callbacks."""
 
 
-@bind_hass
-@callback
-def async_register_info(
-    hass: HomeAssistant,
-    domain: str,
-    info_callback: Callable[[HomeAssistant], Awaitable[dict]],
-) -> None:
-    """Register an info callback.
-
-    Deprecated.
-    """
-    _LOGGER.warning(
-        "Calling system_health.async_register_info is deprecated; Add a system_health"
-        " platform instead"
-    )
-    hass.data.setdefault(DOMAIN, {})
-    SystemHealthRegistration(hass, domain).async_register_info(info_callback)
-
-
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the System Health component."""
     websocket_api.async_register_command(hass, handle_info)
-    hass.data.setdefault(DOMAIN, {})
-
-    await integration_platform.async_process_integration_platforms(
-        hass, DOMAIN, _register_system_health_platform
+    hass.data[DATA_SYSTEM_HEALTH_PLATFORMS] = LazyIntegrationPlatforms(
+        hass, DOMAIN, _process_system_health_platform
     )
 
     return True
 
 
 @callback
-def _register_system_health_platform(
+def _process_system_health_platform(
     hass: HomeAssistant, integration_domain: str, platform: SystemHealthProtocol
-) -> None:
-    """Register a system health platform."""
-    platform.async_register(hass, SystemHealthRegistration(hass, integration_domain))
+) -> SystemHealthRegistration:
+    """Process a system health platform."""
+    registration = SystemHealthRegistration(hass, integration_domain)
+    platform.async_register(hass, registration)
+    return registration
 
 
 async def get_integration_info(
@@ -104,7 +91,13 @@ async def get_integration_info(
 async def _registered_domain_data(
     hass: HomeAssistant,
 ) -> AsyncGenerator[tuple[str, dict[str, Any]]]:
-    registrations: dict[str, SystemHealthRegistration] = hass.data[DOMAIN]
+    platform_registrations = await hass.data[
+        DATA_SYSTEM_HEALTH_PLATFORMS
+    ].async_get_platforms()
+    # Sort so the reported order is deterministic regardless of load order.
+    registrations: dict[str, SystemHealthRegistration] = dict(
+        sorted(platform_registrations.items())
+    )
     for domain, domain_data in zip(
         registrations,
         await asyncio.gather(
@@ -160,7 +153,7 @@ def _format_value(val: Any) -> Any:
     return val
 
 
-@websocket_api.websocket_command({vol.Required("type"): "system_health/info"})
+@websocket_api.websocket_command({probatio.Required("type"): "system_health/info"})
 @websocket_api.async_response
 async def handle_info(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -266,22 +259,29 @@ class SystemHealthRegistration:
         """Register an info callback."""
         self.info_callback = info_callback
         self.manage_url = manage_url
-        self.hass.data[DOMAIN][self.domain] = self
 
 
 async def async_check_can_reach_url(
-    hass: HomeAssistant, url: str, more_info: str | None = None
+    hass: HomeAssistant,
+    url: str,
+    more_info: str | None = None,
+    *,
+    session: aiohttp.ClientSession | None = None,
 ) -> str | dict[str, str]:
     """Test if the url can be reached."""
-    session = aiohttp_client.async_get_clientsession(hass)
+    if session is None:
+        session = aiohttp_client.async_get_clientsession(hass)
 
     try:
-        await session.get(url, timeout=aiohttp.ClientTimeout(total=5))
+        response = await session.get(url, timeout=aiohttp.ClientTimeout(total=5))
     except aiohttp.ClientError:
         data = {"type": "failed", "error": "unreachable"}
     except TimeoutError:
         data = {"type": "failed", "error": "timeout"}
     else:
+        # Only reachability matters. Release the connection, or it stays
+        # taken from the shared session's per-host limit.
+        response.release()
         return "ok"
     if more_info is not None:
         data["more_info"] = more_info

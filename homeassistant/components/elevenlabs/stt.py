@@ -1,11 +1,9 @@
 """Support for the ElevenLabs speech-to-text service."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterable
 from io import BytesIO
 import logging
-from typing import Any
+from typing import Any, override
 
 from elevenlabs import AsyncElevenLabs
 from elevenlabs.core import ApiError
@@ -29,6 +27,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import ElevenLabsConfigEntry
 from .const import (
     CONF_STT_AUTO_LANGUAGE,
+    CONF_STT_KEYTERMS,
     DEFAULT_STT_AUTO_LANGUAGE,
     DOMAIN,
     STT_LANGUAGES,
@@ -57,6 +56,7 @@ async def async_setup_entry(
                 config_entry.runtime_data.stt_model,
                 config_entry.entry_id,
                 auto_detect_language=auto_detect,
+                keyterms=config_entry.options.get(CONF_STT_KEYTERMS, []),
             )
         ]
     )
@@ -75,11 +75,13 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
         stt_model: str,
         entry_id: str,
         auto_detect_language: bool = False,
+        keyterms: list[str] | None = None,
     ) -> None:
         """Init ElevenLabs TTS service."""
         self._client = client
         self._auto_detect_language = auto_detect_language
         self._stt_model = stt_model
+        self._keyterms = keyterms or []
 
         # Entity attributes
         self._attr_unique_id = entry_id
@@ -92,31 +94,37 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
         )
 
     @property
+    @override
     def supported_languages(self) -> list[str]:
         """Return a list of supported languages."""
         return STT_LANGUAGES
 
     @property
+    @override
     def supported_formats(self) -> list[AudioFormats]:
         """Return a list of supported formats."""
         return [AudioFormats.WAV, AudioFormats.OGG]
 
     @property
+    @override
     def supported_codecs(self) -> list[AudioCodecs]:
         """Return a list of supported codecs."""
         return [AudioCodecs.PCM, AudioCodecs.OPUS]
 
     @property
+    @override
     def supported_bit_rates(self) -> list[AudioBitRates]:
         """Return a list of supported bit rates."""
         return [AudioBitRates.BITRATE_16]
 
     @property
+    @override
     def supported_sample_rates(self) -> list[AudioSampleRates]:
         """Return a list of supported sample rates."""
         return [AudioSampleRates.SAMPLERATE_16000]
 
     @property
+    @override
     def supported_channels(self) -> list[AudioChannels]:
         """Return a list of supported channels."""
         return [
@@ -124,12 +132,15 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
             AudioChannels.CHANNEL_STEREO,
         ]
 
+    @override
     async def async_process_audio_stream(
         self, metadata: SpeechMetadata, stream: AsyncIterable[bytes]
     ) -> stt.SpeechResult:
         """Process an audio stream to STT service."""
         _LOGGER.debug(
-            "Processing audio stream for STT: model=%s, language=%s, format=%s, codec=%s, sample_rate=%s, channels=%s, bit_rate=%s",
+            "Processing audio stream for STT: model=%s,"
+            " language=%s, format=%s, codec=%s,"
+            " sample_rate=%s, channels=%s, bit_rate=%s",
             self._stt_model,
             metadata.language,
             metadata.format,
@@ -191,6 +202,8 @@ class ElevenLabsSTTEntity(SpeechToTextEntity):
             }
             if lang_code is not None:
                 kwargs["language_code"] = lang_code
+            if self._keyterms:
+                kwargs["keyterms"] = self._keyterms
             response = await self._client.speech_to_text.convert(**kwargs)
         except ApiError as exc:
             _LOGGER.error("Error during processing of STT request: %s", exc)

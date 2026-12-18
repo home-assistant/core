@@ -1,12 +1,11 @@
 """Sensor platform for Hyperion."""
 
-from __future__ import annotations
-
 import functools
-from typing import Any
+from typing import Any, override
 
 from hyperion import client
 from hyperion.const import (
+    KEY_CLIENT,
     KEY_COMPONENTID,
     KEY_ORIGIN,
     KEY_OWNER,
@@ -117,7 +116,9 @@ class HyperionSensor(SensorEntity):
         self.entity_description = entity_description
         self._client = hyperion_client
         self._attr_native_value = None
-        self._client_callbacks: dict[str, Any] = {}
+        self._client_callbacks: dict[str, Any] = {
+            f"{KEY_CLIENT}-{KEY_UPDATE}": self._update_client
+        }
 
         device_id = get_hyperion_device_id(server_id, instance_num)
 
@@ -130,10 +131,17 @@ class HyperionSensor(SensorEntity):
         )
 
     @property
+    @override
     def available(self) -> bool:
         """Return server availability."""
         return bool(self._client.has_loaded_state)
 
+    @callback
+    def _update_client(self, _: dict[str, Any] | None = None) -> None:
+        """Update client connection state."""
+        self.async_write_ha_state()
+
+    @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks when entity added to hass."""
         self.async_on_remove(
@@ -146,6 +154,7 @@ class HyperionSensor(SensorEntity):
 
         self._client.add_callbacks(self._client_callbacks)
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Cleanup prior to hass removal."""
         self._client.remove_callbacks(self._client_callbacks)
@@ -172,9 +181,9 @@ class HyperionVisiblePrioritySensor(HyperionSensor):
             server_id, instance_num, TYPE_HYPERION_SENSOR_VISIBLE_PRIORITY
         )
 
-        self._client_callbacks = {
-            f"{KEY_PRIORITIES}-{KEY_UPDATE}": self._update_priorities
-        }
+        self._client_callbacks[f"{KEY_PRIORITIES}-{KEY_UPDATE}"] = (
+            self._update_priorities
+        )
 
     @callback
     def _update_priorities(self, _: dict[str, Any] | None = None) -> None:

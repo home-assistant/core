@@ -1,8 +1,6 @@
 """Support for Z-Wave lights."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import (
     TARGET_VALUE_PROPERTY,
@@ -27,15 +25,11 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.value import Value
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_TRANSITION,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -43,9 +37,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
 from .const import DOMAIN
-from .discovery import ZwaveDiscoveryInfo
 from .entity import ZWaveBaseEntity
-from .models import ZwaveJSConfigEntry
+from .models import ZwaveDiscoveryInfo, ZwaveJSConfigEntry
 
 PARALLEL_UPDATES = 0
 
@@ -207,11 +200,13 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
         self._set_optimistic_state: bool = False
 
     @callback
+    @override
     def on_value_update(self) -> None:
         """Call when a watched value is added or updated."""
         self._calculate_color_values()
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255.
 
@@ -222,6 +217,7 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
         return round((cast(int, self.info.primary_value.value) / 99) * 255)
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if device is on (brightness above 0)."""
         if self._set_optimistic_state:
@@ -230,15 +226,16 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
         brightness = self.brightness
         return brightness > 0 if brightness is not None else None
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
 
-        transition = kwargs.get(ATTR_TRANSITION)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
+        transition = kwargs.get(LightServiceArgument.TRANSITION)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
 
-        hs_color = kwargs.get(ATTR_HS_COLOR)
-        color_temp_k = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
-        rgbw = kwargs.get(ATTR_RGBW_COLOR)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
+        color_temp_k = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
+        rgbw = kwargs.get(LightServiceArgument.RGBW_COLOR)
 
         new_colors = self._get_new_colors(hs_color, color_temp_k, rgbw)
         if new_colors is not None:
@@ -247,9 +244,10 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
         # set brightness (or turn on if dimming is not supported)
         await self._async_set_brightness(brightness, transition)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        await self._async_set_brightness(0, kwargs.get(ATTR_TRANSITION))
+        await self._async_set_brightness(0, kwargs.get(LightServiceArgument.TRANSITION))
 
     def _get_new_colors(
         self,
@@ -512,7 +510,7 @@ class ZwaveLight(ZWaveBaseEntity, LightEntity):
 
 
 class ZwaveColorOnOffLight(ZwaveLight):
-    """Representation of a colored Z-Wave light with an optional binary switch to turn on/off.
+    """Colored Z-Wave light with optional binary switch.
 
     Dimming for RGB lights is realized by scaling the color channels.
     """
@@ -527,6 +525,7 @@ class ZwaveColorOnOffLight(ZwaveLight):
         self._last_brightness: int | None = None
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return the brightness of this light between 0..255.
 
@@ -546,21 +545,22 @@ class ZwaveColorOnOffLight(ZwaveLight):
         ]
         return max(color_values) if color_values else 0
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
 
         if (
-            kwargs.get(ATTR_RGBW_COLOR) is not None
-            or kwargs.get(ATTR_COLOR_TEMP_KELVIN) is not None
+            kwargs.get(LightServiceArgument.RGBW_COLOR) is not None
+            or kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN) is not None
         ):
             # RGBW and color temp are not supported in this mode,
             # delegate to the parent class
             await super().async_turn_on(**kwargs)
             return
 
-        transition = kwargs.get(ATTR_TRANSITION)
-        brightness = kwargs.get(ATTR_BRIGHTNESS)
-        hs_color = kwargs.get(ATTR_HS_COLOR)
+        transition = kwargs.get(LightServiceArgument.TRANSITION)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        hs_color = kwargs.get(LightServiceArgument.HS_COLOR)
         new_colors: dict[ColorComponent, int] | None = None
         scale: float | None = None
 
@@ -582,7 +582,8 @@ class ZwaveColorOnOffLight(ZwaveLight):
                     ColorComponent.BLUE: 255,
                 }
         elif brightness is not None:
-            # If brightness gets set, preserve the color and mix it with the new brightness
+            # If brightness gets set, preserve the color
+            # and mix it with the new brightness
             if self.color_mode == ColorMode.HS:
                 scale = brightness / 255
             if self._last_on_color is not None:
@@ -619,6 +620,7 @@ class ZwaveColorOnOffLight(ZwaveLight):
         # Turn the binary switch on if there is one
         await self._async_set_brightness(brightness, transition)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
 
@@ -645,7 +647,9 @@ class ZwaveColorOnOffLight(ZwaveLight):
 
         if self._target_brightness:
             # Turn off the binary switch only
-            await self._async_set_brightness(0, kwargs.get(ATTR_TRANSITION))
+            await self._async_set_brightness(
+                0, kwargs.get(LightServiceArgument.TRANSITION)
+            )
         else:
             # turn off all color channels
             colors = {
@@ -656,7 +660,7 @@ class ZwaveColorOnOffLight(ZwaveLight):
 
             await self._async_set_colors(
                 colors,
-                kwargs.get(ATTR_TRANSITION),
+                kwargs.get(LightServiceArgument.TRANSITION),
             )
 
 

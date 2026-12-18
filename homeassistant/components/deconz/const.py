@@ -43,9 +43,9 @@ PLATFORMS = [
 ]
 
 ATTR_DARK = "dark"
-ATTR_LOCKED = "locked"
 ATTR_OFFSET = "offset"
 ATTR_ON = "on"
+ATTR_TEMPERATURE = "temperature"
 ATTR_VALVE = "valve"
 
 # Switches

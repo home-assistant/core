@@ -1,23 +1,25 @@
 """Support for Yale lock."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 from aiohttp import ClientResponseError
 from yalexs.activity import ActivityType
 from yalexs.lock import Lock, LockOperation, LockStatus
 from yalexs.util import get_latest_activity, update_lock_detail_from_activity
 
-from homeassistant.components.lock import ATTR_CHANGED_BY, LockEntity, LockEntityFeature
-from homeassistant.const import ATTR_BATTERY_LEVEL
+from homeassistant.components.lock import (
+    LockEntity,
+    LockEntityFeature,
+    LockEntityStateAttribute,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
-from . import YaleConfigEntry, YaleData
+from . import YaleConfigEntry
+from .data import YaleData
 from .entity import YaleEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,14 +49,17 @@ class YaleLock(YaleEntity, RestoreEntity, LockEntity):
         if self._detail.unlatch_supported:
             self._attr_supported_features = LockEntityFeature.OPEN
 
+    @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device."""
         await self._perform_lock_operation(LockOperation.LOCK)
 
+    @override
     async def async_open(self, **kwargs: Any) -> None:
         """Open/unlatch the device."""
         await self._perform_lock_operation(LockOperation.OPEN)
 
+    @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device."""
         await self._perform_lock_operation(LockOperation.UNLOCK)
@@ -94,6 +99,7 @@ class YaleLock(YaleEntity, RestoreEntity, LockEntity):
         return False
 
     @callback
+    @override
     def _update_from_data(self) -> None:
         """Get the latest state of the sensor and update activity."""
         detail = self._detail
@@ -124,18 +130,21 @@ class YaleLock(YaleEntity, RestoreEntity, LockEntity):
             LockStatus.UNLOCKING,
             LockStatus.UNLATCHING,
         )
-        self._attr_extra_state_attributes = {ATTR_BATTERY_LEVEL: detail.battery_level}
+        self._attr_extra_state_attributes = {"battery_level": detail.battery_level}
         if keypad := detail.keypad:
             self._attr_extra_state_attributes["keypad_battery_level"] = (
                 keypad.battery_level
             )
 
+    @override
     async def async_added_to_hass(self) -> None:
-        """Restore ATTR_CHANGED_BY on startup since it is likely no longer in the activity log."""
+        """Restore ATTR_CHANGED_BY on startup."""
         await super().async_added_to_hass()
 
         if not (last_state := await self.async_get_last_state()):
             return
 
-        if ATTR_CHANGED_BY in last_state.attributes:
-            self._attr_changed_by = last_state.attributes[ATTR_CHANGED_BY]
+        if LockEntityStateAttribute.CHANGED_BY in last_state.attributes:
+            self._attr_changed_by = last_state.attributes[
+                LockEntityStateAttribute.CHANGED_BY
+            ]

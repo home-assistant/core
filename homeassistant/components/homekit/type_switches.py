@@ -1,9 +1,7 @@
 """Class to hold all switch accessories."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any, Final, NamedTuple
+from typing import Any, Final, NamedTuple, override
 
 from pyhap.characteristic import Characteristic
 from pyhap.const import (
@@ -14,42 +12,60 @@ from pyhap.const import (
     CATEGORY_SWITCH,
 )
 
-from homeassistant.components import button, input_button
+from homeassistant.components.automation import (
+    DOMAIN as AUTOMATION_DOMAIN,
+    AutomationService,
+)
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
+from homeassistant.components.input_boolean import (
+    DOMAIN as INPUT_BOOLEAN_DOMAIN,
+    InputBooleanService,
+)
+from homeassistant.components.input_button import (
+    DOMAIN as INPUT_BUTTON_DOMAIN,
+    InputButtonService,
+)
 from homeassistant.components.input_number import (
-    ATTR_VALUE as INPUT_NUMBER_ATTR_VALUE,
     CONF_MAX as INPUT_NUMBER_CONF_MAX,
     CONF_MIN as INPUT_NUMBER_CONF_MIN,
     CONF_STEP as INPUT_NUMBER_CONF_STEP,
-    DOMAIN as INPUT_NUMBER_DOMAIN,
-    SERVICE_SET_VALUE as INPUT_NUMBER_SERVICE_SET_VALUE,
+    InputNumberService,
+    InputNumberServiceArgument,
 )
-from homeassistant.components.input_select import ATTR_OPTIONS, SERVICE_SELECT_OPTION
+from homeassistant.components.input_select import (
+    DOMAIN as INPUT_SELECT_DOMAIN,
+    InputSelectService,
+    InputSelectServiceArgument,
+)
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
-    SERVICE_DOCK,
-    SERVICE_START_MOWING,
     LawnMowerActivity,
+    LawnMowerService,
 )
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
+from homeassistant.components.scene import DOMAIN as SCENE_DOMAIN, SceneService
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
+    SelectService,
+    SelectServiceArgument,
+)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_START,
     VacuumActivity,
     VacuumEntityFeature,
+    VacuumService,
 )
+from homeassistant.components.valve import ValveService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
     CONF_TYPE,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_CLOSING,
     STATE_ON,
     STATE_OPEN,
     STATE_OPENING,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State, callback, split_entity_id
 from homeassistant.helpers.event import async_call_later
@@ -114,6 +130,32 @@ VALVE_REMAINING_TIME_MAX_DEFAULT = 60 * 60 * 48
 
 ACTIVATE_ONLY_SWITCH_DOMAINS = {"button", "input_button", "scene", "script"}
 
+SWITCH_TURN_ON_SERVICES: dict[str, str] = {
+    AUTOMATION_DOMAIN: AutomationService.TURN_ON,
+    BUTTON_DOMAIN: ButtonService.PRESS,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_ON,
+    INPUT_BUTTON_DOMAIN: InputButtonService.PRESS,
+    REMOTE_DOMAIN: RemoteService.TURN_ON,
+    SCENE_DOMAIN: SceneService.TURN_ON,
+    SWITCH_DOMAIN: SwitchService.TURN_ON,
+}
+
+# Activate-only domains ignore turn off
+SWITCH_TURN_OFF_SERVICES: dict[str, str] = {
+    AUTOMATION_DOMAIN: AutomationService.TURN_OFF,
+    INPUT_BOOLEAN_DOMAIN: InputBooleanService.TURN_OFF,
+    REMOTE_DOMAIN: RemoteService.TURN_OFF,
+    SWITCH_DOMAIN: SwitchService.TURN_OFF,
+}
+
+SELECT_OPTION_SERVICES: dict[str, tuple[str, str]] = {
+    INPUT_SELECT_DOMAIN: (
+        InputSelectService.SELECT_OPTION,
+        InputSelectServiceArgument.OPTION,
+    ),
+    SELECT_DOMAIN: (SelectService.SELECT_OPTION, SelectServiceArgument.OPTION),
+}
+
 ACTIVATE_ONLY_RESET_SECONDS = 10
 
 
@@ -141,11 +183,12 @@ class Outlet(HomeAccessory):
     def set_state(self, value: bool) -> None:
         """Move switch state to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set switch state to %s", self.entity_id, value)
-        params = {ATTR_ENTITY_ID: self.entity_id}
-        service = SERVICE_TURN_ON if value else SERVICE_TURN_OFF
+        params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
+        service = SwitchService.TURN_ON if value else SwitchService.TURN_OFF
         self.async_call_service(SWITCH_DOMAIN, service, params)
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
         current_state = new_state.state == STATE_ON
@@ -190,16 +233,14 @@ class Switch(HomeAccessory):
             _LOGGER.debug("%s: Ignoring turn_off call", self.entity_id)
             return
 
-        params = {ATTR_ENTITY_ID: self.entity_id}
+        params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         if self._domain == "script":
             service = self._object_id
             params = {}
-        elif self._domain == button.DOMAIN:
-            service = button.SERVICE_PRESS
-        elif self._domain == input_button.DOMAIN:
-            service = input_button.SERVICE_PRESS
+        elif value:
+            service = SWITCH_TURN_ON_SERVICES[self._domain]
         else:
-            service = SERVICE_TURN_ON if value else SERVICE_TURN_OFF
+            service = SWITCH_TURN_OFF_SERVICES[self._domain]
 
         self.async_call_service(self._domain, service, params)
 
@@ -207,6 +248,7 @@ class Switch(HomeAccessory):
             async_call_later(self.hass, ACTIVATE_ONLY_RESET_SECONDS, self.reset_switch)
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
         self.activate_only = self.is_activate(new_state)
@@ -225,29 +267,31 @@ class Switch(HomeAccessory):
 class Vacuum(Switch):
     """Generate a Switch accessory."""
 
+    @override
     def set_state(self, value: bool) -> None:
         """Move switch state to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set switch state to %s", self.entity_id, value)
         state = self.hass.states.get(self.entity_id)
         assert state
 
-        features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)
+        features = state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES, 0)
 
         if value:
-            sup_start = features & VacuumEntityFeature.START
-            service = SERVICE_START if sup_start else SERVICE_TURN_ON
+            service = VacuumService.START
+        elif features & VacuumEntityFeature.RETURN_HOME:
+            service = VacuumService.RETURN_TO_BASE
         else:
-            sup_return_home = features & VacuumEntityFeature.RETURN_HOME
-            service = SERVICE_RETURN_TO_BASE if sup_return_home else SERVICE_TURN_OFF
+            service = VacuumService.STOP
 
         self.async_call_service(
-            VACUUM_DOMAIN, service, {ATTR_ENTITY_ID: self.entity_id}
+            VACUUM_DOMAIN, service, {TargetKey.ENTITY_ID: self.entity_id}
         )
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
-        current_state = new_state.state in (VacuumActivity.CLEANING, STATE_ON)
+        current_state = new_state.state == VacuumActivity.CLEANING
         _LOGGER.debug("%s: Set current state to %s", self.entity_id, current_state)
         self.char_on.set_value(current_state)
 
@@ -256,18 +300,20 @@ class Vacuum(Switch):
 class LawnMower(Switch):
     """Generate a Switch accessory."""
 
+    @override
     def set_state(self, value: bool) -> None:
         """Move switch state to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set switch state to %s", self.entity_id, value)
         state = self.hass.states.get(self.entity_id)
         assert state
 
-        service = SERVICE_START_MOWING if value else SERVICE_DOCK
+        service = LawnMowerService.START_MOWING if value else LawnMowerService.DOCK
         self.async_call_service(
-            LAWN_MOWER_DOMAIN, service, {ATTR_ENTITY_ID: self.entity_id}
+            LAWN_MOWER_DOMAIN, service, {TargetKey.ENTITY_ID: self.entity_id}
         )
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
         current_state = new_state.state in (LawnMowerActivity.MOWING, STATE_ON)
@@ -351,9 +397,13 @@ class ValveBase(HomeAccessory):
                 CHAR_REMAINING_DURATION,
                 getter_callback=self.get_remaining_duration,
                 properties={
-                    # Default remaining time maxValue to 48 hours if not set via linked default duration.
-                    # pyhap truncates the remaining time to maxValue of the characteristic (pyhap default is 1 hour).
-                    # This can potentially show a remaining duration that is lower than the actual remaining duration.
+                    # Default remaining time maxValue to 48 hours
+                    # if not set via linked default duration.
+                    # pyhap truncates the remaining time to
+                    # maxValue of the characteristic (pyhap
+                    # default is 1 hour). This can potentially
+                    # show a remaining duration that is lower
+                    # than the actual remaining duration.
                     PROP_MAX_VALUE: self._get_linked_duration_property(
                         INPUT_NUMBER_CONF_MAX, VALVE_REMAINING_TIME_MAX_DEFAULT
                     ),
@@ -368,11 +418,12 @@ class ValveBase(HomeAccessory):
         """Move value state to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set switch state to %s", self.entity_id, value)
         self.char_in_use.set_value(value)
-        params = {ATTR_ENTITY_ID: self.entity_id}
+        params: dict[str, Any] = {TargetKey.ENTITY_ID: self.entity_id}
         service = self.on_service if value else self.off_service
         self.async_call_service(self.domain, service, params)
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
         current_state = 1 if new_state.state in self.open_states else 0
@@ -392,12 +443,13 @@ class ValveBase(HomeAccessory):
     def set_duration(self, value: int) -> None:
         """Set default duration for how long the valve should remain open."""
         _LOGGER.debug("%s: Set default run time to %s", self.entity_id, value)
+        assert self.linked_duration_entity
         self.async_call_service(
-            INPUT_NUMBER_DOMAIN,
-            INPUT_NUMBER_SERVICE_SET_VALUE,
+            split_entity_id(self.linked_duration_entity)[0],
+            InputNumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: self.linked_duration_entity,
-                INPUT_NUMBER_ATTR_VALUE: value,
+                TargetKey.ENTITY_ID: self.linked_duration_entity,
+                InputNumberServiceArgument.VALUE: value,
             },
             value,
         )
@@ -477,8 +529,8 @@ class ValveSwitch(ValveBase):
         super().__init__(
             config[CONF_TYPE],
             {STATE_ON},
-            SERVICE_TURN_ON,
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_ON,
+            SwitchService.TURN_OFF,
             hass,
             driver,
             name,
@@ -493,13 +545,28 @@ class ValveSwitch(ValveBase):
 class Valve(ValveBase):
     """Generate a Valve accessory from a HomeAssistant valve."""
 
-    def __init__(self, *args: Any) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        driver: HomeDriver,
+        name: str,
+        entity_id: str,
+        aid: int,
+        config: dict[str, Any],
+        *args: Any,
+    ) -> None:
         """Initialize a Valve accessory object."""
         super().__init__(
-            TYPE_VALVE,
+            config.get(CONF_TYPE, TYPE_VALVE),
             VALVE_OPEN_STATES,
-            SERVICE_OPEN_VALVE,
-            SERVICE_CLOSE_VALVE,
+            ValveService.OPEN,
+            ValveService.CLOSE,
+            hass,
+            driver,
+            name,
+            entity_id,
+            aid,
+            config,
             *args,
         )
 
@@ -516,7 +583,7 @@ class SelectSwitch(HomeAccessory):
         assert state
 
         self.select_chars: dict[str, Characteristic] = {}
-        options = state.attributes[ATTR_OPTIONS]
+        options = state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
         for option in options:
             serv_option = self.add_preload_service(
                 SERV_OUTLET,
@@ -540,12 +607,17 @@ class SelectSwitch(HomeAccessory):
     def select_option(self, option: str) -> None:
         """Set option from HomeKit."""
         _LOGGER.debug("%s: Set option to %s", self.entity_id, option)
-        params = {ATTR_ENTITY_ID: self.entity_id, "option": option}
-        self.async_call_service(self.domain, SERVICE_SELECT_OPTION, params)
+        service, option_argument = SELECT_OPTION_SERVICES[self.domain]
+        self.async_call_service(
+            self.domain,
+            service,
+            {TargetKey.ENTITY_ID: self.entity_id, option_argument: option},
+        )
 
     @callback
+    @override
     def async_update_state(self, new_state: State) -> None:
         """Update switch state after state changed."""
-        current_option = cleanup_name_for_homekit(new_state.state)
+        current_option = new_state.state
         for option, char in self.select_chars.items():
             char.set_value(option == current_option)

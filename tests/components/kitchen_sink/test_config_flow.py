@@ -4,6 +4,7 @@ from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries, setup
 from homeassistant.components.kitchen_sink import DOMAIN
@@ -12,9 +13,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.setup import async_setup_component
 
-from tests.common import MockConfigEntry
-
-ENTITY_IR_TRANSMITTER = "infrared.ir_blaster_infrared_transmitter"
+ENTITY_IR_EMITTER = "infrared.ir_blaster_infrared_emitter"
+ENTITY_IR_RECEIVER = "infrared.ir_blaster_infrared_receiver"
 
 
 @pytest.fixture
@@ -39,7 +39,9 @@ def infrared_only() -> Generator[None]:
 
 async def test_import(hass: HomeAssistant) -> None:
     """Test that we can import a config entry."""
-    with patch("homeassistant.components.kitchen_sink.async_setup_entry"):
+    with patch(
+        "homeassistant.components.kitchen_sink.async_setup_entry", return_value=None
+    ):
         assert await setup.async_setup_component(hass, DOMAIN, {DOMAIN: {}})
         await hass.async_block_till_done()
 
@@ -52,7 +54,7 @@ async def test_import_once(hass: HomeAssistant) -> None:
     """Test that we don't create multiple config entries."""
     with patch(
         "homeassistant.components.kitchen_sink.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -67,7 +69,7 @@ async def test_import_once(hass: HomeAssistant) -> None:
 
     # Test importing again doesn't create a 2nd entry
     with patch(
-        "homeassistant.components.kitchen_sink.async_setup_entry"
+        "homeassistant.components.kitchen_sink.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -227,7 +229,8 @@ async def test_infrared_fan_subentry_flow(hass: HomeAssistant) -> None:
         result["flow_id"],
         user_input={
             "name": "Living Room Fan",
-            "infrared_entity_id": ENTITY_IR_TRANSMITTER,
+            "infrared_entity_id": ENTITY_IR_EMITTER,
+            "infrared_receiver_entity_id": ENTITY_IR_RECEIVER,
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -237,7 +240,10 @@ async def test_infrared_fan_subentry_flow(hass: HomeAssistant) -> None:
         if s.subentry_type == "infrared_fan"
     ][0]
     assert config_entry.subentries[subentry_id] == config_entries.ConfigSubentry(
-        data={"infrared_entity_id": ENTITY_IR_TRANSMITTER},
+        data={
+            "infrared_entity_id": ENTITY_IR_EMITTER,
+            "infrared_receiver_entity_id": ENTITY_IR_RECEIVER,
+        },
         subentry_id=subentry_id,
         subentry_type="infrared_fan",
         title="Living Room Fan",
@@ -246,8 +252,10 @@ async def test_infrared_fan_subentry_flow(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("no_platforms")
-async def test_infrared_fan_subentry_flow_no_emitters(hass: HomeAssistant) -> None:
-    """Test infrared fan subentry flow aborts when no emitters are available."""
+async def test_infrared_fan_subentry_flow_no_infrared_entities(
+    hass: HomeAssistant,
+) -> None:
+    """Test infrared fan subentry aborts with no infrared entities."""
     config_entry = MockConfigEntry(domain=DOMAIN)
     config_entry.add_to_hass(hass)
 
@@ -259,4 +267,4 @@ async def test_infrared_fan_subentry_flow_no_emitters(hass: HomeAssistant) -> No
         context={"source": config_entries.SOURCE_USER},
     )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_emitters"
+    assert result["reason"] == "no_infrared_entities"

@@ -43,7 +43,7 @@
                     'selector': dict({
                       'number': dict({
                         'mode': 'box',
-                        'step': 1.0,
+                        'step': 'any',
                       }),
                     }),
                   }),
@@ -135,7 +135,7 @@
                     'selector': dict({
                       'number': dict({
                         'mode': 'box',
-                        'step': 1.0,
+                        'step': 'any',
                       }),
                     }),
                   }),
@@ -255,6 +255,7 @@
             }),
           }),
           'percentage': dict({
+            'default': 0,
             'selector': dict({
               'number': dict({
                 'max': 100.0,

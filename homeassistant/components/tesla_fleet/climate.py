@@ -1,24 +1,17 @@
 """Climate platform for Tesla Fleet integration."""
 
-from __future__ import annotations
-
 from itertools import chain
-from typing import Any, cast
+from typing import Any, cast, override
 
 from tesla_fleet_api.const import CabinOverheatProtectionTemp, Scope
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    PRECISION_HALVES,
-    PRECISION_WHOLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import PRECISION_HALVES, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -65,7 +58,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
 
     _attr_precision = PRECISION_HALVES
 
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.HEAT_COOL, HVACMode.OFF]
     _attr_supported_features = (
         ClimateEntityFeature.TURN_ON
@@ -94,6 +87,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
             side,
         )
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
         value = self.get("climate_state_is_climate_on")
@@ -104,12 +98,15 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         else:
             self._attr_hvac_mode = HVACMode.OFF
 
-        # If not scoped, prevent the user from changing the HVAC mode by making it the only option
+        # If not scoped, prevent the user from changing the
+        # HVAC mode by making it the only option
         if self._attr_hvac_mode and self.read_only:
             self._attr_hvac_modes = [self._attr_hvac_mode]
 
-        self._attr_current_temperature = self.get("climate_state_inside_temp")
-        self._attr_target_temperature = self.get(f"climate_state_{self.key}_setting")
+        self._attr_native_current_temperature = self.get("climate_state_inside_temp")
+        self._attr_native_target_temperature = self.get(
+            f"climate_state_{self.key}_setting"
+        )
         self._attr_preset_mode = self.get("climate_state_climate_keeper_mode")
         self._attr_min_temp = cast(
             float, self.get("climate_state_min_avail_temp", DEFAULT_MIN_TEMP)
@@ -118,6 +115,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
             float, self.get("climate_state_max_avail_temp", DEFAULT_MAX_TEMP)
         )
 
+    @override
     async def async_turn_on(self) -> None:
         """Set the climate state to on."""
 
@@ -127,6 +125,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.HEAT_COOL
         self.async_write_ha_state()
 
+    @override
     async def async_turn_off(self) -> None:
         """Set the climate state to off."""
 
@@ -137,16 +136,17 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         self._attr_preset_mode = self._attr_preset_modes[0]
         self.async_write_ha_state()
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if ATTR_TEMPERATURE not in kwargs:
+        if ClimateServiceArgument.TEMPERATURE not in kwargs:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="missing_temperature",
             )
 
-        temp = kwargs[ATTR_TEMPERATURE]
+        temp = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self.wake_up_if_asleep()
         await handle_vehicle_command(
             self.api.set_temps(
@@ -154,14 +154,15 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
                 passenger_temp=temp,
             )
         )
-        self._attr_target_temperature = temp
+        self._attr_native_target_temperature = temp
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             # Set HVAC mode will call write_ha_state
             await self.async_set_hvac_mode(mode)
         else:
             self.async_write_ha_state()
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the climate mode and state."""
         if hvac_mode == HVACMode.OFF:
@@ -169,6 +170,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         else:
             await self.async_turn_on()
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the climate preset mode."""
         await self.wake_up_if_asleep()
@@ -211,7 +213,7 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
     _attr_target_temperature_step = 5
     _attr_min_temp = COP_LEVELS["Low"]
     _attr_max_temp = COP_LEVELS["High"]
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = list(COP_MODES.values())
 
     _attr_entity_registry_enabled_default = False
@@ -237,6 +239,7 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
 
         super().__init__(data, "climate_state_cabin_overheat_protection")
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
 
@@ -245,18 +248,20 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
         else:
             self._attr_hvac_mode = COP_MODES.get(state)
 
-        # If not scoped, prevent the user from changing the HVAC mode by making it the only option
+        # If not scoped, prevent the user from changing the
+        # HVAC mode by making it the only option
         if self._attr_hvac_mode and self.read_only:
             self._attr_hvac_modes = [self._attr_hvac_mode]
 
         if (level := self.get("climate_state_cop_activation_temperature")) is None:
-            self._attr_target_temperature = None
+            self._attr_native_target_temperature = None
         else:
-            self._attr_target_temperature = COP_LEVELS.get(level)
+            self._attr_native_target_temperature = COP_LEVELS.get(level)
 
-        self._attr_current_temperature = self.get("climate_state_inside_temp")
+        self._attr_native_current_temperature = self.get("climate_state_inside_temp")
 
     @property
+    @override
     def supported_features(self) -> ClimateEntityFeature:
         """Return the list of supported features."""
         if not self.read_only and self.get(
@@ -267,24 +272,27 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
             )
         return self._attr_supported_features
 
+    @override
     async def async_turn_on(self) -> None:
         """Set the climate state to on."""
         await self.async_set_hvac_mode(HVACMode.COOL)
 
+    @override
     async def async_turn_off(self) -> None:
         """Set the climate state to off."""
         await self.async_set_hvac_mode(HVACMode.OFF)
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the climate temperature."""
 
-        if ATTR_TEMPERATURE not in kwargs:
+        if ClimateServiceArgument.TEMPERATURE not in kwargs:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="missing_temperature",
             )
 
-        temp = kwargs[ATTR_TEMPERATURE]
+        temp = kwargs[ClimateServiceArgument.TEMPERATURE]
         if (cop_mode := TEMP_LEVELS.get(temp)) is None:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
@@ -293,13 +301,14 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
 
         await self.wake_up_if_asleep()
         await handle_vehicle_command(self.api.set_cop_temp(cop_mode))
-        self._attr_target_temperature = temp
+        self._attr_native_target_temperature = temp
 
-        if mode := kwargs.get(ATTR_HVAC_MODE):
+        if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
             await self._async_set_cop(mode)
 
         self.async_write_ha_state()
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the climate mode and state."""
         await self.wake_up_if_asleep()

@@ -1,12 +1,14 @@
 """Light platform for Evil Genius Light."""
 
-from __future__ import annotations
-
 import asyncio
-from typing import Any, cast
+from typing import Any, cast, override
 
-from homeassistant.components import light
-from homeassistant.components.light import ColorMode, LightEntity, LightEntityFeature
+from homeassistant.components.light import (
+    ColorMode,
+    LightEntity,
+    LightEntityFeature,
+    LightServiceArgument,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -47,16 +49,19 @@ class EvilGeniusLight(EvilGeniusEntity, LightEntity):
         self._attr_effect_list.insert(0, HA_NO_EFFECT)
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return if light is on."""
         return cast(int, self.coordinator.data["power"]["value"]) == 1
 
     @property
+    @override
     def brightness(self) -> int:
         """Return brightness."""
         return cast(int, self.coordinator.data["brightness"]["value"])
 
     @property
+    @override
     def rgb_color(self) -> tuple[int, int, int]:
         """Return the rgb color value [int, int, int]."""
         return cast(
@@ -68,6 +73,7 @@ class EvilGeniusLight(EvilGeniusEntity, LightEntity):
         )
 
     @property
+    @override
     def effect(self) -> str:
         """Return current effect."""
         value = cast(
@@ -81,21 +87,22 @@ class EvilGeniusLight(EvilGeniusEntity, LightEntity):
         return value
 
     @update_when_done
+    @override
     async def async_turn_on(
         self,
         **kwargs: Any,
     ) -> None:
         """Turn light on."""
-        if (brightness := kwargs.get(light.ATTR_BRIGHTNESS)) is not None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is not None:
             async with asyncio.timeout(5):
                 await self.coordinator.client.set_path_value("brightness", brightness)
 
         # Setting a color will change the effect to "Solid Color" so skip setting effect
-        if (rgb_color := kwargs.get(light.ATTR_RGB_COLOR)) is not None:
+        if (rgb_color := kwargs.get(LightServiceArgument.RGB_COLOR)) is not None:
             async with asyncio.timeout(5):
                 await self.coordinator.client.set_rgb_color(*rgb_color)
 
-        elif (effect := kwargs.get(light.ATTR_EFFECT)) is not None:
+        elif (effect := kwargs.get(LightServiceArgument.EFFECT)) is not None:
             if effect == HA_NO_EFFECT:
                 effect = FIB_NO_EFFECT
             async with asyncio.timeout(5):
@@ -107,6 +114,7 @@ class EvilGeniusLight(EvilGeniusEntity, LightEntity):
             await self.coordinator.client.set_path_value("power", 1)
 
     @update_when_done
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn light off."""
         async with asyncio.timeout(5):

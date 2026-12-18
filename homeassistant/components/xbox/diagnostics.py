@@ -1,7 +1,6 @@
 """Diagnostics platform for the Xbox integration."""
 
-from __future__ import annotations
-
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -50,10 +49,25 @@ async def async_get_config_entry_diagnostics(
         title.model_dump()
         for title in config_entry.runtime_data.presence.data.title_info.values()
     ]
+    # Keyed by title id instead of xuid, as dict keys are not redacted.
+    achievement_totals = {
+        config_entry.runtime_data.presence.data.title_info[xuid].title_id: total
+        for xuid, total in (
+            config_entry.runtime_data.presence.data.achievement_totals.items()
+        )
+    }
+    # Flattened instead of keyed by xuid, as dict keys are not redacted.
+    achievement_unlocks = [
+        asdict(unlock)
+        for unlocks in config_entry.runtime_data.achievements.data.values()
+        for unlock in unlocks
+    ]
 
     return {
         "consoles_status": consoles_status,
         "consoles_list": consoles_list,
         "presence": presence,
         "title_info": title_info,
+        "achievement_totals": achievement_totals,
+        "achievement_unlocks": achievement_unlocks,
     }

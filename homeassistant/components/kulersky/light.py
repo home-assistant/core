@@ -1,19 +1,12 @@
 """Kuler Sky light platform."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 import pykulersky
 
 from homeassistant.components import bluetooth
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGBW_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
@@ -62,6 +55,7 @@ class KulerskyLight(LightEntity):
             name=name,
         )
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Run when entity will be removed from hass."""
         try:
@@ -72,17 +66,19 @@ class KulerskyLight(LightEntity):
             )
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if light is on."""
         return self.brightness is not None and self.brightness > 0
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         default_rgbw = (255,) * 4 if self.rgbw_color is None else self.rgbw_color
-        rgbw = kwargs.get(ATTR_RGBW_COLOR, default_rgbw)
+        rgbw = kwargs.get(LightServiceArgument.RGBW_COLOR, default_rgbw)
 
         default_brightness = 0 if self.brightness is None else self.brightness
-        brightness = kwargs.get(ATTR_BRIGHTNESS, default_brightness)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, default_brightness)
 
         if brightness == 0 and not kwargs:
             # If the light would be off, and no additional parameters were
@@ -94,6 +90,7 @@ class KulerskyLight(LightEntity):
 
         await self._light.set_color(*rgbw_scaled)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Instruct the light to turn off."""
         await self._light.set_color(0, 0, 0, 0)

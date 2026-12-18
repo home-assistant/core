@@ -1,22 +1,29 @@
 """Tradfri cover (recognised as blinds in the IKEA ecosystem) platform tests."""
 
-from __future__ import annotations
-
+import json
 from typing import Any
 
 import pytest
-from pytradfri.const import ATTR_REACHABLE_STATE
+from pytradfri.const import ATTR_ID, ATTR_REACHABLE_STATE, ATTR_START_BLINDS
 from pytradfri.device import Device
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverState,
 )
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from .common import CommandStore, setup_integration
+
+
+@pytest.fixture(scope="module")
+def blind_without_values(blind: str) -> str:
+    """Return a blind response whose control reports no values."""
+    response = json.loads(blind)
+    response[ATTR_START_BLINDS] = [{ATTR_ID: 0}]
+    return json.dumps(response)
 
 
 @pytest.mark.parametrize("device", ["blind"], indirect=True)
@@ -32,7 +39,7 @@ async def test_cover_available(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 60
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
     assert state.attributes["model"] == "FYRTUR block-out roller blind"
 
     await command_store.trigger_observe_callback(
@@ -71,7 +78,7 @@ async def test_cover_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 60
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
 
     await hass.services.async_call(
         COVER_DOMAIN,
@@ -86,4 +93,38 @@ async def test_cover_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
+
+
+@pytest.mark.parametrize("device", ["blind_without_values"], indirect=True)
+async def test_cover_without_values(
+    hass: HomeAssistant,
+    command_store: CommandStore,
+    device: Device,
+) -> None:
+    """Test a cover whose control reports no values can still be positioned."""
+    entity_id = "cover.test"
+    await setup_integration(hass)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 15
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        "set_cover_position",
+        {"entity_id": entity_id, "position": 30},
+        blocking=True,
+    )
+
+    await command_store.trigger_observe_callback(hass, device)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == CoverState.OPEN
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 30

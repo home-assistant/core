@@ -1,23 +1,21 @@
 """Support for MQTT locks."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import logging
 import re
-from typing import Any
+from typing import Any, override
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components import lock
-from homeassistant.components.lock import LockEntity, LockEntityFeature
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_CODE,
-    CONF_NAME,
-    CONF_OPTIMISTIC,
-    CONF_VALUE_TEMPLATE,
+from homeassistant.components.lock import (
+    LockEntity,
+    LockEntityFeature,
+    LockEntityStateAttribute,
+    LockServiceArgument,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_NAME, CONF_OPTIMISTIC, CONF_VALUE_TEMPLATE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -70,32 +68,38 @@ DEFAULT_NAME = "MQTT Lock"
 
 MQTT_LOCK_ATTRIBUTES_BLOCKED = frozenset(
     {
-        lock.ATTR_CHANGED_BY,
-        lock.ATTR_CODE_FORMAT,
+        LockEntityStateAttribute.CHANGED_BY,
+        LockEntityStateAttribute.CODE_FORMAT,
     }
 )
 
 PLATFORM_SCHEMA_MODERN = MQTT_RW_SCHEMA.extend(
     {
-        vol.Optional(CONF_CODE_FORMAT): cv.is_regex,
-        vol.Optional(CONF_COMMAND_TEMPLATE): cv.template,
-        vol.Optional(CONF_NAME): vol.Any(cv.string, None),
-        vol.Optional(CONF_PAYLOAD_LOCK, default=DEFAULT_PAYLOAD_LOCK): cv.string,
-        vol.Optional(CONF_PAYLOAD_UNLOCK, default=DEFAULT_PAYLOAD_UNLOCK): cv.string,
-        vol.Optional(CONF_PAYLOAD_OPEN): cv.string,
-        vol.Optional(CONF_PAYLOAD_RESET, default=DEFAULT_PAYLOAD_RESET): cv.string,
-        vol.Optional(CONF_STATE_JAMMED, default=DEFAULT_STATE_JAMMED): cv.string,
-        vol.Optional(CONF_STATE_LOCKED, default=DEFAULT_STATE_LOCKED): cv.string,
-        vol.Optional(CONF_STATE_LOCKING, default=DEFAULT_STATE_LOCKING): cv.string,
-        vol.Optional(CONF_STATE_OPEN, default=DEFAULT_STATE_OPEN): cv.string,
-        vol.Optional(CONF_STATE_OPENING, default=DEFAULT_STATE_OPENING): cv.string,
-        vol.Optional(CONF_STATE_UNLOCKED, default=DEFAULT_STATE_UNLOCKED): cv.string,
-        vol.Optional(CONF_STATE_UNLOCKING, default=DEFAULT_STATE_UNLOCKING): cv.string,
-        vol.Optional(CONF_VALUE_TEMPLATE): cv.template,
+        probatio.Optional(CONF_CODE_FORMAT): cv.is_regex,
+        probatio.Optional(CONF_COMMAND_TEMPLATE): cv.template,
+        probatio.Optional(CONF_NAME): probatio.Any(cv.string, None),
+        probatio.Optional(CONF_PAYLOAD_LOCK, default=DEFAULT_PAYLOAD_LOCK): cv.string,
+        probatio.Optional(
+            CONF_PAYLOAD_UNLOCK, default=DEFAULT_PAYLOAD_UNLOCK
+        ): cv.string,
+        probatio.Optional(CONF_PAYLOAD_OPEN): cv.string,
+        probatio.Optional(CONF_PAYLOAD_RESET, default=DEFAULT_PAYLOAD_RESET): cv.string,
+        probatio.Optional(CONF_STATE_JAMMED, default=DEFAULT_STATE_JAMMED): cv.string,
+        probatio.Optional(CONF_STATE_LOCKED, default=DEFAULT_STATE_LOCKED): cv.string,
+        probatio.Optional(CONF_STATE_LOCKING, default=DEFAULT_STATE_LOCKING): cv.string,
+        probatio.Optional(CONF_STATE_OPEN, default=DEFAULT_STATE_OPEN): cv.string,
+        probatio.Optional(CONF_STATE_OPENING, default=DEFAULT_STATE_OPENING): cv.string,
+        probatio.Optional(
+            CONF_STATE_UNLOCKED, default=DEFAULT_STATE_UNLOCKED
+        ): cv.string,
+        probatio.Optional(
+            CONF_STATE_UNLOCKING, default=DEFAULT_STATE_UNLOCKING
+        ): cv.string,
+        probatio.Optional(CONF_VALUE_TEMPLATE): cv.template,
     }
 ).extend(MQTT_ENTITY_COMMON_SCHEMA.schema)
 
-DISCOVERY_SCHEMA = PLATFORM_SCHEMA_MODERN.extend({}, extra=vol.REMOVE_EXTRA)
+DISCOVERY_SCHEMA = PLATFORM_SCHEMA_MODERN.extend({}, extra=probatio.REMOVE_EXTRA)
 
 STATE_CONFIG_KEYS = [
     CONF_STATE_JAMMED,
@@ -141,10 +145,12 @@ class MqttLock(MqttEntity, LockEntity):
     _value_template: Callable[[ReceivePayloadType], ReceivePayloadType]
 
     @staticmethod
-    def config_schema() -> vol.Schema:
+    @override
+    def config_schema() -> probatio.Schema:
         """Return the config schema."""
         return DISCOVERY_SCHEMA
 
+    @override
     def _setup_from_config(self, config: ConfigType) -> None:
         """(Re)Setup the entity."""
         if (
@@ -201,6 +207,7 @@ class MqttLock(MqttEntity, LockEntity):
             self._attr_is_jammed = payload == self._config[CONF_STATE_JAMMED]
 
     @callback
+    @override
     def _prepare_subscribe_topics(self) -> None:
         """(Re)Subscribe to topics."""
         self.add_subscription(
@@ -216,17 +223,19 @@ class MqttLock(MqttEntity, LockEntity):
             },
         )
 
+    @override
     async def _subscribe_topics(self) -> None:
         """(Re)Subscribe to topics."""
         subscription.async_subscribe_topics_internal(self.hass, self._sub_state)
 
+    @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the device.
 
         This method is a coroutine.
         """
         tpl_vars: TemplateVarsType = {
-            ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None
+            "code": kwargs.get(LockServiceArgument.CODE) if kwargs else None
         }
         payload = self._command_template(self._config[CONF_PAYLOAD_LOCK], tpl_vars)
         await self.async_publish_with_config(self._config[CONF_COMMAND_TOPIC], payload)
@@ -235,13 +244,14 @@ class MqttLock(MqttEntity, LockEntity):
             self._attr_is_locked = True
             self.async_write_ha_state()
 
+    @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the device.
 
         This method is a coroutine.
         """
         tpl_vars: TemplateVarsType = {
-            ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None
+            "code": kwargs.get(LockServiceArgument.CODE) if kwargs else None
         }
         payload = self._command_template(self._config[CONF_PAYLOAD_UNLOCK], tpl_vars)
         await self.async_publish_with_config(self._config[CONF_COMMAND_TOPIC], payload)
@@ -250,13 +260,14 @@ class MqttLock(MqttEntity, LockEntity):
             self._attr_is_locked = False
             self.async_write_ha_state()
 
+    @override
     async def async_open(self, **kwargs: Any) -> None:
         """Open the door latch.
 
         This method is a coroutine.
         """
         tpl_vars: TemplateVarsType = {
-            ATTR_CODE: kwargs.get(ATTR_CODE) if kwargs else None
+            "code": kwargs.get(LockServiceArgument.CODE) if kwargs else None
         }
         payload = self._command_template(self._config[CONF_PAYLOAD_OPEN], tpl_vars)
         await self.async_publish_with_config(self._config[CONF_COMMAND_TOPIC], payload)

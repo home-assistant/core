@@ -1,30 +1,30 @@
 """Matter ModeSelect Cluster Support."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor, ClusterCommand
 from chip.clusters.Types import Nullable
+from matter_server.common import custom_clusters
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .entity import MatterEntity, MatterEntityDescription
-from .helpers import get_matter
+from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
 
 DOOR_LOCK_OPERATING_MODE_MAP = {
     clusters.DoorLock.Enums.OperatingModeEnum.kNormal: "normal",
     clusters.DoorLock.Enums.OperatingModeEnum.kVacation: "vacation",
     clusters.DoorLock.Enums.OperatingModeEnum.kPrivacy: "privacy",
-    clusters.DoorLock.Enums.OperatingModeEnum.kNoRemoteLockUnlock: "no_remote_lock_unlock",
+    clusters.DoorLock.Enums.OperatingModeEnum.kNoRemoteLockUnlock: (
+        "no_remote_lock_unlock"
+    ),
     clusters.DoorLock.Enums.OperatingModeEnum.kPassage: "passage",
 }
 DOOR_LOCK_OPERATING_MODE_MAP_REVERSE = {
@@ -50,6 +50,56 @@ PUMP_OPERATION_MODE_MAP = {
 }
 PUMP_OPERATION_MODE_MAP_REVERSE = {v: k for k, v in PUMP_OPERATION_MODE_MAP.items()}
 
+CAMERA_FEATURE_NIGHT_VISION = (
+    clusters.CameraAvStreamManagement.Bitmaps.Feature.kNightVision
+)
+
+NIGHT_VISION_MAP = {
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kOff: "off",
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kOn: "on",
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kAuto: "auto",
+}
+NIGHT_VISION_MAP_REVERSE = {v: k for k, v in NIGHT_VISION_MAP.items()}
+
+AQARA_INSTALL_MODE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kSideMount: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kTopMount: "ceiling",
+}
+AQARA_INSTALL_MODE_MAP_REVERSE = {v: k for k, v in AQARA_INSTALL_MODE_MAP.items()}
+
+AQARA_SIDE_INSTALL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kWall: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kLeftCorner: "left_corner",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kRightCorner: "right_corner",
+}
+AQARA_SIDE_INSTALL_MAP_REVERSE = {v: k for k, v in AQARA_SIDE_INSTALL_MAP.items()}
+
+AQARA_COORDINATE_REVERSE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kDisabled: "disabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kEnabled: "enabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kAuto: "auto",
+}
+AQARA_COORDINATE_REVERSE_MAP_REVERSE = {
+    v: k for k, v in AQARA_COORDINATE_REVERSE_MAP.items()
+}
+
+AQARA_DETECTION_DIRECTION_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kOmniDirectional: "omnidirectional",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kLeftRight: "left_right",
+}
+AQARA_DETECTION_DIRECTION_MAP_REVERSE = {
+    v: k for k, v in AQARA_DETECTION_DIRECTION_MAP.items()
+}
+
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kFar: "far",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kMedium: "medium",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kNear: "near",
+}
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE = {
+    v: k for k, v in AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.items()
+}
+
 type SelectCluster = (
     clusters.ModeSelect
     | clusters.OvenMode
@@ -66,11 +116,11 @@ type SelectCluster = (
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: MatterConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Matter ModeSelect from Config Entry."""
-    matter = get_matter(hass)
+    matter = config_entry.runtime_data.adapter
     matter.register_platform_handler(Platform.SELECT, async_add_entities)
 
 
@@ -86,7 +136,8 @@ class MatterMapSelectEntityDescription(MatterSelectEntityDescription):
     device_to_ha: Callable[[int], str | None]
     ha_to_device: Callable[[str], int | None]
 
-    # list attribute: the attribute descriptor to get the list of values (= list of integers)
+    # list attribute: the attribute descriptor to get the list
+    # of values (= list of integers)
     list_attribute: type[ClusterAttributeDescriptor]
 
 
@@ -94,11 +145,15 @@ class MatterMapSelectEntityDescription(MatterSelectEntityDescription):
 class MatterListSelectEntityDescription(MatterSelectEntityDescription):
     """Describe Matter select entities for MatterListSelectEntity."""
 
-    # list attribute: the attribute descriptor to get the list of values (= list of strings)
+    # list attribute: the attribute descriptor to get the list
+    # of values (= list of strings)
     list_attribute: type[ClusterAttributeDescriptor]
-    # command: a custom callback to create the command to send to the device
-    # the callback's argument will be the index of the selected list value
-    # if omitted the command will just be a write_attribute command to the primary attribute
+    # command: a custom callback to create the command to send
+    # to the device
+    # the callback's argument will be the index of the selected
+    # list value
+    # if omitted the command will just be a write_attribute
+    # command to the primary attribute
     command: Callable[[int], ClusterCommand] | None = None
 
 
@@ -107,6 +162,7 @@ class MatterAttributeSelectEntity(MatterEntity, SelectEntity):
 
     entity_description: MatterSelectEntityDescription
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected mode."""
         value_convert = self.entity_description.ha_to_device
@@ -117,6 +173,7 @@ class MatterAttributeSelectEntity(MatterEntity, SelectEntity):
         )
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         value: Nullable | int | None
@@ -128,31 +185,34 @@ class MatterAttributeSelectEntity(MatterEntity, SelectEntity):
 
 
 class MatterMapSelectEntity(MatterAttributeSelectEntity):
-    """Representation of a Matter select entity where the options are defined in a State map."""
+    """Matter select entity where options are from a State map."""
 
     entity_description: MatterMapSelectEntityDescription
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # the options can dynamically change based on the state of the device
         available_values = cast(
-            list[int],
+            list[int] | None,
             self.get_matter_attribute_value(self.entity_description.list_attribute),
         )
         # map available (int) values to string representation
         self._attr_options = [
             mapped_value
-            for value in available_values
+            for value in available_values or []
             if (mapped_value := self.entity_description.device_to_ha(value))
         ]
-        # use base implementation from MatterAttributeSelectEntity to set the current option
+        # use base implementation from
+        # MatterAttributeSelectEntity to set the current option
         super()._update_from_device()
 
 
 class MatterModeSelectEntity(MatterAttributeSelectEntity):
     """Representation of a select entity from Matter (Mode) Cluster attribute(s)."""
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected mode."""
         cluster: SelectCluster = self._endpoint.get_cluster(
@@ -168,6 +228,7 @@ class MatterModeSelectEntity(MatterAttributeSelectEntity):
             break
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # NOTE: cluster can be ModeSelect or a variant of that,
@@ -183,12 +244,37 @@ class MatterModeSelectEntity(MatterAttributeSelectEntity):
             self._attr_name = desc
 
 
+class MatterChimeSelectEntity(MatterAttributeSelectEntity):
+    """Representation of a select entity for the Chime cluster's SelectedChime attribute."""
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the selected chime sound."""
+        cluster: clusters.Chime = self._endpoint.get_cluster(clusters.Chime)
+        for sound in cluster.installedChimeSounds:
+            if sound.name != option:
+                continue
+            await self.write_attribute(value=sound.chimeID)
+            break
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        cluster: clusters.Chime = self._endpoint.get_cluster(clusters.Chime)
+        chime_sounds = {
+            sound.chimeID: sound.name for sound in cluster.installedChimeSounds
+        }
+        self._attr_options = list(chime_sounds.values())
+        self._attr_current_option = chime_sounds.get(cluster.selectedChime)
+
+
 class MatterDoorLockOperatingModeSelectEntity(MatterAttributeSelectEntity):
     """Representation of a Door Lock Operating Mode select entity.
 
     This entity dynamically filters available operating modes based on the device's
     `SupportedOperatingModes` bitmap attribute. In this bitmap, bit=0 indicates a
-    supported mode and bit=1 indicates unsupported (inverted from typical bitmap conventions).
+    supported mode and bit=1 indicates unsupported (inverted from typical conventions).
     If the bitmap is unavailable, only mandatory modes are included. The mapping from
     bitmap bits to operating mode values is defined by the Matter specification.
     """
@@ -196,6 +282,7 @@ class MatterDoorLockOperatingModeSelectEntity(MatterAttributeSelectEntity):
     entity_description: MatterMapSelectEntityDescription
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # Get the bitmap of supported operating modes
@@ -226,10 +313,11 @@ class MatterDoorLockOperatingModeSelectEntity(MatterAttributeSelectEntity):
 
 
 class MatterListSelectEntity(MatterEntity, SelectEntity):
-    """Representation of a select entity from Matter list and selected item Cluster attribute(s)."""
+    """Select entity from Matter list and selected item attributes."""
 
     entity_description: MatterListSelectEntityDescription
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         option_id = self._attr_options.index(option)
@@ -249,20 +337,21 @@ class MatterListSelectEntity(MatterEntity, SelectEntity):
         )
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         list_values_raw = self.get_matter_attribute_value(
             self.entity_description.list_attribute
         )
-        if TYPE_CHECKING:
-            assert list_values_raw is not None
-
         # Accept both list[str] and list[int], convert to str
-        list_values = [str(v) for v in list_values_raw]
+        list_values = [str(v) for v in list_values_raw or []]
         self._attr_options = list_values
-        current_option_idx: int = self.get_matter_attribute_value(
+        current_option_idx: int | None = self.get_matter_attribute_value(
             self._entity_info.primary_attribute
         )
+        if current_option_idx is None:
+            self._attr_current_option = None
+            return
         try:
             self._attr_current_option = list_values[current_option_idx]
         except IndexError:
@@ -563,80 +652,31 @@ DISCOVERY_SCHEMAS = [
     MatterDiscoverySchema(
         platform=Platform.SELECT,
         entity_description=MatterSelectEntityDescription(
-            key="AqaraBooleanStateConfigurationCurrentSensitivityLevel",
+            key="CameraAvStreamManagementNightVision",
             entity_category=EntityCategory.CONFIG,
-            translation_key="sensitivity_level",
-            options=["10 mm", "20 mm", "30 mm"],
-            device_to_ha={
-                0: "10 mm",  # 10 mm => CurrentSensitivityLevel=0 / highest sensitivity level
-                1: "20 mm",  # 20 mm => CurrentSensitivityLevel=1 / medium sensitivity level
-                2: "30 mm",  # 30 mm => CurrentSensitivityLevel=2 / lowest sensitivity level
-            }.get,
-            ha_to_device={
-                "10 mm": 0,
-                "20 mm": 1,
-                "30 mm": 2,
-            }.get,
+            translation_key="night_vision",
+            options=list(NIGHT_VISION_MAP.values()),
+            device_to_ha=NIGHT_VISION_MAP.get,
+            ha_to_device=NIGHT_VISION_MAP_REVERSE.get,
         ),
         entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4447,),
-        product_id=(8194,),
+        required_attributes=(clusters.CameraAvStreamManagement.Attributes.NightVision,),
+        featuremap_contains=CAMERA_FEATURE_NIGHT_VISION,
     ),
     MatterDiscoverySchema(
         platform=Platform.SELECT,
         entity_description=MatterSelectEntityDescription(
-            key="AqaraOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
+            key="ChimeSelectedChime",
             entity_category=EntityCategory.CONFIG,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
+            translation_key="selected_chime",
         ),
-        entity_class=MatterAttributeSelectEntity,
+        entity_class=MatterChimeSelectEntity,
         required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
+            clusters.Chime.Attributes.SelectedChime,
+            clusters.Chime.Attributes.InstalledChimeSounds,
         ),
-        vendor_id=(4447,),
-        product_id=(
-            8197,
-            8195,
-        ),
-    ),
-    MatterDiscoverySchema(
-        platform=Platform.SELECT,
-        entity_description=MatterSelectEntityDescription(
-            key="HeimanOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
-            entity_category=EntityCategory.CONFIG,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
-        ),
-        entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4619,),
-        product_id=(4097,),
+        # don't discover this entry if the installed chime sounds list is empty
+        secondary_value_is_not=[],
     ),
     MatterDiscoverySchema(
         platform=Platform.SELECT,
@@ -653,5 +693,199 @@ DISCOVERY_SCHEMAS = [
             clusters.DoorLock.Attributes.OperatingMode,
             clusters.DoorLock.Attributes.SupportedOperatingModes,
         ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoSwitchType",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="switch_type",
+            options=["switch", "button"],
+            device_to_ha={
+                0: "button",
+                1: "switch",
+            }.get,
+            ha_to_device={
+                "button": 0,
+                "switch": 1,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.WagoCluster.Attributes.SwitchType,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoDirectlyConnected",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="switch_connection_mode",
+            options=["directly_connected", "matter_only"],
+            device_to_ha={
+                True: "directly_connected",
+                False: "matter_only",
+            }.get,
+            ha_to_device={
+                "directly_connected": True,
+                "matter_only": False,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.WagoCluster.Attributes.DirectlyConnected,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoManualMode",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="travel_time_mode",
+            options=["automatic", "manual"],
+            device_to_ha={
+                False: "automatic",
+                True: "manual",
+            }.get,
+            ha_to_device={
+                "automatic": False,
+                "manual": True,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(clusters.WindowCovering.Attributes.WagoManualMode,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoBlindType",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="blind_type",
+            options=["roller_shutter", "venetian_blind"],
+            device_to_ha={
+                0: "roller_shutter",
+                1: "venetian_blind",
+            }.get,
+            ha_to_device={
+                "roller_shutter": 0,
+                "venetian_blind": 1,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(clusters.WindowCovering.Attributes.WagoBlindType,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraLedStripMusicSyncEffect",
+            translation_key="music_sync_effect",
+            entity_category=EntityCategory.CONFIG,
+            options=["stretch", "pulse", "dash", "flash"],
+            device_to_ha={
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch: "stretch",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse: "pulse",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning: "dash",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink: "flash",
+            }.get,
+            ha_to_device={
+                "stretch": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch,
+                "pulse": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse,
+                "dash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning,
+                "flash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingInstallMode",
+            translation_key="mounting_location",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_INSTALL_MODE_MAP.get,
+            ha_to_device=AQARA_INSTALL_MODE_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallModeSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingSideInstall",
+            translation_key="wall_mounting_position",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_SIDE_INSTALL_MAP.get,
+            ha_to_device=AQARA_SIDE_INSTALL_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SideInstallSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingCoordinateReverse",
+            translation_key="invert_coordinates",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_COORDINATE_REVERSE_MAP.values()),
+            device_to_ha=AQARA_COORDINATE_REVERSE_MAP.get,
+            ha_to_device=AQARA_COORDINATE_REVERSE_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.CoordinateReverseSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingDetectionDirection",
+            translation_key="direction_detection",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_DETECTION_DIRECTION_MAP.values()),
+            device_to_ha=AQARA_DETECTION_DIRECTION_MAP.get,
+            ha_to_device=AQARA_DETECTION_DIRECTION_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.DetectionDirectionSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingProximityDistanceLevel",
+            translation_key="approach_distance",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.values()),
+            device_to_ha=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.get,
+            ha_to_device=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.ProximityDistanceLevelSetting,
+        ),
+        vendor_id=(4447,),
     ),
 ]

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 import logging
-from typing import Any, Generic, cast
+from typing import Any, Generic, cast, override
 
 from ring_doorbell import (
     RingCapability,
@@ -14,25 +14,17 @@ from ring_doorbell import (
 )
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
     SirenEntity,
     SirenEntityDescription,
     SirenEntityFeature,
+    SirenServiceArgument,
     SirenTurnOnServiceParameters,
 )
-from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import RingConfigEntry
-from .coordinator import RingDataCoordinator
-from .entity import (
-    RingDeviceT,
-    RingEntity,
-    RingEntityDescription,
-    async_check_create_deprecated,
-    refresh_after,
-)
+from .coordinator import RingConfigEntry, RingDataCoordinator
+from .entity import RingDeviceT, RingEntity, refresh_after
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,7 +35,8 @@ PARALLEL_UPDATES = 1
 
 @dataclass(frozen=True, kw_only=True)
 class RingSirenEntityDescription(
-    SirenEntityDescription, RingEntityDescription, Generic[RingDeviceT]
+    SirenEntityDescription,
+    Generic[RingDeviceT],  # noqa: UP046
 ):
     """Describes a Ring siren entity."""
 
@@ -68,7 +61,8 @@ SIRENS: tuple[RingSirenEntityDescription[Any], ...] = (
         unique_id_fn=lambda device: f"{device.device_api_id}-siren",
         exists_fn=lambda device: isinstance(device, RingChime),
         turn_on_fn=lambda device, kwargs: device.async_test_sound(
-            kind=str(kwargs.get(ATTR_TONE) or "") or RingEventKind.DING.value
+            kind=str(kwargs.get(SirenServiceArgument.TONE) or "")
+            or RingEventKind.DING.value
         ),
     ),
     RingSirenEntityDescription[RingStickUpCam](
@@ -96,12 +90,6 @@ async def async_setup_entry(
         for device in ring_data.devices.all_devices
         for description in SIRENS
         if description.exists_fn(device)
-        and async_check_create_deprecated(
-            hass,
-            Platform.SIREN,
-            description.unique_id_fn(device),
-            description,
-        )
     )
 
 
@@ -143,16 +131,19 @@ class RingSiren(RingEntity[RingDeviceT], SirenEntity):
             self.async_write_ha_state()
 
     @refresh_after
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the siren."""
         await self._async_set_siren(True, **kwargs)
 
     @refresh_after
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the siren."""
         await self._async_set_siren(False)
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Call update method."""
         if not self.entity_description.is_on_fn:

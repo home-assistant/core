@@ -1,51 +1,49 @@
 """WiZ integration light platform."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import Any, override
 
 from pywizlight import PilotBuilder
 from pywizlight.bulblibrary import BulbClass, BulbType, Features
 from pywizlight.scenes import get_id_from_scene_name
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import WizConfigEntry, WizData
-from .entity import WizToggleEntity
+from .entity import WizToggleEntity, wiz_exception_handler
 
 RGB_WHITE_CHANNELS_COLOR_MODE = {1: ColorMode.RGBW, 2: ColorMode.RGBWW}
 
 
 def _async_pilot_builder(**kwargs: Any) -> PilotBuilder:
     """Create the PilotBuilder for turn on."""
-    brightness = kwargs.get(ATTR_BRIGHTNESS)
+    brightness = kwargs.get(LightServiceArgument.BRIGHTNESS)
 
-    if ATTR_RGBWW_COLOR in kwargs:
-        return PilotBuilder(brightness=brightness, rgbww=kwargs[ATTR_RGBWW_COLOR])
-
-    if ATTR_RGBW_COLOR in kwargs:
-        return PilotBuilder(brightness=brightness, rgbw=kwargs[ATTR_RGBW_COLOR])
-
-    if ATTR_COLOR_TEMP_KELVIN in kwargs:
+    if LightServiceArgument.RGBWW_COLOR in kwargs:
         return PilotBuilder(
-            brightness=brightness,
-            colortemp=kwargs[ATTR_COLOR_TEMP_KELVIN],
+            brightness=brightness, rgbww=kwargs[LightServiceArgument.RGBWW_COLOR]
         )
 
-    if ATTR_EFFECT in kwargs:
-        scene_id = get_id_from_scene_name(kwargs[ATTR_EFFECT])
+    if LightServiceArgument.RGBW_COLOR in kwargs:
+        return PilotBuilder(
+            brightness=brightness, rgbw=kwargs[LightServiceArgument.RGBW_COLOR]
+        )
+
+    if LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
+        return PilotBuilder(
+            brightness=brightness,
+            colortemp=kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+        )
+
+    if LightServiceArgument.EFFECT in kwargs:
+        scene_id = get_id_from_scene_name(kwargs[LightServiceArgument.EFFECT])
         if scene_id == 1000:  # rhythm
             return PilotBuilder()
         return PilotBuilder(brightness=brightness, scene=scene_id)
@@ -94,9 +92,12 @@ class WizBulbEntity(WizToggleEntity, LightEntity):
         self._async_update_attrs()
 
     @callback
+    @override
     def _async_update_attrs(self) -> None:
         """Handle updating _attr values."""
-        state = self._device.state
+        if (state := self._state) is None:
+            super()._async_update_attrs()
+            return
 
         if (brightness := state.get_brightness()) is not None:
             self._attr_brightness = max(0, min(255, brightness))
@@ -117,6 +118,13 @@ class WizBulbEntity(WizToggleEntity, LightEntity):
         elif ColorMode.RGBW in color_modes and (rgbw := state.get_rgbw()) is not None:
             self._attr_color_mode = ColorMode.RGBW
             self._attr_rgbw_color = rgbw
+        elif len(color_modes) == 1:
+            self._attr_color_mode = next(iter(color_modes))
+        else:
+            # The bulb reports none of the values a color mode is picked from,
+            # so with more than one to choose from it cannot be told which is
+            # active.
+            self._attr_color_mode = ColorMode.UNKNOWN
 
         self._attr_effect = effect = state.get_scene()
         if effect is not None:
@@ -127,6 +135,8 @@ class WizBulbEntity(WizToggleEntity, LightEntity):
 
         super()._async_update_attrs()
 
+    @override
+    @wiz_exception_handler
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Instruct the light to turn on."""
         await self._device.turn_on(_async_pilot_builder(**kwargs))

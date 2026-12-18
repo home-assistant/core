@@ -1,10 +1,11 @@
 """Sensor platform for SMHI integration."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import override
+
+from pysmhi import SMHIRadar
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,6 +19,7 @@ from homeassistant.const import (
     CONF_LONGITUDE,
     PERCENTAGE,
     UnitOfSpeed,
+    UnitOfVolumetricFlux,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -27,8 +29,9 @@ from .coordinator import (
     SMHIConfigEntry,
     SMHIDataUpdateCoordinator,
     SMHIFireDataUpdateCoordinator,
+    SMHIRadarDataUpdateCoordinator,
 )
-from .entity import SmhiFireEntity, SmhiWeatherEntity
+from .entity import SmhiEntity
 
 PARALLEL_UPDATES = 0
 
@@ -56,6 +59,21 @@ FORESTDRY_MAP = {
     "5": "very_dry",
     "6": "extremely_dry",
 }
+PRECIPITATION_CATEGORY_MAP = {
+    0: "no_precipitation",
+    1: "rain",
+    2: "thunderstorm",
+    3: "freezing_rain",
+    4: "mixed_ice",
+    5: "snow",
+    6: "wet_snow",
+    7: "rain_snow_mixed",
+    8: "ice_pellets",
+    9: "graupel",
+    10: "hail",
+    11: "drizzle",
+    12: "freezing_drizzle",
+}
 
 
 def get_percentage_values(entity: SMHIWeatherSensor, key: str) -> int | None:
@@ -65,6 +83,14 @@ def get_percentage_values(entity: SMHIWeatherSensor, key: str) -> int | None:
         return value
     if value is not None:
         return 0
+    return None
+
+
+def get_precipitation_category(entity: SMHIWeatherSensor) -> str | None:
+    """Return the precipitation category."""
+    value: int | None = entity.coordinator.current.get("precipitation_category")
+    if value in PRECIPITATION_CATEGORY_MAP:
+        return PRECIPITATION_CATEGORY_MAP[value]
     return None
 
 
@@ -88,6 +114,13 @@ class SMHIFireEntityDescription(SensorEntityDescription):
     """Describes SMHI fire entity."""
 
     value_fn: Callable[[SMHIFireSensor], StateType | datetime]
+
+
+@dataclass(frozen=True, kw_only=True)
+class SMHIRadarEntityDescription(SensorEntityDescription):
+    """Describes SMHI radar entity."""
+
+    value_fn: Callable[[SMHIRadar], StateType]
 
 
 WEATHER_SENSOR_DESCRIPTIONS: tuple[SMHIWeatherEntityDescription, ...] = (
@@ -128,11 +161,9 @@ WEATHER_SENSOR_DESCRIPTIONS: tuple[SMHIWeatherEntityDescription, ...] = (
     SMHIWeatherEntityDescription(
         key="precipitation_category",
         translation_key="precipitation_category",
-        value_fn=lambda entity: str(
-            get_percentage_values(entity, "precipitation_category")
-        ),
+        value_fn=get_precipitation_category,
         device_class=SensorDeviceClass.ENUM,
-        options=["0", "1", "2", "3", "4", "5", "6"],
+        options=[*PRECIPITATION_CATEGORY_MAP.values()],
     ),
     SMHIWeatherEntityDescription(
         key="frozen_precipitation",
@@ -228,6 +259,27 @@ FIRE_SENSOR_DESCRIPTIONS: tuple[SMHIFireEntityDescription, ...] = (
         entity_registry_enabled_default=False,
     ),
 )
+RADAR_SENSOR_DESCRIPTIONS: tuple[SMHIRadarEntityDescription, ...] = (
+    SMHIRadarEntityDescription(
+        key="radar_precipitation_intensity",
+        translation_key="radar_precipitation_intensity",
+        value_fn=lambda data: data["precipitation"],
+        device_class=SensorDeviceClass.PRECIPITATION_INTENSITY,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolumetricFlux.MILLIMETERS_PER_HOUR,
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+    ),
+    SMHIRadarEntityDescription(
+        key="radar_reflectivity",
+        translation_key="radar_reflectivity",
+        value_fn=lambda data: data["dbz"],
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement="dBZ",
+        suggested_display_precision=1,
+        entity_registry_enabled_default=False,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -237,10 +289,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up SMHI sensor platform."""
 
-    coordinator = entry.runtime_data[0]
-    fire_coordinator = entry.runtime_data[1]
+    coordinator = entry.runtime_data.coordinator
+    fire_coordinator = entry.runtime_data.fire_coordinator
+    radar_coordinator = entry.runtime_data.radar_coordinator
     location = entry.data
-    entities: list[SMHIWeatherSensor | SMHIFireSensor] = []
+    entities: list[SMHIWeatherSensor | SMHIFireSensor | SMHIRadarSensor] = []
     entities.extend(
         SMHIWeatherSensor(
             location[CONF_LOCATION][CONF_LATITUDE],
@@ -259,11 +312,20 @@ async def async_setup_entry(
         )
         for description in FIRE_SENSOR_DESCRIPTIONS
     )
+    entities.extend(
+        SMHIRadarSensor(
+            location[CONF_LOCATION][CONF_LATITUDE],
+            location[CONF_LOCATION][CONF_LONGITUDE],
+            coordinator=radar_coordinator,
+            entity_description=description,
+        )
+        for description in RADAR_SENSOR_DESCRIPTIONS
+    )
 
     async_add_entities(entities)
 
 
-class SMHIWeatherSensor(SmhiWeatherEntity, SensorEntity):
+class SMHIWeatherSensor(SmhiEntity[SMHIDataUpdateCoordinator], SensorEntity):
     """Representation of a SMHI Weather Sensor."""
 
     entity_description: SMHIWeatherEntityDescription
@@ -284,13 +346,14 @@ class SMHIWeatherSensor(SmhiWeatherEntity, SensorEntity):
         )
         self._attr_unique_id = f"{latitude}, {longitude}-{entity_description.key}"
 
+    @override
     def update_entity_data(self) -> None:
         """Refresh the entity data."""
         if self.coordinator.data.daily:
             self._attr_native_value = self.entity_description.value_fn(self)
 
 
-class SMHIFireSensor(SmhiFireEntity, SensorEntity):
+class SMHIFireSensor(SmhiEntity[SMHIFireDataUpdateCoordinator], SensorEntity):
     """Representation of a SMHI Weather Sensor."""
 
     entity_description: SMHIFireEntityDescription
@@ -311,7 +374,37 @@ class SMHIFireSensor(SmhiFireEntity, SensorEntity):
         )
         self._attr_unique_id = f"{latitude}, {longitude}-{entity_description.key}"
 
+    @override
     def update_entity_data(self) -> None:
         """Refresh the entity data."""
         if self.coordinator.data.fire_daily:
             self._attr_native_value = self.entity_description.value_fn(self)
+
+
+class SMHIRadarSensor(SmhiEntity[SMHIRadarDataUpdateCoordinator], SensorEntity):
+    """Representation of a SMHI Radar Sensor."""
+
+    entity_description: SMHIRadarEntityDescription
+
+    def __init__(
+        self,
+        latitude: str,
+        longitude: str,
+        coordinator: SMHIRadarDataUpdateCoordinator,
+        entity_description: SMHIRadarEntityDescription,
+    ) -> None:
+        """Initiate SMHI Radar Sensor."""
+        self.entity_description = entity_description
+        super().__init__(
+            latitude,
+            longitude,
+            coordinator,
+        )
+        self._attr_unique_id = f"{latitude}, {longitude}-{entity_description.key}"
+
+    @override
+    def update_entity_data(self) -> None:
+        """Refresh the entity data."""
+        self._attr_native_value = self.entity_description.value_fn(
+            self.coordinator.data
+        )

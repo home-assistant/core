@@ -1,27 +1,31 @@
 """The Nina integration."""
 
-from __future__ import annotations
-
 from typing import Any
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    _LOGGER,
     ALL_MATCH_REGEX,
     CONF_AREA_FILTER,
     CONF_FILTER_CORONA,
     CONF_FILTERS,
     CONF_HEADLINE_FILTER,
+    CONF_MESSAGE_SLOTS,
+    DOMAIN,
+    LOGGER,
     NO_MATCH_REGEX,
 )
 from .coordinator import NinaConfigEntry, NINADataUpdateCoordinator
+from .services import async_setup_services
 
-PLATFORMS: list[str] = [Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> None:
     """Set up platform from a ConfigEntry."""
     coordinator = NINADataUpdateCoordinator(hass, entry)
 
@@ -31,26 +35,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bool
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+
+async def async_setup(hass: HomeAssistant, _: ConfigType) -> bool:
+    """Set up services."""
+    async_setup_services(hass)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> None:
     """Migrate the config to the new format."""
 
     version = entry.version
     minor_version = entry.minor_version
 
-    _LOGGER.debug("Migrating from version %s.%s", version, minor_version)
-    if entry.version > 1:
-        # This means the user has downgraded from a future version
-        return False
+    LOGGER.debug("Migrating from version %s.%s", version, minor_version)
 
-    new_data: dict[str, Any] = {**entry.data, CONF_FILTERS: {}}
+    new_data: dict[str, Any] = {**entry.data}
 
     if version == 1 and minor_version == 1:
         if CONF_HEADLINE_FILTER not in entry.data:
@@ -73,6 +78,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bo
         minor_version = 2
 
     if version == 1 and minor_version == 2:
+        new_data[CONF_FILTERS] = {}
         new_data[CONF_FILTERS][CONF_HEADLINE_FILTER] = entry.data[CONF_HEADLINE_FILTER]
         new_data.pop(CONF_HEADLINE_FILTER, None)
 
@@ -84,5 +90,23 @@ async def async_migrate_entry(hass: HomeAssistant, entry: NinaConfigEntry) -> bo
             data=new_data,
             minor_version=3,
         )
+        minor_version = 3
 
-    return True
+    if version == 1 and minor_version == 3:
+        new_data_options: dict[str, Any] = {}
+
+        if CONF_MESSAGE_SLOTS in entry.data:
+            new_data_options[CONF_MESSAGE_SLOTS] = entry.data[CONF_MESSAGE_SLOTS]
+            new_data.pop(CONF_MESSAGE_SLOTS, None)
+
+        if CONF_FILTERS in entry.data:
+            new_data_options[CONF_FILTERS] = entry.data[CONF_FILTERS]
+            new_data.pop(CONF_FILTERS, None)
+
+        hass.config_entries.async_update_entry(
+            entry,
+            data=new_data,
+            options=new_data_options,
+            version=2,
+            minor_version=1,
+        )

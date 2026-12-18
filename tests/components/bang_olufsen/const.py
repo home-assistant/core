@@ -2,6 +2,13 @@
 
 from ipaddress import IPv4Address, IPv6Address
 
+from mozart_api.const import (
+    MDNS_FRIENDLY_NAME,
+    MDNS_ITEM_NUMBER,
+    MDNS_SERIAL_NUMBER,
+    MDNS_SERVICE_TYPE,
+    MDNS_TYPE_NUMBER,
+)
 from mozart_api.exceptions import ApiException
 from mozart_api.models import (
     Action,
@@ -23,14 +30,7 @@ from mozart_api.models import (
     VolumeState,
 )
 
-from homeassistant.components.bang_olufsen.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ITEM_NUMBER,
-    ATTR_SERIAL_NUMBER,
-    ATTR_TYPE_NUMBER,
-    CONF_BEOLINK_JID,
-    BeoSource,
-)
+from homeassistant.components.bang_olufsen.const import CONF_BEOLINK_JID, BeoSource
 from homeassistant.const import CONF_HOST, CONF_MODEL, CONF_NAME
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -48,33 +48,43 @@ TEST_NAME = f"{TEST_MODEL_BALANCE}-{TEST_SERIAL_NUMBER}"
 TEST_FRIENDLY_NAME = "Living room Balance"
 TEST_TYPE_NUMBER = "1111"
 TEST_ITEM_NUMBER = "1111111"
-TEST_JID_1 = f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}.{TEST_SERIAL_NUMBER}@products.bang-olufsen.com"
-TEST_MEDIA_PLAYER_ENTITY_ID = "media_player.beosound_balance_11111111"
+TEST_JID_1 = (
+    f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}"
+    f".{TEST_SERIAL_NUMBER}@products.bang-olufsen.com"
+)
+TEST_MEDIA_PLAYER_ENTITY_ID = "media_player.living_room_balance"
 
 TEST_FRIENDLY_NAME_2 = "Laundry room Core"
 TEST_SERIAL_NUMBER_2 = "22222222"
 TEST_NAME_2 = f"{TEST_MODEL_CORE}-{TEST_SERIAL_NUMBER_2}"
-TEST_JID_2 = f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}.{TEST_SERIAL_NUMBER_2}@products.bang-olufsen.com"
-TEST_MEDIA_PLAYER_ENTITY_ID_2 = "media_player.beoconnect_core_22222222"
+TEST_JID_2 = (
+    f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}"
+    f".{TEST_SERIAL_NUMBER_2}@products.bang-olufsen.com"
+)
+TEST_MEDIA_PLAYER_ENTITY_ID_2 = "media_player.laundry_room_core"
 TEST_HOST_2 = "192.168.0.2"
 
 TEST_FRIENDLY_NAME_3 = "Bedroom Premiere"
 TEST_SERIAL_NUMBER_3 = "33333333"
 TEST_NAME_3 = f"{TEST_MODEL_PREMIERE}-{TEST_SERIAL_NUMBER_3}"
-TEST_JID_3 = f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}.{TEST_SERIAL_NUMBER_3}@products.bang-olufsen.com"
-TEST_MEDIA_PLAYER_ENTITY_ID_3 = f"media_player.beosound_premiere_{TEST_SERIAL_NUMBER_3}"
+TEST_JID_3 = (
+    f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}"
+    f".{TEST_SERIAL_NUMBER_3}@products.bang-olufsen.com"
+)
+TEST_MEDIA_PLAYER_ENTITY_ID_3 = "media_player.bedroom_premiere"
 TEST_HOST_3 = "192.168.0.3"
 
 TEST_FRIENDLY_NAME_4 = "Lounge room A5"
 TEST_SERIAL_NUMBER_4 = "44444444"
 TEST_NAME_4 = f"{TEST_MODEL_A5}-{TEST_SERIAL_NUMBER_4}"
-TEST_JID_4 = f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}.{TEST_SERIAL_NUMBER_4}@products.bang-olufsen.com"
-TEST_MEDIA_PLAYER_ENTITY_ID_4 = f"media_player.beosound_a5_{TEST_SERIAL_NUMBER_4}"
-TEST_HOST_4 = "192.168.0.4"
-TEST_BATTERY_SENSOR_ENTITY_ID = f"sensor.beosound_a5_{TEST_SERIAL_NUMBER_4}_battery"
-TEST_BATTERY_CHARGING_BINARY_SENSOR_ENTITY_ID = (
-    f"binary_sensor.beosound_a5_{TEST_SERIAL_NUMBER_4}_charging"
+TEST_JID_4 = (
+    f"{TEST_TYPE_NUMBER}.{TEST_ITEM_NUMBER}"
+    f".{TEST_SERIAL_NUMBER_4}@products.bang-olufsen.com"
 )
+TEST_MEDIA_PLAYER_ENTITY_ID_4 = "media_player.lounge_room_a5"
+TEST_HOST_4 = "192.168.0.4"
+TEST_BATTERY_SENSOR_ENTITY_ID = "sensor.lounge_room_a5_battery"
+TEST_BATTERY_CHARGING_BINARY_SENSOR_ENTITY_ID = "binary_sensor.lounge_room_a5_charging"
 
 # Beoremote One
 TEST_REMOTE_SERIAL = "55555555"
@@ -85,11 +95,10 @@ TEST_REMOTE_KEY_EVENT_ENTITY_ID = "event.beoremote_one_55555555_11111111_control
 TEST_REMOTE_BATTERY_LEVEL_SENSOR_ENTITY_ID = (
     "sensor.beoremote_one_55555555_11111111_battery"
 )
-TEST_BUTTON_EVENT_ENTITY_ID = "event.beosound_balance_11111111_play_pause"
+TEST_BUTTON_EVENT_ENTITY_ID = "event.living_room_balance_play_pause"
 
 TEST_HOSTNAME_ZEROCONF = TEST_NAME.replace(" ", "-") + ".local."
-TEST_TYPE_ZEROCONF = "_bangolufsen._tcp.local."
-TEST_NAME_ZEROCONF = TEST_NAME.replace(" ", "-") + "." + TEST_TYPE_ZEROCONF
+TEST_NAME_ZEROCONF = TEST_NAME.replace(" ", "-") + "." + MDNS_SERVICE_TYPE
 
 TEST_DATA_USER = {CONF_HOST: TEST_HOST, CONF_MODEL: TEST_MODEL_BALANCE}
 TEST_DATA_USER_INVALID = {CONF_HOST: TEST_HOST_INVALID, CONF_MODEL: TEST_MODEL_BALANCE}
@@ -99,27 +108,27 @@ TEST_DATA_CREATE_ENTRY = {
     CONF_HOST: TEST_HOST,
     CONF_MODEL: TEST_MODEL_BALANCE,
     CONF_BEOLINK_JID: TEST_JID_1,
-    CONF_NAME: TEST_NAME,
+    CONF_NAME: TEST_FRIENDLY_NAME,
 }
 TEST_DATA_CREATE_ENTRY_2 = {
     CONF_HOST: TEST_HOST_2,
     CONF_MODEL: TEST_MODEL_CORE,
     CONF_BEOLINK_JID: TEST_JID_2,
-    CONF_NAME: TEST_NAME_2,
+    CONF_NAME: TEST_FRIENDLY_NAME_2,
 }
 
 TEST_DATA_CREATE_ENTRY_3 = {
     CONF_HOST: TEST_HOST_3,
     CONF_MODEL: TEST_MODEL_PREMIERE,
     CONF_BEOLINK_JID: TEST_JID_3,
-    CONF_NAME: TEST_NAME_3,
+    CONF_NAME: TEST_FRIENDLY_NAME_3,
 }
 
 TEST_DATA_CREATE_ENTRY_4 = {
     CONF_HOST: TEST_HOST_4,
     CONF_MODEL: TEST_MODEL_A5,
     CONF_BEOLINK_JID: TEST_JID_4,
-    CONF_NAME: TEST_NAME_4,
+    CONF_NAME: TEST_FRIENDLY_NAME_4,
 }
 
 TEST_DATA_ZEROCONF = ZeroconfServiceInfo(
@@ -127,13 +136,13 @@ TEST_DATA_ZEROCONF = ZeroconfServiceInfo(
     ip_addresses=[IPv4Address(TEST_HOST)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
     properties={
-        ATTR_FRIENDLY_NAME: TEST_FRIENDLY_NAME,
-        ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER,
-        ATTR_TYPE_NUMBER: TEST_TYPE_NUMBER,
-        ATTR_ITEM_NUMBER: TEST_ITEM_NUMBER,
+        MDNS_FRIENDLY_NAME.decode(): TEST_FRIENDLY_NAME,
+        MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER,
+        MDNS_TYPE_NUMBER.decode(): TEST_TYPE_NUMBER,
+        MDNS_ITEM_NUMBER.decode(): TEST_ITEM_NUMBER,
     },
 )
 
@@ -142,9 +151,9 @@ TEST_DATA_ZEROCONF_NOT_MOZART = ZeroconfServiceInfo(
     ip_addresses=[IPv4Address(TEST_HOST)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
-    properties={ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER},
+    properties={MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER},
 )
 
 TEST_DATA_ZEROCONF_IPV6 = ZeroconfServiceInfo(
@@ -152,13 +161,13 @@ TEST_DATA_ZEROCONF_IPV6 = ZeroconfServiceInfo(
     ip_addresses=[IPv6Address(TEST_HOST_IPV6)],
     port=80,
     hostname=TEST_HOSTNAME_ZEROCONF,
-    type=TEST_TYPE_ZEROCONF,
+    type=MDNS_SERVICE_TYPE,
     name=TEST_NAME_ZEROCONF,
     properties={
-        ATTR_FRIENDLY_NAME: TEST_FRIENDLY_NAME,
-        ATTR_SERIAL_NUMBER: TEST_SERIAL_NUMBER,
-        ATTR_TYPE_NUMBER: TEST_TYPE_NUMBER,
-        ATTR_ITEM_NUMBER: TEST_ITEM_NUMBER,
+        MDNS_FRIENDLY_NAME.decode(): TEST_FRIENDLY_NAME,
+        MDNS_SERIAL_NUMBER.decode(): TEST_SERIAL_NUMBER,
+        MDNS_TYPE_NUMBER.decode(): TEST_TYPE_NUMBER,
+        MDNS_ITEM_NUMBER.decode(): TEST_ITEM_NUMBER,
     },
 )
 
@@ -193,7 +202,7 @@ TEST_PLAYBACK_METADATA_VIDEO = PlaybackContentMetadata(
     title="HDMI A",
     source_internal_id="hdmi_1",
     output_channel_processing="TrueImage",
-    output_Channels="5.0.2",
+    output_channels="5.0.2",
 )
 TEST_PLAYBACK_ERROR = PlaybackError(error="Test error")
 TEST_PLAYBACK_PROGRESS = PlaybackProgress(progress=123)

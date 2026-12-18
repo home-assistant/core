@@ -1,11 +1,9 @@
 """Binary Sensor platform for Tesla Fleet integration."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import chain
-from typing import cast
+from typing import cast, override
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -220,18 +218,16 @@ class TeslaFleetVehicleBinarySensorEntity(TeslaFleetVehicleEntity, BinarySensorE
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the binary sensor."""
 
-        if self.coordinator.updated_once:
-            if self._value is None:
-                self._attr_available = False
-                self._attr_is_on = None
-            else:
-                self._attr_available = True
-                self._attr_is_on = self.entity_description.is_on(self._value)
-        else:
+        if self._value is None:
+            self._attr_available = False
             self._attr_is_on = None
+        else:
+            self._attr_available = True
+            self._attr_is_on = self.entity_description.is_on(self._value)
 
 
 class TeslaFleetEnergyLiveBinarySensorEntity(
@@ -250,6 +246,7 @@ class TeslaFleetEnergyLiveBinarySensorEntity(
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the binary sensor."""
         self._attr_is_on = self._value
@@ -271,6 +268,7 @@ class TeslaFleetEnergyInfoBinarySensorEntity(
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the binary sensor."""
         self._attr_is_on = self._value

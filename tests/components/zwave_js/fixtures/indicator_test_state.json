@@ -13,7 +13,7 @@
   "productType": 28672,
   "firmwareVersion": "10.0.1",
   "zwavePlusVersion": 2,
-  "location": "**REDACTED**",
+  "location": "",
   "deviceConfig": {
     "filename": "/usr/src/app/store/.config-db/devices/0x027a/zen72.json",
     "isEmbedded": true,
@@ -94,7 +94,7 @@
         "type": "number",
         "readable": true,
         "writeable": false,
-        "description": "Tests non-writeable Indicator CC number gets created as a sensor entity",
+        "description": "Tests read-only Indicator CC number gets no entity",
         "label": "Sensor",
         "ccSpecific": {
           "indicatorId": 80,

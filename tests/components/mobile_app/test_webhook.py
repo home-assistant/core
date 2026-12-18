@@ -11,9 +11,23 @@ from aiohttp.test_utils import TestClient
 from nacl.encoding import Base64Encoder
 from nacl.secret import SecretBox
 import pytest
+from pytest_homeassistant.common import (
+    MockUser,
+    async_capture_events,
+    async_mock_service,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.camera import CameraEntityFeature
-from homeassistant.components.mobile_app.const import CONF_SECRET, DATA_DEVICES, DOMAIN
+from homeassistant.components.mobile_app.const import (
+    CONF_SECRET,
+    DATA_DELETED_IDS,
+    DATA_DEVICES,
+    DOMAIN,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    STORAGE_VERSION_MINOR,
+)
 from homeassistant.components.tag import EVENT_TAG_SCANNED
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
 from homeassistant.const import (
@@ -24,12 +38,15 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    instance_id,
+)
 from homeassistant.setup import async_setup_component
 
 from .const import CALL_SERVICE, FIRE_EVENT, REGISTER_CLEARTEXT, RENDER_TEMPLATE, UPDATE
 
-from tests.common import MockUser, async_capture_events, async_mock_service
 from tests.components.conversation import MockAgent
 
 
@@ -119,7 +136,10 @@ async def test_webhook_handle_render_template(
         "one": "Hello world",
         "two": {"error": "TypeError: object of type 'datetime.datetime' has no len()"},
         "three": {
-            "error": "TemplateSyntaxError: expected token 'end of print statement', got 'integer'"
+            "error": (
+                "TemplateSyntaxError: expected token"
+                " 'end of print statement', got 'integer'"
+            )
         },
     }
 
@@ -294,6 +314,7 @@ async def test_webhook_handle_get_config(
         "longitude": hass_config["longitude"],
         "elevation": hass_config["elevation"],
         "hass_device_id": device.id,
+        "instance_id": await instance_id.async_get(hass),
         "unit_system": hass_config["unit_system"],
         "location_name": hass_config["location_name"],
         "time_zone": hass_config["time_zone"],
@@ -383,7 +404,7 @@ async def test_webhook_handle_get_config_with_cloudhook_local_only_user(
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
 ) -> None:
-    """Test get_config doesn't return cloudhook_url or remote_ui_url for local_only users."""
+    """Test get_config omits cloudhook/remote_ui_url for local users."""
     hass_admin_user.local_only = True
 
     webhook_id = create_registrations[1]["webhook_id"]
@@ -738,6 +759,34 @@ async def test_webhook_update_location_with_gps_without_accuracy(
     assert state.state == STATE_UNKNOWN
 
 
+async def test_webhook_update_location_preserves_float_gps_accuracy(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that sub-meter ``gps_accuracy`` is not floored to an integer.
+
+    Android's fused location provider reports accuracy as a float in metres.
+    The zone-containment predicate (``zone_dist - zone_radius < accuracy``)
+    can flip its result over a sub-metre difference at zone boundaries -
+    so flooring 6.938 to 6 has been observed to drop inner-zone transitions
+    in nested same-centre zones, with no automatic retry.
+    """
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json={
+            "type": "update_location",
+            "data": {"gps": [1, 2], "gps_accuracy": 6.938},
+        },
+    )
+
+    assert resp.status == HTTPStatus.OK
+
+    state = hass.states.get("device_tracker.test_1_2")
+    assert state is not None
+    assert state.attributes["gps_accuracy"] == 6.938
+
+
 async def test_webhook_update_location_with_location_name(
     hass: HomeAssistant,
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
@@ -800,6 +849,99 @@ async def test_webhook_update_location_with_location_name(
 
     state = hass.states.get("device_tracker.test_1_2")
     assert state.state == STATE_NOT_HOME
+
+
+async def test_webhook_update_location_with_in_zones(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that in_zones can be set via the update_location webhook."""
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            ZONE_DOMAIN: [
+                {
+                    "name": "zone_name",
+                    "latitude": 1.23,
+                    "longitude": -4.56,
+                    "radius": 200,
+                    "icon": "mdi:test-tube",
+                },
+            ]
+        },
+    ):
+        await hass.services.async_call(ZONE_DOMAIN, "reload", blocking=True)
+
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json={
+            "type": "update_location",
+            "data": {"in_zones": ["zone.zone_name"]},
+        },
+    )
+
+    assert resp.status == HTTPStatus.OK
+
+    state = hass.states.get("device_tracker.test_1_2")
+    assert state is not None
+    assert state.state == "zone_name"
+    assert state.attributes["in_zones"] == ["zone.zone_name"]
+
+    # Empty list reports not_home
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json={
+            "type": "update_location",
+            "data": {"in_zones": []},
+        },
+    )
+
+    assert resp.status == HTTPStatus.OK
+
+    state = hass.states.get("device_tracker.test_1_2")
+    assert state is not None
+    assert state.state == STATE_NOT_HOME
+    assert state.attributes["in_zones"] == []
+
+
+async def test_webhook_update_location_in_zones_rejects_non_zone_entity(
+    hass: HomeAssistant,
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that in_zones rejects entity_ids outside the zone domain."""
+    # First, set a valid state so we can verify it isn't overwritten by the
+    # rejected payload.
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json={
+            "type": "update_location",
+            "data": {"location_name": STATE_HOME},
+        },
+    )
+    assert resp.status == HTTPStatus.OK
+    state = hass.states.get("device_tracker.test_1_2")
+    assert state is not None
+    assert state.state == STATE_HOME
+
+    # Send a payload with an invalid in_zones entry; the webhook responds OK
+    # but the payload is dropped.
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json={
+            "type": "update_location",
+            "data": {"in_zones": ["sensor.not_a_zone"]},
+        },
+    )
+    assert resp.status == HTTPStatus.OK
+    assert "Received invalid webhook payload" in caplog.text
+
+    state = hass.states.get("device_tracker.test_1_2")
+    assert state is not None
+    assert state.state == STATE_HOME
 
 
 async def test_webhook_enable_encryption(
@@ -940,7 +1082,7 @@ async def test_webhook_camera_stream_stream_available_but_errors(
     create_registrations: tuple[dict[str, Any], dict[str, Any]],
     webhook_client: TestClient,
 ) -> None:
-    """Test fetching camera stream URLs for an HLS/stream-supporting camera but that streaming errors."""
+    """Test fetching camera stream URLs when streaming errors."""
     hass.states.async_set(
         "camera.stream_camera",
         "idle",
@@ -974,7 +1116,9 @@ async def test_webhook_handle_scan_tag(
     webhook_client: TestClient,
 ) -> None:
     """Test that we can scan tags."""
-    device = device_registry.async_get_device(identifiers={(DOMAIN, "mock-device-id")})
+    [device] = device_registry.async_get_devices(
+        identifiers={(DOMAIN, "mock-device-id")}
+    )
     assert device is not None
 
     events = async_capture_events(hass, EVENT_TAG_SCANNED)
@@ -1275,3 +1419,125 @@ async def test_sending_sensor_state(
     state = hass.states.get("sensor.test_1_battery_health")
     assert state is not None
     assert state.state == "okay-ish"
+
+
+async def test_webhook_deleted_webhook_id(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test that a deleted webhook ID is gone."""
+    hass_storage[STORAGE_KEY] = {
+        "key": STORAGE_KEY,
+        "version": STORAGE_VERSION,
+        "minor_version": STORAGE_VERSION_MINOR,
+        "data": {DATA_DELETED_IDS: ["deleted-webhook-id"], "live_activity_tokens": {}},
+    }
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    client = await hass_client()
+
+    resp = await client.post("/api/webhook/deleted-webhook-id", json=RENDER_TEMPLATE)
+
+    assert resp.status == HTTPStatus.GONE
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"data": {}}, id="missing_type"),
+        pytest.param({"type": "unknown_type", "data": {}}, id="unknown_type"),
+    ],
+)
+async def test_webhook_invalid_request_ignored(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    payload: dict[str, Any],
+) -> None:
+    """Test that invalid webhook requests are ignored."""
+    resp = await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}", json=payload
+    )
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {}
+
+
+async def test_webhook_handle_call_service_error(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failing service call is logged."""
+    await webhook_client.post(
+        f"/api/webhook/{create_registrations[1]['webhook_id']}",
+        json=CALL_SERVICE,
+    )
+
+    assert (
+        "Error when calling service during mobile_app webhook (device name: Test 1)"
+        in caplog.text
+    )
+
+
+async def test_webhook_enable_encryption_already_enabled(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that encryption cannot be enabled twice."""
+    registration = create_registrations[0]
+
+    resp = await webhook_client.post(
+        f"/api/webhook/{registration['webhook_id']}",
+        json={
+            "type": "enable_encryption",
+            "encrypted": True,
+            "encrypted_data": encrypt_payload(registration["secret"], {}),
+        },
+    )
+
+    assert resp.status == HTTPStatus.BAD_REQUEST
+    assert await resp.json() == {
+        "success": False,
+        "error": {
+            "code": "encryption_already_enabled",
+            "message": "Encryption already enabled",
+        },
+    }
+
+
+async def test_webhook_update_sensor_states_invalid_sensor(
+    create_registrations: tuple[dict[str, Any], dict[str, Any]],
+    webhook_client: TestClient,
+) -> None:
+    """Test that an invalid sensor update is reported."""
+    webhook_url = f"/api/webhook/{create_registrations[1]['webhook_id']}"
+
+    reg_resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "register_sensor",
+            "data": {
+                "name": "Battery State",
+                "state": 100,
+                "type": "sensor",
+                "unique_id": "abcd",
+            },
+        },
+    )
+    assert reg_resp.status == HTTPStatus.CREATED
+
+    resp = await webhook_client.post(
+        webhook_url,
+        json={
+            "type": "update_sensor_states",
+            "data": [{"state": [50], "type": "sensor", "unique_id": "abcd"}],
+        },
+    )
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {
+        "abcd": {
+            "success": False,
+            "error": {"code": "invalid_format", "message": ANY},
+        }
+    }

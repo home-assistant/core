@@ -2,7 +2,7 @@
 
 import logging
 
-from opendata_transport import OpendataTransport
+from opendata_transport import OpendataTransport, OpendataTransportStationboard
 from opendata_transport.exceptions import (
     OpendataTransportConnectionError,
     OpendataTransportError,
@@ -22,9 +22,11 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     CONF_DESTINATION,
     CONF_START,
+    CONF_STATIONS,
     CONF_TIME_FIXED,
     CONF_TIME_OFFSET,
     CONF_TIME_STATION,
+    CONF_TRANSPORTATIONS,
     CONF_VIA,
     DEFAULT_TIME_STATION,
     DOMAIN,
@@ -33,6 +35,7 @@ from .const import (
 from .coordinator import (
     SwissPublicTransportConfigEntry,
     SwissPublicTransportDataUpdateCoordinator,
+    SwissPublicTransportStationboardDataUpdateCoordinator,
 )
 from .helper import offset_opendata, unique_id_from_config
 from .services import async_setup_services
@@ -53,8 +56,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: SwissPublicTransportConfigEntry
-) -> bool:
+) -> None:
     """Set up Swiss public transport from a config entry."""
+    coordinator: (
+        SwissPublicTransportDataUpdateCoordinator
+        | SwissPublicTransportStationboardDataUpdateCoordinator
+    )
+    if CONF_STATIONS in entry.data:
+        coordinator = SwissPublicTransportStationboardDataUpdateCoordinator(
+            hass,
+            entry,
+            OpendataTransportStationboard(
+                entry.data[CONF_STATIONS], async_get_clientsession(hass)
+            ),
+        )
+    else:
+        coordinator = await _async_get_connection_coordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def _async_get_connection_coordinator(
+    hass: HomeAssistant, entry: SwissPublicTransportConfigEntry
+) -> SwissPublicTransportDataUpdateCoordinator:
+    """Validate a connection config entry and return its coordinator."""
     config = entry.data
 
     start = config[CONF_START]
@@ -70,6 +97,7 @@ async def async_setup_entry(
         via=config.get(CONF_VIA),
         time=config.get(CONF_TIME_FIXED),
         isArrivalTime=config.get(CONF_TIME_STATION, DEFAULT_TIME_STATION) == "arrival",
+        transportations=config.get(CONF_TRANSPORTATIONS),
     )
     if time_offset:
         offset_opendata(opendata, time_offset)
@@ -90,38 +118,27 @@ async def async_setup_entry(
             translation_domain=DOMAIN,
             translation_key="invalid_data",
             translation_placeholders={
-                **PLACEHOLDERS,
+                "stationboard_url": PLACEHOLDERS["stationboard_url"],
                 "config_title": entry.title,
                 "error": str(e),
             },
         ) from e
 
-    coordinator = SwissPublicTransportDataUpdateCoordinator(
-        hass, entry, opendata, time_offset
-    )
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
+    return SwissPublicTransportDataUpdateCoordinator(hass, entry, opendata, time_offset)
 
 
 async def async_unload_entry(
     hass: HomeAssistant, entry: SwissPublicTransportConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: SwissPublicTransportConfigEntry
-) -> bool:
+) -> None:
     """Migrate config entry."""
     _LOGGER.debug("Migrating from version %s", config_entry.version)
-
-    if config_entry.version > 3:
-        # This means the user has downgraded from a future version
-        return False
 
     if config_entry.version == 1 and config_entry.minor_version == 1:
         # Remove wrongly registered devices and entries
@@ -132,9 +149,7 @@ async def async_migrate_entry(
             device_registry, config_entry_id=config_entry.entry_id
         )
         for dev in device_entries:
-            device_registry.async_update_device(
-                dev.id, remove_config_entry_id=config_entry.entry_id
-            )
+            device_registry.async_remove_device(dev.id)
 
         entity_id = entity_registry.async_get_entity_id(
             Platform.SENSOR, DOMAIN, "None_departure"
@@ -145,7 +160,8 @@ async def async_migrate_entry(
                 new_unique_id=f"{new_unique_id}_departure",
             )
             _LOGGER.debug(
-                "Faulty entity with unique_id 'None_departure' migrated to new unique_id '%s'",
+                "Faulty entity with unique_id 'None_departure'"
+                " migrated to new unique_id '%s'",
                 f"{new_unique_id}_departure",
             )
 
@@ -155,7 +171,9 @@ async def async_migrate_entry(
         )
 
     if config_entry.version < 3:
-        # Via stations and time/offset settings now available, which are not backwards compatible if used, changes unique id
+        # Via stations and time/offset settings now available,
+        # which are not backwards compatible if used,
+        # changes unique id
         hass.config_entries.async_update_entry(config_entry, version=3, minor_version=1)
 
     _LOGGER.debug(
@@ -163,5 +181,3 @@ async def async_migrate_entry(
         config_entry.version,
         config_entry.minor_version,
     )
-
-    return True

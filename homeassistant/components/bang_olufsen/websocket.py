@@ -1,10 +1,9 @@
 """Update coordinator and WebSocket listener(s) for the Bang & Olufsen integration."""
 
-from __future__ import annotations
-
 import logging
 from typing import TYPE_CHECKING
 
+from mozart_api.const import BaseWebSocketResponse, WebSocketEventTypes
 from mozart_api.models import (
     BatteryState,
     BeoRemoteButton,
@@ -19,13 +18,11 @@ from mozart_api.models import (
     VolumeState,
     WebsocketNotificationTag,
 )
-from mozart_api.mozart_client import BaseWebSocketResponse, MozartClient
+from mozart_api.mozart_client import MozartClient
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.util.enum import try_parse_enum
 
 from .const import (
     BEO_WEBSOCKET_EVENT,
@@ -33,10 +30,13 @@ from .const import (
     DOMAIN,
     EVENT_TRANSLATION_MAP,
     BeoModel,
-    WebsocketNotification,
+    WebsocketSubNotification,
 )
 from .entity import BeoBase
 from .util import get_device, get_remotes
+
+if TYPE_CHECKING:
+    from . import BeoConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,14 +45,14 @@ class BeoWebsocket(BeoBase):
     """The WebSocket listeners."""
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, client: MozartClient
+        self, hass: HomeAssistant, entry: BeoConfigEntry, client: MozartClient
     ) -> None:
         """Initialize the WebSocket listeners."""
 
         BeoBase.__init__(self, entry, client)
 
         self.hass = hass
-        self._device = get_device(hass, self._unique_id)
+        self._device = get_device(hass, self._unique_id, self.entry.entry_id)
 
         # WebSocket callbacks
         self._client.get_notification_notifications(self.on_notification_notification)
@@ -113,7 +113,7 @@ class BeoWebsocket(BeoBase):
         """Send active_listening_mode dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.ACTIVE_LISTENING_MODE}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.ACTIVE_LISTENING_MODE}",
             notification,
         )
 
@@ -121,7 +121,7 @@ class BeoWebsocket(BeoBase):
         """Send battery dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BATTERY}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BATTERY}",
             notification,
         )
 
@@ -133,7 +133,7 @@ class BeoWebsocket(BeoBase):
         # Send to event entity
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BEO_REMOTE_BUTTON}_{notification.key}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BEO_REMOTE_BUTTON}_{notification.key}",
             EVENT_TRANSLATION_MAP[notification.type],
         )
 
@@ -146,7 +146,7 @@ class BeoWebsocket(BeoBase):
         # Send to event entity
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BUTTON}_{notification.button}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BUTTON}_{notification.button}",
             EVENT_TRANSLATION_MAP[notification.state],
         )
 
@@ -154,38 +154,39 @@ class BeoWebsocket(BeoBase):
         self, notification: WebsocketNotificationTag
     ) -> None:
         """Send notification dispatch."""
-        # Try to match the notification type with available WebsocketNotification members
-        notification_type = try_parse_enum(WebsocketNotification, notification.value)
+        notification_type = notification.value
 
         if notification_type in (
-            WebsocketNotification.BEOLINK_PEERS,
-            WebsocketNotification.BEOLINK_LISTENERS,
-            WebsocketNotification.BEOLINK_AVAILABLE_LISTENERS,
+            WebsocketSubNotification.BEOLINK_PEERS,
+            WebsocketSubNotification.BEOLINK_LISTENERS,
+            WebsocketSubNotification.BEOLINK_AVAILABLE_LISTENERS,
         ):
             async_dispatcher_send(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BEOLINK}",
+                f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.BEOLINK}",
             )
-        elif notification_type is WebsocketNotification.CONFIGURATION:
+        elif notification_type == WebsocketSubNotification.CONFIGURATION:
             async_dispatcher_send(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.CONFIGURATION}",
+                f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.CONFIGURATION}",
             )
-        elif notification_type is WebsocketNotification.REMOTE_MENU_CHANGED:
+        elif notification_type == WebsocketSubNotification.REMOTE_MENU_CHANGED:
             async_dispatcher_send(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.REMOTE_MENU_CHANGED}",
+                f"{DOMAIN}_{self._unique_id}_{WebsocketSubNotification.REMOTE_MENU_CHANGED}",
             )
 
-        # This notification is triggered by a remote pairing, unpairing and connecting to a device
-        # So the current remote devices have to be compared to available remotes to determine action
-        elif notification_type is WebsocketNotification.REMOTE_CONTROL_DEVICES:
+        # This notification is triggered by a remote pairing,
+        # unpairing and connecting to a device.
+        # So the current remote devices have to be compared
+        # to available remotes to determine action
+        elif notification_type == WebsocketSubNotification.REMOTE_CONTROL_DEVICES:
             device_registry = dr.async_get(self.hass)
             # Get remote devices connected to the device from Home Assistant
             device_serial_numbers = [
                 device.serial_number
-                for device in device_registry.devices.get_devices_for_config_entry_id(
-                    self.entry.entry_id
+                for device in dr.async_entries_for_config_entry(
+                    device_registry, self.entry.entry_id
                 )
                 if device.serial_number is not None
                 and device.model == BeoModel.BEOREMOTE_ONE
@@ -199,7 +200,9 @@ class BeoWebsocket(BeoBase):
             # Check if number of remote devices correspond to number of paired remotes
             if len(remote_serial_numbers) != len(device_serial_numbers):
                 _LOGGER.info(
-                    "A Beoremote One has been paired or unpaired to %s. Reloading config entry to add device and entities",
+                    "A Beoremote One has been paired or unpaired"
+                    " to %s. Reloading config entry to add"
+                    " device and entities",
                     self.entry.title,
                 )
                 self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
@@ -208,7 +211,7 @@ class BeoWebsocket(BeoBase):
         """Send playback_error dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.PLAYBACK_ERROR}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.PLAYBACK_ERROR}",
             notification,
         )
 
@@ -218,7 +221,7 @@ class BeoWebsocket(BeoBase):
         """Send playback_metadata dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.PLAYBACK_METADATA}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.PLAYBACK_METADATA}",
             notification,
         )
 
@@ -226,7 +229,7 @@ class BeoWebsocket(BeoBase):
         """Send playback_progress dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.PLAYBACK_PROGRESS}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.PLAYBACK_PROGRESS}",
             notification,
         )
 
@@ -234,7 +237,7 @@ class BeoWebsocket(BeoBase):
         """Send playback_state dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.PLAYBACK_STATE}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.PLAYBACK_STATE}",
             notification,
         )
 
@@ -242,7 +245,7 @@ class BeoWebsocket(BeoBase):
         """Send playback_source dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.PLAYBACK_SOURCE}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.PLAYBACK_SOURCE}",
             notification,
         )
 
@@ -250,7 +253,7 @@ class BeoWebsocket(BeoBase):
         """Send source_change dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.SOURCE_CHANGE}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.SOURCE_CHANGE}",
             notification,
         )
 
@@ -258,7 +261,7 @@ class BeoWebsocket(BeoBase):
         """Send volume dispatch."""
         async_dispatcher_send(
             self.hass,
-            f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.VOLUME}",
+            f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.VOLUME}",
             notification,
         )
 

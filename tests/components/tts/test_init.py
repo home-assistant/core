@@ -1,32 +1,57 @@
 """The tests for the TTS component."""
 
 import asyncio
+from collections.abc import AsyncGenerator, Callable
+import errno
 from http import HTTPStatus
 import io
+import os
 from pathlib import Path
 import tempfile
+import time
+from types import ModuleType
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 import wave
 
 from freezegun.api import FrozenDateTimeFactory
+import mutagen
+from mutagen.id3 import TIT2, TPE1, Encoding
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    async_fire_time_changed,
+    async_mock_service,
+    import_and_test_deprecated_constant_enum,
+    load_fixture_bytes,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from homeassistant.components import ffmpeg, tts
+from homeassistant.components import tts
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ANNOUNCE,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaType,
 )
+from homeassistant.components.tts import (
+    DOMAIN,
+    TextToSpeechCommonOption,
+    TextToSpeechService,
+)
+from homeassistant.components.tts.const import (
+    DEFAULT_TIME_MEMORY,
+    TextToSpeechServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, TargetKey
+from homeassistant.core import HomeAssistant, ServiceCall, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+from homeassistant.util.async_ import run_callback_threadsafe
 
 from .common import (
     DEFAULT_LANG,
@@ -42,10 +67,12 @@ from .common import (
     retrieve_media,
 )
 
-from tests.common import MockModule, async_mock_service, mock_integration, mock_platform
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
-
 ORIG_WRITE_TAGS = tts.SpeechManager.write_tags
+
+
+async def get_stream_data(stream: tts.ResultStream) -> bytes:
+    """Get all data of a result stream."""
+    return b"".join([chunk async for chunk in stream.async_stream_result()])
 
 
 async def test_config_entry_unload(
@@ -65,7 +92,7 @@ async def test_config_entry_unload(
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     now = dt_util.utcnow()
     freezer.move_to(now)
@@ -73,16 +100,20 @@ async def test_config_entry_unload(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: entity_id,
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is someone at the door.",
+            TargetKey.ENTITY_ID: entity_id,
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
         },
         blocking=True,
     )
     assert len(calls) == 1
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
     await hass.async_block_till_done()
@@ -127,8 +158,8 @@ async def test_setup_component_no_access_cache_folder(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -136,9 +167,9 @@ async def test_setup_component_no_access_cache_folder(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -154,7 +185,7 @@ async def test_service(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -167,15 +198,21 @@ async def test_service(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert len(calls) == 1
-        assert calls[0].data[ATTR_MEDIA_ANNOUNCE] is True
-        assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+        assert calls[0].data[MediaPlayerServiceArgument.ANNOUNCE] is True
+        assert (
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE]
+            == MediaType.MUSIC
+        )
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
             mock_tts_cache_dir
-            / f"42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_{expected_url_suffix}.mp3"
+            / (
+                "42f18378fd4393d18c8dd11d03fa9563c1e54491"
+                f"_en-us_-_{expected_url_suffix}.mp3"
+            )
         ).is_file()
 
 
@@ -190,8 +227,8 @@ async def test_service(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -199,9 +236,9 @@ async def test_service(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -217,7 +254,7 @@ async def test_service_default_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with default language and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -226,13 +263,15 @@ async def test_service_default_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -254,8 +293,8 @@ async def test_service_default_language(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -263,9 +302,9 @@ async def test_service_default_language(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -281,7 +320,7 @@ async def test_service_default_special_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with default special language and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -290,18 +329,23 @@ async def test_service_default_special_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
             mock_tts_cache_dir
-            / f"42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_{expected_url_suffix}.mp3"
+            / (
+                "42f18378fd4393d18c8dd11d03fa9563c1e54491"
+                f"_en-us_-_{expected_url_suffix}.mp3"
+            )
         ).is_file()
 
 
@@ -312,9 +356,9 @@ async def test_service_default_special_language(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
             },
             "test",
         ),
@@ -322,10 +366,10 @@ async def test_service_default_special_language(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
             },
             "tts.test",
         ),
@@ -341,7 +385,7 @@ async def test_service_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with language."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -350,18 +394,23 @@ async def test_service_language(
         blocking=True,
     )
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
             mock_tts_cache_dir
-            / f"42f18378fd4393d18c8dd11d03fa9563c1e54491_de-de_-_{expected_url_suffix}.mp3"
+            / (
+                "42f18378fd4393d18c8dd11d03fa9563c1e54491"
+                f"_de-de_-_{expected_url_suffix}.mp3"
+            )
         ).is_file()
 
 
@@ -372,9 +421,9 @@ async def test_service_language(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "lang",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "lang",
             },
             "test",
         ),
@@ -382,10 +431,10 @@ async def test_service_language(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "lang",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "lang",
             },
             "tts.test",
         ),
@@ -401,9 +450,9 @@ async def test_service_wrong_language(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError, match="Language lang is not supported"):
         await hass.services.async_call(
             tts.DOMAIN,
             tts_service,
@@ -424,10 +473,10 @@ async def test_service_wrong_language(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"voice": "alex", "age": 5},
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"voice": "alex", "age": 5},
             },
             "test",
         ),
@@ -435,11 +484,11 @@ async def test_service_wrong_language(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"voice": "alex", "age": 5},
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"voice": "alex", "age": 5},
             },
             "tts.test",
         ),
@@ -455,7 +504,7 @@ async def test_service_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -466,13 +515,15 @@ async def test_service_options(
     opt_hash = tts._hash_options({"voice": "alex", "age": 5})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -510,9 +561,9 @@ class MockEntityWithDefaults(MockTTSEntity):
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
             },
             "test",
         ),
@@ -520,10 +571,10 @@ class MockEntityWithDefaults(MockTTSEntity):
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
             },
             "tts.test",
         ),
@@ -539,7 +590,7 @@ async def test_service_default_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with default options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -550,13 +601,15 @@ async def test_service_default_options(
     opt_hash = tts._hash_options({"voice": "alex"})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -579,10 +632,10 @@ async def test_service_default_options(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"age": 5},
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"age": 5},
             },
             "test",
         ),
@@ -590,11 +643,11 @@ async def test_service_default_options(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"age": 5},
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"age": 5},
             },
             "tts.test",
         ),
@@ -613,7 +666,7 @@ async def test_merge_default_service_options(
 
     This tests merging default and user provided options.
     """
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -624,13 +677,15 @@ async def test_merge_default_service_options(
     opt_hash = tts._hash_options({"voice": "alex", "age": 5})
 
     assert len(calls) == 1
-    assert calls[0].data[ATTR_MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    assert (
+        calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE] == MediaType.MUSIC
+    )
 
     with patch(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done(wait_background_tasks=True)
         assert (
@@ -649,10 +704,10 @@ async def test_merge_default_service_options(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"speed": 1},
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"speed": 1},
             },
             "test",
         ),
@@ -660,11 +715,11 @@ async def test_merge_default_service_options(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_LANGUAGE: "de_DE",
-                tts.ATTR_OPTIONS: {"speed": 1},
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.LANGUAGE: "de_DE",
+                TextToSpeechServiceArgument.OPTIONS: {"speed": 1},
             },
             "tts.test",
         ),
@@ -680,9 +735,9 @@ async def test_service_wrong_options(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service with wrong options."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError, match="Unsupported options: "):
         await hass.services.async_call(
             tts.DOMAIN,
             tts_service,
@@ -709,8 +764,8 @@ async def test_service_wrong_options(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -718,9 +773,9 @@ async def test_service_wrong_options(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -736,7 +791,7 @@ async def test_service_clear_cache(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service clear cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -746,7 +801,9 @@ async def test_service_clear_cache(
     )
     # To make sure the file is persisted
     assert len(calls) == 1
-    await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done(wait_background_tasks=True)
     assert (
         mock_tts_cache_dir
@@ -754,13 +811,147 @@ async def test_service_clear_cache(
     ).is_file()
 
     await hass.services.async_call(
-        tts.DOMAIN, tts.SERVICE_CLEAR_CACHE, {}, blocking=True
+        tts.DOMAIN, TextToSpeechService.CLEAR_CACHE, {}, blocking=True
     )
 
     assert not (
         mock_tts_cache_dir
         / f"42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_{expected_url_suffix}.mp3"
     ).is_file()
+
+
+def _cache_file_name(key: int) -> str:
+    """Return a file name that matches the TTS cache file pattern."""
+    return f"{key:040x}_en-us_-_tts.test.mp3"
+
+
+OLD_CACHE_FILE = _cache_file_name(1)
+RECENT_CACHE_FILE = _cache_file_name(2)
+DOORBELL_CACHE_FILE = "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_tts.test.mp3"
+
+
+def _write_cache_file(path: Path, days_unused: int = 0) -> None:
+    """Write a cache file that was last used days_unused days ago."""
+    path.write_bytes(MOCK_DATA)
+    last_used = time.time() - days_unused * 86400
+    os.utime(path, (last_used, last_used))
+
+
+async def _async_speak_from_cache(
+    hass: HomeAssistant, calls: list[ServiceCall]
+) -> None:
+    """Speak the doorbell message and wait until its audio is loaded."""
+    await hass.services.async_call(
+        tts.DOMAIN,
+        "speak",
+        {
+            TargetKey.ENTITY_ID: "tts.test",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+        },
+        blocking=True,
+    )
+    await get_media_source_url(
+        hass, calls[-1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_service_clear_cache_days(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test clear cache only removes files not used for the given days."""
+    await hass.async_add_executor_job(
+        _write_cache_file, mock_tts_cache_dir / OLD_CACHE_FILE, 31
+    )
+    await hass.async_add_executor_job(
+        _write_cache_file, mock_tts_cache_dir / RECENT_CACHE_FILE, 29
+    )
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    await hass.services.async_call(
+        tts.DOMAIN,
+        TextToSpeechService.CLEAR_CACHE,
+        {TextToSpeechServiceArgument.DAYS: 30},
+        blocking=True,
+    )
+
+    assert not (mock_tts_cache_dir / OLD_CACHE_FILE).is_file()
+    assert (mock_tts_cache_dir / RECENT_CACHE_FILE).is_file()
+    assert list(hass.data[tts.DATA_TTS_MANAGER].file_cache.values()) == [
+        RECENT_CACHE_FILE
+    ]
+
+
+async def test_service_clear_cache_days_missing_file(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test clear cache drops files that were already removed from disk."""
+    await hass.async_add_executor_job(
+        _write_cache_file, mock_tts_cache_dir / OLD_CACHE_FILE, 31
+    )
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    await hass.async_add_executor_job((mock_tts_cache_dir / OLD_CACHE_FILE).unlink)
+
+    await hass.services.async_call(
+        tts.DOMAIN,
+        TextToSpeechService.CLEAR_CACHE,
+        {TextToSpeechServiceArgument.DAYS: 30},
+        blocking=True,
+    )
+
+    assert hass.data[tts.DATA_TTS_MANAGER].file_cache == {}
+
+
+@pytest.mark.parametrize(
+    ("failing_call", "expected_log"),
+    [
+        pytest.param("stat", "Can't check", id="stat"),
+        pytest.param("remove", "Can't remove", id="remove"),
+    ],
+)
+async def test_service_clear_cache_days_file_error(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+    caplog: pytest.LogCaptureFixture,
+    failing_call: str,
+    expected_log: str,
+) -> None:
+    """Test clear cache keeps files it can't check or remove for a later call."""
+    await hass.async_add_executor_job(
+        _write_cache_file, mock_tts_cache_dir / OLD_CACHE_FILE, 31
+    )
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    with patch(
+        f"homeassistant.components.tts.os.{failing_call}",
+        side_effect=OSError("No access"),
+    ):
+        await hass.services.async_call(
+            tts.DOMAIN,
+            TextToSpeechService.CLEAR_CACHE,
+            {TextToSpeechServiceArgument.DAYS: 30},
+            blocking=True,
+        )
+
+    assert list(hass.data[tts.DATA_TTS_MANAGER].file_cache.values()) == [OLD_CACHE_FILE]
+    assert (mock_tts_cache_dir / OLD_CACHE_FILE).is_file()
+    assert f"{expected_log} cache file '{OLD_CACHE_FILE}': No access" in caplog.text
+
+    await hass.services.async_call(
+        tts.DOMAIN,
+        TextToSpeechService.CLEAR_CACHE,
+        {TextToSpeechServiceArgument.DAYS: 30},
+        blocking=True,
+    )
+
+    assert hass.data[tts.DATA_TTS_MANAGER].file_cache == {}
+    assert not (mock_tts_cache_dir / OLD_CACHE_FILE).is_file()
 
 
 @pytest.mark.parametrize(
@@ -770,8 +961,8 @@ async def test_service_clear_cache(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -779,9 +970,9 @@ async def test_service_clear_cache(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -798,7 +989,7 @@ async def test_service_receive_voice(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service and receive voice."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -808,7 +999,9 @@ async def test_service_receive_voice(
     )
     assert len(calls) == 1
 
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     client = await hass_client()
     req = await client.get(url)
@@ -817,18 +1010,17 @@ async def test_service_receive_voice(
         f"42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_{expected_url_suffix}.mp3",
         tts_data,
         "Test",
-        service_data[tts.ATTR_MESSAGE],
+        service_data[TextToSpeechServiceArgument.MESSAGE],
         "en",
         None,
     )
     assert req.status == HTTPStatus.OK
     assert await req.read() == tts_data
 
-    extension, data = await tts.async_get_media_source_audio(
-        hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
-    )
-    assert extension == "mp3"
-    assert tts_data == data
+    stream = tts.async_get_stream(hass, url.rsplit("/", 1)[-1])
+    assert stream is not None
+    assert stream.extension == "mp3"
+    assert tts_data == b"".join([chunk async for chunk in stream.async_stream_result()])
 
 
 @pytest.mark.parametrize(
@@ -842,8 +1034,8 @@ async def test_service_receive_voice(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "test",
         ),
@@ -851,9 +1043,9 @@ async def test_service_receive_voice(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
             "tts.test",
         ),
@@ -870,7 +1062,7 @@ async def test_service_receive_voice_german(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform and call service and receive voice."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -879,7 +1071,9 @@ async def test_service_receive_voice_german(
         blocking=True,
     )
     assert len(calls) == 1
-    url = await get_media_source_url(hass, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+    url = await get_media_source_url(
+        hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
+    )
     await hass.async_block_till_done()
     client = await hass_client()
     req = await client.get(url)
@@ -972,9 +1166,9 @@ async def test_web_view_wrong_filename(
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_CACHE: False,
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.CACHE: False,
             },
             "test",
         ),
@@ -982,10 +1176,10 @@ async def test_web_view_wrong_filename(
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
-                tts.ATTR_CACHE: False,
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
+                TextToSpeechServiceArgument.CACHE: False,
             },
             "tts.test",
         ),
@@ -1001,7 +1195,7 @@ async def test_service_without_cache(
     expected_url_suffix: str,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -1046,7 +1240,7 @@ async def test_setup_legacy_cache_dir(
     mock_provider: MockTTSProvider,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     tts_data = MOCK_DATA
     cache_file = (
@@ -1060,8 +1254,8 @@ async def test_setup_legacy_cache_dir(
         tts.DOMAIN,
         "test_say",
         {
-            ATTR_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is someone at the door.",
+            CommonServiceArgument.ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
         },
         blocking=True,
     )
@@ -1072,7 +1266,7 @@ async def test_setup_legacy_cache_dir(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done()
 
@@ -1084,7 +1278,7 @@ async def test_setup_cache_dir(
     mock_tts_entity: MockTTSEntity,
 ) -> None:
     """Set up a TTS platform with cache and call service without cache."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     tts_data = MOCK_DATA
     cache_file = mock_tts_cache_dir / (
@@ -1098,9 +1292,9 @@ async def test_setup_cache_dir(
         tts.DOMAIN,
         "speak",
         {
-            ATTR_ENTITY_ID: "tts.test",
-            tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-            tts.ATTR_MESSAGE: "There is someone at the door.",
+            TargetKey.ENTITY_ID: "tts.test",
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+            TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
         },
         blocking=True,
     )
@@ -1110,9 +1304,174 @@ async def test_setup_cache_dir(
         "homeassistant.components.tts.secrets.token_urlsafe", return_value="test_token"
     ):
         assert await get_media_source_url(
-            hass, calls[0].data[ATTR_MEDIA_CONTENT_ID]
+            hass, calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID]
         ) == ("/api/tts_proxy/test_token.mp3")
         await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
+async def test_cache_file_use_updates_access_time(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test playing a message from the file cache marks the file as used."""
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+    mtime = (await hass.async_add_executor_job(cache_file.stat)).st_mtime_ns
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    # Mounts with noatime or relatime don't update atime on every read
+    with patch("homeassistant.components.tts.os.utime", wraps=os.utime) as mock_utime:
+        await _async_speak_from_cache(hass, calls)
+
+    mock_utime.assert_called_once()
+    stat = await hass.async_add_executor_job(cache_file.stat)
+    assert stat.st_atime > time.time() - 60
+    assert stat.st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
+async def test_service_clear_cache_days_keeps_memory_cached(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test clear cache keeps files of messages still in the memory cache."""
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file)
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    await _async_speak_from_cache(hass, calls)
+    # Age the file while its message is still in the memory cache
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+
+    await hass.services.async_call(
+        tts.DOMAIN,
+        TextToSpeechService.CLEAR_CACHE,
+        {TextToSpeechServiceArgument.DAYS: 30},
+        blocking=True,
+    )
+
+    assert cache_file.is_file()
+
+
+@pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
+async def test_memory_cache_use_updates_access_time(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test replaying a message from the memory cache marks its file as used."""
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file)
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    await _async_speak_from_cache(hass, calls)
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+    mtime = (await hass.async_add_executor_job(cache_file.stat)).st_mtime_ns
+
+    await _async_speak_from_cache(hass, calls)
+
+    stat = await hass.async_add_executor_job(cache_file.stat)
+    assert stat.st_atime > time.time() - 60
+    assert stat.st_mtime_ns == mtime
+
+
+@pytest.mark.parametrize("mock_tts_entity", [MockEntityBoom(DEFAULT_LANG)])
+async def test_service_clear_cache_days_concurrent_load(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test clear cache keeps a file that a request starts loading meanwhile."""
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    manager = hass.data[tts.DATA_TTS_MANAGER]
+    caches: list[tts.TTSCache] = []
+    add_executor_job = hass.async_add_executor_job
+
+    @callback
+    def request_message() -> None:
+        caches.append(
+            manager.async_cache_message_in_memory(
+                "tts.test", "There is someone at the door.", True, "en_US", {}
+            )
+        )
+
+    def find_and_request(
+        find_unused_files: Callable[[dict[str, str]], list[str]],
+        files: dict[str, str],
+    ) -> list[str]:
+        unused = find_unused_files(files)
+        run_callback_threadsafe(hass.loop, request_message).result()
+        return unused
+
+    def add_job(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
+        if target.__name__ == "find_unused_files":
+            return add_executor_job(find_and_request, target, *args)
+        return add_executor_job(target, *args)
+
+    with patch.object(hass, "async_add_executor_job", side_effect=add_job):
+        await hass.services.async_call(
+            tts.DOMAIN,
+            TextToSpeechService.CLEAR_CACHE,
+            {TextToSpeechServiceArgument.DAYS: 30},
+            blocking=True,
+        )
+
+    assert b"".join([chunk async for chunk in caches[0].async_stream_data()]) == (
+        MOCK_DATA
+    )
+
+    assert cache_file.is_file()
+
+
+async def test_service_clear_cache_days_concurrent_regenerate(
+    hass: HomeAssistant,
+    mock_tts_cache_dir: Path,
+    mock_tts_entity: MockTTSEntity,
+) -> None:
+    """Test a message regenerated during clear cache isn't indexed without a file."""
+    cache_file = mock_tts_cache_dir / DOORBELL_CACHE_FILE
+    await hass.async_add_executor_job(_write_cache_file, cache_file, 31)
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    manager = hass.data[tts.DATA_TTS_MANAGER]
+    caches: list[tts.TTSCache] = []
+    add_executor_job = hass.async_add_executor_job
+
+    async def regenerate_and_remove(
+        remove_files: Callable[[dict[str, str]], dict[str, str]],
+        files: dict[str, str],
+    ) -> dict[str, str]:
+        caches.append(
+            manager.async_cache_message_in_memory(
+                "tts.test", "There is someone at the door.", True, "en_US", {}
+            )
+        )
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return await add_executor_job(remove_files, files)
+
+    def add_job(target: Callable[..., Any], *args: Any) -> asyncio.Future[Any]:
+        if getattr(target, "__name__", None) == "remove_files":
+            return asyncio.ensure_future(regenerate_and_remove(target, *args))
+        return add_executor_job(target, *args)
+
+    with patch.object(hass, "async_add_executor_job", side_effect=add_job):
+        await hass.services.async_call(
+            tts.DOMAIN,
+            TextToSpeechService.CLEAR_CACHE,
+            {TextToSpeechServiceArgument.DAYS: 30},
+            blocking=True,
+        )
+
+    assert b"".join([chunk async for chunk in caches[0].async_stream_data()]) == (
+        MOCK_DATA
+    )
+    assert manager.file_cache == {}
+    assert not cache_file.is_file()
 
 
 class MockProviderEmpty(MockTTSProvider):
@@ -1146,17 +1505,17 @@ class MockEntityEmpty(MockTTSEntity):
             "mock_setup",
             "test_say",
             {
-                ATTR_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                CommonServiceArgument.ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
         ),
         (
             "mock_config_entry_setup",
             "speak",
             {
-                ATTR_ENTITY_ID: "tts.test",
-                tts.ATTR_MEDIA_PLAYER_ENTITY_ID: "media_player.something",
-                tts.ATTR_MESSAGE: "There is someone at the door.",
+                TargetKey.ENTITY_ID: "tts.test",
+                TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID: "media_player.something",
+                TextToSpeechServiceArgument.MESSAGE: "There is someone at the door.",
             },
         ),
     ],
@@ -1170,7 +1529,7 @@ async def test_service_get_tts_error(
     service_data: dict[str, Any],
 ) -> None:
     """Set up a TTS platform with wrong get_tts_audio."""
-    calls = async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    calls = async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
     await hass.services.async_call(
         tts.DOMAIN,
@@ -1180,7 +1539,11 @@ async def test_service_get_tts_error(
     )
     assert len(calls) == 1
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
@@ -1363,11 +1726,21 @@ async def test_generate_media_source_id(
     indirect=["setup"],
 )
 @pytest.mark.parametrize(
-    ("engine", "language", "options"),
+    ("engine", "language", "options", "message"),
     [
-        ("not-loaded-engine", None, None),
-        (None, "unsupported-language", None),
-        (None, None, {"option": "not-supported"}),
+        (
+            "not-loaded-engine",
+            None,
+            None,
+            "The selected text-to-speech provider is not available",
+        ),
+        (
+            None,
+            "unsupported-language",
+            None,
+            "Language unsupported-language is not supported",
+        ),
+        (None, None, {"option": "not-supported"}, "Unsupported options: option"),
     ],
 )
 async def test_generate_media_source_id_invalid_options(
@@ -1376,9 +1749,10 @@ async def test_generate_media_source_id_invalid_options(
     engine: str | None,
     language: str | None,
     options: dict[str, Any] | None,
+    message: str,
 ) -> None:
     """Test generating a media source ID."""
-    with pytest.raises(HomeAssistantError):
+    with pytest.raises(ServiceValidationError, match=message):
         tts.generate_media_source_id(hass, "msg", engine, language, options, None)
 
 
@@ -1416,12 +1790,12 @@ async def test_legacy_fetching_in_async(
         @property
         def supported_options(self) -> list[str]:
             """Return list of supported options like voice, emotions."""
-            return [tts.ATTR_AUDIO_OUTPUT]
+            return [TextToSpeechCommonOption.AUDIO_OUTPUT]
 
         @property
         def default_options(self) -> dict[str, str]:
             """Return a dict including the default options."""
-            return {tts.ATTR_AUDIO_OUTPUT: "mp3"}
+            return {TextToSpeechCommonOption.AUDIO_OUTPUT: "mp3"}
 
         async def async_get_tts_audio(
             self, message: str, language: str, options: dict[str, Any]
@@ -1430,25 +1804,21 @@ async def test_legacy_fetching_in_async(
 
     await mock_setup(hass, ProviderWithAsyncFetching(DEFAULT_LANG))
 
-    # Test async_get_media_source_audio
-    media_source_id = tts.generate_media_source_id(
-        hass,
-        "test message",
-        "test",
-        "en_US",
-        cache=None,
-    )
+    def create_stream(message: str) -> tts.ResultStream:
+        stream = tts.async_create_stream(hass, "test", "en_US")
+        stream.async_set_message(message)
+        return stream
 
-    task = hass.async_create_task(
-        tts.async_get_media_source_audio(hass, media_source_id)
-    )
-    task2 = hass.async_create_task(
-        tts.async_get_media_source_audio(hass, media_source_id)
-    )
+    # Streams for the same message share a single fetch
+    stream = create_stream("test message")
+    stream2 = create_stream("test message")
+    stream3 = create_stream("test message")
 
-    url = await get_media_source_url(hass, media_source_id)
+    task = hass.async_create_task(get_stream_data(stream))
+    task2 = hass.async_create_task(get_stream_data(stream2))
+
     client = await hass_client()
-    client_get_task = hass.async_create_task(client.get(url))
+    client_get_task = hass.async_create_task(client.get(stream3.url))
 
     # Make sure that tasks are waiting for our future to resolve
     done, pending = await asyncio.wait((task, task2, client_get_task), timeout=0.1)
@@ -1457,28 +1827,23 @@ async def test_legacy_fetching_in_async(
 
     tts_audio.set_result(b"test")
 
-    assert await task == ("mp3", b"test")
-    assert await task2 == ("mp3", b"test")
+    assert stream.extension == "mp3"
+    assert await task == b"test"
+    assert await task2 == b"test"
 
     req = await client_get_task
     assert req.status == HTTPStatus.OK
     assert await req.read() == b"test"
 
     # Test error is not cached
-    media_source_id = tts.generate_media_source_id(
-        hass, "test message 2", "test", "en_US", None, None
-    )
     tts_audio = asyncio.Future()
     tts_audio.set_exception(HomeAssistantError("test error"))
     with pytest.raises(HomeAssistantError):
-        assert await tts.async_get_media_source_audio(hass, media_source_id)
+        await get_stream_data(create_stream("test message 2"))
 
     tts_audio = asyncio.Future()
     tts_audio.set_result(b"test 2")
-    assert await tts.async_get_media_source_audio(hass, media_source_id) == (
-        "mp3",
-        b"test 2",
-    )
+    assert await get_stream_data(create_stream("test message 2")) == b"test 2"
 
 
 async def test_fetching_in_async(
@@ -1497,25 +1862,21 @@ async def test_fetching_in_async(
 
     await mock_config_entry_setup(hass, EntityWithAsyncFetching(DEFAULT_LANG))
 
-    # Test async_get_media_source_audio
-    media_source_id = tts.generate_media_source_id(
-        hass,
-        "test message",
-        "tts.test",
-        "en_US",
-        cache=None,
-    )
+    def create_stream(message: str) -> tts.ResultStream:
+        stream = tts.async_create_stream(hass, "tts.test", "en_US")
+        stream.async_set_message(message)
+        return stream
 
-    task = hass.async_create_task(
-        tts.async_get_media_source_audio(hass, media_source_id)
-    )
-    task2 = hass.async_create_task(
-        tts.async_get_media_source_audio(hass, media_source_id)
-    )
+    # Streams for the same message share a single fetch
+    stream = create_stream("test message")
+    stream2 = create_stream("test message")
+    stream3 = create_stream("test message")
 
-    url = await get_media_source_url(hass, media_source_id)
+    task = hass.async_create_task(get_stream_data(stream))
+    task2 = hass.async_create_task(get_stream_data(stream2))
+
     client = await hass_client()
-    client_get_task = hass.async_create_task(client.get(url))
+    client_get_task = hass.async_create_task(client.get(stream3.url))
 
     # Make sure that tasks are waiting for our future to resolve
     done, pending = await asyncio.wait((task, task2, client_get_task), timeout=0.1)
@@ -1524,28 +1885,23 @@ async def test_fetching_in_async(
 
     tts_audio.set_result(b"test")
 
-    assert await task == ("mp3", b"test")
-    assert await task2 == ("mp3", b"test")
+    assert stream.extension == "mp3"
+    assert await task == b"test"
+    assert await task2 == b"test"
 
     req = await client_get_task
     assert req.status == HTTPStatus.OK
     assert await req.read() == b"test"
 
     # Test error is not cached
-    media_source_id = tts.generate_media_source_id(
-        hass, "test message 2", "tts.test", "en_US", None, None
-    )
     tts_audio = asyncio.Future()
     tts_audio.set_exception(HomeAssistantError("test error"))
     with pytest.raises(HomeAssistantError):
-        assert await tts.async_get_media_source_audio(hass, media_source_id)
+        await get_stream_data(create_stream("test message 2"))
 
     tts_audio = asyncio.Future()
     tts_audio.set_result(b"test 2")
-    assert await tts.async_get_media_source_audio(hass, media_source_id) == (
-        "mp3",
-        b"test 2",
-    )
+    assert await get_stream_data(create_stream("test message 2")) == b"test 2"
 
 
 @pytest.mark.parametrize(
@@ -1692,7 +2048,7 @@ async def test_ws_list_engines_deprecated(
     mock_integration(hass, MockModule(domain="test_2"))
     mock_platform(hass, "test_2.tts", MockTTS(mock_provider_2))
     await async_setup_component(
-        hass, "tts", {"tts": [{"platform": "test"}, {"platform": "test_2"}]}
+        hass, DOMAIN, {"tts": [{"platform": "test"}, {"platform": "test_2"}]}
     )
     await mock_config_entry_setup(hass, mock_tts_entity)
 
@@ -1831,21 +2187,6 @@ async def test_ws_list_voices(
     }
 
 
-async def test_async_convert_audio_error(hass: HomeAssistant) -> None:
-    """Test that ffmpeg failing during audio conversion will raise an error."""
-    assert await async_setup_component(hass, ffmpeg.DOMAIN, {})
-
-    async def bad_data_gen():
-        yield bytes(0)
-
-    with pytest.raises(HomeAssistantError):
-        # Simulate a bad WAV file
-        async for _chunk in tts._async_convert_audio(
-            hass, "wav", bad_data_gen(), "mp3"
-        ):
-            pass
-
-
 async def test_default_engine_prefer_entity(
     hass: HomeAssistant,
     mock_tts_entity: MockTTSEntity,
@@ -1954,6 +2295,66 @@ async def test_stream(hass: HomeAssistant, mock_tts_entity: MockTTSEntity) -> No
     assert result_data == data
 
 
+async def _message_stream() -> AsyncGenerator[str]:
+    """Stream a message."""
+    yield "beer"
+
+
+@pytest.mark.parametrize(
+    "set_message",
+    [
+        pytest.param(lambda stream: stream.async_set_message("beer"), id="message"),
+        pytest.param(
+            lambda stream: stream.async_set_message_stream(_message_stream()),
+            id="message_stream",
+        ),
+    ],
+)
+async def test_stream_set_message_after_memory_cache_age(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_tts_entity: MockTTSEntity,
+    set_message: Callable[[tts.ResultStream], None],
+) -> None:
+    """Test a stream created long before its message is set can still be fetched.
+
+    A pipeline creates its stream when the run starts, for example before
+    waiting for the wake word, which can be long before the message is known.
+    """
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    freezer.tick(DEFAULT_TIME_MEMORY + 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    set_message(stream)
+
+    assert tts.async_get_stream(hass, stream.token) is stream
+    result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+    assert result_data
+
+
+async def test_stream_override_result_after_memory_cache_age(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_tts_entity: MockTTSEntity,
+    tmp_path: Path,
+) -> None:
+    """Test a stream overridden long after it was created can still be fetched."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+    stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
+
+    freezer.tick(DEFAULT_TIME_MEMORY + 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The Assist pipeline overrides the result for its local acknowledgment
+    stream.async_override_result(tmp_path / "acknowledge.mp3")
+
+    assert tts.async_get_stream(hass, stream.token) is stream
+
+
 async def test_result_stream_message_set_idempotent(
     hass: HomeAssistant, mock_tts_entity: MockTTSEntity
 ) -> None:
@@ -1994,10 +2395,215 @@ async def test_result_stream_message_set_idempotent(
     assert stream2._result_cache.result() is cache_first
 
 
+async def _async_chunks(*chunks: bytes) -> AsyncGenerator[bytes]:
+    """Yield audio chunks."""
+    for chunk in chunks:
+        yield chunk
+
+
+_PCM_WAV_OPTIONS = {
+    TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 16000,
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
+    TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
+}
+
+
+def _read_wav(data: bytes) -> tuple[int, int, int, bytes]:
+    """Return the sample rate, width, channels and frames of WAV data."""
+    with io.BytesIO(data) as wav_io, wave.open(wav_io, "rb") as wav_reader:
+        return (
+            wav_reader.getframerate(),
+            wav_reader.getsampwidth(),
+            wav_reader.getnchannels(),
+            wav_reader.readframes(wav_reader.getnframes()),
+        )
+
+
+async def test_audio_stream(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test a stream of audio that is not generated by a TTS engine."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(hass, options=_PCM_WAV_OPTIONS)
+    assert stream.engine is None
+    assert stream.language is None
+    assert stream.extension == "wav"
+    assert stream.supports_streaming_input is False
+    assert tts.async_get_stream(hass, stream.token) is stream
+
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        stream.async_set_audio_stream(
+            tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
+            _async_chunks(b"\x01\x02", b"\x03\x04"),
+        )
+
+        client = await hass_client()
+        response = await client.get(stream.url)
+        assert response.status == HTTPStatus.OK
+        assert response.content_type == stream.content_type
+        result_data = await response.read()
+
+    # PCM audio already in the preferred format only gets a WAV header
+    mock_create_subprocess_exec.assert_not_called()
+    assert _read_wav(result_data) == (16000, 2, 1, b"\x01\x02\x03\x04")
+
+    # Audio streams are never stored in the file cache
+    assert stream.async_get_media_path() is None
+
+
+async def test_audio_stream_with_conversion(hass: HomeAssistant) -> None:
+    """Test a stream of audio that is converted to the preferred format."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(hass, options=_PCM_WAV_OPTIONS)
+
+    # Like the 24Khz audio of a speech-to-speech model
+    stream.async_set_audio_stream(
+        tts.PcmFormat(sample_rate=24000, sample_width=2, channels=1),
+        _async_chunks(bytes(24000 * 2)),  # 1 second @ 24Khz/mono
+    )
+    result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert _read_wav(result_data) == (16000, 2, 1, bytes(16000 * 2))
+
+
+@pytest.mark.parametrize(
+    ("pcm_format", "expected_input"),
+    [
+        pytest.param(
+            tts.PcmFormat(sample_rate=24000, sample_width=2, channels=1),
+            "-f s16le -ar 24000 -ac 1 -probesize 32 -i pipe:0",
+            id="16bit",
+        ),
+        pytest.param(
+            tts.PcmFormat(sample_rate=8000, sample_width=1, channels=1),
+            "-f u8 -ar 8000 -ac 1 -probesize 32 -i pipe:0",
+            id="8bit",
+        ),
+        pytest.param(
+            tts.PcmFormat(sample_rate=48000, sample_width=4, channels=2),
+            "-f s32le -ar 48000 -ac 2 -probesize 32 -i pipe:0",
+            id="32bit_stereo",
+        ),
+    ],
+)
+async def test_audio_stream_ffmpeg_input(
+    hass: HomeAssistant, pcm_format: tts.PcmFormat, expected_input: str
+) -> None:
+    """Test ffmpeg is told the format of the raw PCM audio."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(hass)
+    assert stream.extension == "mp3"
+
+    mock_process = MagicMock()
+    mock_process.stdin.drain = AsyncMock()
+    mock_process.stdout.read = AsyncMock(side_effect=[b"mp3 audio", b""])
+    mock_process.wait = AsyncMock(return_value=0)
+
+    with patch(
+        "asyncio.create_subprocess_exec", return_value=mock_process
+    ) as mock_create_subprocess_exec:
+        stream.async_set_audio_stream(pcm_format, _async_chunks(b"audio"))
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == b"mp3 audio"
+    command = " ".join(mock_create_subprocess_exec.call_args.args)
+    assert expected_input in command
+    assert "-f mp3" in command
+
+
+async def test_audio_stream_unsupported_options(hass: HomeAssistant) -> None:
+    """Test a stream of audio only supports the preferred format options."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(ServiceValidationError, match="voice"):
+        tts.async_create_audio_stream(
+            hass,
+            options={
+                TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+                TextToSpeechCommonOption.VOICE: "alice",
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "set_message",
+    [
+        pytest.param(lambda stream: stream.async_set_message("beer"), id="message"),
+        pytest.param(
+            lambda stream: stream.async_set_message_stream(_message_stream()),
+            id="message_stream",
+        ),
+    ],
+)
+async def test_audio_stream_set_message(
+    hass: HomeAssistant, set_message: Callable[[tts.ResultStream], None]
+) -> None:
+    """Test a stream of audio cannot generate speech from a message."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    stream = tts.async_create_audio_stream(hass)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        set_message(stream)
+
+    assert exc_info.value.translation_key == "no_engine"
+
+
+async def test_audio_stream_error(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test an error in a stream of audio is raised to its consumers."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    async def failing_audio_stream() -> AsyncGenerator[bytes]:
+        yield b"\x01\x02"
+        raise ValueError("Boom!")
+
+    stream = tts.async_create_audio_stream(hass, options=_PCM_WAV_OPTIONS)
+    stream.async_set_audio_stream(
+        tts.PcmFormat(sample_rate=16000, sample_width=2, channels=1),
+        failing_audio_stream(),
+    )
+
+    with pytest.raises(ValueError, match="Boom!"):
+        async for _chunk in stream.async_stream_result():
+            pass
+
+    await hass.async_block_till_done()
+    assert "Error getting audio from stream: Boom!" in caplog.text
+    assert not hass.data[tts.DATA_TTS_MANAGER].mem_cache
+
+
+async def test_set_audio_stream_on_engine_stream(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test audio can replace generated speech on a stream with a TTS engine."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(
+        hass,
+        mock_tts_entity.entity_id,
+        options={TextToSpeechCommonOption.PREFERRED_FORMAT: "wav"},
+    )
+    pcm_format = tts.PcmFormat(sample_rate=22050, sample_width=2, channels=1)
+    stream.async_set_audio_stream(pcm_format, _async_chunks(b"\x01\x02"))
+
+    # Whatever sets the result first is used
+    stream.async_set_message("beer")
+    stream.async_set_audio_stream(pcm_format, _async_chunks(b"\x03\x04"))
+
+    result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+    assert _read_wav(result_data) == (22050, 2, 1, b"\x01\x02")
+
+
 async def test_tts_cache() -> None:
     """Test TTSCache."""
 
-    async def data_gen(queue: asyncio.Queue[bytes | None | Exception]):
+    async def data_gen(queue: asyncio.Queue[bytes | Exception | None]):
         while chunk := await queue.get():
             if isinstance(chunk, Exception):
                 raise chunk
@@ -2082,7 +2688,7 @@ async def test_async_internal_get_tts_audio_called(
     mock_tts_entity: MockTTSEntity,
     hass_client: ClientSessionGenerator,
 ) -> None:
-    """Test that non-streaming entity has its async_internal_get_tts_audio method called."""
+    """Test non-streaming entity calls async_internal_get_tts_audio."""
 
     await mock_config_entry_setup(hass, mock_tts_entity)
 
@@ -2108,6 +2714,73 @@ async def test_async_internal_get_tts_audio_called(
         internal_get_tts_audio.assert_called_once_with("test message", "en_US", {})
 
 
+async def test_stream_preferred_options_handled_by_engine(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that options the engine handles itself do not trigger ffmpeg."""
+    preferred_options = {
+        TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+        TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 24000,
+        TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 1,
+        TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
+        TextToSpeechCommonOption.PREFERRED_BITRATE: 48,
+    }
+    mock_tts_entity._supported_options = list(preferred_options)
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(
+        hass, mock_tts_entity.entity_id, options=preferred_options
+    )
+    stream.async_set_message("beer")
+
+    with patch("asyncio.create_subprocess_exec") as mock_create_subprocess_exec:
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    mock_create_subprocess_exec.assert_not_called()
+    assert result_data == MOCK_DATA
+    assert (
+        mock_tts_entity.get_tts_audio.call_args.kwargs["options"] == preferred_options
+    )
+
+
+async def test_stream_conversion_keeps_options_handled_by_engine(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a conversion for one option keeps the ones the engine handled."""
+    mock_tts_entity._supported_options = [
+        TextToSpeechCommonOption.PREFERRED_FORMAT,
+        TextToSpeechCommonOption.PREFERRED_BITRATE,
+    ]
+    mock_tts_entity.get_tts_audio = Mock(return_value=("mp3", MOCK_DATA))
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    stream = tts.async_create_stream(
+        hass,
+        mock_tts_entity.entity_id,
+        options={
+            TextToSpeechCommonOption.PREFERRED_FORMAT: "mp3",
+            TextToSpeechCommonOption.PREFERRED_BITRATE: 48,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 16000,
+        },
+    )
+
+    async def converted_audio() -> AsyncGenerator[bytes]:
+        yield MOCK_DATA
+
+    with patch(
+        "homeassistant.components.tts.ffmpeg.async_convert_audio",
+        return_value=converted_audio(),
+    ) as mock_convert_audio:
+        stream.async_set_message("beer")
+        result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
+
+    assert result_data == MOCK_DATA
+    # The engine cannot set the sample rate, so ffmpeg must keep its bitrate
+    assert mock_convert_audio.call_args.kwargs["to_sample_rate"] == 16000
+    assert mock_convert_audio.call_args.kwargs["to_bitrate"] == 48
+
+
 async def test_stream_override(
     hass: HomeAssistant, mock_tts_entity: MockTTSEntity
 ) -> None:
@@ -2115,7 +2788,6 @@ async def test_stream_override(
     await mock_config_entry_setup(hass, mock_tts_entity)
 
     stream = tts.async_create_stream(hass, mock_tts_entity.entity_id)
-    stream.async_set_message("beer")
 
     with tempfile.NamedTemporaryFile(mode="wb+", suffix=".wav") as wav_file:
         with wave.open(wav_file, "wb") as wav_writer:
@@ -2127,6 +2799,10 @@ async def test_stream_override(
         wav_file.seek(0)
 
         stream.async_override_result(wav_file.name)
+
+        # An override without conversion is available directly on disk.
+        assert stream.async_get_media_path() == Path(wav_file.name)
+
         result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
 
     # Verify the result
@@ -2149,13 +2825,12 @@ async def test_stream_override_with_conversion(
         hass,
         mock_tts_entity.entity_id,
         options={
-            tts.ATTR_PREFERRED_FORMAT: "wav",
-            tts.ATTR_PREFERRED_SAMPLE_RATE: 22050,
-            tts.ATTR_PREFERRED_SAMPLE_BYTES: 2,
-            tts.ATTR_PREFERRED_SAMPLE_CHANNELS: 2,
+            TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: 22050,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_BYTES: 2,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: 2,
         },
     )
-    stream.async_set_message("beer")
 
     # Use a temp file here since ffmpeg will read it directly
     with tempfile.NamedTemporaryFile(mode="wb+", suffix=".wav") as wav_file:
@@ -2167,6 +2842,11 @@ async def test_stream_override_with_conversion(
 
         wav_file.seek(0)
         stream.async_override_result(wav_file.name)
+
+        # An override that needs conversion no longer matches the file on disk,
+        # so no path is exposed.
+        assert stream.async_get_media_path() is None
+
         result_data = b"".join([chunk async for chunk in stream.async_stream_result()])
 
     # Verify the result has the preferred format
@@ -2177,3 +2857,356 @@ async def test_stream_override_with_conversion(
         assert wav_reader.readframes(wav_reader.getnframes()) == bytes(
             22050 * 2 * 2
         )  # 1 second @ 22.5Khz/stereo
+
+
+async def test_stream_override_conversion_is_cached(
+    hass: HomeAssistant, mock_tts_entity: MockTTSEntity
+) -> None:
+    """Test that a converted override is reused for the same format."""
+    await mock_config_entry_setup(hass, mock_tts_entity)
+
+    def create_stream(sample_rate: int) -> tts.ResultStream:
+        return tts.async_create_stream(
+            hass,
+            mock_tts_entity.entity_id,
+            options={
+                TextToSpeechCommonOption.PREFERRED_FORMAT: "wav",
+                TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: sample_rate,
+            },
+        )
+
+    # Use a temp file here since ffmpeg will read it directly
+    with (
+        tempfile.NamedTemporaryFile(mode="wb+", suffix=".wav") as wav_file,
+        patch(
+            "asyncio.create_subprocess_exec", wraps=asyncio.create_subprocess_exec
+        ) as mock_create_subprocess_exec,
+    ):
+        with wave.open(wav_file, "wb") as wav_writer:
+            wav_writer.setframerate(16000)
+            wav_writer.setsampwidth(2)
+            wav_writer.setnchannels(1)
+            wav_writer.writeframes(bytes(16000 * 2))  # 1 second @ 16Khz/mono
+
+        wav_file.seek(0)
+
+        results = []
+        for sample_rate in (22050, 22050, 48000):
+            stream = create_stream(sample_rate)
+            stream.async_override_result(wav_file.name)
+            results.append(
+                b"".join([chunk async for chunk in stream.async_stream_result()])
+            )
+
+    # ffmpeg only runs again for a different format
+    assert mock_create_subprocess_exec.call_count == 2
+    assert results[0] == results[1]
+    assert results[0] != results[2]
+
+
+def test_write_tags_keeps_single_id3_tag() -> None:
+    """Test tagging audio that already carries an ID3 tag does not add a second one."""
+    data = load_fixture_bytes("tagged.mp3", DOMAIN)
+    assert data.startswith(b"ID3")
+    assert data.count(b"ID3") == 1
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    assert tagged.startswith(b"ID3")
+    assert tagged.count(b"ID3") == 1
+
+
+def test_write_tags_sets_standard_id3_frames() -> None:
+    """Test tagging audio carrying only the encoder frame sets standard frames."""
+    data = load_fixture_bytes("tagged.mp3", DOMAIN)
+    assert list(mutagen.File(io.BytesIO(data)).tags) == ["TSSE"]
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TPE1"].text == ["en"]
+    assert tags["TALB"].text == ["Test"]
+    assert tags["TIT2"].text == ["There is someone at the door."]
+    assert "TSSE" in tags
+
+
+def test_write_tags_adds_tag_to_untagged_audio() -> None:
+    """Test audio arriving without an ID3 tag gets one holding the frames."""
+    data = load_fixture_bytes("untagged.mp3", DOMAIN)
+    assert not data.startswith(b"ID3")
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    assert tagged.startswith(b"ID3")
+    assert tagged.count(b"ID3") == 1
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TPE1"].text == ["en"]
+    assert tags["TALB"].text == ["Test"]
+    assert tags["TIT2"].text == ["There is someone at the door."]
+
+
+def test_write_tags_fills_empty_id3_tag() -> None:
+    """Test audio arriving with an ID3 tag holding no frames gets the frames."""
+    data = b"ID3\x04\x00\x00\x00\x00\x00\x00" + load_fixture_bytes(
+        "untagged.mp3", DOMAIN
+    )
+    assert not mutagen.File(io.BytesIO(data)).tags
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    assert tagged.count(b"ID3") == 1
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TPE1"].text == ["en"]
+    assert tags["TALB"].text == ["Test"]
+    assert tags["TIT2"].text == ["There is someone at the door."]
+
+
+def test_write_tags_overwrites_id3v1_metadata() -> None:
+    """Test audio arriving with only an ID3v1 trailer gets the frames rewritten."""
+    data = load_fixture_bytes("id3v1.mp3", DOMAIN)
+    assert not data.startswith(b"ID3")
+    assert data[-128:-125] == b"TAG"
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    assert tagged.startswith(b"ID3")
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TPE1"].text == ["en"]
+    assert tags["TALB"].text == ["Test"]
+    assert tags["TIT2"].text == ["There is someone at the door."]
+
+
+def test_write_tags_replaces_existing_frames() -> None:
+    """Test frames carried through conversion from the provider are replaced."""
+    data = load_fixture_bytes("untagged.mp3", DOMAIN)
+    source = io.BytesIO(data)
+    source.name = "source.mp3"
+    source_file = mutagen.File(source)
+    source_file.add_tags()
+    source_file.tags.add(TIT2(encoding=Encoding.UTF8, text="Provider title"))
+    source_file.tags.add(TPE1(encoding=Encoding.UTF8, text="Provider artist"))
+    source.seek(0)
+    source_file.save(source)
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        source.getvalue(),
+        "Test",
+        "There is someone at the door.",
+        "en",
+        None,
+    )
+
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TIT2"].text == ["There is someone at the door."]
+    assert tags["TPE1"].text == ["en"]
+
+
+def test_write_tags_uses_voice_as_artist() -> None:
+    """Test the voice option replaces the language as the artist frame."""
+    data = load_fixture_bytes("tagged.mp3", DOMAIN)
+
+    tagged = ORIG_WRITE_TAGS(
+        "42f18378fd4393d18c8dd11d03fa9563c1e54491_en-us_-_test.mp3",
+        data,
+        "Test",
+        "There is someone at the door.",
+        "en",
+        {"voice": "JennyNeural"},
+    )
+
+    tags = mutagen.File(io.BytesIO(tagged)).tags
+    assert tags["TPE1"].text == ["JennyNeural"]
+
+
+@pytest.mark.parametrize("setup", ["mock_config_entry_setup"], indirect=True)
+@pytest.mark.usefixtures("setup")
+async def test_cache_message_unknown_provider(hass: HomeAssistant) -> None:
+    """Test caching a message for an unknown provider raises a translated error."""
+    manager = hass.data[tts.DATA_TTS_MANAGER]
+
+    async def message_gen() -> AsyncGenerator[str]:
+        yield "hello"
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        manager.async_cache_message_in_memory("non-existing", "hello", False, "en", {})
+    assert exc_info.value.translation_domain == tts.DOMAIN
+    assert exc_info.value.translation_key == "provider_not_found"
+    assert exc_info.value.translation_placeholders == {"engine": "non-existing"}
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        manager.async_cache_message_stream_in_memory(
+            "non-existing", message_gen(), "en", {}
+        )
+    assert exc_info.value.translation_domain == tts.DOMAIN
+    assert exc_info.value.translation_key == "provider_not_found"
+    assert exc_info.value.translation_placeholders == {"engine": "non-existing"}
+
+
+@pytest.mark.parametrize(
+    ("error_no", "translation_key"),
+    [
+        (errno.EACCES, "os_write_permission_denied"),
+        (errno.ENOSPC, "os_write_no_space"),
+        (errno.EROFS, "os_write_read_only"),
+        (errno.ENOENT, "os_write_dir_not_found"),
+        (errno.EIO, "os_write_error"),
+    ],
+)
+async def test_init_cache_dir_error(
+    hass: HomeAssistant, error_no: int, translation_key: str
+) -> None:
+    """Test a failure to create the cache folder raises a translated error."""
+    manager = tts.SpeechManager(hass, True, "tts", DEFAULT_TIME_MEMORY)
+
+    with (
+        patch(
+            "homeassistant.components.tts._init_tts_cache_dir",
+            side_effect=OSError(error_no, "error"),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        manager._init_cache()
+    assert exc_info.value.translation_domain == "homeassistant"
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"path": hass.config.path("tts")}
+
+
+@pytest.mark.parametrize(
+    ("error_no", "translation_key", "error_type"),
+    [
+        (errno.ENOENT, "os_read_not_found", ServiceValidationError),
+        (errno.EACCES, "os_read_permission_denied", HomeAssistantError),
+        (errno.EISDIR, "os_read_is_directory", HomeAssistantError),
+        (errno.EIO, "os_read_error", HomeAssistantError),
+    ],
+)
+async def test_init_cache_read_error(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    error_no: int,
+    translation_key: str,
+    error_type: type[HomeAssistantError],
+) -> None:
+    """Test a failure to list the cache folder raises a translated error."""
+    manager = tts.SpeechManager(hass, True, str(tmp_path), DEFAULT_TIME_MEMORY)
+
+    with (
+        patch(
+            "homeassistant.components.tts._get_cache_files",
+            side_effect=OSError(error_no, "error"),
+        ),
+        pytest.raises(error_type) as exc_info,
+    ):
+        manager._init_cache()
+    assert exc_info.value.translation_domain == "homeassistant"
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"path": str(tmp_path)}
+
+
+@pytest.mark.parametrize(
+    ("error_no", "translation_key", "error_type"),
+    [
+        (errno.ENOENT, "os_read_not_found", ServiceValidationError),
+        (errno.EACCES, "os_read_permission_denied", HomeAssistantError),
+        (errno.EISDIR, "os_read_is_directory", HomeAssistantError),
+        (errno.EIO, "os_read_error", HomeAssistantError),
+    ],
+)
+async def test_load_cache_file_error(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    error_no: int,
+    translation_key: str,
+    error_type: type[HomeAssistantError],
+) -> None:
+    """Test a failure to read a cached file raises a translated error."""
+    manager = tts.SpeechManager(hass, True, str(tmp_path), DEFAULT_TIME_MEMORY)
+    manager.file_cache["key"] = "speech.mp3"
+
+    with (
+        patch(
+            "homeassistant.components.tts.open",
+            side_effect=OSError(error_no, "error"),
+        ),
+        pytest.raises(error_type) as exc_info,
+    ):
+        async for _ in manager._async_load_file("key"):
+            pass
+    assert exc_info.value.translation_domain == "homeassistant"
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "path": str(tmp_path / "speech.mp3")
+    }
+    assert "key" not in manager.file_cache
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(tts, id="tts"),
+        pytest.param(tts.const, id="tts.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(TextToSpeechServiceArgument.CACHE, "ATTR_", id="ATTR_CACHE"),
+        pytest.param(TextToSpeechServiceArgument.LANGUAGE, "ATTR_", id="ATTR_LANGUAGE"),
+        pytest.param(
+            TextToSpeechServiceArgument.MEDIA_PLAYER_ENTITY_ID,
+            "ATTR_",
+            id="ATTR_MEDIA_PLAYER_ENTITY_ID",
+        ),
+        pytest.param(TextToSpeechServiceArgument.MESSAGE, "ATTR_", id="ATTR_MESSAGE"),
+        pytest.param(TextToSpeechServiceArgument.OPTIONS, "ATTR_", id="ATTR_OPTIONS"),
+        pytest.param(
+            TextToSpeechService.CLEAR_CACHE, "SERVICE_", id="SERVICE_CLEAR_CACHE"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: TextToSpeechService | TextToSpeechServiceArgument,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

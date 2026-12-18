@@ -5,22 +5,21 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_load_fixture, snapshot_platform
 from renault_api.kamereon import schemas
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.renault.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import async_load_fixture, snapshot_platform
 
 pytestmark = pytest.mark.usefixtures("patch_renault_account", "patch_get_vehicles")
 
@@ -112,16 +111,16 @@ async def test_number_not_supported(
     [
         (
             {
-                ATTR_ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
-                ATTR_VALUE: 20,
+                TargetKey.ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
+                NumberServiceArgument.VALUE: 20,
             },
             20,
             80,
         ),
         (
             {
-                ATTR_ENTITY_ID: "number.reg_zoe_40_target_charge_level",
-                ATTR_VALUE: 90,
+                TargetKey.ENTITY_ID: "number.reg_zoe_40_target_charge_level",
+                NumberServiceArgument.VALUE: 90,
             },
             15,
             90,
@@ -139,6 +138,13 @@ async def test_number_action(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
+    min_charge_level = hass.states.get("number.reg_zoe_40_minimum_charge_level")
+    target_charge_level = hass.states.get("number.reg_zoe_40_target_charge_level")
+    assert min_charge_level.state == "15"
+    assert target_charge_level.state == "80"
+    assert not min_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+    assert not target_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+
     with patch(
         "renault_api.renault_vehicle.RenaultVehicle.set_battery_soc",
         return_value=(
@@ -149,7 +155,7 @@ async def test_number_action(
     ) as mock_action:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             service_data=service_data,
             blocking=True,
         )
@@ -157,12 +163,12 @@ async def test_number_action(
     mock_action.assert_awaited_once_with(min=expected_min, target=expected_target)
 
     # Verify optimistic update of coordinator data
-    assert hass.states.get("number.reg_zoe_40_minimum_charge_level").state == str(
-        expected_min
-    )
-    assert hass.states.get("number.reg_zoe_40_target_charge_level").state == str(
-        expected_target
-    )
+    min_charge_level = hass.states.get("number.reg_zoe_40_minimum_charge_level")
+    target_charge_level = hass.states.get("number.reg_zoe_40_target_charge_level")
+    assert min_charge_level.state == str(expected_min)
+    assert target_charge_level.state == str(expected_target)
+    assert min_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
+    assert target_charge_level.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
 
 @pytest.mark.usefixtures("fixtures_with_no_data")
@@ -171,12 +177,12 @@ async def test_number_action(
     "service_data",
     [
         {
-            ATTR_ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
-            ATTR_VALUE: 20,
+            TargetKey.ENTITY_ID: "number.reg_zoe_40_minimum_charge_level",
+            NumberServiceArgument.VALUE: 20,
         },
         {
-            ATTR_ENTITY_ID: "number.reg_zoe_40_target_charge_level",
-            ATTR_VALUE: 90,
+            TargetKey.ENTITY_ID: "number.reg_zoe_40_target_charge_level",
+            NumberServiceArgument.VALUE: 90,
         },
     ],
 )
@@ -193,7 +199,7 @@ async def test_number_action_(
     ):
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             service_data=service_data,
             blocking=True,
         )

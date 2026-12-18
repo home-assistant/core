@@ -1,5 +1,6 @@
 """Test Matter locks."""
 
+from collections.abc import Iterable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call
 
@@ -11,20 +12,18 @@ from matter_server.common.models import EventType, MatterNodeEvent
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import ATTR_CHANGED_BY, LockEntityFeature, LockState
+from homeassistant.components.lock import (
+    LockEntityFeature,
+    LockEntityStateAttribute,
+    LockServiceArgument,
+    LockState,
+)
 from homeassistant.components.matter.const import (
-    ATTR_CREDENTIAL_DATA,
-    ATTR_CREDENTIAL_INDEX,
-    ATTR_CREDENTIAL_RULE,
-    ATTR_CREDENTIAL_TYPE,
-    ATTR_USER_INDEX,
-    ATTR_USER_NAME,
-    ATTR_USER_STATUS,
-    ATTR_USER_TYPE,
     CLEAR_ALL_INDEX,
     DOMAIN,
+    MatterServiceArgument,
 )
-from homeassistant.const import ATTR_CODE, ATTR_ENTITY_ID, STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -44,6 +43,45 @@ _FEATURE_USR_PIN = _FEATURE_USR | _FEATURE_PIN  # 257
 _FEATURE_USR_RFID = _FEATURE_USR | _FEATURE_RFID  # 258
 _FEATURE_USR_PIN_RFID = _FEATURE_USR | _FEATURE_PIN | _FEATURE_RFID  # 259
 _FEATURE_USR_FINGER = _FEATURE_USR | _FEATURE_FINGER  # 260
+
+# GetUser response for an index that holds no user
+_EMPTY_USER_RESPONSE = {
+    "userIndex": None,
+    "userName": None,
+    "userUniqueID": None,
+    "userStatus": None,
+    "userType": None,
+    "credentialRule": None,
+    "credentials": None,
+    "nextUserIndex": None,
+}
+
+
+def _mock_get_user(matter_client: MagicMock, users: dict[int, dict[str, Any]]) -> None:
+    """Answer GetUser commands from a user table keyed by user index."""
+
+    async def send_device_command(**kwargs: Any) -> dict[str, Any]:
+        return users.get(kwargs["command"].userIndex, _EMPTY_USER_RESPONSE)
+
+    matter_client.send_device_command = AsyncMock(side_effect=send_device_command)
+
+
+def _get_user_calls(node_id: int, indexes: Iterable[int]) -> list[call]:
+    """Build the expected GetUser calls for the given user indexes."""
+    return [
+        call(
+            node_id=node_id,
+            endpoint_id=1,
+            command=clusters.DoorLock.Commands.GetUser(userIndex=index),
+        )
+        for index in indexes
+    ]
+
+
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.LOCK
 
 
 @pytest.mark.usefixtures("matter_devices")
@@ -156,7 +194,7 @@ async def test_lock(
         ),
     )
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Keypad"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Keypad"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -181,7 +219,7 @@ async def test_lock_requires_pin(
         await hass.services.async_call(
             "lock",
             "lock",
-            {"entity_id": "lock.mock_door_lock", ATTR_CODE: "1234"},
+            {"entity_id": "lock.mock_door_lock", LockServiceArgument.CODE: "1234"},
             blocking=True,
         )
 
@@ -190,7 +228,7 @@ async def test_lock_requires_pin(
     await hass.services.async_call(
         "lock",
         "lock",
-        {"entity_id": "lock.mock_door_lock", ATTR_CODE: code},
+        {"entity_id": "lock.mock_door_lock", LockServiceArgument.CODE: code},
         blocking=True,
     )
     assert matter_client.send_device_command.call_count == 1
@@ -220,6 +258,56 @@ async def test_lock_requires_pin(
         command=clusters.DoorLock.Commands.LockDoor(default_code.encode()),
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("door_state", "expected_exception", "expected_error", "expected_translation_key"),
+    [
+        pytest.param(
+            clusters.DoorLock.Enums.DoorStateEnum.kDoorOpen,
+            ServiceValidationError,
+            "Close the door completely",
+            "lock_failed_door_open",
+            id="door_open",
+        ),
+        pytest.param(
+            clusters.DoorLock.Enums.DoorStateEnum.kDoorClosed,
+            HomeAssistantError,
+            "Device communication failed",
+            None,
+            id="door_closed",
+        ),
+    ],
+)
+async def test_lock_failure_with_door_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    door_state: int,
+    expected_exception: type[HomeAssistantError],
+    expected_error: str,
+    expected_translation_key: str | None,
+) -> None:
+    """Test a failed lock command reports the door state and does not stay locking."""
+    # set LockState to unlocked and the door position sensor state
+    set_node_attribute(matter_node, 1, 257, 0, 2)
+    set_node_attribute(matter_node, 1, 257, 3, door_state)
+    await trigger_subscription_callback(hass, matter_client)
+
+    matter_client.send_device_command = AsyncMock(
+        side_effect=MatterError("Device communication failed")
+    )
+    with pytest.raises(expected_exception, match=expected_error) as exc_info:
+        await hass.services.async_call(
+            "lock",
+            "lock",
+            {"entity_id": "lock.mock_door_lock"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == expected_translation_key
+    assert hass.states.get("lock.mock_door_lock").state == LockState.UNLOCKED
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock_with_unbolt"])
@@ -314,7 +402,7 @@ async def test_lock_operation_updates_changed_by(
 
     state = hass.states.get("lock.mock_door_lock")
     assert state
-    assert state.attributes[ATTR_CHANGED_BY] == "Remote"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Remote"
 
 
 # --- Entity service tests ---
@@ -339,8 +427,8 @@ async def test_set_lock_user_service(
         DOMAIN,
         "set_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_NAME: "TestUser",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_NAME: "TestUser",
         },
         blocking=True,
     )
@@ -396,9 +484,9 @@ async def test_set_lock_user_update_existing(
         DOMAIN,
         "set_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_INDEX: 1,
-            ATTR_USER_NAME: "New Name",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_INDEX: 1,
+            MatterServiceArgument.USER_NAME: "New Name",
         },
         blocking=True,
     )
@@ -445,8 +533,8 @@ async def test_set_lock_user_no_available_slots(
             DOMAIN,
             "set_lock_user",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_USER_NAME: "Test User",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.USER_NAME: "Test User",
             },
             blocking=True,
         )
@@ -469,9 +557,9 @@ async def test_set_lock_user_empty_slot_error(
             DOMAIN,
             "set_lock_user",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_USER_INDEX: 5,
-                ATTR_USER_NAME: "Test User",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.USER_INDEX: 5,
+                MatterServiceArgument.USER_NAME: "Test User",
             },
             blocking=True,
         )
@@ -491,8 +579,8 @@ async def test_clear_lock_user_service(
         DOMAIN,
         "clear_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_INDEX: 1,
         },
         blocking=True,
     )
@@ -518,7 +606,7 @@ async def test_get_lock_info_service(
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_info",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
@@ -545,9 +633,10 @@ async def test_get_lock_users_service(
     matter_node: MatterNode,
 ) -> None:
     """Test get_lock_users entity service returns users."""
-    matter_client.send_device_command = AsyncMock(
-        side_effect=[
-            {
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
                 "userIndex": 1,
                 "userName": "Alice",
                 "userUniqueID": None,
@@ -556,24 +645,20 @@ async def test_get_lock_users_service(
                 "credentialRule": 0,
                 "credentials": None,
                 "nextUserIndex": None,
-            },
-        ]
+            }
+        },
     )
 
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_users",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
 
-    # Verify GetUser command was sent
-    assert matter_client.send_device_command.call_count == 1
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=1),
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, range(1, 11)
     )
 
     assert result["lock.mock_door_lock"] == {
@@ -587,6 +672,8 @@ async def test_get_lock_users_service(
                 "user_type": "unrestricted_user",
                 "credential_rule": "single",
                 "credentials": [],
+                "creator_fabric_index": None,
+                "last_modified_fabric_index": None,
                 "next_user_index": None,
             }
         ],
@@ -606,8 +693,8 @@ async def test_service_on_lock_without_user_management(
             DOMAIN,
             "set_lock_user",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_USER_NAME: "Test",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.USER_NAME: "Test",
             },
             blocking=True,
         )
@@ -617,8 +704,8 @@ async def test_service_on_lock_without_user_management(
             DOMAIN,
             "clear_lock_user",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_USER_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.USER_INDEX: 1,
             },
             blocking=True,
         )
@@ -633,7 +720,7 @@ async def test_on_matter_node_event_filters_non_matching_events(
     """Test that node events for different endpoints/clusters are filtered."""
     state = hass.states.get("lock.mock_door_lock")
     assert state is not None
-    original_changed_by = state.attributes.get(ATTR_CHANGED_BY)
+    original_changed_by = state.attributes.get(LockEntityStateAttribute.CHANGED_BY)
 
     # Fire event for different endpoint - should be ignored
     await trigger_subscription_callback(
@@ -655,7 +742,9 @@ async def test_on_matter_node_event_filters_non_matching_events(
 
     # changed_by should not have changed
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
     # Fire event for different cluster - should also be ignored
     await trigger_subscription_callback(
@@ -676,7 +765,9 @@ async def test_on_matter_node_event_filters_non_matching_events(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -687,9 +778,10 @@ async def test_get_lock_users_iterates_with_next_index(
     matter_node: MatterNode,
 ) -> None:
     """Test get_lock_users uses nextUserIndex for efficient iteration."""
-    matter_client.send_device_command = AsyncMock(
-        side_effect=[
-            {  # First user at index 1
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
                 "userIndex": 1,
                 "userStatus": 1,
                 "userName": "User 1",
@@ -699,7 +791,7 @@ async def test_get_lock_users_iterates_with_next_index(
                 "credentials": None,
                 "nextUserIndex": 5,  # Next user at index 5
             },
-            {  # Second user at index 5
+            5: {
                 "userIndex": 5,
                 "userStatus": 1,
                 "userName": "User 5",
@@ -707,30 +799,23 @@ async def test_get_lock_users_iterates_with_next_index(
                 "userType": 0,
                 "credentialRule": 0,
                 "credentials": None,
-                "nextUserIndex": None,  # No more users
+                "nextUserIndex": None,
             },
-        ]
+        },
     )
 
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_users",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
 
-    assert matter_client.send_device_command.call_count == 2
-    # Verify it jumped from index 1 to index 5 via nextUserIndex
-    assert matter_client.send_device_command.call_args_list[0] == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=1),
-    )
-    assert matter_client.send_device_command.call_args_list[1] == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=5),
+    # Indexes 2 to 4 are skipped, and the null after index 5 ends the walk
+    # because this lock has shown it reports the field
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, [1, 5]
     )
 
     entity_result = result["lock.mock_door_lock"]
@@ -745,6 +830,8 @@ async def test_get_lock_users_iterates_with_next_index(
                 "user_type": "unrestricted_user",
                 "credential_rule": "single",
                 "credentials": [],
+                "creator_fabric_index": None,
+                "last_modified_fabric_index": None,
                 "next_user_index": 5,
             },
             {
@@ -755,6 +842,8 @@ async def test_get_lock_users_iterates_with_next_index(
                 "user_type": "unrestricted_user",
                 "credential_rule": "single",
                 "credentials": [],
+                "creator_fabric_index": None,
+                "last_modified_fabric_index": None,
                 "next_user_index": None,
             },
         ],
@@ -790,15 +879,112 @@ async def test_code_format_property_with_pin_required(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
+async def test_get_lock_users_scans_when_next_user_index_is_null(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test get_lock_users scans the table when nextUserIndex is always null."""
+    _mock_get_user(
+        matter_client,
+        {
+            3: {
+                "userIndex": 3,
+                "userName": "Alice",
+                "userUniqueID": None,
+                "userStatus": 1,
+                "userType": 0,
+                "credentialRule": 0,
+                "credentials": None,
+                "nextUserIndex": None,
+            }
+        },
+    )
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_lock_users",
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
+        blocking=True,
+        return_response=True,
+    )
+
+    # The whole table is walked, so the user past the empty first slot is found
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, range(1, 11)
+    )
+    assert result["lock.mock_door_lock"] == {
+        "max_users": 10,
+        "users": [
+            {
+                "user_index": 3,
+                "user_name": "Alice",
+                "user_unique_id": None,
+                "user_status": "occupied_enabled",
+                "user_type": "unrestricted_user",
+                "credential_rule": "single",
+                "credentials": [],
+                "creator_fabric_index": None,
+                "last_modified_fabric_index": None,
+                "next_user_index": None,
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
+async def test_get_lock_users_follows_next_index_from_an_empty_slot(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test get_lock_users jumps over an empty slot that reports a next index."""
+    _mock_get_user(
+        matter_client,
+        {
+            1: {**_EMPTY_USER_RESPONSE, "nextUserIndex": 3},
+            3: {
+                "userIndex": 3,
+                "userName": "Alice",
+                "userUniqueID": None,
+                "userStatus": 1,
+                "userType": 0,
+                "credentialRule": 0,
+                "credentials": None,
+                "nextUserIndex": None,
+            },
+        },
+    )
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_lock_users",
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
+        blocking=True,
+        return_response=True,
+    )
+
+    # The empty slot points past itself, so the table is not scanned
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, [1, 3]
+    )
+    users = result["lock.mock_door_lock"]["users"]
+    assert [user["user_index"] for user in users] == [3]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
 async def test_get_lock_users_next_user_index_loop_prevention(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
     """Test get_lock_users handles nextUserIndex <= current to prevent loops."""
-    matter_client.send_device_command = AsyncMock(
-        side_effect=[
-            {  # User at index 1
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
                 "userIndex": 1,
                 "userStatus": 1,
                 "userName": "User 1",
@@ -806,31 +992,27 @@ async def test_get_lock_users_next_user_index_loop_prevention(
                 "userType": 0,
                 "credentialRule": 0,
                 "credentials": None,
-                "nextUserIndex": 1,  # Same as current - should break loop
-            },
-        ]
+                "nextUserIndex": 1,  # Same as current - must not be followed
+            }
+        },
     )
 
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_users",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
 
-    assert matter_client.send_device_command.call_count == 1
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=1),
+    # The walk moves on instead of querying index 1 again
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, range(1, 11)
     )
 
     assert result is not None
-    # Result is keyed by entity_id
     lock_users = result["lock.mock_door_lock"]
     assert len(lock_users["users"]) == 1
-    # Should have stopped after first user due to nextUserIndex <= current
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -842,9 +1024,10 @@ async def test_get_lock_users_with_credentials(
 ) -> None:
     """Test get_lock_users returns credential info for users."""
     pin_cred_type = clusters.DoorLock.Enums.CredentialTypeEnum.kPin
-    matter_client.send_device_command = AsyncMock(
-        side_effect=[
-            {  # User with credentials
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
                 "userIndex": 1,
                 "userStatus": 1,
                 "userName": "User With PIN",
@@ -856,23 +1039,20 @@ async def test_get_lock_users_with_credentials(
                     {"credentialType": pin_cred_type, "credentialIndex": 2},
                 ],
                 "nextUserIndex": None,
-            },
-        ]
+            }
+        },
     )
 
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_users",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
 
-    assert matter_client.send_device_command.call_count == 1
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=1),
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, range(1, 11)
     )
 
     assert result["lock.mock_door_lock"] == {
@@ -889,6 +1069,8 @@ async def test_get_lock_users_with_credentials(
                     {"type": "pin", "index": 1},
                     {"type": "pin", "index": 2},
                 ],
+                "creator_fabric_index": None,
+                "last_modified_fabric_index": None,
                 "next_user_index": None,
             }
         ],
@@ -903,9 +1085,10 @@ async def test_get_lock_users_with_nullvalue_credentials(
     matter_node: MatterNode,
 ) -> None:
     """Test get_lock_users handles NullValue credentials from Matter SDK."""
-    matter_client.send_device_command = AsyncMock(
-        side_effect=[
-            {
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
                 "userIndex": 1,
                 "userStatus": 1,
                 "userName": "User No Creds",
@@ -914,23 +1097,20 @@ async def test_get_lock_users_with_nullvalue_credentials(
                 "credentialRule": 0,
                 "credentials": NullValue,
                 "nextUserIndex": None,
-            },
-        ]
+            }
+        },
     )
 
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_users",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
 
-    assert matter_client.send_device_command.call_count == 1
-    assert matter_client.send_device_command.call_args == call(
-        node_id=matter_node.node_id,
-        endpoint_id=1,
-        command=clusters.DoorLock.Commands.GetUser(userIndex=1),
+    assert matter_client.send_device_command.call_args_list == _get_user_calls(
+        matter_node.node_id, range(1, 11)
     )
 
     lock_users = result["lock.mock_door_lock"]
@@ -944,29 +1124,89 @@ async def test_get_lock_users_with_nullvalue_credentials(
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 @pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
+async def test_get_lock_users_with_fabric_indices(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test get_lock_users returns fabric indices and normalizes NullValue."""
+    _mock_get_user(
+        matter_client,
+        {
+            1: {
+                "userIndex": 1,
+                "userName": "HA User",
+                "userUniqueID": None,
+                "userStatus": 1,
+                "userType": 0,
+                "credentialRule": 0,
+                "credentials": None,
+                "creatorFabricIndex": 3,
+                "lastModifiedFabricIndex": NullValue,
+                "nextUserIndex": 2,
+            },
+            2: {
+                "userIndex": 2,
+                "userName": "External User",
+                "userUniqueID": None,
+                "userStatus": 1,
+                "userType": 0,
+                "credentialRule": 0,
+                "credentials": None,
+                "creatorFabricIndex": NullValue,
+                "lastModifiedFabricIndex": 5,
+                "nextUserIndex": None,
+            },
+        },
+    )
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_lock_users",
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
+        blocking=True,
+        return_response=True,
+    )
+
+    users = result["lock.mock_door_lock"]["users"]
+    assert len(users) == 2
+    assert users[0]["creator_fabric_index"] == 3
+    assert users[0]["last_modified_fabric_index"] is None
+    assert users[1]["creator_fabric_index"] is None
+    assert users[1]["last_modified_fabric_index"] == 5
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
 @pytest.mark.parametrize(
     ("service_name", "service_data", "return_response"),
     [
-        ("set_lock_user", {ATTR_USER_NAME: "Test"}, False),
-        ("clear_lock_user", {ATTR_USER_INDEX: 1}, False),
+        ("set_lock_user", {MatterServiceArgument.USER_NAME: "Test"}, False),
+        ("clear_lock_user", {MatterServiceArgument.USER_INDEX: 1}, False),
         ("get_lock_users", {}, True),
         (
             "set_lock_credential",
             {
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "123456",
-                ATTR_CREDENTIAL_INDEX: 1,
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "123456",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             True,
         ),
         (
             "clear_lock_credential",
-            {ATTR_CREDENTIAL_TYPE: "pin", ATTR_CREDENTIAL_INDEX: 1},
+            {
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
+            },
             False,
         ),
         (
             "get_lock_credential_status",
-            {ATTR_CREDENTIAL_TYPE: "pin", ATTR_CREDENTIAL_INDEX: 1},
+            {
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
+            },
             True,
         ),
     ],
@@ -989,7 +1229,7 @@ async def test_matter_error_converted_to_home_assistant_error(
         await hass.services.async_call(
             DOMAIN,
             service_name,
-            {ATTR_ENTITY_ID: "lock.mock_door_lock", **service_data},
+            {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock", **service_data},
             blocking=True,
             return_response=return_response,
         )
@@ -1012,10 +1252,19 @@ async def test_matter_error_converted_to_home_assistant_error(
         }
     ],
 )
+@pytest.mark.parametrize(
+    "credential_data",
+    [
+        pytest.param("1234", id="string"),
+        # A template rendering a digit only PIN hands over an int
+        pytest.param(1234, id="int"),
+    ],
+)
 async def test_set_lock_credential_pin(
     hass: HomeAssistant,
     matter_client: MagicMock,
     matter_node: MatterNode,
+    credential_data: str | int,
 ) -> None:
     """Test set_lock_credential with PIN type."""
     matter_client.send_device_command = AsyncMock(
@@ -1031,10 +1280,10 @@ async def test_set_lock_credential_pin(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "1234",
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: credential_data,
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -1120,9 +1369,9 @@ async def test_set_lock_credential_auto_find_slot(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "5678",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: "5678",
         },
         blocking=True,
         return_response=True,
@@ -1179,11 +1428,11 @@ async def test_set_lock_credential_with_user_index(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "1234",
-            ATTR_CREDENTIAL_INDEX: 1,
-            ATTR_USER_INDEX: 3,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: "1234",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
+            MatterServiceArgument.USER_INDEX: 3,
         },
         blocking=True,
         return_response=True,
@@ -1222,10 +1471,10 @@ async def test_set_lock_credential_invalid_pin_too_short(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "12",  # Too short (min 4)
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "12",  # Too short (min 4)
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1254,10 +1503,10 @@ async def test_set_lock_credential_invalid_pin_non_digit(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "abcd",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "abcd",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1278,10 +1527,10 @@ async def test_set_lock_credential_unsupported_type(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1323,10 +1572,10 @@ async def test_set_lock_credential_status_failure(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1366,9 +1615,9 @@ async def test_set_lock_credential_no_available_slot(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
             },
             blocking=True,
             return_response=True,
@@ -1408,7 +1657,7 @@ async def test_set_lock_credential_auto_find_defaults_to_five(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test set_lock_credential falls back to 5 slots when capacity attribute is None."""
+    """Test set_lock_credential falls back to 5 slots when capacity is None."""
     # All GetCredentialStatus calls return occupied
     matter_client.send_device_command = AsyncMock(
         return_value={
@@ -1423,9 +1672,9 @@ async def test_set_lock_credential_auto_find_defaults_to_five(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
             },
             blocking=True,
             return_response=True,
@@ -1461,9 +1710,9 @@ async def test_clear_lock_credential(
         DOMAIN,
         "clear_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
     )
@@ -1502,9 +1751,9 @@ async def test_get_lock_credential_status(
         DOMAIN,
         "get_lock_credential_status",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -1524,6 +1773,8 @@ async def test_get_lock_credential_status(
     assert result["lock.mock_door_lock"] == {
         "credential_exists": True,
         "user_index": 2,
+        "creator_fabric_index": None,
+        "last_modified_fabric_index": None,
         "next_credential_index": 3,
     }
 
@@ -1548,9 +1799,9 @@ async def test_get_lock_credential_status_empty_slot(
         DOMAIN,
         "get_lock_credential_status",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_INDEX: 5,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_INDEX: 5,
         },
         blocking=True,
         return_response=True,
@@ -1571,7 +1822,59 @@ async def test_get_lock_credential_status_empty_slot(
     assert result["lock.mock_door_lock"] == {
         "credential_exists": False,
         "user_index": None,
+        "creator_fabric_index": None,
+        "last_modified_fabric_index": None,
         "next_credential_index": None,
+    }
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize("attributes", [{"1/257/65532": _FEATURE_USR_PIN}])
+@pytest.mark.parametrize(
+    ("creator", "last_modified", "expected_creator", "expected_last_modified"),
+    [
+        (3, NullValue, 3, None),
+        (NullValue, 2, None, 2),
+    ],
+)
+async def test_get_lock_credential_status_with_fabric_indices(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    creator: int,
+    last_modified: int,
+    expected_creator: int | None,
+    expected_last_modified: int | None,
+) -> None:
+    """Test get_lock_credential_status returns fabric indices."""
+    matter_client.send_device_command = AsyncMock(
+        return_value={
+            "credentialExists": True,
+            "userIndex": 2,
+            "creatorFabricIndex": creator,
+            "lastModifiedFabricIndex": last_modified,
+            "nextCredentialIndex": 5,
+        }
+    )
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_lock_credential_status",
+        {
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    assert result["lock.mock_door_lock"] == {
+        "credential_exists": True,
+        "user_index": 2,
+        "creator_fabric_index": expected_creator,
+        "last_modified_fabric_index": expected_last_modified,
+        "next_credential_index": 5,
     }
 
 
@@ -1588,10 +1891,10 @@ async def test_credential_services_without_usr_feature(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1602,9 +1905,9 @@ async def test_credential_services_without_usr_feature(
             DOMAIN,
             "clear_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
         )
@@ -1614,9 +1917,9 @@ async def test_credential_services_without_usr_feature(
             DOMAIN,
             "get_lock_credential_status",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1660,10 +1963,10 @@ async def test_set_lock_credential_rfid(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "rfid",
-            ATTR_CREDENTIAL_DATA: "AABBCCDD",
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+            MatterServiceArgument.CREDENTIAL_DATA: "AABBCCDD",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -1713,7 +2016,7 @@ async def test_set_lock_credential_rfid_auto_find_slot(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test set_lock_credential auto-finds RFID slot using NumberOfRFIDUsersSupported."""
+    """Test set_lock_credential auto-finds RFID slot."""
     # Place the empty slot at index 3 (the last position within
     # NumberOfRFIDUsersSupported=3) so the test would fail if the code
     # used a smaller bound like NumberOfCredentialsSupportedPerUser=2
@@ -1739,9 +2042,9 @@ async def test_set_lock_credential_rfid_auto_find_slot(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "rfid",
-            ATTR_CREDENTIAL_DATA: "AABBCCDD",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+            MatterServiceArgument.CREDENTIAL_DATA: "AABBCCDD",
         },
         blocking=True,
         return_response=True,
@@ -1800,9 +2103,9 @@ async def test_set_lock_credential_rfid_no_available_slot(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "rfid",
-                ATTR_CREDENTIAL_DATA: "AABBCCDD",
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+                MatterServiceArgument.CREDENTIAL_DATA: "AABBCCDD",
             },
             blocking=True,
             return_response=True,
@@ -1842,7 +2145,7 @@ async def test_set_lock_credential_fingerprint_auto_find_slot(
     matter_client: MagicMock,
     matter_node: MatterNode,
 ) -> None:
-    """Test set_lock_credential auto-finds fingerprint slot using NumberOfTotalUsersSupported."""
+    """Test set_lock_credential auto-finds fingerprint slot."""
     # Place the empty slot at index 3 (the last position within
     # NumberOfTotalUsersSupported=3) so the test would fail if the code
     # used NumberOfPINUsersSupported (10) or NumberOfCredentialsSupportedPerUser (2).
@@ -1867,9 +2170,9 @@ async def test_set_lock_credential_fingerprint_auto_find_slot(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "fingerprint",
-            ATTR_CREDENTIAL_DATA: "AABBCCDD",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "fingerprint",
+            MatterServiceArgument.CREDENTIAL_DATA: "AABBCCDD",
         },
         blocking=True,
         return_response=True,
@@ -1920,10 +2223,10 @@ async def test_set_lock_credential_rfid_invalid_hex(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "rfid",
-                ATTR_CREDENTIAL_DATA: "ZZZZ",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+                MatterServiceArgument.CREDENTIAL_DATA: "ZZZZ",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1955,10 +2258,10 @@ async def test_set_lock_credential_rfid_too_short(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "rfid",
-                ATTR_CREDENTIAL_DATA: "AABB",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+                MatterServiceArgument.CREDENTIAL_DATA: "AABB",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -1990,10 +2293,10 @@ async def test_set_lock_credential_rfid_too_long(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "rfid",
-                ATTR_CREDENTIAL_DATA: "AABBCCDDEEFF0011",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+                MatterServiceArgument.CREDENTIAL_DATA: "AABBCCDDEEFF0011",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -2014,9 +2317,9 @@ async def test_clear_lock_credential_rfid(
         DOMAIN,
         "clear_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "rfid",
-            ATTR_CREDENTIAL_INDEX: 3,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "rfid",
+            MatterServiceArgument.CREDENTIAL_INDEX: 3,
         },
         blocking=True,
     )
@@ -2052,8 +2355,8 @@ async def test_clear_lock_user_clear_all(
         DOMAIN,
         "clear_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_INDEX: CLEAR_ALL_INDEX,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_INDEX: CLEAR_ALL_INDEX,
         },
         blocking=True,
     )
@@ -2116,10 +2419,10 @@ async def test_set_lock_credential_status_codes(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "1234",
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "1234",
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -2154,7 +2457,7 @@ async def test_lock_operation_event_missing_operation_source(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2182,7 +2485,7 @@ async def test_lock_operation_event_null_data(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2210,7 +2513,7 @@ async def test_lock_operation_event_unknown_source(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2221,7 +2524,7 @@ async def test_non_lock_operation_event_ignored(
 ) -> None:
     """Test non-LockOperation events on the DoorLock cluster are ignored."""
     state = hass.states.get("lock.mock_door_lock")
-    original_changed_by = state.attributes.get(ATTR_CHANGED_BY)
+    original_changed_by = state.attributes.get(LockEntityStateAttribute.CHANGED_BY)
 
     await trigger_subscription_callback(
         hass,
@@ -2241,7 +2544,9 @@ async def test_non_lock_operation_event_ignored(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
 
 # --- get_lock_info edge case tests ---
@@ -2258,7 +2563,7 @@ async def test_get_lock_info_without_usr_feature(
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_info",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
@@ -2288,7 +2593,7 @@ async def test_get_lock_info_with_multiple_credential_types(
     result = await hass.services.async_call(
         DOMAIN,
         "get_lock_info",
-        {ATTR_ENTITY_ID: "lock.mock_door_lock"},
+        {CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock"},
         blocking=True,
         return_response=True,
     )
@@ -2324,10 +2629,10 @@ async def test_set_lock_credential_pin_too_long(
             DOMAIN,
             "set_lock_credential",
             {
-                ATTR_ENTITY_ID: "lock.mock_door_lock",
-                ATTR_CREDENTIAL_TYPE: "pin",
-                ATTR_CREDENTIAL_DATA: "123456789",  # 9 digits, max is 8
-                ATTR_CREDENTIAL_INDEX: 1,
+                CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+                MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+                MatterServiceArgument.CREDENTIAL_DATA: "123456789",  # 9 digits, max is 8
+                MatterServiceArgument.CREDENTIAL_INDEX: 1,
             },
             blocking=True,
             return_response=True,
@@ -2362,10 +2667,10 @@ async def test_set_lock_credential_pin_exact_min_length(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "1234",  # Exactly 4 digits (min)
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: "1234",  # Exactly 4 digits (min)
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -2402,10 +2707,10 @@ async def test_set_lock_credential_pin_exact_max_length(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "12345678",  # Exactly 8 digits (max)
-            ATTR_CREDENTIAL_INDEX: 1,
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: "12345678",  # Exactly 8 digits (max)
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
         },
         blocking=True,
         return_response=True,
@@ -2445,12 +2750,12 @@ async def test_set_lock_credential_with_user_status_and_type(
         DOMAIN,
         "set_lock_credential",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_CREDENTIAL_TYPE: "pin",
-            ATTR_CREDENTIAL_DATA: "1234",
-            ATTR_CREDENTIAL_INDEX: 1,
-            ATTR_USER_STATUS: "occupied_disabled",
-            ATTR_USER_TYPE: "non_access_user",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.CREDENTIAL_TYPE: "pin",
+            MatterServiceArgument.CREDENTIAL_DATA: "1234",
+            MatterServiceArgument.CREDENTIAL_INDEX: 1,
+            MatterServiceArgument.USER_STATUS: "occupied_disabled",
+            MatterServiceArgument.USER_TYPE: "non_access_user",
         },
         blocking=True,
         return_response=True,
@@ -2490,10 +2795,10 @@ async def test_set_lock_user_new_with_explicit_params(
         DOMAIN,
         "set_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_NAME: "Restricted",
-            ATTR_USER_TYPE: "week_day_schedule_user",
-            ATTR_CREDENTIAL_RULE: "dual",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_NAME: "Restricted",
+            MatterServiceArgument.USER_TYPE: "week_day_schedule_user",
+            MatterServiceArgument.CREDENTIAL_RULE: "dual",
         },
         blocking=True,
     )
@@ -2542,10 +2847,10 @@ async def test_set_lock_user_update_with_explicit_type_and_rule(
         DOMAIN,
         "set_lock_user",
         {
-            ATTR_ENTITY_ID: "lock.mock_door_lock",
-            ATTR_USER_INDEX: 3,
-            ATTR_USER_TYPE: "programming_user",
-            ATTR_CREDENTIAL_RULE: "tri",
+            CommonServiceArgument.ENTITY_ID: "lock.mock_door_lock",
+            MatterServiceArgument.USER_INDEX: 3,
+            MatterServiceArgument.USER_TYPE: "programming_user",
+            MatterServiceArgument.CREDENTIAL_RULE: "tri",
         },
         blocking=True,
     )

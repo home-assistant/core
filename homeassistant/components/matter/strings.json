@@ -6,7 +6,6 @@
       "addon_install_failed": "Failed to install the Matter Server app.",
       "addon_start_failed": "Failed to start the Matter Server app.",
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "not_matter_addon": "Discovered app is not the official Matter Server app.",
       "reconfiguration_successful": "Successfully reconfigured the Matter integration."
@@ -45,8 +44,70 @@
       }
     }
   },
+  "device": {
+    "channel": {
+      "name": "Channel {number}"
+    },
+    "column": {
+      "name": "Column {column}"
+    },
+    "position_bottom": {
+      "name": "Bottom"
+    },
+    "position_bottom_left": {
+      "name": "Bottom left"
+    },
+    "position_bottom_middle": {
+      "name": "Bottom middle"
+    },
+    "position_bottom_right": {
+      "name": "Bottom right"
+    },
+    "position_left": {
+      "name": "Left"
+    },
+    "position_middle": {
+      "name": "Middle"
+    },
+    "position_middle_left": {
+      "name": "Middle left"
+    },
+    "position_middle_right": {
+      "name": "Middle right"
+    },
+    "position_right": {
+      "name": "Right"
+    },
+    "position_top": {
+      "name": "Top"
+    },
+    "position_top_left": {
+      "name": "Top left"
+    },
+    "position_top_middle": {
+      "name": "Top middle"
+    },
+    "position_top_right": {
+      "name": "Top right"
+    },
+    "row": {
+      "name": "Row {row}"
+    },
+    "row_column": {
+      "name": "Row {row}, column {column}"
+    }
+  },
   "entity": {
     "binary_sensor": {
+      "active_hardware_faults": {
+        "name": "Hardware faults"
+      },
+      "active_network_faults": {
+        "name": "Network faults"
+      },
+      "active_radio_faults": {
+        "name": "Radio faults"
+      },
       "actuator": {
         "name": "Actuator"
       },
@@ -64,6 +125,9 @@
       },
       "dishwasher_alarm_inflow": {
         "name": "Inflow alarm"
+      },
+      "door": {
+        "name": "[%key:component::binary_sensor::entity_component::door::name%]"
       },
       "end_of_service": {
         "name": "End of service"
@@ -121,6 +185,9 @@
       }
     },
     "button": {
+      "ai_spatial_learning": {
+        "name": "Start AI spatial learning"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -141,6 +208,14 @@
       },
       "stop": {
         "name": "[%key:common::action::stop%]"
+      },
+      "temporary_mute_request": {
+        "name": "Temporary mute"
+      }
+    },
+    "camera": {
+      "camera": {
+        "name": "[%key:component::camera::title%]"
       }
     },
     "climate": {
@@ -164,7 +239,6 @@
     },
     "event": {
       "button": {
-        "name": "Button",
         "state_attributes": {
           "event_type": {
             "state": {
@@ -205,7 +279,88 @@
     },
     "light": {
       "light": {
-        "name": "[%key:component::light::title%]"
+        "name": "[%key:component::light::title%]",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "aurora": "Aurora",
+              "autumn": "Autumn",
+              "beach": "Beach",
+              "blue_sky_white_clouds": "Blue sky and white clouds",
+              "blues": "Blues",
+              "breathe": "Breathe",
+              "candlelight": "Candlelight",
+              "candy_cane": "Candy cane",
+              "cheer": "Cheer",
+              "chinese_new_year": "Chinese New Year",
+              "christmas": "Christmas",
+              "clear_sky": "Clear sky",
+              "clouds": "Clouds",
+              "colorful": "Colorful",
+              "companion": "Companion",
+              "dawn": "Dawn",
+              "deep_space": "Deep space",
+              "dopamine": "Dopamine",
+              "dream": "Dream",
+              "dusk": "Dusk",
+              "dynamic": "Dynamic",
+              "early_spring": "Early spring",
+              "easter": "Easter",
+              "euphoria": "Euphoria",
+              "evening_glow": "Evening glow",
+              "fathers_day": "Father's Day",
+              "fireflies": "Fireflies",
+              "flower_sea": "Flower sea",
+              "focus": "Focus",
+              "forest": "Forest",
+              "four_leaf_clover": "Four-leaf clover",
+              "fourth_of_july": "4th of July",
+              "glacier": "Glacier",
+              "golden_beach": "Golden beach",
+              "halloween": "Halloween",
+              "healing": "Healing",
+              "high_summer": "High summer",
+              "highlight": "Highlight",
+              "holiday": "Holiday",
+              "joy": "Joy",
+              "lava": "Lava",
+              "manor": "Manor",
+              "mindful_breathing": "Mindful breathing",
+              "morning_fog": "Morning fog",
+              "mothers_day": "Mother's Day",
+              "natural_sunset": "Natural sunset",
+              "nebula": "Nebula",
+              "neon": "Neon",
+              "new_years_eve": "New Year's Eve",
+              "night": "Night",
+              "nighttime": "Nighttime",
+              "ocean": "Ocean",
+              "read": "Read",
+              "relax": "Relax",
+              "relax_white": "Relax (white)",
+              "ripples": "Ripples",
+              "sand_dune": "Sand dune",
+              "secret_garden": "Secret garden",
+              "security": "Security",
+              "sleep": "Sleep",
+              "stream": "Stream",
+              "sunrise": "Sunrise",
+              "sunrise_glow": "Sunrise glow",
+              "sunset": "Sunset",
+              "sunset_glow": "Sunset glow",
+              "sunset_sleep": "Sunset sleep",
+              "sweet": "Sweet",
+              "thanksgiving": "Thanksgiving",
+              "valentines_day": "Valentine's Day",
+              "wake": "Wake",
+              "warm": "Warm",
+              "welcome": "Welcome",
+              "window_covering_wake_up": "Window covering wake-up",
+              "winter_snow": "Winter snow",
+              "work": "Work"
+            }
+          }
+        }
       }
     },
     "lock": {
@@ -223,14 +378,35 @@
       "cook_time": {
         "name": "Cooking time"
       },
+      "detection_delay": {
+        "name": "Detection delay"
+      },
+      "detection_threshold": {
+        "name": "Detection threshold"
+      },
+      "dimming_range_max": {
+        "name": "Maximum dimming level"
+      },
+      "dimming_range_min": {
+        "name": "Minimum dimming level"
+      },
       "hold_time": {
         "name": "Hold time"
+      },
+      "initial_brightness": {
+        "name": "Initial brightness"
       },
       "led_indicator_intensity_off": {
         "name": "LED off intensity"
       },
       "led_indicator_intensity_on": {
         "name": "LED on intensity"
+      },
+      "mounting_height": {
+        "name": "Mounting height"
+      },
+      "music_sync_sensitivity": {
+        "name": "Music sync sensitivity"
       },
       "occupied_setback": {
         "name": "Occupied setback"
@@ -247,11 +423,20 @@
       "on_transition_time": {
         "name": "On transition time"
       },
+      "power_on_color_temperature": {
+        "name": "Power-on color temperature"
+      },
       "power_on_level": {
         "name": "Power-on level"
       },
       "pump_setpoint": {
         "name": "Setpoint"
+      },
+      "sensitivity_level": {
+        "name": "Sensitivity"
+      },
+      "slat_rotation_time": {
+        "name": "Slat rotation time"
       },
       "speaker_setpoint": {
         "name": "Volume"
@@ -261,6 +446,15 @@
       },
       "temperature_setpoint": {
         "name": "Temperature setpoint"
+      },
+      "transition_curvature": {
+        "name": "Transition curvature"
+      },
+      "travel_time_down": {
+        "name": "Travel time down"
+      },
+      "travel_time_up": {
+        "name": "Travel time up"
       },
       "user_code_temporary_disable_time": {
         "name": "User code temporary disable time"
@@ -273,11 +467,33 @@
       }
     },
     "select": {
+      "approach_distance": {
+        "name": "Approach distance",
+        "state": {
+          "far": "Far",
+          "medium": "[%key:common::state::medium%]",
+          "near": "Near"
+        }
+      },
+      "blind_type": {
+        "name": "Blind type",
+        "state": {
+          "roller_shutter": "Roller shutter",
+          "venetian_blind": "Venetian blind"
+        }
+      },
       "clean_mode": {
         "name": "Clean mode"
       },
       "device_energy_management_mode": {
         "name": "Energy management mode"
+      },
+      "direction_detection": {
+        "name": "Direction detection",
+        "state": {
+          "left_right": "Left/right",
+          "omnidirectional": "[%key:common::state::off%]"
+        }
       },
       "door_lock_operating_mode": {
         "name": "Operating mode",
@@ -298,6 +514,14 @@
           "silent": "Silent"
         }
       },
+      "invert_coordinates": {
+        "name": "Invert coordinates",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "disabled": "[%key:common::state::disabled%]",
+          "enabled": "[%key:common::state::enabled%]"
+        }
+      },
       "laundry_washer_number_of_rinses": {
         "name": "Number of rinses",
         "state": {
@@ -313,6 +537,30 @@
       "mode": {
         "name": "Mode"
       },
+      "mounting_location": {
+        "name": "Mounting location",
+        "state": {
+          "ceiling": "Ceiling",
+          "wall": "Wall"
+        }
+      },
+      "music_sync_effect": {
+        "name": "Music sync effect",
+        "state": {
+          "dash": "Dash",
+          "flash": "Flash",
+          "pulse": "Pulse",
+          "stretch": "Stretch"
+        }
+      },
+      "night_vision": {
+        "name": "Night vision",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "off": "[%key:common::state::off%]",
+          "on": "[%key:common::state::on%]"
+        }
+      },
       "power_level": {
         "name": "Power level (W)"
       },
@@ -324,6 +572,9 @@
           "minimum": "Minimum",
           "normal": "[%key:common::state::normal%]"
         }
+      },
+      "selected_chime": {
+        "name": "Chime sound"
       },
       "sensitivity_level": {
         "name": "Sensitivity",
@@ -342,11 +593,40 @@
           "toggle": "[%key:common::action::toggle%]"
         }
       },
+      "switch_connection_mode": {
+        "name": "Connection mode",
+        "state": {
+          "directly_connected": "Directly connected",
+          "matter_only": "Matter only"
+        }
+      },
+      "switch_type": {
+        "name": "Switch type",
+        "state": {
+          "button": "Button",
+          "switch": "Switch"
+        }
+      },
       "temperature_display_mode": {
         "name": "Temperature display mode"
       },
       "temperature_level": {
         "name": "Temperature level"
+      },
+      "travel_time_mode": {
+        "name": "Travel time mode",
+        "state": {
+          "automatic": "Automatic",
+          "manual": "Manual"
+        }
+      },
+      "wall_mounting_position": {
+        "name": "Wall mounting position",
+        "state": {
+          "left_corner": "Left corner",
+          "right_corner": "Right corner",
+          "wall": "Flat wall"
+        }
       },
       "water_heater_mode": {
         "name": "Water heater mode"
@@ -384,6 +664,9 @@
           "not_charging": "Not charging"
         }
       },
+      "battery_quantity": {
+        "name": "Battery quantity"
+      },
       "battery_replacement_description": {
         "name": "Battery type"
       },
@@ -396,6 +679,21 @@
       "battery_voltage": {
         "name": "Battery voltage"
       },
+      "boot_reason": {
+        "name": "Boot reason",
+        "state": {
+          "brown_out_reset": "Brownout reset",
+          "hardware_watchdog_reset": "Hardware watchdog reset",
+          "power_on_reboot": "Power-on reboot",
+          "software_reset": "Software reset",
+          "software_update_completed": "Software update completed",
+          "software_watchdog_reset": "Software watchdog reset",
+          "unspecified": "Unspecified"
+        }
+      },
+      "commodity_price": {
+        "name": "Current price"
+      },
       "contamination_state": {
         "name": "Contamination state",
         "state": {
@@ -407,6 +705,9 @@
       },
       "current_phase": {
         "name": "Current phase"
+      },
+      "detection_zones": {
+        "name": "Detection zones"
       },
       "door_closed_events": {
         "name": "Door closed events"
@@ -496,8 +797,64 @@
       "flow": {
         "name": "Flow"
       },
+      "grid_carbon_intensity": {
+        "name": "Grid carbon intensity"
+      },
+      "grid_carbon_level": {
+        "name": "Grid carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
+      },
+      "human_count": {
+        "name": "Human count"
+      },
+      "local_carbon_intensity": {
+        "name": "Local carbon intensity"
+      },
+      "local_carbon_level": {
+        "name": "Local carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
+      "meter_protocol_version": {
+        "name": "Meter protocol version"
+      },
+      "meter_serial_number": {
+        "name": "Meter serial number"
+      },
+      "meter_type": {
+        "name": "Meter type",
+        "state": {
+          "generic": "Generic",
+          "private": "Private",
+          "utility": "Utility"
+        }
+      },
+      "mounting_angle": {
+        "name": "Mounting angle"
+      },
+      "mounting_orientation": {
+        "name": "Mounting orientation",
+        "state": {
+          "invalid": "Invalid",
+          "level_facing_up": "Flat, facing up",
+          "level_reverse_tilted_facing_up": "Angled up (inverted)",
+          "level_tilted_facing_up": "Angled up",
+          "reverse_tilted_facing_down": "Angled down (inverted)",
+          "side_facing_forward": "Vertical, facing forward",
+          "side_reverse_facing_forward": "Vertical, facing forward (inverted)",
+          "tilted_facing_down": "Angled down",
+          "top_facing_down": "Ceiling, facing down"
+        }
       },
       "nitrogen_dioxide": {
         "name": "[%key:component::sensor::entity_component::nitrogen_dioxide::name%]"
@@ -544,6 +901,9 @@
       "pi_heating_demand": {
         "name": "Heating demand"
       },
+      "point_of_delivery": {
+        "name": "Point of delivery"
+      },
       "pump_control_mode": {
         "name": "Control mode",
         "state": {
@@ -564,11 +924,28 @@
       "reactive_current": {
         "name": "Reactive current"
       },
+      "reboot_count": {
+        "name": "Reboot count"
+      },
       "rms_current": {
         "name": "Effective current"
       },
       "rms_voltage": {
         "name": "Effective voltage"
+      },
+      "setpoint_change_amount": {
+        "name": "Setpoint change amount"
+      },
+      "setpoint_change_source": {
+        "name": "Setpoint change source",
+        "state": {
+          "external": "External",
+          "manual": "Manual",
+          "schedule": "Schedule"
+        }
+      },
+      "setpoint_change_timestamp": {
+        "name": "Last setpoint change"
       },
       "switch_current_position": {
         "name": "Current switch position"
@@ -578,6 +955,25 @@
       },
       "tank_volume": {
         "name": "Tank volume"
+      },
+      "thread_channel": {
+        "name": "Thread channel"
+      },
+      "thread_network_name": {
+        "name": "Thread network name"
+      },
+      "thread_routing_role": {
+        "name": "Thread routing role",
+        "state": {
+          "end_device": "End device",
+          "leader": "Leader",
+          "reed": "Router eligible end device",
+          "router": "Router",
+          "sleepy_end_device": "Sleepy end device",
+          "unassigned": "Unassigned",
+          "unknown": "Unknown",
+          "unspecified": "Unspecified"
+        }
       },
       "tvoc_level": {
         "name": "TVOC level",
@@ -591,19 +987,39 @@
       "valve_position": {
         "name": "Valve position"
       },
-      "voltage": {
-        "name": "Voltage"
+      "wifi_rssi": {
+        "name": "Wi-Fi RSSI"
       },
       "window_covering_target_position": {
         "name": "Target opening position"
       }
     },
+    "siren": {
+      "siren": {
+        "name": "[%key:component::siren::title%]"
+      }
+    },
     "switch": {
+      "audible_alarm_enabled": {
+        "name": "Audible alarm enabled"
+      },
       "child_lock": {
         "name": "Child lock"
       },
+      "display": {
+        "name": "Display"
+      },
       "evse_charging_switch": {
         "name": "Enable charging"
+      },
+      "led_indicator": {
+        "name": "LED indicator"
+      },
+      "music_sync": {
+        "name": "Music sync"
+      },
+      "one_touch_locking": {
+        "name": "One-touch locking"
       },
       "power": {
         "name": "Power"
@@ -611,11 +1027,23 @@
       "privacy_mode_button": {
         "name": "Privacy mode button"
       },
+      "reverse_motor_direction": {
+        "name": "Reverse motor direction"
+      },
       "speaker_mute": {
         "name": "Mute"
       },
       "switch": {
         "name": "[%key:component::switch::title%]"
+      },
+      "visual_alarm_enabled": {
+        "name": "Visual alarm enabled"
+      }
+    },
+    "update": {
+      "release_notes_messages": {
+        "non_main_net_update_source": "Update provided by {update_source}. Installing this update is at your own risk and you may run into unexpected problems such as the need to re-add and factory reset your device.",
+        "update_duration": "The update process can take a while, especially for battery powered devices. Please be patient and wait until the update process is fully completed. The device may restart during the update process and be unavailable for several minutes."
       }
     },
     "vacuum": {
@@ -635,17 +1063,54 @@
     }
   },
   "exceptions": {
+    "addon_not_installed": {
+      "message": "The Matter Server app is not installed yet."
+    },
+    "addon_not_ready": {
+      "message": "The Matter Server app is not ready yet."
+    },
+    "addon_not_running": {
+      "message": "The Matter Server app is not running yet."
+    },
+    "addon_stop_failed": {
+      "message": "Failed to stop the Matter Server app."
+    },
+    "bitmap_write_failed": {
+      "message": "Failed to change {name}: the device returned status {status}."
+    },
+    "bitmap_write_not_supported": {
+      "message": "The device does not support changing {name}."
+    },
+    "closure_no_position_panel": {
+      "message": "No position panel found."
+    },
+    "closure_no_tilt_panel": {
+      "message": "No tilt panel found."
+    },
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."
     },
+    "evse_circuit_capacity_unknown": {
+      "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
+    },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "invalid_effect": {
+      "message": "Invalid effect `{effect}`."
+    },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."
     }
   },
   "issues": {
+    "ipv6_disabled": {
+      "description": "Matter relies on IPv6 to communicate with some devices, but IPv6 is disabled on all of your connected network interfaces. Locally connected Wi-Fi and Ethernet devices may still work, but features such as using an external Thread border router need IPv6 enabled. Select \"Learn more\" to open the network settings.",
+      "title": "IPv6 is disabled but required by Matter"
+    },
     "server_version_version_too_new": {
       "description": "The version of the Matter Server you are currently running is too new for this version of Home Assistant. Please update Home Assistant or downgrade the Matter Server to an older version to fix this issue.",
       "title": "Older version of Matter Server needed"

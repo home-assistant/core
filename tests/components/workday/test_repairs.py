@@ -1,8 +1,14 @@
 """Test repairs for unifiprotect."""
 
-from __future__ import annotations
+from typing import Any
 
 import pytest
+from pytest_homeassistant.common import ANY
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.workday.const import CONF_REMOVE_HOLIDAYS, DOMAIN
 from homeassistant.const import CONF_COUNTRY
@@ -15,12 +21,9 @@ from . import (
     TEST_CONFIG_INCORRECT_PROVINCE,
     TEST_CONFIG_REMOVE_DATE,
     TEST_CONFIG_REMOVE_NAMED,
+    TEST_CONFIG_WITH_PROVINCE,
     init_integration,
 )
-
-from tests.common import ANY
-from tests.components.repairs import process_repair_fix_flow, start_repair_fix_flow
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
 
 
 async def test_bad_country(
@@ -32,7 +35,7 @@ async def test_bad_country(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_INCORRECT_COUNTRY)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert not state
 
     ws_client = await hass_ws_client(hass)
@@ -45,11 +48,11 @@ async def test_bad_country(
     assert len(msg["result"]["issues"]) > 0
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert issue is not None
 
-    data = await start_repair_fix_flow(client, DOMAIN, "bad_country")
+    data = await start_repair_fix_flow(client, DOMAIN, "bad_country-1")
 
     flow_id = data["flow_id"]
     assert data["description_placeholders"] == {"title": entry.title}
@@ -62,7 +65,7 @@ async def test_bad_country(
     assert data["type"] == "create_entry"
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -71,7 +74,7 @@ async def test_bad_country(
     assert msg["success"]
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert not issue
 
@@ -85,7 +88,7 @@ async def test_bad_country_none(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_INCORRECT_COUNTRY)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert not state
 
     ws_client = await hass_ws_client(hass)
@@ -98,11 +101,11 @@ async def test_bad_country_none(
     assert len(msg["result"]["issues"]) > 0
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert issue is not None
 
-    data = await start_repair_fix_flow(client, DOMAIN, "bad_country")
+    data = await start_repair_fix_flow(client, DOMAIN, "bad_country-1")
 
     flow_id = data["flow_id"]
     assert data["description_placeholders"] == {"title": entry.title}
@@ -113,9 +116,10 @@ async def test_bad_country_none(
     data = await process_repair_fix_flow(client, flow_id, json={})
 
     assert data["type"] == "create_entry"
+    assert entry.options["country_settings"]["province"] is None
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -124,7 +128,7 @@ async def test_bad_country_none(
     assert msg["success"]
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert not issue
 
@@ -138,7 +142,7 @@ async def test_bad_country_no_province(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_INCORRECT_COUNTRY)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert not state
 
     ws_client = await hass_ws_client(hass)
@@ -151,11 +155,11 @@ async def test_bad_country_no_province(
     assert len(msg["result"]["issues"]) > 0
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert issue is not None
 
-    data = await start_repair_fix_flow(client, DOMAIN, "bad_country")
+    data = await start_repair_fix_flow(client, DOMAIN, "bad_country-1")
 
     flow_id = data["flow_id"]
     assert data["description_placeholders"] == {"title": entry.title}
@@ -166,7 +170,7 @@ async def test_bad_country_no_province(
     assert data["type"] == "create_entry"
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_zz")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -175,7 +179,7 @@ async def test_bad_country_no_province(
     assert msg["success"]
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_country":
+        if i["issue_id"] == "bad_country-1":
             issue = i
     assert not issue
 
@@ -189,7 +193,7 @@ async def test_bad_province(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_INCORRECT_PROVINCE)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_zz")
     assert not state
 
     ws_client = await hass_ws_client(hass)
@@ -202,11 +206,11 @@ async def test_bad_province(
     assert len(msg["result"]["issues"]) > 0
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_province":
+        if i["issue_id"] == "bad_province-1":
             issue = i
     assert issue is not None
 
-    data = await start_repair_fix_flow(client, DOMAIN, "bad_province")
+    data = await start_repair_fix_flow(client, DOMAIN, "bad_province-1")
 
     flow_id = data["flow_id"]
     assert data["description_placeholders"] == {
@@ -218,9 +222,10 @@ async def test_bad_province(
     data = await process_repair_fix_flow(client, flow_id, json={"province": "BW"})
 
     assert data["type"] == "create_entry"
+    assert entry.options["country_settings"]["province"] == "BW"
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_zz")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -229,7 +234,7 @@ async def test_bad_province(
     assert msg["success"]
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_province":
+        if i["issue_id"] == "bad_province-1":
             issue = i
     assert not issue
 
@@ -243,7 +248,7 @@ async def test_bad_province_none(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_INCORRECT_PROVINCE)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_zz")
     assert not state
 
     ws_client = await hass_ws_client(hass)
@@ -256,11 +261,11 @@ async def test_bad_province_none(
     assert len(msg["result"]["issues"]) > 0
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_province":
+        if i["issue_id"] == "bad_province-1":
             issue = i
     assert issue is not None
 
-    data = await start_repair_fix_flow(client, DOMAIN, "bad_province")
+    data = await start_repair_fix_flow(client, DOMAIN, "bad_province-1")
 
     flow_id = data["flow_id"]
     assert data["description_placeholders"] == {
@@ -272,9 +277,10 @@ async def test_bad_province_none(
     data = await process_repair_fix_flow(client, flow_id, json={})
 
     assert data["type"] == "create_entry"
+    assert entry.options["country_settings"]["province"] is None
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_de_zz")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -283,7 +289,7 @@ async def test_bad_province_none(
     assert msg["success"]
     issue = None
     for i in msg["result"]["issues"]:
-        if i["issue_id"] == "bad_province":
+        if i["issue_id"] == "bad_province-1":
             issue = i
     assert not issue
 
@@ -298,7 +304,7 @@ async def test_bad_named_holiday(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_REMOVE_NAMED)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state
 
     issues = issue_registry.issues.keys()
@@ -347,7 +353,7 @@ async def test_bad_named_holiday(
     assert data["type"] == "create_entry"
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -371,7 +377,7 @@ async def test_bad_date_holiday(
     assert await async_setup_component(hass, "repairs", {})
     entry = await init_integration(hass, TEST_CONFIG_REMOVE_DATE)
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state
 
     issues = issue_registry.issues.keys()
@@ -410,7 +416,7 @@ async def test_bad_date_holiday(
     assert data["type"] == "create_entry"
     await hass.async_block_till_done()
 
-    state = hass.states.get("binary_sensor.workday_sensor")
+    state = hass.states.get("binary_sensor.workday_sensor_us")
     assert state
 
     await ws_client.send_json({"id": 2, "type": "repairs/list_issues"})
@@ -500,3 +506,93 @@ async def test_other_fixable_issues(
 
     assert data["type"] == "create_entry"
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("config", "issue_prefix"),
+    [
+        pytest.param(TEST_CONFIG_INCORRECT_COUNTRY, "bad_country", id="country"),
+        pytest.param(TEST_CONFIG_INCORRECT_PROVINCE, "bad_province", id="province"),
+    ],
+)
+async def test_bad_country_province_issue_per_entry(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    config: dict[str, Any],
+    issue_prefix: str,
+) -> None:
+    """Test each entry gets its own linked bad country/province issue."""
+    entry_1 = await init_integration(hass, config, entry_id="1")
+    entry_2 = await init_integration(hass, config, entry_id="2")
+
+    issue_1 = issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-1")
+    issue_2 = issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-2")
+    assert issue_1 is not None
+    assert issue_1.config_entry_id == entry_1.entry_id
+    assert issue_1.translation_key == issue_prefix
+    assert issue_2 is not None
+    assert issue_2.config_entry_id == entry_2.entry_id
+
+    await hass.config_entries.async_remove(entry_1.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-1") is None
+    assert issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-2") is not None
+
+
+@pytest.mark.parametrize(
+    ("config", "issue_prefix"),
+    [
+        pytest.param(TEST_CONFIG_INCORRECT_COUNTRY, "bad_country", id="country"),
+        pytest.param(TEST_CONFIG_INCORRECT_PROVINCE, "bad_province", id="province"),
+    ],
+)
+async def test_bad_country_province_issue_deleted_when_fixed(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    config: dict[str, Any],
+    issue_prefix: str,
+) -> None:
+    """Test the issue is deleted once the entry is fixed outside the repair flow."""
+    entry = await init_integration(hass, config)
+    assert issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-1") is not None
+
+    hass.config_entries.async_update_entry(entry, options=TEST_CONFIG_WITH_PROVINCE)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-1") is None
+
+
+async def test_bad_named_holiday_with_language_fallback(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the fix validates holiday names in the language used at setup."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await init_integration(
+        hass,
+        {
+            "country": "DE",
+            "excludes": ["sat", "sun", "holiday"],
+            "days_offset": 0,
+            "workdays": ["mon", "tue", "wed", "thu", "fri"],
+            "custom_holidays": {
+                "add_holidays": [],
+                "remove_holidays": ["Not a Holiday"],
+            },
+            # Germany has no plain English, so setup falls back to en_US
+            "country_settings": {"language": "en"},
+        },
+    )
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(
+        client, DOMAIN, "bad_named_holiday-1-not_a_holiday"
+    )
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"remove_holidays": ["New Year's Day"]}
+    )
+
+    assert data["type"] == "create_entry"
+    assert entry.options["custom_holidays"]["remove_holidays"] == ["New Year's Day"]

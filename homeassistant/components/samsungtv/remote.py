@@ -1,11 +1,9 @@
 """Support for the SamsungTV remote."""
 
-from __future__ import annotations
-
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.remote import ATTR_NUM_REPEATS, RemoteEntity
+from homeassistant.components.remote import RemoteEntity, RemoteServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -33,11 +31,13 @@ class SamsungTVRemote(SamsungTVEntity, RemoteEntity):
     _attr_name = None
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Handle data update."""
         self._attr_is_on = self.coordinator.is_on
         self.async_write_ha_state()
 
+    @override
     async def async_send_command(self, command: Iterable[str], **kwargs: Any) -> None:
         """Send a command to a device.
 
@@ -48,7 +48,7 @@ class SamsungTVRemote(SamsungTVEntity, RemoteEntity):
             LOGGER.debug("TV is powering off, not sending keys: %s", command)
             return
 
-        num_repeats = kwargs[ATTR_NUM_REPEATS]
+        num_repeats = kwargs[RemoteServiceArgument.NUM_REPEATS]
         command_list = list(command)
 
         for _ in range(num_repeats):

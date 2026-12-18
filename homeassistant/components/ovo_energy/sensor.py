@@ -1,13 +1,10 @@
 """Support for OVO Energy sensors."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 import dataclasses
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Final, override
 
-from ovoenergy import OVOEnergy
 from ovoenergy.models import OVODailyUsage
 
 from homeassistant.components.sensor import (
@@ -16,15 +13,14 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .const import DATA_CLIENT, DATA_COORDINATOR, DOMAIN
+from .const import DOMAIN
+from .coordinator import OVOEnergyConfigEntry, OVOEnergyDataUpdateCoordinator
 from .entity import OVOEnergyDeviceEntity
 
 SCAN_INTERVAL = timedelta(seconds=300)
@@ -48,7 +44,9 @@ SENSOR_TYPES_ELECTRICITY: tuple[OVOEnergySensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        value=lambda usage: usage.electricity[-1].consumption,
+        value=lambda usage: (
+            usage.electricity[-1].consumption if usage.electricity else None
+        ),
     ),
     OVOEnergySensorEntityDescription(
         key=KEY_LAST_ELECTRICITY_COST,
@@ -57,7 +55,7 @@ SENSOR_TYPES_ELECTRICITY: tuple[OVOEnergySensorEntityDescription, ...] = (
         state_class=SensorStateClass.TOTAL,
         value=lambda usage: (
             usage.electricity[-1].cost.amount
-            if usage.electricity[-1].cost is not None
+            if usage.electricity and usage.electricity[-1].cost is not None
             else None
         ),
     ),
@@ -66,14 +64,22 @@ SENSOR_TYPES_ELECTRICITY: tuple[OVOEnergySensorEntityDescription, ...] = (
         translation_key="last_electricity_start_time",
         entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda usage: dt_util.as_utc(usage.electricity[-1].interval.start),
+        value=lambda usage: (
+            dt_util.as_utc(usage.electricity[-1].interval.start)
+            if usage.electricity
+            else None
+        ),
     ),
     OVOEnergySensorEntityDescription(
         key="last_electricity_end_time",
         translation_key="last_electricity_end_time",
         entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda usage: dt_util.as_utc(usage.electricity[-1].interval.end),
+        value=lambda usage: (
+            dt_util.as_utc(usage.electricity[-1].interval.end)
+            if usage.electricity
+            else None
+        ),
     ),
 )
 
@@ -84,7 +90,7 @@ SENSOR_TYPES_GAS: tuple[OVOEnergySensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        value=lambda usage: usage.gas[-1].consumption,
+        value=lambda usage: usage.gas[-1].consumption if usage.gas else None,
     ),
     OVOEnergySensorEntityDescription(
         key=KEY_LAST_GAS_COST,
@@ -92,7 +98,9 @@ SENSOR_TYPES_GAS: tuple[OVOEnergySensorEntityDescription, ...] = (
         device_class=SensorDeviceClass.MONETARY,
         state_class=SensorStateClass.TOTAL,
         value=lambda usage: (
-            usage.gas[-1].cost.amount if usage.gas[-1].cost is not None else None
+            usage.gas[-1].cost.amount
+            if usage.gas and usage.gas[-1].cost is not None
+            else None
         ),
     ),
     OVOEnergySensorEntityDescription(
@@ -100,82 +108,81 @@ SENSOR_TYPES_GAS: tuple[OVOEnergySensorEntityDescription, ...] = (
         translation_key="last_gas_start_time",
         entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda usage: dt_util.as_utc(usage.gas[-1].interval.start),
+        value=lambda usage: (
+            dt_util.as_utc(usage.gas[-1].interval.start) if usage.gas else None
+        ),
     ),
     OVOEnergySensorEntityDescription(
         key="last_gas_end_time",
         translation_key="last_gas_end_time",
         entity_registry_enabled_default=False,
         device_class=SensorDeviceClass.TIMESTAMP,
-        value=lambda usage: dt_util.as_utc(usage.gas[-1].interval.end),
+        value=lambda usage: (
+            dt_util.as_utc(usage.gas[-1].interval.end) if usage.gas else None
+        ),
     ),
 )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: OVOEnergyConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up OVO Energy sensor based on a config entry."""
-    coordinator: DataUpdateCoordinator[OVODailyUsage] = hass.data[DOMAIN][
-        entry.entry_id
-    ][DATA_COORDINATOR]
-    client: OVOEnergy = hass.data[DOMAIN][entry.entry_id][DATA_CLIENT]
+    coordinator = entry.runtime_data
 
-    entities = []
+    added_keys: set[str] = set()
 
-    if coordinator.data:
-        if coordinator.data.electricity:
-            for description in SENSOR_TYPES_ELECTRICITY:
+    @callback
+    def async_discover_sensors() -> None:
+        """Add sensors when their fuel's usage first becomes available."""
+        entities = []
+        for usage, descriptions in (
+            (coordinator.data.electricity, SENSOR_TYPES_ELECTRICITY),
+            (coordinator.data.gas, SENSOR_TYPES_GAS),
+        ):
+            if not usage:
+                continue
+            for description in descriptions:
+                if description.key in added_keys:
+                    continue
                 if (
-                    description.key == KEY_LAST_ELECTRICITY_COST
-                    and coordinator.data.electricity[-1] is not None
-                    and coordinator.data.electricity[-1].cost is not None
+                    description.key in (KEY_LAST_ELECTRICITY_COST, KEY_LAST_GAS_COST)
+                    and usage[-1].cost is not None
                 ):
                     description = dataclasses.replace(
                         description,
-                        native_unit_of_measurement=(
-                            coordinator.data.electricity[-1].cost.currency_unit
-                        ),
+                        native_unit_of_measurement=usage[-1].cost.currency_unit,
                     )
-                entities.append(OVOEnergySensor(coordinator, description, client))
-        if coordinator.data.gas:
-            for description in SENSOR_TYPES_GAS:
-                if (
-                    description.key == KEY_LAST_GAS_COST
-                    and coordinator.data.gas[-1] is not None
-                    and coordinator.data.gas[-1].cost is not None
-                ):
-                    description = dataclasses.replace(
-                        description,
-                        native_unit_of_measurement=coordinator.data.gas[
-                            -1
-                        ].cost.currency_unit,
-                    )
-                entities.append(OVOEnergySensor(coordinator, description, client))
+                entities.append(OVOEnergySensor(coordinator, description))
+                added_keys.add(description.key)
+        async_add_entities(entities)
 
-    async_add_entities(entities, True)
+    async_discover_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(async_discover_sensors))
 
 
 class OVOEnergySensor(OVOEnergyDeviceEntity, SensorEntity):
     """Define a OVO Energy sensor."""
 
-    coordinator: DataUpdateCoordinator[DataUpdateCoordinator[OVODailyUsage]]
     entity_description: OVOEnergySensorEntityDescription
 
     def __init__(
         self,
-        coordinator: DataUpdateCoordinator[OVODailyUsage],
+        coordinator: OVOEnergyDataUpdateCoordinator,
         description: OVOEnergySensorEntityDescription,
-        client: OVOEnergy,
     ) -> None:
         """Initialize."""
-        super().__init__(coordinator, client)
-        self._attr_unique_id = f"{DOMAIN}_{client.account_id}_{description.key}"
+        super().__init__(coordinator)
+        # Legacy format, kept as migrating existing unique IDs is not worth the risk
+        self._attr_unique_id = (
+            f"{DOMAIN}_{coordinator.client.account_id}_{description.key}"  # pylint: disable=home-assistant-entity-unique-id-redundant-domain
+        )
         self.entity_description = description
 
     @property
+    @override
     def native_value(self) -> StateType | datetime:
         """Return the state."""
         usage = self.coordinator.data

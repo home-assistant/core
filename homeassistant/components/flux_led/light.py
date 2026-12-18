@@ -1,49 +1,31 @@
 """Support for Magic Home lights."""
 
-from __future__ import annotations
-
 import ast
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
-from flux_led.const import MultiColorEffects
 from flux_led.protocol import MusicMode
 from flux_led.utils import rgbcw_brightness, rgbcw_to_rgbwc, rgbw_brightness
-import voluptuous as vol
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_WHITE,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
-from homeassistant.const import CONF_EFFECT
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.typing import VolDictType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    CONF_COLORS,
     CONF_CUSTOM_EFFECT_COLORS,
     CONF_CUSTOM_EFFECT_SPEED_PCT,
     CONF_CUSTOM_EFFECT_TRANSITION,
-    CONF_SPEED_PCT,
-    CONF_TRANSITION,
     DEFAULT_EFFECT_SPEED,
     MIN_CCT_BRIGHTNESS,
     MIN_RGB_BRIGHTNESS,
     MULTI_BRIGHTNESS_COLOR_MODES,
     TRANSITION_GRADUAL,
-    TRANSITION_JUMP,
-    TRANSITION_STROBE,
 )
 from .coordinator import FluxLedConfigEntry, FluxLedUpdateCoordinator
 from .entity import FluxOnOffEntity
@@ -60,75 +42,20 @@ from .util import (
 _LOGGER = logging.getLogger(__name__)
 
 MODE_ATTRS = {
-    ATTR_EFFECT,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_WHITE,
+    LightServiceArgument.EFFECT,
+    LightServiceArgument.COLOR_TEMP_KELVIN,
+    LightServiceArgument.RGB_COLOR,
+    LightServiceArgument.RGBW_COLOR,
+    LightServiceArgument.RGBWW_COLOR,
+    LightServiceArgument.WHITE,
 }
 
-ATTR_FOREGROUND_COLOR: Final = "foreground_color"
-ATTR_BACKGROUND_COLOR: Final = "background_color"
-ATTR_SENSITIVITY: Final = "sensitivity"
-ATTR_LIGHT_SCREEN: Final = "light_screen"
 
 # Constant color temp values for 2 flux_led special modes
 # Warm-white and Cool-white modes
 COLOR_TEMP_WARM_VS_COLD_WHITE_CUT_OFF: Final = 285
 
 EFFECT_CUSTOM: Final = "custom"
-
-SERVICE_CUSTOM_EFFECT: Final = "set_custom_effect"
-SERVICE_SET_ZONES: Final = "set_zones"
-SERVICE_SET_MUSIC_MODE: Final = "set_music_mode"
-
-CUSTOM_EFFECT_DICT: VolDictType = {
-    vol.Required(CONF_COLORS): vol.All(
-        cv.ensure_list,
-        vol.Length(min=1, max=16),
-        [vol.All(vol.Coerce(tuple), vol.ExactSequence((cv.byte, cv.byte, cv.byte)))],
-    ),
-    vol.Optional(CONF_SPEED_PCT, default=50): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=100)
-    ),
-    vol.Optional(CONF_TRANSITION, default=TRANSITION_GRADUAL): vol.All(
-        cv.string, vol.In([TRANSITION_GRADUAL, TRANSITION_JUMP, TRANSITION_STROBE])
-    ),
-}
-
-SET_MUSIC_MODE_DICT: VolDictType = {
-    vol.Optional(ATTR_SENSITIVITY, default=100): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=100)
-    ),
-    vol.Optional(ATTR_BRIGHTNESS, default=100): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=100)
-    ),
-    vol.Optional(ATTR_EFFECT, default=1): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=16)
-    ),
-    vol.Optional(ATTR_LIGHT_SCREEN, default=False): bool,
-    vol.Optional(ATTR_FOREGROUND_COLOR): vol.All(
-        vol.Coerce(tuple), vol.ExactSequence((cv.byte,) * 3)
-    ),
-    vol.Optional(ATTR_BACKGROUND_COLOR): vol.All(
-        vol.Coerce(tuple), vol.ExactSequence((cv.byte,) * 3)
-    ),
-}
-
-SET_ZONES_DICT: VolDictType = {
-    vol.Required(CONF_COLORS): vol.All(
-        cv.ensure_list,
-        vol.Length(min=1, max=2048),
-        [vol.All(vol.Coerce(tuple), vol.ExactSequence((cv.byte, cv.byte, cv.byte)))],
-    ),
-    vol.Optional(CONF_SPEED_PCT, default=50): vol.All(
-        vol.Coerce(int), vol.Range(min=0, max=100)
-    ),
-    vol.Optional(CONF_EFFECT, default=MultiColorEffects.STATIC.name.lower()): vol.All(
-        cv.string, vol.In([effect.name.lower() for effect in MultiColorEffects])
-    ),
-}
 
 
 async def async_setup_entry(
@@ -139,22 +66,6 @@ async def async_setup_entry(
     """Set up the Flux lights."""
     coordinator = entry.runtime_data
 
-    platform = entity_platform.async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_CUSTOM_EFFECT,
-        CUSTOM_EFFECT_DICT,
-        "async_set_custom_effect",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_ZONES,
-        SET_ZONES_DICT,
-        "async_set_zones",
-    )
-    platform.async_register_entity_service(
-        SERVICE_SET_MUSIC_MODE,
-        SET_MUSIC_MODE_DICT,
-        "async_set_music_mode",
-    )
     options = entry.options
 
     try:
@@ -186,6 +97,7 @@ class FluxLight(
     """Representation of a Flux light."""
 
     _attr_name = None
+    _attr_translation_key = "light"
 
     _attr_supported_features = LightEntityFeature.TRANSITION | LightEntityFeature.EFFECT
 
@@ -211,31 +123,37 @@ class FluxLight(
         self._custom_effect_transition = custom_effect_transition
 
     @property
+    @override
     def brightness(self) -> int:
         """Return the brightness of this light between 0..255."""
         return self._device.brightness
 
     @property
+    @override
     def color_temp_kelvin(self) -> int:
         """Return the kelvin value of this light."""
         return self._device.color_temp
 
     @property
+    @override
     def rgb_color(self) -> tuple[int, int, int]:
         """Return the rgb color value."""
         return self._device.rgb_unscaled
 
     @property
+    @override
     def rgbw_color(self) -> tuple[int, int, int, int]:
         """Return the rgbw color value."""
         return self._device.rgbw
 
     @property
+    @override
     def rgbww_color(self) -> tuple[int, int, int, int, int]:
         """Return the rgbww aka rgbcw color value."""
         return self._device.rgbcw
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         return _flux_color_mode_to_hass(
@@ -243,10 +161,12 @@ class FluxLight(
         )
 
     @property
+    @override
     def effect(self) -> str | None:
         """Return the current effect."""
         return self._device.effect
 
+    @override
     async def _async_turn_on(self, **kwargs: Any) -> None:
         """Turn the specified or all lights on."""
         if self._device.requires_turn_on or not kwargs:
@@ -280,7 +200,7 @@ class FluxLight(
     @callback
     def _async_brightness(self, **kwargs: Any) -> int:
         """Determine brightness from kwargs or current value."""
-        if (brightness := kwargs.get(ATTR_BRIGHTNESS)) is None:
+        if (brightness := kwargs.get(LightServiceArgument.BRIGHTNESS)) is None:
             brightness = self.brightness
         # If the brightness was previously 0, the light
         # will not turn on unless brightness is at least 1
@@ -294,13 +214,13 @@ class FluxLight(
         """Set an effect or color mode."""
         brightness = self._async_brightness(**kwargs)
         # Handle switch to Effect Mode
-        if effect := kwargs.get(ATTR_EFFECT):
+        if effect := kwargs.get(LightServiceArgument.EFFECT):
             await self._async_set_effect(effect, brightness)
             return
         # Handle switch to CCT Color Mode
-        if color_temp_kelvin := kwargs.get(ATTR_COLOR_TEMP_KELVIN):
+        if color_temp_kelvin := kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN):
             if (
-                ATTR_BRIGHTNESS not in kwargs
+                LightServiceArgument.BRIGHTNESS not in kwargs
                 and self.color_mode in MULTI_BRIGHTNESS_COLOR_MODES
             ):
                 # When switching to color temp from RGBWW or RGB&W mode,
@@ -309,28 +229,30 @@ class FluxLight(
             await self._device.async_set_white_temp(color_temp_kelvin, brightness)
             return
         # Handle switch to RGB Color Mode
-        if rgb := kwargs.get(ATTR_RGB_COLOR):
+        if rgb := kwargs.get(LightServiceArgument.RGB_COLOR):
             if not self._device.requires_turn_on:
                 rgb = _min_rgb_brightness(rgb)
             red, green, blue = rgb
             await self._device.async_set_levels(red, green, blue, brightness=brightness)
             return
         # Handle switch to RGBW Color Mode
-        if rgbw := kwargs.get(ATTR_RGBW_COLOR):
-            if ATTR_BRIGHTNESS in kwargs:
+        if rgbw := kwargs.get(LightServiceArgument.RGBW_COLOR):
+            if LightServiceArgument.BRIGHTNESS in kwargs:
                 rgbw = rgbw_brightness(rgbw, brightness)
             rgbw = _min_rgbw_brightness(rgbw, self._device.rgbw)
             await self._device.async_set_levels(*rgbw)
             return
         # Handle switch to RGBWW Color Mode
-        if rgbcw := kwargs.get(ATTR_RGBWW_COLOR):
-            if ATTR_BRIGHTNESS in kwargs:
-                rgbcw = rgbcw_brightness(kwargs[ATTR_RGBWW_COLOR], brightness)
+        if rgbcw := kwargs.get(LightServiceArgument.RGBWW_COLOR):
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                rgbcw = rgbcw_brightness(
+                    kwargs[LightServiceArgument.RGBWW_COLOR], brightness
+                )
             rgbwc = rgbcw_to_rgbwc(rgbcw)
             rgbwc = _min_rgbwc_brightness(rgbwc, self._device.rgbww)
             await self._device.async_set_levels(*rgbwc)
             return
-        if (white := kwargs.get(ATTR_WHITE)) is not None:
+        if (white := kwargs.get(LightServiceArgument.WHITE)) is not None:
             await self._device.async_set_levels(w=white)
             return
 

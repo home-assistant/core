@@ -1,18 +1,17 @@
 """EHEIM Digital lights."""
 
-from typing import Any
+from typing import Any, override
 
 from eheimdigital.classic_led_ctrl import EheimDigitalClassicLEDControl
 from eheimdigital.device import EheimDigitalDevice
 from eheimdigital.types import LightMode
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
     EFFECT_OFF,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -33,7 +32,7 @@ async def async_setup_entry(
     entry: EheimDigitalConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the callbacks for the coordinator so lights can be added as devices are found."""
+    """Set up callbacks for the coordinator to add lights as devices are found."""
     coordinator = entry.runtime_data
 
     def async_setup_device_entities(
@@ -83,27 +82,37 @@ class EheimDigitalClassicLEDControlLight(
         self._async_update_attrs()
 
     @property
+    @override
     def available(self) -> bool:
         """Return whether the entity is available."""
         return super().available and self._device.light_level[self._channel] is not None
 
     @exception_handler
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        if ATTR_EFFECT in kwargs:
-            await self._device.set_light_mode(EFFECT_TO_LIGHT_MODE[kwargs[ATTR_EFFECT]])
+        if LightServiceArgument.EFFECT in kwargs:
+            await self._device.set_light_mode(
+                EFFECT_TO_LIGHT_MODE[kwargs[LightServiceArgument.EFFECT]]
+            )
             return
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             await self._device.turn_on(
-                int(brightness_to_value(BRIGHTNESS_SCALE, kwargs[ATTR_BRIGHTNESS])),
+                int(
+                    brightness_to_value(
+                        BRIGHTNESS_SCALE, kwargs[LightServiceArgument.BRIGHTNESS]
+                    )
+                ),
                 self._channel,
             )
 
     @exception_handler
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the light."""
         await self._device.turn_off(self._channel)
 
+    @override
     def _async_update_attrs(self) -> None:
         light_level = self._device.light_level[self._channel]
 

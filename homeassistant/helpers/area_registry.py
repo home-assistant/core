@@ -1,22 +1,20 @@
 """Provide a way to connect devices to one physical location."""
 
-from __future__ import annotations
-
 from collections import defaultdict
 from collections.abc import Iterable
 import dataclasses
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, override
 
-from homeassistant.const import ATTR_DEVICE_CLASS
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EntityStateAttribute
+from homeassistant.core import Event, HomeAssistant, callback, verify_event_loop_thread
 from homeassistant.util.dt import utc_from_timestamp, utcnow
 from homeassistant.util.event_type import EventType
 from homeassistant.util.hass_dict import HassKey
 
-from . import device_registry as dr, entity_registry as er
-from .json import json_bytes, json_fragment
+from . import device_registry as dr
+from .json import cached_json_fragment, json_fragment
 from .normalized_name_base_registry import (
     NormalizedNameBaseRegistryEntry,
     NormalizedNameBaseRegistryItems,
@@ -25,7 +23,7 @@ from .normalized_name_base_registry import (
 from .registry import BaseRegistry, RegistryIndexType
 from .singleton import singleton
 from .storage import Store
-from .typing import UNDEFINED, UndefinedType
+from .typing import Undefined
 
 if TYPE_CHECKING:
     # mypy cannot workout _cache Protocol with dataclasses
@@ -40,7 +38,7 @@ EVENT_AREA_REGISTRY_UPDATED: EventType[EventAreaRegistryUpdatedData] = EventType
 )
 STORAGE_KEY = "core.area_registry"
 STORAGE_VERSION_MAJOR = 1
-STORAGE_VERSION_MINOR = 9
+STORAGE_VERSION_MINOR = 10
 
 
 class _AreaStoreData(TypedDict):
@@ -53,6 +51,7 @@ class _AreaStoreData(TypedDict):
     id: str
     labels: list[str]
     name: str
+    occupancy_entity_id: str | None
     picture: str | None
     temperature_entity_id: str | None
     created_at: str
@@ -82,6 +81,7 @@ class AreaEntry(NormalizedNameBaseRegistryEntry):
     icon: str | None
     id: str
     labels: set[str] = field(default_factory=set)
+    occupancy_entity_id: str | None
     picture: str | None
     temperature_entity_id: str | None
     _cache: dict[str, Any] = field(default_factory=dict, compare=False, init=False)
@@ -89,28 +89,28 @@ class AreaEntry(NormalizedNameBaseRegistryEntry):
     @under_cached_property
     def json_fragment(self) -> json_fragment:
         """Return a JSON representation of this AreaEntry."""
-        return json_fragment(
-            json_bytes(
-                {
-                    "aliases": list(self.aliases),
-                    "area_id": self.id,
-                    "floor_id": self.floor_id,
-                    "humidity_entity_id": self.humidity_entity_id,
-                    "icon": self.icon,
-                    "labels": list(self.labels),
-                    "name": self.name,
-                    "picture": self.picture,
-                    "temperature_entity_id": self.temperature_entity_id,
-                    "created_at": self.created_at.timestamp(),
-                    "modified_at": self.modified_at.timestamp(),
-                }
-            )
+        return cached_json_fragment(
+            {
+                "aliases": list(self.aliases),
+                "area_id": self.id,
+                "floor_id": self.floor_id,
+                "humidity_entity_id": self.humidity_entity_id,
+                "icon": self.icon,
+                "labels": list(self.labels),
+                "name": self.name,
+                "occupancy_entity_id": self.occupancy_entity_id,
+                "picture": self.picture,
+                "temperature_entity_id": self.temperature_entity_id,
+                "created_at": self.created_at.timestamp(),
+                "modified_at": self.modified_at.timestamp(),
+            }
         )
 
 
 class AreaRegistryStore(Store[AreasRegistryStoreData]):
     """Store area registry data."""
 
+    @override
     async def _async_migrate_func(
         self,
         old_major_version: int,
@@ -164,6 +164,11 @@ class AreaRegistryStore(Store[AreasRegistryStoreData]):
                     key=lambda area: area["name"].casefold(),
                 )
 
+            if old_minor_version < 10:
+                # Version 1.10 adds occupancy_entity_id
+                for area in old_data["areas"]:
+                    area["occupancy_entity_id"] = None
+
         if old_major_version > 1:
             raise NotImplementedError
         return old_data  # type: ignore[return-value]
@@ -179,6 +184,7 @@ class AreaRegistryItems(NormalizedNameBaseRegistryItems[AreaEntry]):
         self._floors_index: RegistryIndexType = defaultdict(dict)
         self._aliases_index: RegistryIndexType = defaultdict(dict)
 
+    @override
     def _index_entry(self, key: str, entry: AreaEntry) -> None:
         """Index an entry."""
         super()._index_entry(key, entry)
@@ -189,6 +195,7 @@ class AreaRegistryItems(NormalizedNameBaseRegistryItems[AreaEntry]):
         for normalized_alias in {normalize_name(alias) for alias in entry.aliases}:
             self._aliases_index[normalized_alias][key] = True
 
+    @override
     def _unindex_entry(
         self, key: str, replacement_entry: AreaEntry | None = None
     ) -> None:
@@ -274,6 +281,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         return self.areas.generate_id_from_name(name)
 
     @callback
+    @verify_event_loop_thread("area_registry.async_create")
     def async_create(
         self,
         name: str,
@@ -283,12 +291,11 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         humidity_entity_id: str | None = None,
         icon: str | None = None,
         labels: set[str] | None = None,
+        occupancy_entity_id: str | None = None,
         picture: str | None = None,
         temperature_entity_id: str | None = None,
     ) -> AreaEntry:
         """Create a new area."""
-
-        self.hass.verify_event_loop_thread("area_registry.async_create")
 
         if area := self.async_get_area_by_name(name):
             raise ValueError(
@@ -297,6 +304,9 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
 
         if humidity_entity_id is not None:
             _validate_humidity_entity(self.hass, humidity_entity_id)
+
+        if occupancy_entity_id is not None:
+            _validate_occupancy_entity(self.hass, occupancy_entity_id)
 
         if temperature_entity_id is not None:
             _validate_temperature_entity(self.hass, temperature_entity_id)
@@ -309,6 +319,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             id=self._generate_id(name),
             labels=labels or set(),
             name=name,
+            occupancy_entity_id=occupancy_entity_id,
             picture=picture,
             temperature_entity_id=temperature_entity_id,
         )
@@ -323,9 +334,11 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         return area
 
     @callback
+    @verify_event_loop_thread("area_registry.async_delete")
     def async_delete(self, area_id: str) -> None:
         """Delete area."""
-        self.hass.verify_event_loop_thread("area_registry.async_delete")
+        from . import entity_registry as er  # noqa: PLC0415  # Circular dependency
+
         device_registry = dr.async_get(self.hass)
         entity_registry = er.async_get(self.hass)
         device_registry.async_clear_area_id(area_id)
@@ -345,14 +358,15 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         self,
         area_id: str,
         *,
-        aliases: set[str] | UndefinedType = UNDEFINED,
-        floor_id: str | None | UndefinedType = UNDEFINED,
-        humidity_entity_id: str | None | UndefinedType = UNDEFINED,
-        icon: str | None | UndefinedType = UNDEFINED,
-        labels: set[str] | UndefinedType = UNDEFINED,
-        name: str | UndefinedType = UNDEFINED,
-        picture: str | None | UndefinedType = UNDEFINED,
-        temperature_entity_id: str | None | UndefinedType = UNDEFINED,
+        aliases: set[str] | Undefined = Undefined,
+        floor_id: str | Undefined | None = Undefined,
+        humidity_entity_id: str | Undefined | None = Undefined,
+        icon: str | Undefined | None = Undefined,
+        labels: set[str] | Undefined = Undefined,
+        name: str | Undefined = Undefined,
+        occupancy_entity_id: str | Undefined | None = Undefined,
+        picture: str | Undefined | None = Undefined,
+        temperature_entity_id: str | Undefined | None = Undefined,
     ) -> AreaEntry:
         """Update name of area."""
         updated = self._async_update(
@@ -363,6 +377,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             icon=icon,
             labels=labels,
             name=name,
+            occupancy_entity_id=occupancy_entity_id,
             picture=picture,
             temperature_entity_id=temperature_entity_id,
         )
@@ -377,18 +392,21 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         return updated
 
     @callback
+    @verify_event_loop_thread("area_registry.async_update")
     def _async_update(
         self,
         area_id: str,
         *,
-        aliases: set[str] | UndefinedType = UNDEFINED,
-        floor_id: str | None | UndefinedType = UNDEFINED,
-        humidity_entity_id: str | None | UndefinedType = UNDEFINED,
-        icon: str | None | UndefinedType = UNDEFINED,
-        labels: set[str] | UndefinedType = UNDEFINED,
-        name: str | UndefinedType = UNDEFINED,
-        picture: str | None | UndefinedType = UNDEFINED,
-        temperature_entity_id: str | None | UndefinedType = UNDEFINED,
+        aliases: set[str] | Undefined = Undefined,
+        floor_id: str | Undefined | None = Undefined,
+        humidity_entity_id: str | Undefined | None = Undefined,
+        icon: str | Undefined | None = Undefined,
+        labels: set[str] | Undefined = Undefined,
+        name: str | Undefined = Undefined,
+        occupancy_entity_id: str | Undefined | None = Undefined,
+        picture: str | Undefined | None = Undefined,
+        temperature_entity_id: str | Undefined | None = Undefined,
+        validate: bool = True,
     ) -> AreaEntry:
         """Update name of area."""
         old = self.areas[area_id]
@@ -401,19 +419,35 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                 ("humidity_entity_id", humidity_entity_id),
                 ("icon", icon),
                 ("labels", labels),
+                ("occupancy_entity_id", occupancy_entity_id),
                 ("picture", picture),
                 ("temperature_entity_id", temperature_entity_id),
             )
-            if value is not UNDEFINED and value != getattr(old, attr_name)
+            if value is not Undefined and value != getattr(old, attr_name)
         }
 
-        if "humidity_entity_id" in new_values and humidity_entity_id is not None:
+        if (
+            validate
+            and "humidity_entity_id" in new_values
+            and humidity_entity_id is not None
+        ):
             _validate_humidity_entity(self.hass, new_values["humidity_entity_id"])
 
-        if "temperature_entity_id" in new_values and temperature_entity_id is not None:
+        if (
+            validate
+            and "occupancy_entity_id" in new_values
+            and occupancy_entity_id is not None
+        ):
+            _validate_occupancy_entity(self.hass, new_values["occupancy_entity_id"])
+
+        if (
+            validate
+            and "temperature_entity_id" in new_values
+            and temperature_entity_id is not None
+        ):
             _validate_temperature_entity(self.hass, new_values["temperature_entity_id"])
 
-        if name is not UNDEFINED and name != old.name:
+        if name is not Undefined and name != old.name:
             new_values["name"] = name
 
         if not new_values:
@@ -421,17 +455,15 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
 
         new_values["modified_at"] = utcnow()
 
-        self.hass.verify_event_loop_thread("area_registry.async_update")
         new = self.areas[area_id] = dataclasses.replace(old, **new_values)
 
         self.async_schedule_save()
         return new
 
     @callback
+    @verify_event_loop_thread("area_registry.async_reorder")
     def async_reorder(self, area_ids: list[str]) -> None:
         """Reorder areas."""
-        self.hass.verify_event_loop_thread("area_registry.async_reorder")
-
         if set(area_ids) != set(self.areas.data.keys()):
             raise ValueError(
                 "The area_ids list must contain all existing area IDs exactly once"
@@ -447,6 +479,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             EventAreaRegistryUpdatedData(action="reorder", area_id=None),
         )
 
+    @override
     async def _async_load(self) -> None:
         """Load the area registry."""
         self._async_setup_cleanup()
@@ -466,6 +499,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                     id=area["id"],
                     labels=set(area["labels"]),
                     name=area["name"],
+                    occupancy_entity_id=area["occupancy_entity_id"],
                     picture=area["picture"],
                     temperature_entity_id=area["temperature_entity_id"],
                     created_at=datetime.fromisoformat(area["created_at"]),
@@ -476,6 +510,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
         self._area_data = areas.data
 
     @callback
+    @override
     def _data_to_save(self) -> AreasRegistryStoreData:
         """Return data of area registry to store in a file."""
         return {
@@ -488,6 +523,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
                     "id": entry.id,
                     "labels": list(entry.labels),
                     "name": entry.name,
+                    "occupancy_entity_id": entry.occupancy_entity_id,
                     "picture": entry.picture,
                     "temperature_entity_id": entry.temperature_entity_id,
                     "created_at": entry.created_at.isoformat(),
@@ -501,6 +537,7 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
     def _async_setup_cleanup(self) -> None:
         """Set up the area registry cleanup."""
         from . import (  # Circular dependencies  # noqa: PLC0415
+            entity_registry as er,
             floor_registry as fr,
             label_registry as lr,
         )
@@ -541,6 +578,50 @@ class AreaRegistry(BaseRegistry[AreasRegistryStoreData]):
             listener=_handle_label_registry_update,
         )
 
+        @callback
+        def _entity_renamed_filter(
+            event_data: er.EventEntityRegistryUpdatedData,
+        ) -> bool:
+            """Filter entity registry events for renamed entities."""
+            return event_data["action"] == "update" and "old_entity_id" in event_data
+
+        @callback
+        def _handle_entity_registry_update(
+            event: Event[er.EventEntityRegistryUpdatedData],
+        ) -> None:
+            """Update areas referencing an entity that was renamed."""
+            if TYPE_CHECKING:
+                assert event.data["action"] == "update"
+            old_entity_id = event.data["old_entity_id"]
+            new_entity_id = event.data["entity_id"]
+
+            for area in list(self.areas.values()):
+                humidity_match = area.humidity_entity_id == old_entity_id
+                occupancy_match = area.occupancy_entity_id == old_entity_id
+                temperature_match = area.temperature_entity_id == old_entity_id
+                if not (humidity_match or occupancy_match or temperature_match):
+                    continue
+                # The renamed entity's state may not exist yet under its new id
+                self._async_update(
+                    area.id,
+                    humidity_entity_id=new_entity_id if humidity_match else Undefined,
+                    occupancy_entity_id=new_entity_id if occupancy_match else Undefined,
+                    temperature_entity_id=(
+                        new_entity_id if temperature_match else Undefined
+                    ),
+                    validate=False,
+                )
+                self.hass.bus.async_fire_internal(
+                    EVENT_AREA_REGISTRY_UPDATED,
+                    EventAreaRegistryUpdatedData(action="update", area_id=area.id),
+                )
+
+        self.hass.bus.async_listen(
+            event_type=er.EVENT_ENTITY_REGISTRY_UPDATED,
+            event_filter=_entity_renamed_filter,
+            listener=_handle_entity_registry_update,
+        )
+
 
 @callback
 @singleton(DATA_REGISTRY)
@@ -576,7 +657,8 @@ def _validate_temperature_entity(hass: HomeAssistant, entity_id: str) -> None:
 
     if (
         state.domain != "sensor"
-        or state.attributes.get(ATTR_DEVICE_CLASS) != SensorDeviceClass.TEMPERATURE
+        or state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        != SensorDeviceClass.TEMPERATURE
     ):
         raise ValueError(f"Entity {entity_id} is not a temperature sensor")
 
@@ -590,6 +672,20 @@ def _validate_humidity_entity(hass: HomeAssistant, entity_id: str) -> None:
 
     if (
         state.domain != "sensor"
-        or state.attributes.get(ATTR_DEVICE_CLASS) != SensorDeviceClass.HUMIDITY
+        or state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        != SensorDeviceClass.HUMIDITY
     ):
         raise ValueError(f"Entity {entity_id} is not a humidity sensor")
+
+
+def _validate_occupancy_entity(hass: HomeAssistant, entity_id: str) -> None:
+    """Validate occupancy entity."""
+    from homeassistant.components.binary_sensor import BinarySensorDeviceClass  # noqa: PLC0415
+
+    if (state := hass.states.get(entity_id)) is None:
+        raise ValueError(f"Entity {entity_id} does not exist")
+
+    if state.domain != "binary_sensor" or state.attributes.get(
+        EntityStateAttribute.DEVICE_CLASS
+    ) not in (BinarySensorDeviceClass.MOTION, BinarySensorDeviceClass.OCCUPANCY):
+        raise ValueError(f"Entity {entity_id} is not a motion or occupancy sensor")

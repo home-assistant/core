@@ -1,33 +1,28 @@
 """Tests for the Concord232 alarm control panel platform."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 import requests
 
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_DOMAIN,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_ARM_HOME,
-    SERVICE_ALARM_DISARM,
+    AlarmControlPanelService,
+    AlarmControlPanelServiceArgument,
     AlarmControlPanelState,
 )
 from homeassistant.const import (
-    ATTR_CODE,
-    ATTR_ENTITY_ID,
     CONF_CODE,
     CONF_HOST,
     CONF_MODE,
     CONF_NAME,
     CONF_PORT,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-
-from tests.common import async_fire_time_changed
 
 VALID_CONFIG = {
     ALARM_DOMAIN: {
@@ -94,8 +89,8 @@ async def test_alarm_disarm(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
-        {ATTR_ENTITY_ID: "alarm_control_panel.test_alarm"},
+        AlarmControlPanelService.DISARM,
+        {TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm"},
         blocking=True,
     )
     mock_concord232_client.disarm.assert_called_once_with(None)
@@ -110,10 +105,10 @@ async def test_alarm_disarm_with_code(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
+        AlarmControlPanelService.DISARM,
         {
-            ATTR_ENTITY_ID: "alarm_control_panel.test_alarm",
-            ATTR_CODE: "1234",
+            TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm",
+            AlarmControlPanelServiceArgument.CODE: "1234",
         },
         blocking=True,
     )
@@ -131,10 +126,10 @@ async def test_alarm_disarm_invalid_code(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
+        AlarmControlPanelService.DISARM,
         {
-            ATTR_ENTITY_ID: "alarm_control_panel.test_alarm",
-            ATTR_CODE: "9999",
+            TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm",
+            AlarmControlPanelServiceArgument.CODE: "9999",
         },
         blocking=True,
     )
@@ -145,8 +140,8 @@ async def test_alarm_disarm_invalid_code(
 @pytest.mark.parametrize(
     ("service", "expected_arm_call"),
     [
-        (SERVICE_ALARM_ARM_HOME, "stay"),
-        (SERVICE_ALARM_ARM_AWAY, "away"),
+        (AlarmControlPanelService.ARM_HOME, "stay"),
+        (AlarmControlPanelService.ARM_AWAY, "away"),
     ],
 )
 async def test_alarm_arm(
@@ -163,8 +158,8 @@ async def test_alarm_arm(
         ALARM_DOMAIN,
         service,
         {
-            ATTR_ENTITY_ID: "alarm_control_panel.test_alarm",
-            ATTR_CODE: "1234",
+            TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm",
+            AlarmControlPanelServiceArgument.CODE: "1234",
         },
         blocking=True,
     )
@@ -182,10 +177,10 @@ async def test_alarm_arm_home_silent_mode(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_HOME,
+        AlarmControlPanelService.ARM_HOME,
         {
-            ATTR_ENTITY_ID: "alarm_control_panel.test_alarm",
-            ATTR_CODE: "1234",
+            TargetKey.ENTITY_ID: "alarm_control_panel.test_alarm",
+            AlarmControlPanelServiceArgument.CODE: "1234",
         },
         blocking=True,
     )
@@ -239,7 +234,7 @@ async def test_update_state_armed(
     # Trigger update
     freezer.tick(10)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     state = hass.states.get("alarm_control_panel.test_alarm")
     assert state.state == expected_state
@@ -261,7 +256,7 @@ async def test_update_connection_error(
 
     freezer.tick(10)
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert "Unable to connect to" in caplog.text
 

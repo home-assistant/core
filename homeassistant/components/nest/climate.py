@@ -1,8 +1,7 @@
 """Support for Google Nest SDM climate devices."""
 
-from __future__ import annotations
-
-from typing import Any, cast
+from datetime import timedelta
+from typing import Any, cast, override
 
 from google_nest_sdm.device import Device
 from google_nest_sdm.device_traits import FanTrait, HumidityTrait, TemperatureTrait
@@ -15,19 +14,17 @@ from google_nest_sdm.thermostat_traits import (
 )
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     FAN_OFF,
     FAN_ON,
     PRESET_ECO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -69,7 +66,7 @@ FAN_MODE_MAP = {
 FAN_INV_MODE_MAP = {v: k for k, v in FAN_MODE_MAP.items()}
 FAN_INV_MODES = list(FAN_INV_MODE_MAP)
 
-MAX_FAN_DURATION = 43200  # 15 hours is the max in the SDM API
+MAX_FAN_DURATION = 43200  # 12 hours is the max in the SDM API
 MIN_TEMP = 10
 MAX_TEMP = 32
 MIN_TEMP_RANGE = 1.66667
@@ -108,7 +105,7 @@ class ThermostatEntity(ClimateEntity):
         # The API "name" field is a unique device identifier.
         self._attr_unique_id = device.name
         self._attr_device_info = self._device_info.device_info
-        self._attr_temperature_unit = UnitOfTemperature.CELSIUS
+        self._attr_native_temperature_unit = UnitOfTemperature.CELSIUS
         if mode_trait := device.traits.get(ThermostatModeTrait.NAME):
             self._attr_hvac_modes = [
                 THERMOSTAT_MODE_MAP[mode]
@@ -119,19 +116,21 @@ class ThermostatEntity(ClimateEntity):
             self._attr_hvac_modes = []
 
     @property
+    @override
     def available(self) -> bool:
         """Return device availability."""
         return self._device_info.available
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity is added to register update signal handler."""
-        self._attr_supported_features = self._get_supported_features()
         self.async_on_remove(
             self._device.add_update_listener(self.async_write_ha_state)
         )
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         if TemperatureTrait.NAME not in self._device.traits:
             return None
@@ -139,6 +138,7 @@ class ThermostatEntity(ClimateEntity):
         return trait.ambient_temperature_celsius
 
     @property
+    @override
     def current_humidity(self) -> float | None:
         """Return the current humidity."""
         if HumidityTrait.NAME not in self._device.traits:
@@ -147,7 +147,8 @@ class ThermostatEntity(ClimateEntity):
         return trait.ambient_humidity_percent
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the temperature currently set to be reached."""
         if not (trait := self._target_temperature_trait):
             return None
@@ -158,7 +159,8 @@ class ThermostatEntity(ClimateEntity):
         return None
 
     @property
-    def target_temperature_high(self) -> float | None:
+    @override
+    def native_target_temperature_high(self) -> float | None:
         """Return the upper bound target temperature."""
         if self.hvac_mode != HVACMode.HEAT_COOL:
             return None
@@ -167,7 +169,8 @@ class ThermostatEntity(ClimateEntity):
         return trait.cool_celsius
 
     @property
-    def target_temperature_low(self) -> float | None:
+    @override
+    def native_target_temperature_low(self) -> float | None:
         """Return the lower bound target temperature."""
         if self.hvac_mode != HVACMode.HEAT_COOL:
             return None
@@ -195,6 +198,7 @@ class ThermostatEntity(ClimateEntity):
         return None
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return the current operation (e.g. heat, cool, idle)."""
         hvac_mode = HVACMode.OFF
@@ -205,6 +209,7 @@ class ThermostatEntity(ClimateEntity):
         return hvac_mode
 
     @property
+    @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current HVAC action (heating, cooling)."""
         trait = self._device.traits[ThermostatHvacTrait.NAME]
@@ -213,6 +218,7 @@ class ThermostatEntity(ClimateEntity):
         return THERMOSTAT_HVAC_STATUS_MAP.get(trait.status)
 
     @property
+    @override
     def preset_mode(self) -> str:
         """Return the current active preset."""
         if ThermostatEcoTrait.NAME in self._device.traits:
@@ -221,6 +227,7 @@ class ThermostatEntity(ClimateEntity):
         return PRESET_NONE
 
     @property
+    @override
     def preset_modes(self) -> list[str]:
         """Return the available presets."""
         if ThermostatEcoTrait.NAME not in self._device.traits:
@@ -232,6 +239,7 @@ class ThermostatEntity(ClimateEntity):
         ]
 
     @property
+    @override
     def fan_mode(self) -> str:
         """Return the current fan mode."""
         if (
@@ -243,6 +251,7 @@ class ThermostatEntity(ClimateEntity):
         return FAN_OFF
 
     @property
+    @override
     def fan_modes(self) -> list[str]:
         """Return the list of available fan modes."""
         if (
@@ -251,6 +260,12 @@ class ThermostatEntity(ClimateEntity):
         ):
             return FAN_INV_MODES
         return []
+
+    @property
+    @override
+    def supported_features(self) -> ClimateEntityFeature:
+        """Return the bitmap of supported features, computed from current traits."""
+        return self._get_supported_features()
 
     def _get_supported_features(self) -> ClimateEntityFeature:
         """Compute the bitmap of supported features from the current state."""
@@ -268,6 +283,7 @@ class ThermostatEntity(ClimateEntity):
                 features |= ClimateEntityFeature.FAN_MODE
         return features
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
         api_mode = THERMOSTAT_INV_MODE_MAP[hvac_mode]
@@ -279,41 +295,74 @@ class ThermostatEntity(ClimateEntity):
                 f"Error setting {self.entity_id} HVAC mode to {hvac_mode}: {err}"
             ) from err
 
+    @override
+    async def async_turn_on(self) -> None:
+        """Turn the entity on."""
+        if self.hvac_mode != HVACMode.OFF:
+            return
+        await super().async_turn_on()
+
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         hvac_mode = self.hvac_mode
-        if kwargs.get(ATTR_HVAC_MODE) is not None:
-            hvac_mode = kwargs[ATTR_HVAC_MODE]
+        low_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high_temp = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
+
+        if temp:
+            temperature_description = f"temperature to {temp}"
+        else:
+            temperature_description = f"temperature range {low_temp} to {high_temp}"
+
+        # SDM API does not allow setting temperature while in ECO preset mode.
+        if self.preset_mode == PRESET_ECO:
+            raise HomeAssistantError(
+                f"Error setting {self.entity_id} {temperature_description}: "
+                "Cannot set temperature while in ECO preset mode."
+            )
+
+        if kwargs.get(ClimateServiceArgument.HVAC_MODE) is not None:
+            hvac_mode = kwargs[ClimateServiceArgument.HVAC_MODE]
             await self.async_set_hvac_mode(hvac_mode)
-        low_temp = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high_temp = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+
         if ThermostatTemperatureSetpointTrait.NAME not in self._device.traits:
             raise HomeAssistantError(
-                f"Error setting {self.entity_id} temperature to {kwargs}: "
-                "Unable to find setpoint trait."
+                f"Error setting {self.entity_id} {temperature_description}: "
+                "Unable to find ThermostatTemperatureSetpoint trait."
             )
         trait = self._device.traits[ThermostatTemperatureSetpointTrait.NAME]
+
         try:
-            if self.preset_mode == PRESET_ECO or hvac_mode == HVACMode.HEAT_COOL:
-                if low_temp and high_temp:
-                    if high_temp - low_temp < MIN_TEMP_RANGE:
-                        # Ensure there is a minimum gap from the new temp. Pick
-                        # the temp that is not changing as the one to move.
-                        if abs(high_temp - self.target_temperature_high) < 0.01:
-                            high_temp = low_temp + MIN_TEMP_RANGE
-                        else:
-                            low_temp = high_temp - MIN_TEMP_RANGE
-                    await trait.set_range(low_temp, high_temp)
+            if hvac_mode == HVACMode.HEAT_COOL and low_temp and high_temp:
+                # Ensure there is a minimum gap between new high and low temps.
+                if high_temp - low_temp < MIN_TEMP_RANGE:
+                    # Keep the temp that moved further and push the other one, so
+                    # dragging low past high (or high past low) is not undone.
+                    low_moved = abs(
+                        low_temp - (self.native_target_temperature_low or low_temp)
+                    )
+                    high_moved = abs(
+                        high_temp - (self.native_target_temperature_high or high_temp)
+                    )
+                    # Stay within MIN_TEMP and MAX_TEMP at the ends of the range.
+                    if (
+                        low_moved > high_moved and low_temp + MIN_TEMP_RANGE <= MAX_TEMP
+                    ) or high_temp - MIN_TEMP_RANGE < MIN_TEMP:
+                        high_temp = low_temp + MIN_TEMP_RANGE
+                    else:
+                        low_temp = high_temp - MIN_TEMP_RANGE
+                await trait.set_range(low_temp, high_temp)
             elif hvac_mode == HVACMode.COOL and temp:
                 await trait.set_cool(temp)
             elif hvac_mode == HVACMode.HEAT and temp:
                 await trait.set_heat(temp)
         except ApiException as err:
             raise HomeAssistantError(
-                f"Error setting {self.entity_id} temperature to {kwargs}: {err}"
+                f"Error setting {self.entity_id} {temperature_description}: {err}"
             ) from err
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new target preset mode."""
         if preset_mode not in self.preset_modes:
@@ -328,14 +377,11 @@ class ThermostatEntity(ClimateEntity):
                 f"Error setting {self.entity_id} preset mode to {preset_mode}: {err}"
             ) from err
 
+    @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         """Set new target fan mode."""
         if fan_mode not in self.fan_modes:
             raise ValueError(f"Unsupported fan_mode '{fan_mode}'")
-        if fan_mode == FAN_ON and self.hvac_mode == HVACMode.OFF:
-            raise ValueError(
-                "Cannot turn on fan, please set an HVAC mode (e.g. heat/cool) first"
-            )
         trait = self._device.traits[FanTrait.NAME]
         duration = None
         if fan_mode != FAN_OFF:
@@ -345,4 +391,24 @@ class ThermostatEntity(ClimateEntity):
         except ApiException as err:
             raise HomeAssistantError(
                 f"Error setting {self.entity_id} fan mode to {fan_mode}: {err}"
+            ) from err
+
+    async def async_set_fan_timer(self, duration: timedelta) -> None:
+        """Set a short term fan timer."""
+        if not self.supported_features & ClimateEntityFeature.FAN_MODE:
+            raise HomeAssistantError(f"Entity {self.entity_id} does not support fan")
+
+        seconds = int(duration.total_seconds())
+        if seconds <= 0 or seconds > MAX_FAN_DURATION:
+            raise ValueError(
+                f"Duration {seconds} for {self.entity_id} must be"
+                f" between 1 and {MAX_FAN_DURATION} seconds"
+            )
+
+        trait = self._device.traits[FanTrait.NAME]
+        try:
+            await trait.set_timer(FAN_INV_MODE_MAP[FAN_ON], duration=seconds)
+        except ApiException as err:
+            raise HomeAssistantError(
+                f"Error setting {self.entity_id} fan timer: {err}"
             ) from err

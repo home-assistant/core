@@ -1,10 +1,8 @@
 """Class representing Sonos alarms."""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 from soco import SoCo
 from soco.alarms import Alarm, Alarms
@@ -28,7 +26,7 @@ class SonosAlarms(SonosHouseholdCoordinator):
     def __init__(self, *args: Any) -> None:
         """Initialize the data."""
         super().__init__(*args)
-        self.alarms: Alarms = Alarms()
+        self.alarms: Alarms = Alarms(self.household_id)
         self.created_alarm_ids: set[str] = set()
 
     def __iter__(self) -> Iterator:
@@ -39,6 +37,7 @@ class SonosAlarms(SonosHouseholdCoordinator):
         """Get an Alarm instance."""
         return self.alarms.get(alarm_id)
 
+    @override
     async def async_update_entities(
         self, soco: SoCo, update_id: int | None = None
     ) -> None:
@@ -76,21 +75,23 @@ class SonosAlarms(SonosHouseholdCoordinator):
             await self.async_update_entities(speaker.soco, event_id)
 
     @soco_error()
-    def update_cache(self, soco: SoCo, update_id: int | None = None) -> bool:
-        """Update cache of known alarms and return if cache has changed."""
+    @override
+    def update_cache(
+        self,
+        soco: SoCo,
+        update_id: int | None = None,
+    ) -> bool:
+        """Update cache of known alarms and return whether any were seen."""
         self.alarms.update(soco)
 
         if update_id and self.alarms.last_id < update_id:
             # Skip updates if latest query result is outdated or lagging
             return False
-
         if (
             self.last_processed_event_id
             and self.alarms.last_id <= self.last_processed_event_id
         ):
-            # Skip updates already processed
             return False
-
         _LOGGER.debug(
             "Updating processed event %s from %s (was %s)",
             self.alarms.last_id,
@@ -99,3 +100,8 @@ class SonosAlarms(SonosHouseholdCoordinator):
         )
         self.last_processed_event_id = self.alarms.last_id
         return True
+
+    @override
+    def add_speaker(self, soco: SoCo) -> None:
+        """Update any skipped alarms when speaker is added."""
+        self.alarms.update_skipped(soco)

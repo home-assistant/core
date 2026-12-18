@@ -1,4 +1,4 @@
-"""Constants for the Kodi platform."""
+"""Constants for the Kodi integration."""
 
 DOMAIN = "kodi"
 
@@ -8,6 +8,8 @@ DEFAULT_PORT = 8080
 DEFAULT_SSL = False
 DEFAULT_TIMEOUT = 5
 DEFAULT_WS_PORT = 9090
+DEFAULT_NOTIFY_ICON = "info"
+DEFAULT_NOTIFY_DISPLAYTIME = 10000
 
 EVENT_TURN_OFF = "kodi.turn_off"
 EVENT_TURN_ON = "kodi.turn_on"

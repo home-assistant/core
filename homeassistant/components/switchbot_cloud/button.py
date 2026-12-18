@@ -1,7 +1,7 @@
 """Support for the Switchbot Bot as a Button."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from switchbot_api import (
     Commands as SwitchBotCloudBaseCommands,
@@ -12,12 +12,11 @@ from switchbot_api import (
 from switchbot_api.commands import ArtFrameCommands, BotCommands, CommonCommands
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SwitchbotCloudData, SwitchBotCoordinator
-from .const import DOMAIN
+from . import SwitchbotCloudConfigEntry
+from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
 
 
@@ -46,6 +45,17 @@ ART_FRAME_PREVIOUS_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
     command=ArtFrameCommands.PREVIOUS,
 )
 
+BOT_CUSTOM_MODE_ON_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
+    key="mode_on",
+    translation_key="bot_custom_mode_on",
+    command=CommonCommands.ON,
+)
+
+BOT_CUSTOM_MODE_OFF_BUTTON_DESCRIPTION = SwitchbotCloudButtonEntityDescription(
+    key="mode_off",
+    translation_key="bot_custom_mode_off",
+    command=CommonCommands.OFF,
+)
 
 BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Bot": (BOT_BUTTON_DESCRIPTION,),
@@ -58,13 +68,34 @@ BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES = {
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config: ConfigEntry,
+    config: SwitchbotCloudConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up SwitchBot Cloud entry."""
-    data: SwitchbotCloudData = hass.data[DOMAIN][config.entry_id]
+    data = config.runtime_data
     entities: list[SwitchBotCloudBot] = []
     for device, coordinator in data.devices.buttons:
+        if (
+            coordinator.data
+            and device.device_type == "Bot"
+            and coordinator.data.get("deviceMode") == "customizeMode"
+        ):
+            entities.append(
+                SwitchBotCloudBot(
+                    data.api, device, coordinator, BOT_CUSTOM_MODE_ON_BUTTON_DESCRIPTION
+                )
+            )
+            entities.append(
+                SwitchBotCloudBot(
+                    data.api,
+                    device,
+                    coordinator,
+                    BOT_CUSTOM_MODE_OFF_BUTTON_DESCRIPTION,
+                )
+            )
+            continue
+        if not BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES.get(device.device_type):
+            continue
         description_set = BUTTON_DESCRIPTIONS_BY_DEVICE_TYPES[device.device_type]
         for description in description_set:
             entities.extend(
@@ -93,6 +124,7 @@ class SwitchBotCloudBot(SwitchBotCloudEntity, ButtonEntity):
             self._attr_unique_id = f"{device.device_id}-{description.key}"
         self._device_id = device.device_id
 
+    @override
     async def async_press(self, **kwargs: Any) -> None:
         """Button press command."""
         await self._api.send_command(

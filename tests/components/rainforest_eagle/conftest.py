@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.rainforest_eagle.const import (
     CONF_CLOUD_ID,
@@ -15,18 +16,15 @@ from homeassistant.components.rainforest_eagle.const import (
 )
 from homeassistant.const import CONF_HOST, CONF_TYPE
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 from . import MOCK_200_RESPONSE_WITHOUT_PRICE, MOCK_CLOUD_ID
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture
 def config_entry_200(hass: HomeAssistant) -> MockConfigEntry:
     """Return a config entry."""
     entry = MockConfigEntry(
-        domain="rainforest_eagle",
+        domain=DOMAIN,
         data={
             CONF_CLOUD_ID: MOCK_CLOUD_ID,
             CONF_HOST: "192.168.1.55",
@@ -51,7 +49,7 @@ async def setup_rainforest_200(
         ),
     ) as mock_update:
         mock_update.return_value.is_connected = True
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry_200.entry_id)
         await hass.async_block_till_done()
         yield mock_update.return_value
 
@@ -59,8 +57,8 @@ async def setup_rainforest_200(
 @pytest.fixture
 async def setup_rainforest_100(hass: HomeAssistant) -> AsyncGenerator[MagicMock]:
     """Set up rainforest."""
-    MockConfigEntry(
-        domain="rainforest_eagle",
+    entry = MockConfigEntry(
+        domain=DOMAIN,
         data={
             CONF_CLOUD_ID: MOCK_CLOUD_ID,
             CONF_HOST: "192.168.1.55",
@@ -68,7 +66,8 @@ async def setup_rainforest_100(hass: HomeAssistant) -> AsyncGenerator[MagicMock]
             CONF_HARDWARE_ADDRESS: None,
             CONF_TYPE: TYPE_EAGLE_100,
         },
-    ).add_to_hass(hass)
+    )
+    entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.rainforest_eagle.coordinator.Eagle100Reader",
         return_value=Mock(
@@ -85,6 +84,6 @@ async def setup_rainforest_100(hass: HomeAssistant) -> AsyncGenerator[MagicMock]
             ),
         ),
     ) as mock_update:
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         yield mock_update

@@ -1,9 +1,8 @@
 """Sensor platform for Paperless-ngx."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from pypaperless.models import Statistic, Status
 from pypaperless.models.common import StatusType
@@ -21,6 +20,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util.unit_conversion import InformationConverter
 
 from .coordinator import (
+    PaperlessAsnCoordinator,
     PaperlessConfigEntry,
     PaperlessCoordinator,
     PaperlessStatisticCoordinator,
@@ -132,7 +132,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         device_class=SensorDeviceClass.ENUM,
         entity_category=EntityCategory.DIAGNOSTIC,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -140,7 +140,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.database is not None
                     and data.database.status is not None
-                    and data.database.status != StatusType.UNKNOWN
+                    and data.database.status is not StatusType.UNKNOWN
                 )
                 else None
             )
@@ -153,7 +153,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -161,7 +161,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.tasks is not None
                     and data.tasks.index_status is not None
-                    and data.tasks.index_status != StatusType.UNKNOWN
+                    and data.tasks.index_status is not StatusType.UNKNOWN
                 )
                 else None
             )
@@ -174,7 +174,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -182,7 +182,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.tasks is not None
                     and data.tasks.classifier_status is not None
-                    and data.tasks.classifier_status != StatusType.UNKNOWN
+                    and data.tasks.classifier_status is not StatusType.UNKNOWN
                 )
                 else None
             )
@@ -195,7 +195,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -203,7 +203,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.tasks is not None
                     and data.tasks.celery_status is not None
-                    and data.tasks.celery_status != StatusType.UNKNOWN
+                    and data.tasks.celery_status is not StatusType.UNKNOWN
                 )
                 else None
             )
@@ -215,7 +215,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         device_class=SensorDeviceClass.ENUM,
         entity_category=EntityCategory.DIAGNOSTIC,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -223,7 +223,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.tasks is not None
                     and data.tasks.redis_status is not None
-                    and data.tasks.redis_status != StatusType.UNKNOWN
+                    and data.tasks.redis_status is not StatusType.UNKNOWN
                 )
                 else None
             )
@@ -235,7 +235,7 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
         device_class=SensorDeviceClass.ENUM,
         entity_category=EntityCategory.DIAGNOSTIC,
         options=[
-            item.value.lower() for item in StatusType if item != StatusType.UNKNOWN
+            item.value.lower() for item in StatusType if item is not StatusType.UNKNOWN
         ],
         value_fn=(
             lambda data: (
@@ -243,12 +243,19 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
                 if (
                     data.tasks is not None
                     and data.tasks.sanity_check_status is not None
-                    and data.tasks.sanity_check_status != StatusType.UNKNOWN
+                    and data.tasks.sanity_check_status is not StatusType.UNKNOWN
                 )
                 else None
             )
         ),
     ),
+)
+
+SENSOR_NEXT_ASN = PaperlessEntityDescription[int](
+    key="next_asn",
+    translation_key="next_archive_serial_number",
+    entity_registry_enabled_default=False,
+    value_fn=lambda data: data,
 )
 
 
@@ -277,6 +284,13 @@ async def async_setup_entry(
         for description in SENSOR_STATUS
     ]
 
+    entities.append(
+        PaperlessSensor[PaperlessAsnCoordinator](
+            coordinator=entry.runtime_data.next_asn,
+            description=SENSOR_NEXT_ASN,
+        )
+    )
+
     async_add_entities(entities)
 
 
@@ -288,6 +302,7 @@ class PaperlessSensor[CoordinatorT: PaperlessCoordinator](
     entity_description: PaperlessEntityDescription
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the current value of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

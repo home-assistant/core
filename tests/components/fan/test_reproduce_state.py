@@ -1,20 +1,18 @@
 """Test reproduce state for Fan."""
 
 import pytest
+from pytest_homeassistant.common import async_mock_service
 
 from homeassistant.components.fan import (
-    ATTR_DIRECTION,
-    ATTR_OSCILLATING,
-    ATTR_PERCENTAGE,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
     DIRECTION_FORWARD,
     DIRECTION_REVERSE,
+    DOMAIN,
+    FanEntityCapabilityAttribute,
+    FanEntityStateAttribute,
+    FanServiceArgument,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.state import async_reproduce_state
-
-from tests.common import async_mock_service
 
 
 async def test_reproducing_states(
@@ -27,11 +25,11 @@ async def test_reproducing_states(
     hass.states.async_set("fan.entity_oscillating", "on", {"oscillating": True})
     hass.states.async_set("fan.entity_direction", "on", {"direction": "forward"})
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_calls = async_mock_service(hass, "fan", "set_percentage")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_calls = async_mock_service(hass, DOMAIN, "set_percentage")
 
     # These calls should do nothing as entities already in desired state
     await async_reproduce_state(
@@ -106,61 +104,61 @@ async def test_reproducing_states(
 
 MODERN_FAN_ENTITY = "fan.modern_fan"
 MODERN_FAN_OFF_PERCENTAGE10_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PERCENTAGE: 10,
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PERCENTAGE: 10,
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_OFF_PERCENTAGE15_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PERCENTAGE: 15,
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PERCENTAGE: 15,
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_ON_INVALID_STATE = {
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_OFF_PPRESET_MODE_AUTO_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PRESET_MODE: "Auto",
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PRESET_MODE: "Auto",
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_OFF_PPRESET_MODE_ECO_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PRESET_MODE: "Eco",
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PRESET_MODE: "Eco",
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_ON_PERCENTAGE10_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PERCENTAGE: 10,
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PERCENTAGE: 10,
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_ON_PERCENTAGE15_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PERCENTAGE: 15,
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PERCENTAGE: 15,
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_ON_PRESET_MODE_AUTO_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PRESET_MODE: "Auto",
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PRESET_MODE: "Auto",
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_ON_PRESET_MODE_ECO_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_FORWARD,
-    ATTR_PRESET_MODE: "Eco",
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_FORWARD,
+    FanEntityStateAttribute.PRESET_MODE: "Eco",
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 MODERN_FAN_PRESET_MODE_AUTO_REVERSE_STATE = {
-    ATTR_OSCILLATING: True,
-    ATTR_DIRECTION: DIRECTION_REVERSE,
-    ATTR_PRESET_MODE: "Auto",
-    ATTR_PRESET_MODES: ["Auto", "Eco"],
+    FanEntityStateAttribute.OSCILLATING: True,
+    FanEntityStateAttribute.DIRECTION: DIRECTION_REVERSE,
+    FanEntityStateAttribute.PRESET_MODE: "Auto",
+    FanEntityCapabilityAttribute.PRESET_MODES: ["Auto", "Eco"],
 }
 
 
@@ -177,12 +175,12 @@ async def test_modern_turn_on_invalid(hass: HomeAssistant, start_state) -> None:
     """Test modern fan state reproduction, turning on with invalid state."""
     hass.states.async_set(MODERN_FAN_ENTITY, "off", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     # Turn on with an invalid config (speed, percentage, preset_modes all None)
     await async_reproduce_state(
@@ -198,13 +196,13 @@ async def test_modern_turn_on_invalid(hass: HomeAssistant, start_state) -> None:
     assert set_direction_calls[0].domain == "fan"
     assert set_direction_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_DIRECTION: None,
+        FanServiceArgument.DIRECTION: None,
     }
     assert len(oscillate_calls) == 1
     assert oscillate_calls[0].domain == "fan"
     assert oscillate_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_OSCILLATING: None,
+        FanServiceArgument.OSCILLATING: None,
     }
     assert len(set_percentage_mode) == 0
     assert len(set_preset_mode) == 0
@@ -221,15 +219,18 @@ async def test_modern_turn_on_invalid(hass: HomeAssistant, start_state) -> None:
 async def test_modern_turn_on_percentage_from_different_speed(
     hass: HomeAssistant, start_state
 ) -> None:
-    """Test modern fan state reproduction, turning on with a different percentage of the state."""
+    """Test modern fan state reproduction.
+
+    Turning on with a different percentage of the state.
+    """
     hass.states.async_set(MODERN_FAN_ENTITY, "off", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PERCENTAGE15_STATE)]
@@ -239,7 +240,7 @@ async def test_modern_turn_on_percentage_from_different_speed(
     assert turn_on_calls[0].domain == "fan"
     assert turn_on_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PERCENTAGE: 15,
+        FanServiceArgument.PERCENTAGE: 15,
     }
 
     assert len(turn_off_calls) == 0
@@ -250,15 +251,18 @@ async def test_modern_turn_on_percentage_from_different_speed(
 
 
 async def test_modern_turn_on_percentage_from_same_speed(hass: HomeAssistant) -> None:
-    """Test modern fan state reproduction, turning on with the same percentage as in the state."""
+    """Test modern fan state reproduction.
+
+    Turning on with the same percentage as in the state.
+    """
     hass.states.async_set(MODERN_FAN_ENTITY, "off", MODERN_FAN_OFF_PERCENTAGE15_STATE)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PERCENTAGE15_STATE)]
@@ -268,7 +272,7 @@ async def test_modern_turn_on_percentage_from_same_speed(hass: HomeAssistant) ->
     assert turn_on_calls[0].domain == "fan"
     assert turn_on_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PERCENTAGE: 15,
+        FanServiceArgument.PERCENTAGE: 15,
     }
 
     assert len(turn_off_calls) == 0
@@ -289,15 +293,18 @@ async def test_modern_turn_on_percentage_from_same_speed(hass: HomeAssistant) ->
 async def test_modern_turn_on_preset_mode_from_different_speed(
     hass: HomeAssistant, start_state
 ) -> None:
-    """Test modern fan state reproduction, turning on with a different preset mode from the state."""
+    """Test modern fan state reproduction.
+
+    Turning on with a different preset mode from the state.
+    """
     hass.states.async_set(MODERN_FAN_ENTITY, "off", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PRESET_MODE_AUTO_STATE)]
@@ -307,7 +314,7 @@ async def test_modern_turn_on_preset_mode_from_different_speed(
     assert turn_on_calls[0].domain == "fan"
     assert turn_on_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PRESET_MODE: "Auto",
+        FanServiceArgument.PRESET_MODE: "Auto",
     }
 
     assert len(turn_off_calls) == 0
@@ -318,17 +325,20 @@ async def test_modern_turn_on_preset_mode_from_different_speed(
 
 
 async def test_modern_turn_on_preset_mode_from_same_speed(hass: HomeAssistant) -> None:
-    """Test modern fan state reproduction, turning on with the same preset mode as in the state."""
+    """Test modern fan state reproduction.
+
+    Turning on with the same preset mode as in the state.
+    """
     hass.states.async_set(
         MODERN_FAN_ENTITY, "off", MODERN_FAN_OFF_PPRESET_MODE_AUTO_STATE
     )
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PRESET_MODE_AUTO_STATE)]
@@ -338,7 +348,7 @@ async def test_modern_turn_on_preset_mode_from_same_speed(hass: HomeAssistant) -
     assert turn_on_calls[0].domain == "fan"
     assert turn_on_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PRESET_MODE: "Auto",
+        FanServiceArgument.PRESET_MODE: "Auto",
     }
 
     assert len(turn_off_calls) == 0
@@ -359,15 +369,18 @@ async def test_modern_turn_on_preset_mode_from_same_speed(hass: HomeAssistant) -
 async def test_modern_turn_on_preset_mode_reverse(
     hass: HomeAssistant, start_state
 ) -> None:
-    """Test modern fan state reproduction, turning on with preset mode "Auto" and reverse direction."""
+    """Test modern fan state reproduction.
+
+    Turning on with preset mode "Auto" and reverse direction.
+    """
     hass.states.async_set(MODERN_FAN_ENTITY, "off", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass,
@@ -378,13 +391,13 @@ async def test_modern_turn_on_preset_mode_reverse(
     assert turn_on_calls[0].domain == "fan"
     assert turn_on_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PRESET_MODE: "Auto",
+        FanServiceArgument.PRESET_MODE: "Auto",
     }
     assert len(set_direction_calls) == 1
     assert set_direction_calls[0].domain == "fan"
     assert set_direction_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_DIRECTION: DIRECTION_REVERSE,
+        FanServiceArgument.DIRECTION: DIRECTION_REVERSE,
     }
 
     assert len(turn_off_calls) == 0
@@ -405,12 +418,12 @@ async def test_modern_to_preset(hass: HomeAssistant, start_state) -> None:
     """Test modern fan state reproduction, switching to preset mode "Auto"."""
     hass.states.async_set(MODERN_FAN_ENTITY, "on", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PRESET_MODE_AUTO_STATE)]
@@ -425,7 +438,7 @@ async def test_modern_to_preset(hass: HomeAssistant, start_state) -> None:
     assert set_preset_mode[0].domain == "fan"
     assert set_preset_mode[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PRESET_MODE: "Auto",
+        FanServiceArgument.PRESET_MODE: "Auto",
     }
 
 
@@ -441,12 +454,12 @@ async def test_modern_to_percentage(hass: HomeAssistant, start_state) -> None:
     """Test modern fan state reproduction, switching to 15% speed."""
     hass.states.async_set(MODERN_FAN_ENTITY, "on", start_state)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass, [State(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PERCENTAGE15_STATE)]
@@ -460,7 +473,7 @@ async def test_modern_to_percentage(hass: HomeAssistant, start_state) -> None:
     assert set_percentage_mode[0].domain == "fan"
     assert set_percentage_mode[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_PERCENTAGE: 15,
+        FanServiceArgument.PERCENTAGE: 15,
     }
     assert len(set_preset_mode) == 0
 
@@ -469,12 +482,12 @@ async def test_modern_direction(hass: HomeAssistant) -> None:
     """Test modern fan state reproduction, switching only direction state."""
     hass.states.async_set(MODERN_FAN_ENTITY, "on", MODERN_FAN_ON_PRESET_MODE_AUTO_STATE)
 
-    turn_on_calls = async_mock_service(hass, "fan", "turn_on")
-    turn_off_calls = async_mock_service(hass, "fan", "turn_off")
-    set_direction_calls = async_mock_service(hass, "fan", "set_direction")
-    oscillate_calls = async_mock_service(hass, "fan", "oscillate")
-    set_percentage_mode = async_mock_service(hass, "fan", "set_percentage")
-    set_preset_mode = async_mock_service(hass, "fan", "set_preset_mode")
+    turn_on_calls = async_mock_service(hass, DOMAIN, "turn_on")
+    turn_off_calls = async_mock_service(hass, DOMAIN, "turn_off")
+    set_direction_calls = async_mock_service(hass, DOMAIN, "set_direction")
+    oscillate_calls = async_mock_service(hass, DOMAIN, "oscillate")
+    set_percentage_mode = async_mock_service(hass, DOMAIN, "set_percentage")
+    set_preset_mode = async_mock_service(hass, DOMAIN, "set_preset_mode")
 
     await async_reproduce_state(
         hass,
@@ -487,7 +500,7 @@ async def test_modern_direction(hass: HomeAssistant) -> None:
     assert set_direction_calls[0].domain == "fan"
     assert set_direction_calls[0].data == {
         "entity_id": MODERN_FAN_ENTITY,
-        ATTR_DIRECTION: DIRECTION_REVERSE,
+        FanServiceArgument.DIRECTION: DIRECTION_REVERSE,
     }
     assert len(oscillate_calls) == 0
     assert len(set_percentage_mode) == 0

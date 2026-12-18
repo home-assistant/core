@@ -13,6 +13,7 @@ from dsmr_parser.obis_references import (
     LUXEMBOURG_EQUIPMENT_IDENTIFIER,
     P1_MESSAGE_TIMESTAMP,
     Q3D_EQUIPMENT_IDENTIFIER,
+    SWISS_EQUIPMENT_IDENTIFIER,
 )
 from dsmr_parser.objects import CosemObject
 import pytest
@@ -25,23 +26,21 @@ def dsmr_connection_fixture() -> Generator[tuple[MagicMock, MagicMock, MagicMock
     transport = MagicMock(spec=asyncio.Transport)
     protocol = MagicMock(spec=DSMRProtocol)
 
+    closed = asyncio.Event()
+    protocol.wait_closed = closed.wait
+
     async def connection_factory(*args, **kwargs):
         """Return mocked out Asyncio classes."""
         return (transport, protocol)
 
     connection_factory = MagicMock(wraps=connection_factory)
 
-    with (
-        patch(
-            "homeassistant.components.dsmr.sensor.create_dsmr_reader",
-            connection_factory,
-        ),
-        patch(
-            "homeassistant.components.dsmr.sensor.create_tcp_dsmr_reader",
-            connection_factory,
-        ),
+    with patch(
+        "homeassistant.components.dsmr.sensor.create_dsmr_reader",
+        connection_factory,
     ):
         yield (connection_factory, transport, protocol)
+        closed.set()
 
 
 @pytest.fixture
@@ -52,6 +51,9 @@ def rfxtrx_dsmr_connection_fixture() -> Generator[
 
     transport = MagicMock(spec=asyncio.Transport)
     protocol = MagicMock(spec=RFXtrxDSMRProtocol)
+
+    closed = asyncio.Event()
+    protocol.wait_closed = closed.wait
 
     async def connection_factory(*args, **kwargs):
         """Return mocked out Asyncio classes."""
@@ -70,6 +72,7 @@ def rfxtrx_dsmr_connection_fixture() -> Generator[
         ),
     ):
         yield (connection_factory, transport, protocol)
+        closed.set()
 
 
 @pytest.fixture
@@ -104,7 +107,7 @@ def dsmr_connection_send_validate_fixture() -> Generator[
                     EQUIPMENT_IDENTIFIER_GAS, [{"value": "123456789", "unit": ""}]
                 ),
             }
-        if args[1] == "5L":
+        if args[1] in ("5L", "MSn"):
             protocol.telegram = {
                 LUXEMBOURG_EQUIPMENT_IDENTIFIER: CosemObject(
                     LUXEMBOURG_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
@@ -119,7 +122,7 @@ def dsmr_connection_send_validate_fixture() -> Generator[
                     LUXEMBOURG_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
                 ),
             }
-        if args[1] == "5S":
+        if args[1] in ("5S", "SAGEMCOM_T210_D_R"):
             protocol.telegram = {
                 P1_MESSAGE_TIMESTAMP: CosemObject(
                     P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
@@ -129,6 +132,21 @@ def dsmr_connection_send_validate_fixture() -> Generator[
             protocol.telegram = {
                 Q3D_EQUIPMENT_IDENTIFIER: CosemObject(
                     Q3D_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
+                ),
+            }
+        if args[1] == "5SWISS":
+            protocol.telegram = {
+                SWISS_EQUIPMENT_IDENTIFIER: CosemObject(
+                    SWISS_EQUIPMENT_IDENTIFIER, [{"value": "12345678", "unit": ""}]
+                ),
+                P1_MESSAGE_TIMESTAMP: CosemObject(
+                    P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
+                ),
+            }
+        if args[1] == "ISKRA_IE":
+            protocol.telegram = {
+                P1_MESSAGE_TIMESTAMP: CosemObject(
+                    P1_MESSAGE_TIMESTAMP, [{"value": "12345678", "unit": ""}]
                 ),
             }
 
@@ -154,7 +172,7 @@ def dsmr_connection_send_validate_fixture() -> Generator[
             connection_factory,
         ),
         patch(
-            "homeassistant.components.dsmr.config_flow.create_tcp_dsmr_reader",
+            "homeassistant.components.dsmr.sensor.create_dsmr_reader",
             connection_factory,
         ),
     ):
@@ -199,14 +217,8 @@ def rfxtrx_dsmr_connection_send_validate_fixture() -> Generator[
 
     protocol.wait_closed = wait_closed
 
-    with (
-        patch(
-            "homeassistant.components.dsmr.config_flow.create_rfxtrx_dsmr_reader",
-            connection_factory,
-        ),
-        patch(
-            "homeassistant.components.dsmr.config_flow.create_rfxtrx_tcp_dsmr_reader",
-            connection_factory,
-        ),
+    with patch(
+        "homeassistant.components.dsmr.config_flow.create_rfxtrx_dsmr_reader",
+        connection_factory,
     ):
         yield (connection_factory, transport, protocol)

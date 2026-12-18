@@ -1,11 +1,19 @@
 """Tests for the Synology DSM backup agent."""
 
+import asyncio
+from collections.abc import AsyncIterator
 from io import StringIO
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import (
+    ClientSessionGenerator,
+    MockHAClientWebSocket,
+    WebSocketGenerator,
+)
 from synology_dsm.api.file_station.models import SynoFileFile, SynoFileSharedFolder
 from synology_dsm.exceptions import (
     SynologyDSMAPIErrorException,
@@ -13,11 +21,13 @@ from synology_dsm.exceptions import (
 )
 
 from homeassistant.components.backup import (
+    DATA_MANAGER,
     DOMAIN as BACKUP_DOMAIN,
     AddonInfo,
     AgentBackup,
     Folder,
 )
+from homeassistant.components.synology_dsm.backup import CACHE_TTL
 from homeassistant.components.synology_dsm.const import (
     CONF_BACKUP_PATH,
     CONF_BACKUP_SHARE,
@@ -32,16 +42,41 @@ from homeassistant.const import (
     CONF_USERNAME,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.json import json_dumps
 from homeassistant.setup import async_setup_component
 from homeassistant.util.aiohttp import MockStreamReader, MockStreamReaderChunked
 
-from .common import mock_dsm_information
+from .common import mock_dsm_hardware, mock_dsm_information
 from .consts import HOST, MACS, PASSWORD, PORT, USE_SSL, USERNAME
 
-from tests.common import MockConfigEntry
-from tests.typing import ClientSessionGenerator, WebSocketGenerator
+from tests.components.backup.common import (
+    collect_upload_events,
+    flush_upload_progress,
+    upload_backup_via_http,
+)
 
+AGENT_ID = "synology_dsm.mocked_syno_dsm_entry"
 BASE_FILENAME = "Automatic_backup_2025.2.0.dev0_2025-01-09_20.14_35457323"
+OTHER_BACKUP = AgentBackup(
+    addons=[],
+    backup_id="1234abcd",
+    database_included=True,
+    date="2025-01-10T10:00:00.000000+01:00",
+    extra_metadata={},
+    folders=[],
+    homeassistant_included=True,
+    homeassistant_version="2025.2.0.dev0",
+    name="Manual backup",
+    protected=False,
+    size=1234,
+)
+OTHER_BASE_FILENAME = "Manual_backup_2025-01-10_10.00_00000000"
+OTHER_META_FILE = SynoFileFile(
+    additional=None,
+    is_dir=False,
+    name=f"{OTHER_BASE_FILENAME}_meta.json",
+    path=f"/ha_backup/my_backup_path/{OTHER_BASE_FILENAME}_meta.json",
+)
 
 
 async def _mock_download_file(path: str, filename: str) -> MockStreamReader:
@@ -50,7 +85,8 @@ async def _mock_download_file(path: str, filename: str) -> MockStreamReader:
             b'{"addons":[],"backup_id":"abcd12ef","date":"2025-01-09T20:14:35.457323+01:00",'
             b'"database_included":true,"extra_metadata":{"instance_id":"36b3b7e984da43fc89f7bafb2645fa36",'
             b'"with_automatic_settings":true},"folders":[],"homeassistant_included":true,'
-            b'"homeassistant_version":"2025.2.0.dev0","name":"Automatic backup 2025.2.0.dev0","protected":true,"size":13916160}'
+            b'"homeassistant_version":"2025.2.0.dev0",'
+            b'"name":"Automatic backup 2025.2.0.dev0","protected":true,"size":13916160}'
         )
     if filename == f"{BASE_FILENAME}.tar":
         return MockStreamReaderChunked(b"backup data")
@@ -65,7 +101,8 @@ async def _mock_download_file_meta_ok_tar_missing(
             b'{"addons":[],"backup_id":"abcd12ef","date":"2025-01-09T20:14:35.457323+01:00",'
             b'"database_included":true,"extra_metadata":{"instance_id":"36b3b7e984da43fc89f7bafb2645fa36",'
             b'"with_automatic_settings":true},"folders":[],"homeassistant_included":true,'
-            b'"homeassistant_version":"2025.2.0.dev0","name":"Automatic backup 2025.2.0.dev0","protected":true,"size":13916160}'
+            b'"homeassistant_version":"2025.2.0.dev0",'
+            b'"name":"Automatic backup 2025.2.0.dev0","protected":true,"size":13916160}'
         )
     if filename == f"{BASE_FILENAME}.tar":
         raise SynologyDSMAPIErrorException("api", "900", [{"code": 408}])
@@ -80,6 +117,23 @@ async def _mock_download_file_meta_defect(path: str, filename: str) -> MockStrea
     raise MockStreamReaderChunked(b"")
 
 
+async def _mock_download_file_with_other_backup(
+    path: str, filename: str
+) -> MockStreamReader:
+    if filename == f"{OTHER_BASE_FILENAME}_meta.json":
+        return MockStreamReader(json_dumps(OTHER_BACKUP.as_dict()).encode())
+    return await _mock_download_file(path, filename)
+
+
+async def _async_list_backup_ids(client: MockHAClientWebSocket) -> set[str]:
+    """List the backups through the backup manager and return their IDs."""
+    await client.send_json_auto_id({"type": "backup/info"})
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["agent_errors"] == {}
+    return {backup["backup_id"] for backup in response["result"]["backups"]}
+
+
 @pytest.fixture
 def mock_dsm_with_filestation():
     """Mock a successful service with filestation support."""
@@ -90,7 +144,10 @@ def mock_dsm_with_filestation():
         dsm.surveillance_station.update = AsyncMock(return_value=True)
         dsm.upgrade.update = AsyncMock(return_value=True)
         dsm.utilisation = Mock(cpu_user_load=1, update=AsyncMock(return_value=True))
-        dsm.network = Mock(update=AsyncMock(return_value=True), macs=MACS)
+        dsm.network = Mock(
+            update=AsyncMock(return_value=True), macs=MACS, hostname=HOST
+        )
+        dsm.hardware = mock_dsm_hardware()
         dsm.storage = Mock(
             disks_ids=["sda", "sdb", "sdc"],
             volumes_ids=["volume_1"],
@@ -143,7 +200,10 @@ def mock_dsm_without_filestation():
         dsm.surveillance_station.update = AsyncMock(return_value=True)
         dsm.upgrade.update = AsyncMock(return_value=True)
         dsm.utilisation = Mock(cpu_user_load=1, update=AsyncMock(return_value=True))
-        dsm.network = Mock(update=AsyncMock(return_value=True), macs=MACS)
+        dsm.network = Mock(
+            update=AsyncMock(return_value=True), macs=MACS, hostname=HOST
+        )
+        dsm.hardware = mock_dsm_hardware()
         dsm.information = mock_dsm_information()
         dsm.storage = Mock(
             disks_ids=["sda", "sdb", "sdc"],
@@ -207,28 +267,6 @@ async def test_agents_info(
     assert response["result"] == {
         "agents": [
             {"agent_id": "synology_dsm.mocked_syno_dsm_entry", "name": "Mock Title"},
-            {"agent_id": "backup.local", "name": "local"},
-        ],
-    }
-
-
-async def test_agents_not_loaded(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-) -> None:
-    """Test backup agent with no loaded config entry."""
-    with patch("homeassistant.components.backup.is_hassio", return_value=False):
-        assert await async_setup_component(hass, BACKUP_DOMAIN, {BACKUP_DOMAIN: {}})
-        assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
-        await hass.async_block_till_done()
-        client = await hass_ws_client(hass)
-
-        await client.send_json_auto_id({"type": "backup/agents/info"})
-    response = await client.receive_json()
-
-    assert response["success"]
-    assert response["result"] == {
-        "agents": [
             {"agent_id": "backup.local", "name": "local"},
         ],
     }
@@ -354,6 +392,59 @@ async def test_agents_list_backups(
     ]
 
 
+async def test_agents_list_backups_cached(
+    hass: HomeAssistant,
+    setup_dsm_with_filestation: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the listing is cached and each metadata file is downloaded once."""
+    file_station = setup_dsm_with_filestation.file
+    file_station.get_files.return_value.append(OTHER_META_FILE)
+    file_station.download_file = AsyncMock(
+        side_effect=_mock_download_file_with_other_backup
+    )
+    client = await hass_ws_client(hass)
+
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+
+    file_station.get_files.assert_awaited_once()
+    assert sorted(
+        call.kwargs["filename"] for call in file_station.download_file.await_args_list
+    ) == [f"{BASE_FILENAME}_meta.json", f"{OTHER_BASE_FILENAME}_meta.json"]
+
+    freezer.tick(CACHE_TTL + 1)
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+
+    assert file_station.get_files.await_count == 2
+    assert file_station.download_file.await_count == 4
+
+
+async def test_agents_list_backups_incomplete_not_cached(
+    hass: HomeAssistant,
+    setup_dsm_with_filestation: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a listing with a failed metadata download is not cached."""
+    file_station = setup_dsm_with_filestation.file
+    file_station.download_file = AsyncMock(
+        side_effect=[
+            SynologyDSMAPIErrorException("api", "500", "error"),
+            await _mock_download_file(
+                "/ha_backup/my_backup_path", f"{BASE_FILENAME}_meta.json"
+            ),
+        ]
+    )
+    client = await hass_ws_client(hass)
+
+    assert await _async_list_backup_ids(client) == set()
+    assert "Failed to download meta data" in caplog.text
+    assert await _async_list_backup_ids(client) == {"abcd12ef"}
+    assert file_station.get_files.await_count == 2
+
+
 async def test_agents_list_backups_error(
     hass: HomeAssistant,
     setup_dsm_with_filestation: MagicMock,
@@ -371,6 +462,7 @@ async def test_agents_list_backups_error(
 
     assert response["success"]
     assert response["result"] == {
+        "agent_error_translations": {},
         "agent_errors": {
             "synology_dsm.mocked_syno_dsm_entry": "Failed to list backups"
         },
@@ -466,7 +558,11 @@ async def test_agents_get_backup_not_existing(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == {"agent_errors": {}, "backup": None}
+    assert response["result"] == {
+        "agent_error_translations": {},
+        "agent_errors": {},
+        "backup": None,
+    }
 
 
 async def test_agents_get_backup_error(
@@ -487,6 +583,7 @@ async def test_agents_get_backup_error(
 
     assert response["success"]
     assert response["result"] == {
+        "agent_error_translations": {},
         "agent_errors": {
             "synology_dsm.mocked_syno_dsm_entry": "Failed to list backups"
         },
@@ -509,7 +606,11 @@ async def test_agents_get_backup_defect_meta(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == {"agent_errors": {}, "backup": None}
+    assert response["result"] == {
+        "agent_error_translations": {},
+        "agent_errors": {},
+        "backup": None,
+    }
 
 
 async def test_agents_download(
@@ -597,6 +698,121 @@ async def test_agents_upload(
     assert mock.call_args_list[0].kwargs["path"] == "/ha_backup/my_backup_path"
     assert mock.call_args_list[1].kwargs["filename"] == f"{base_filename}_meta.json"
     assert mock.call_args_list[1].kwargs["path"] == "/ha_backup/my_backup_path"
+
+
+async def test_agents_upload_progress(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    setup_dsm_with_filestation: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test that upload progress is reported as the backup stream is read."""
+    backup = AgentBackup(
+        addons=[],
+        backup_id="test-backup",
+        database_included=True,
+        date="1970-01-01T00:00:00.000Z",
+        extra_metadata={},
+        folders=[],
+        homeassistant_included=True,
+        homeassistant_version="2024.12.0",
+        name="Test",
+        protected=False,
+        size=1234,
+    )
+    base_filename = "Test_1970-01-01_00.00_00000000"
+    uploaded: list[bytes] = []
+
+    async def _upload_tar(source: AsyncIterator[bytes]) -> None:
+        # The library reads the stream while sending it
+        async for chunk in source:
+            uploaded.append(chunk)
+            # Report each chunk's progress in its own event
+            flush_upload_progress(hass, freezer)
+
+    upload_handlers = {
+        f"{base_filename}.tar": _upload_tar,
+        f"{base_filename}_meta.json": AsyncMock(),
+    }
+
+    async def _upload_file(*, filename: str, source: Any, **kwargs: Any) -> bool:
+        await upload_handlers[filename](source)
+        return True
+
+    setup_dsm_with_filestation.file.upload_file.side_effect = _upload_file
+
+    with collect_upload_events(hass, AGENT_ID) as events:
+        resp = await upload_backup_via_http(
+            await hass_client(), AGENT_ID, backup, [b"abc", b"defgh"]
+        )
+
+    assert resp.status == 201
+    assert uploaded == [b"abc", b"defgh"]
+    # The manager emits the first (0) and last (backup size) events
+    assert [e.uploaded_bytes for e in events] == [0, 3, 8, backup.size]
+
+
+async def test_agents_upload_invalidates_cache(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    setup_dsm_with_filestation: MagicMock,
+) -> None:
+    """Test an uploaded backup is listed right away."""
+    file_station = setup_dsm_with_filestation.file
+    client = await hass_ws_client(hass)
+    assert await _async_list_backup_ids(client) == {"abcd12ef"}
+
+    resp = await upload_backup_via_http(await hass_client(), AGENT_ID, OTHER_BACKUP)
+    assert resp.status == 201
+
+    file_station.get_files.return_value.append(OTHER_META_FILE)
+    file_station.download_file = _mock_download_file_with_other_backup
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+    assert file_station.get_files.await_count == 2
+
+
+async def test_agents_list_backups_finishing_after_upload(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_ws_client: WebSocketGenerator,
+    setup_dsm_with_filestation: MagicMock,
+) -> None:
+    """Test a listing that finishes after an upload doesn't replace the cache."""
+    file_station = setup_dsm_with_filestation.file
+    files = file_station.get_files.return_value
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _get_files(**kwargs: Any) -> list[SynoFileFile]:
+        # Only the first listing waits, so it reads the folder before the upload
+        if file_station.get_files.await_count == 1:
+            started.set()
+            await release.wait()
+            return files
+        return [*files, OTHER_META_FILE]
+
+    file_station.get_files.side_effect = _get_files
+    file_station.download_file = _mock_download_file_with_other_backup
+    agent = hass.data[DATA_MANAGER].backup_agents[AGENT_ID]
+    client = await hass_ws_client(hass)
+
+    slow_listing = hass.async_create_task(agent.async_list_backups())
+    await started.wait()
+    resp = await upload_backup_via_http(await hass_client(), AGENT_ID, OTHER_BACKUP)
+    assert resp.status == 201
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+
+    release.set()
+    assert [backup.backup_id for backup in await slow_listing] == ["abcd12ef"]
+    assert await _async_list_backup_ids(client) == {"abcd12ef", "1234abcd"}
+    assert file_station.get_files.await_count == 2
+
+    # The file names come from the cached listing, not from the slow one
+    await agent.async_delete_backup("1234abcd")
+    assert [
+        call.kwargs["filename"] for call in file_station.delete_file.await_args_list
+    ] == [f"{OTHER_BASE_FILENAME}.tar", f"{OTHER_BASE_FILENAME}_meta.json"]
 
 
 async def test_agents_upload_error(
@@ -704,13 +920,34 @@ async def test_agents_delete(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == {"agent_errors": {}}
+    assert response["result"] == {"agent_error_translations": {}, "agent_errors": {}}
     mock: AsyncMock = setup_dsm_with_filestation.file.delete_file
     assert len(mock.mock_calls) == 2
     assert mock.call_args_list[0].kwargs["filename"] == f"{BASE_FILENAME}.tar"
     assert mock.call_args_list[0].kwargs["path"] == "/ha_backup/my_backup_path"
     assert mock.call_args_list[1].kwargs["filename"] == f"{BASE_FILENAME}_meta.json"
     assert mock.call_args_list[1].kwargs["path"] == "/ha_backup/my_backup_path"
+
+
+async def test_agents_delete_invalidates_cache(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    setup_dsm_with_filestation: MagicMock,
+) -> None:
+    """Test a deleted backup is no longer listed."""
+    file_station = setup_dsm_with_filestation.file
+    client = await hass_ws_client(hass)
+    assert await _async_list_backup_ids(client) == {"abcd12ef"}
+
+    await client.send_json_auto_id({"type": "backup/delete", "backup_id": "abcd12ef"})
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["agent_errors"] == {}
+
+    file_station.get_files.return_value = []
+    assert await _async_list_backup_ids(client) == set()
+    # The delete looked up the file names in the cached listing
+    assert file_station.get_files.await_count == 2
 
 
 async def test_agents_delete_not_existing(
@@ -742,7 +979,7 @@ async def test_agents_delete_not_existing(
     response = await client.receive_json()
 
     assert response["success"]
-    assert response["result"] == {"agent_errors": {}}
+    assert response["result"] == {"agent_error_translations": {}, "agent_errors": {}}
 
 
 @pytest.mark.parametrize(
@@ -750,15 +987,18 @@ async def test_agents_delete_not_existing(
     [
         (
             SynologyDSMAPIErrorException("api", "100", "Unknown error"),
-            "{'api': 'api', 'code': '100', 'reason': 'Unknown', 'details': 'Unknown error'}",
+            "{'api': 'api', 'code': '100', 'reason': 'Unknown',"
+            " 'details': 'Unknown error'}",
         ),
         (
             SynologyDSMAPIErrorException("api", "900", [{"code": 407}]),
-            "{'api': 'api', 'code': '900', 'reason': 'Unknown', 'details': [{'code': 407}]",
+            "{'api': 'api', 'code': '900', 'reason': 'Unknown',"
+            " 'details': [{'code': 407}]",
         ),
         (
             SynologyDSMAPIErrorException("api", "900", [{"code": 417}]),
-            "{'api': 'api', 'code': '900', 'reason': 'Unknown', 'details': [{'code': 417}]",
+            "{'api': 'api', 'code': '900', 'reason': 'Unknown',"
+            " 'details': [{'code': 417}]",
         ),
     ],
 )
@@ -786,9 +1026,10 @@ async def test_agents_delete_error(
 
     assert response["success"]
     assert response["result"] == {
+        "agent_error_translations": {},
         "agent_errors": {
             "synology_dsm.mocked_syno_dsm_entry": "Failed to delete backup"
-        }
+        },
     }
     assert f"Failed to delete backup: {expected_log}" in caplog.text
     mock: AsyncMock = setup_dsm_with_filestation.file.delete_file

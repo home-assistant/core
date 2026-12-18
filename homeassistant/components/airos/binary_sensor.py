@@ -1,12 +1,12 @@
 """AirOS Binary Sensor component for Home Assistant."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import override
 
-from airos.data import AirOSDataBaseClass
+from airos.airos8 import AirOS8Data
+from airos.data import AirOSDataBaseClass, GigaBeamData
+from airos.gigabeam import is_gigabeam
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -17,18 +17,15 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import AirOS8Data, AirOSConfigEntry, AirOSDataUpdateCoordinator
+from .coordinator import AirOSConfigEntry, AirOSDataUpdateCoordinator
 from .entity import AirOSEntity
 
 PARALLEL_UPDATES = 0
 
-AirOSDataModel = TypeVar("AirOSDataModel", bound=AirOSDataBaseClass)
-
 
 @dataclass(frozen=True, kw_only=True)
-class AirOSBinarySensorEntityDescription(
+class AirOSBinarySensorEntityDescription[AirOSDataModel: AirOSDataBaseClass](
     BinarySensorEntityDescription,
-    Generic[AirOSDataModel],
 ):
     """Describe an AirOS binary sensor."""
 
@@ -36,6 +33,7 @@ class AirOSBinarySensorEntityDescription(
 
 
 AirOS8BinarySensorEntityDescription = AirOSBinarySensorEntityDescription[AirOS8Data]
+GigaBeamBinarySensorEntityDescription = AirOSBinarySensorEntityDescription[GigaBeamData]
 
 COMMON_BINARY_SENSORS: tuple[AirOSBinarySensorEntityDescription, ...] = (
     AirOSBinarySensorEntityDescription(
@@ -80,6 +78,21 @@ AIROS8_BINARY_SENSORS: tuple[AirOS8BinarySensorEntityDescription, ...] = (
     ),
 )
 
+GIGABEAM_BINARY_SENSORS: tuple[GigaBeamBinarySensorEntityDescription, ...] = (
+    GigaBeamBinarySensorEntityDescription(
+        key="radio_60ghz_linked",
+        translation_key="radio_60ghz_linked",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        value_fn=lambda data: data.wireless.radio_60ghz.linked,
+    ),
+    GigaBeamBinarySensorEntityDescription(
+        key="radio_5ghz_linked",
+        translation_key="radio_5ghz_linked",
+        device_class=BinarySensorDeviceClass.CONNECTIVITY,
+        value_fn=lambda data: data.wireless.radio_5ghz.linked,
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -87,14 +100,19 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the AirOS binary sensors from a config entry."""
-    coordinator = config_entry.runtime_data
+    coordinator = config_entry.runtime_data.status
 
     entities = [
         AirOSBinarySensor(coordinator, description)
         for description in COMMON_BINARY_SENSORS
     ]
 
-    if coordinator.device_data["fw_major"] == 8:
+    if is_gigabeam(coordinator.device_data["devmodel"]):
+        entities.extend(
+            AirOSBinarySensor(coordinator, description)
+            for description in GIGABEAM_BINARY_SENSORS
+        )
+    elif coordinator.device_data["fw_major"] == 8:
         entities.extend(
             AirOSBinarySensor(coordinator, description)
             for description in AIROS8_BINARY_SENSORS
@@ -120,6 +138,7 @@ class AirOSBinarySensor(AirOSEntity, BinarySensorEntity):
         self._attr_unique_id = f"{coordinator.data.derived.mac}_{description.key}"
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return the state of the binary sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

@@ -1,11 +1,9 @@
 """Platform for Kostal Plenticore switches."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import Any, Final
+from typing import Any, Final, override
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
@@ -38,7 +36,7 @@ SWITCH_SETTINGS_DATA = [
     PlenticoreSwitchEntityDescription(
         module_id="devices:local",
         key="Battery:Strategy",
-        name="Battery Strategy",
+        translation_key="battery_strategy",
         is_on="1",
         on_value="1",
         on_label="Automatic",
@@ -48,7 +46,7 @@ SWITCH_SETTINGS_DATA = [
     PlenticoreSwitchEntityDescription(
         module_id="devices:local",
         key="Battery:ManualCharge",
-        name="Battery Manual Charge",
+        translation_key="battery_manual_charge",
         is_on="1",
         on_value="1",
         on_label="On",
@@ -99,7 +97,6 @@ async def async_setup_entry(
                 settings_data_update_coordinator,
                 description,
                 entry.entry_id,
-                entry.title,
                 plenticore.device_info,
             )
         )
@@ -144,13 +141,13 @@ async def async_setup_entry(
                     settings_data_update_coordinator,
                     dc_string,
                     entry.entry_id,
-                    entry.title,
                     plenticore.device_info,
                 )
             )
         else:
             _LOGGER.debug(
-                "Skipping shadow management for DC string %d, not supported (Feature: %d)",
+                "Skipping shadow management for DC string %d,"
+                " not supported (Feature: %d)",
                 dc_string + 1,
                 dc_string_feature,
             )
@@ -164,6 +161,7 @@ class PlenticoreDataSwitch(
     """Representation of a Plenticore Switch."""
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: PlenticoreSwitchEntityDescription
 
     def __init__(
@@ -171,18 +169,14 @@ class PlenticoreDataSwitch(
         coordinator: SettingDataUpdateCoordinator,
         description: PlenticoreSwitchEntityDescription,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Switch Entity for Plenticore process data."""
         super().__init__(coordinator)
         self.entity_description = description
-        self.platform_name = platform_name
         self.module_id = description.module_id
         self.data_id = description.key
-        self._name = description.name
         self._is_on = description.is_on
-        self._attr_name = f"{platform_name} {description.name}"
         self.on_value = description.on_value
         self.on_label = description.on_label
         self.off_value = description.off_value
@@ -191,6 +185,7 @@ class PlenticoreDataSwitch(
         self._attr_device_info = device_info
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return (
@@ -200,6 +195,7 @@ class PlenticoreDataSwitch(
             and self.data_id in self.coordinator.data[self.module_id]
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register this entity on the Update Coordinator."""
         await super().async_added_to_hass()
@@ -207,38 +203,32 @@ class PlenticoreDataSwitch(
             self.coordinator.start_fetch_data(self.module_id, self.data_id)
         )
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Unregister this entity from the Update Coordinator."""
         self.coordinator.stop_fetch_data(self.module_id, self.data_id)
         await super().async_will_remove_from_hass()
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn device on."""
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.on_value}
         ):
-            self.coordinator.name = f"{self.platform_name} {self._name} {self.on_label}"
             await self.coordinator.async_request_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn device off."""
         if await self.coordinator.async_write_data(
             self.module_id, {self.data_id: self.off_value}
         ):
-            self.coordinator.name = (
-                f"{self.platform_name} {self._name} {self.off_label}"
-            )
             await self.coordinator.async_request_refresh()
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if device is on."""
-        if self.coordinator.data[self.module_id][self.data_id] == self._is_on:
-            self.coordinator.name = f"{self.platform_name} {self._name} {self.on_label}"
-        else:
-            self.coordinator.name = (
-                f"{self.platform_name} {self._name} {self.off_label}"
-            )
         return bool(self.coordinator.data[self.module_id][self.data_id] == self._is_on)
 
 
@@ -247,14 +237,17 @@ class PlenticoreShadowMgmtSwitch(
 ):
     """Representation of a Plenticore Switch for shadow management.
 
-    The shadow management switch can be controlled for each DC string separately. The DC string is
-    coded as bit in a single settings value, bit 0 for DC string 1, bit 1 for DC string 2, etc.
+    The shadow management switch can be controlled for each
+    DC string separately. The DC string is coded as bit in a
+    single settings value, bit 0 for DC string 1, bit 1 for
+    DC string 2, etc.
 
-    Not all DC strings are available for shadown management, for example if one of them is used
-    for a battery.
+    Not all DC strings are available for shadow management,
+    for example if one of them is used for a battery.
     """
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: SwitchEntityDescription
 
     MODULE_ID: Final = "devices:local"
@@ -273,7 +266,6 @@ class PlenticoreShadowMgmtSwitch(
         coordinator: SettingDataUpdateCoordinator,
         dc_string: int,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Switch Entity for Plenticore shadow management."""
@@ -283,18 +275,18 @@ class PlenticoreShadowMgmtSwitch(
 
         self.entity_description = SwitchEntityDescription(
             key=f"ShadowMgmt{dc_string}",
-            name=f"Shadow Management DC string {dc_string + 1}",
+            translation_key="shadow_management_dc_string",
             entity_registry_enabled_default=False,
         )
 
-        self.platform_name = platform_name
-        self._attr_name = f"{platform_name} {self.entity_description.name}"
+        self._attr_translation_placeholders = {"dc_string": str(dc_string + 1)}
         self._attr_unique_id = (
             f"{entry_id}_{self.MODULE_ID}_{self.SHADOW_DATA_ID}_{dc_string}"
         )
         self._attr_device_info = device_info
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return (
@@ -311,6 +303,7 @@ class PlenticoreShadowMgmtSwitch(
         except ValueError:
             return 0
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn shadow management on."""
         shadow_mgmt_value = self._get_shadow_mgmt_value()
@@ -321,6 +314,7 @@ class PlenticoreShadowMgmtSwitch(
         ):
             await self.coordinator.async_request_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn shadow management off."""
         shadow_mgmt_value = self._get_shadow_mgmt_value()
@@ -332,6 +326,7 @@ class PlenticoreShadowMgmtSwitch(
             await self.coordinator.async_request_refresh()
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if shadow management is on."""
         return (self._get_shadow_mgmt_value() & self._mask) != 0

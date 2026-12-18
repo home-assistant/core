@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 import logging
-from typing import Any, Final, cast
+from typing import Any, Final, cast, override
 
 from pyatmo.modules.device_types import DeviceCategory as NetatmoDeviceCategory
 
@@ -13,12 +13,12 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    CONF_URL_ENERGY,
     CONF_URL_SECURITY,
     DOORTAG_CATEGORY_DOOR,
     DOORTAG_CATEGORY_FURNITURE,
@@ -34,14 +34,17 @@ from .const import (
     DOORTAG_STATUS_OPEN,
     DOORTAG_STATUS_UNDEFINED,
     DOORTAG_STATUS_WEAK_SIGNAL,
+    NETATMO_CREATE_BOILER_BINARY_SENSOR,
     NETATMO_CREATE_CONNECTIVITY_BINARY_SENSOR,
     NETATMO_CREATE_OPENING_BINARY_SENSOR,
     NETATMO_CREATE_WEATHER_BINARY_SENSOR,
 )
-from .data_handler import SIGNAL_NAME, NetatmoDevice
+from .coordinator import SIGNAL_NAME, NetatmoConfigEntry, NetatmoDevice
 from .entity import NetatmoModuleEntity, NetatmoWeatherModuleEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 DEFAULT_OPENING_SENSOR_KEY = "opening_sensor"
 
@@ -68,25 +71,11 @@ OPENING_CATEGORY_TO_DEVICE_CLASS: Final[dict[str | None, BinarySensorDeviceClass
 
 
 def get_opening_category(netatmo_device: NetatmoDevice) -> str:
-    """Helper function to get opening category from Netatmo API raw data."""
+    """Helper function to get opening category for doortag."""
 
-    # Iterate through each home in the raw data.
-    for home in netatmo_device.data_handler.account.raw_data["homes"]:
-        # Check if the modules list exists for the current home.
-        if "modules" in home:
-            # Iterate through each module to find a matching ID.
-            for module in home["modules"]:
-                if module["id"] == netatmo_device.device.entity_id:
-                    # We found the matching device. Get its category.
-                    if module.get("category") is not None:
-                        return cast(str, module["category"])
-                    raise ValueError(
-                        f"Device {netatmo_device.device.entity_id} found, "
-                        "but 'category' is missing in raw data."
-                    )
-
-    raise ValueError(
-        f"Device {netatmo_device.device.entity_id} not found in Netatmo raw data."
+    return (
+        getattr(netatmo_device.device, "doortag_category", None)
+        or DOORTAG_CATEGORY_OTHER
     )
 
 
@@ -104,9 +93,9 @@ OPENING_CATEGORY_TO_KEY: Final[dict[str, str | None]] = {
 class NetatmoBinarySensorEntityDescription(BinarySensorEntityDescription):
     """Describes Netatmo binary sensor entity."""
 
-    netatmo_name: str | None = (
-        None  # The name used by Netatmo API for this sensor (exposed feature as attribute) if different than key
-    )
+    # The name used by Netatmo API for this sensor
+    # (exposed feature as attribute) if different than key
+    netatmo_name: str | None = None
     value_fn: Callable[[str], str | bool | None] = lambda x: x
 
 
@@ -150,8 +139,19 @@ NETATMO_OPENING_BINARY_SENSOR_DESCRIPTIONS: Final[
     ),
 ]
 
+NETATMO_BOILER_BINARY_SENSOR_DESCRIPTIONS: Final[
+    list[NetatmoBinarySensorEntityDescription]
+] = [
+    NetatmoBinarySensorEntityDescription(
+        key="boiler_status",
+        translation_key="boiler_status",
+        device_class=BinarySensorDeviceClass.RUNNING,
+    ),
+]
+
 DEVICE_CATEGORY_BINARY_URLS: Final[dict[NetatmoDeviceCategory, str]] = {
     NetatmoDeviceCategory.opening: CONF_URL_SECURITY,
+    NetatmoDeviceCategory.climate: CONF_URL_ENERGY,
 }
 
 DEVICE_CATEGORY_WEATHER_BINARY_SENSORS: Final[
@@ -173,14 +173,21 @@ DEVICE_CATEGORY_OPENING_BINARY_SENSORS: Final[
     NetatmoDeviceCategory.opening: NETATMO_OPENING_BINARY_SENSOR_DESCRIPTIONS,
 }
 
+DEVICE_CATEGORY_BOILER_BINARY_SENSORS: Final[
+    dict[NetatmoDeviceCategory, list[NetatmoBinarySensorEntityDescription]]
+] = {
+    NetatmoDeviceCategory.climate: NETATMO_BOILER_BINARY_SENSOR_DESCRIPTIONS,
+}
+
 DEVICE_CATEGORY_BINARY_PUBLISHERS: Final[list[NetatmoDeviceCategory]] = [
     NetatmoDeviceCategory.opening,
+    NetatmoDeviceCategory.climate,
 ]
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: NetatmoConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Netatmo weather binary sensors based on a config entry."""
@@ -191,6 +198,7 @@ async def async_setup_entry(
             NetatmoWeatherBinarySensor
             | NetatmoOpeningBinarySensor
             | NetatmoConnectivityBinarySensor
+            | NetatmoBinarySensor
         ],
         descriptions: dict[
             NetatmoDeviceCategory, list[NetatmoBinarySensorEntityDescription]
@@ -210,6 +218,7 @@ async def async_setup_entry(
             NetatmoWeatherBinarySensor
             | NetatmoOpeningBinarySensor
             | NetatmoConnectivityBinarySensor
+            | NetatmoBinarySensor
         ] = []
 
         # Create binary sensors for module
@@ -271,6 +280,18 @@ async def async_setup_entry(
         )
     )
 
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass,
+            NETATMO_CREATE_BOILER_BINARY_SENSOR,
+            partial(
+                _create_binary_sensor_entity,
+                NetatmoBinarySensor,
+                DEVICE_CATEGORY_BOILER_BINARY_SENSORS,
+            ),
+        )
+    )
+
 
 class NetatmoBinarySensor(NetatmoModuleEntity, BinarySensorEntity):
     """Implementation of a Netatmo binary sensor."""
@@ -301,8 +322,11 @@ class NetatmoBinarySensor(NetatmoModuleEntity, BinarySensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{self.device.entity_id}-{description.key}"
 
-        # Register publishers for the entity if needed (not already done in parent class - weather and air_care)
-        # We need to keep this here because we have two classes depending on it and we want to avoid adding publishers for all binary sensors
+        # Register publishers for the entity if needed
+        # (not already done in parent class - weather and
+        # air_care). We need to keep this here because we have
+        # two classes depending on it and we want to avoid
+        # adding publishers for all binary sensors
         if self.device.device_category in DEVICE_CATEGORY_BINARY_PUBLISHERS:
             self._publishers.extend(
                 [
@@ -315,12 +339,15 @@ class NetatmoBinarySensor(NetatmoModuleEntity, BinarySensorEntity):
             )
 
     @callback
+    @override
     def async_update_callback(self) -> None:
         """Update the entity's state."""
 
-        # Should be the connectivity (reachable) sensor only here as we have update for opening in its class
+        # Should be the connectivity (reachable) sensor only
+        # here as we have update for opening in its class
 
-        # Setting reachable sensor, so we just get it directly (backward compatibility to weather binary sensor)
+        # Setting reachable sensor, so we just get it directly
+        # (backward compatibility to weather binary sensor)
         value = getattr(self.device, self.entity_description.key, None)
 
         if value is None:
@@ -375,6 +402,7 @@ class NetatmoOpeningBinarySensor(NetatmoBinarySensor):
             self._attr_translation_key = translation_key
 
     @callback
+    @override
     def async_update_callback(self) -> None:
         """Update the entity's state."""
 

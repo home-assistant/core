@@ -1,20 +1,21 @@
 """Support for Qbus thermostat."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
-from qbusmqttapi.const import KEY_PROPERTIES_REGIME, KEY_PROPERTIES_SET_TEMPERATURE
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttThermoState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.thermo import QbusMqttThermoState, ThermoStateProperty
 
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
 from homeassistant.components.mqtt import client as mqtt
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.debounce import Debouncer
@@ -51,7 +52,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
     _check_outputs()
-    entry.async_on_unload(coordinator.async_add_listener(_check_outputs))
+    coordinator.async_add_listener(_check_outputs)
 
 
 class QbusClimate(QbusEntity, ClimateEntity):
@@ -64,7 +65,7 @@ class QbusClimate(QbusEntity, ClimateEntity):
     _attr_supported_features = (
         ClimateEntityFeature.PRESET_MODE | ClimateEntityFeature.TARGET_TEMPERATURE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, mqtt_output: QbusMqttOutput) -> None:
         """Initialize climate entity."""
@@ -75,10 +76,10 @@ class QbusClimate(QbusEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.HEAT
 
         set_temp: dict[str, Any] = mqtt_output.properties.get(
-            KEY_PROPERTIES_SET_TEMPERATURE, {}
+            ThermoStateProperty.SET_TEMPERATURE, {}
         )
         current_regime: dict[str, Any] = mqtt_output.properties.get(
-            KEY_PROPERTIES_REGIME, {}
+            ThermoStateProperty.CURRENT_REGIME, {}
         )
 
         self._attr_min_temp: float = set_temp.get("min", 0)
@@ -91,6 +92,7 @@ class QbusClimate(QbusEntity, ClimateEntity):
 
         self._request_state_debouncer: Debouncer | None = None
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Run when entity about to be added to hass."""
         self._request_state_debouncer = Debouncer(
@@ -102,6 +104,7 @@ class QbusClimate(QbusEntity, ClimateEntity):
         )
         await super().async_added_to_hass()
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new target preset mode."""
 
@@ -120,9 +123,10 @@ class QbusClimate(QbusEntity, ClimateEntity):
 
         await self._async_publish_output_state(state)
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = kwargs.get(ATTR_TEMPERATURE)
+        temperature = kwargs.get(ClimateServiceArgument.TEMPERATURE)
 
         if temperature is not None and isinstance(temperature, float):
             state = QbusMqttThermoState(id=self._mqtt_output.id, type=StateType.STATE)
@@ -130,15 +134,16 @@ class QbusClimate(QbusEntity, ClimateEntity):
 
             await self._async_publish_output_state(state)
 
+    @override
     async def _handle_state_received(self, state: QbusMqttThermoState) -> None:
         if preset_mode := state.read_regime():
             self._attr_preset_mode = preset_mode
 
         if current_temperature := state.read_current_temperature():
-            self._attr_current_temperature = current_temperature
+            self._attr_native_current_temperature = current_temperature
 
         if target_temperature := state.read_set_temperature():
-            self._attr_target_temperature = target_temperature
+            self._attr_native_target_temperature = target_temperature
 
         self._set_hvac_action()
 
@@ -151,13 +156,16 @@ class QbusClimate(QbusEntity, ClimateEntity):
             await self._request_state_debouncer.async_call()
 
     def _set_hvac_action(self) -> None:
-        if self.target_temperature is None or self.current_temperature is None:
+        if (
+            self.native_target_temperature is None
+            or self.native_current_temperature is None
+        ):
             self._attr_hvac_action = HVACAction.IDLE
             return
 
         self._attr_hvac_action = (
             HVACAction.HEATING
-            if self.target_temperature > self.current_temperature
+            if self.native_target_temperature > self.native_current_temperature
             else HVACAction.IDLE
         )
 

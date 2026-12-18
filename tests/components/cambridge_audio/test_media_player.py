@@ -9,50 +9,31 @@ from aiostreammagic import (
     TransportControl,
 )
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_ARTIST,
-    ATTR_MEDIA_CONTENT_ID,
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_SET,
-    SERVICE_VOLUME_UP,
     STATE_BUFFERING,
     STATE_IDLE,
     STATE_OFF,
     STATE_ON,
     STATE_PAUSED,
     STATE_PLAYING,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from . import mock_state_update, setup_integration
 from .const import ENTITY_ID
-
-from tests.common import MockConfigEntry
 
 
 async def test_entity_supported_features(
@@ -62,6 +43,7 @@ async def test_entity_supported_features(
 ) -> None:
     """Test entity attributes."""
     await setup_integration(hass, mock_config_entry)
+    mock_stream_magic_client.state.pre_amp_mode = False
     await mock_state_update(mock_stream_magic_client)
     await hass.async_block_till_done()
 
@@ -74,7 +56,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.VOLUME_MUTE
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     # Check for basic media controls
@@ -88,13 +70,13 @@ async def test_entity_supported_features(
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.NEXT_TRACK
         | MediaPlayerEntityFeature.PREVIOUS_TRACK
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
     assert (
         MediaPlayerEntityFeature.SHUFFLE_SET
         | MediaPlayerEntityFeature.REPEAT_SET
         | MediaPlayerEntityFeature.SEEK
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     mock_stream_magic_client.now_playing.controls = [
@@ -112,7 +94,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.SHUFFLE_SET
         | MediaPlayerEntityFeature.REPEAT_SET
         | MediaPlayerEntityFeature.SEEK
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
     mock_stream_magic_client.state.pre_amp_mode = True
@@ -125,7 +107,7 @@ async def test_entity_supported_features(
         MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_STEP
         | MediaPlayerEntityFeature.VOLUME_MUTE
-        in attrs[ATTR_SUPPORTED_FEATURES]
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
 
@@ -145,10 +127,13 @@ async def test_entity_supported_features_with_control_bus(
 
     state = hass.states.get(ENTITY_ID)
     attrs = state.attributes
-    assert MediaPlayerEntityFeature.VOLUME_STEP in attrs[ATTR_SUPPORTED_FEATURES]
+    assert (
+        MediaPlayerEntityFeature.VOLUME_STEP
+        in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
+    )
     assert (
         MediaPlayerEntityFeature.VOLUME_SET | MediaPlayerEntityFeature.VOLUME_MUTE
-        not in attrs[ATTR_SUPPORTED_FEATURES]
+        not in attrs[EntityStateAttribute.SUPPORTED_FEATURES]
     )
 
 
@@ -193,13 +178,15 @@ async def test_media_play_pause_stop(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
     # Test for play/pause command when separate play and pause controls are unavailable
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PAUSE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PAUSE, data, True
+    )
     mock_stream_magic_client.play_pause.assert_called_once()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, data, True)
     assert mock_stream_magic_client.play_pause.call_count == 2
 
     # Test for separate play and pause controls
@@ -211,13 +198,15 @@ async def test_media_play_pause_stop(
     await mock_state_update(mock_stream_magic_client)
     await hass.async_block_till_done()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PAUSE, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PAUSE, data, True
+    )
     mock_stream_magic_client.pause.assert_called_once()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PLAY, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_PLAY, data, True)
     mock_stream_magic_client.play.assert_called_once()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_STOP, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.MEDIA_STOP, data, True)
     mock_stream_magic_client.stop.assert_called_once()
 
 
@@ -229,13 +218,17 @@ async def test_media_next_previous_track(
     """Test media next previous track service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_NEXT_TRACK, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_NEXT_TRACK, data, True
+    )
 
     mock_stream_magic_client.next_track.assert_called_once()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_MEDIA_PREVIOUS_TRACK, data, True)
+    await hass.services.async_call(
+        MP_DOMAIN, MediaPlayerService.MEDIA_PREVIOUS_TRACK, data, True
+    )
 
     mock_stream_magic_client.previous_track.assert_called_once()
 
@@ -256,16 +249,16 @@ async def test_shuffle_repeat_set(
     # Test shuffle
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_SHUFFLE: False},
+        MediaPlayerService.SHUFFLE_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SHUFFLE: False},
     )
 
     mock_stream_magic_client.set_shuffle.assert_called_with(ShuffleMode.OFF)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_SHUFFLE_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_SHUFFLE: True},
+        MediaPlayerService.SHUFFLE_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SHUFFLE: True},
     )
 
     mock_stream_magic_client.set_shuffle.assert_called_with(ShuffleMode.ALL)
@@ -273,16 +266,22 @@ async def test_shuffle_repeat_set(
     # Test repeat
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.OFF},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.OFF,
+        },
     )
 
     mock_stream_magic_client.set_repeat.assert_called_with(CambridgeRepeatMode.OFF)
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_REPEAT_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+        MediaPlayerService.REPEAT_SET,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL,
+        },
     )
 
     mock_stream_magic_client.set_repeat.assert_called_with(CambridgeRepeatMode.ALL)
@@ -299,7 +298,7 @@ async def test_shuffle_repeat_get(
     mock_stream_magic_client.play_state.mode_shuffle = None
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is False
 
     mock_stream_magic_client.play_state.mode_shuffle = ShuffleMode.ALL
 
@@ -307,7 +306,7 @@ async def test_shuffle_repeat_get(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_SHUFFLE] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE] is True
 
     mock_stream_magic_client.play_state.mode_repeat = CambridgeRepeatMode.ALL
 
@@ -315,7 +314,9 @@ async def test_shuffle_repeat_get(
     await hass.async_block_till_done()
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_REPEAT] == RepeatMode.ALL
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == RepeatMode.ALL
+    )
 
 
 async def test_power_service(
@@ -326,13 +327,13 @@ async def test_power_service(
     """Test power service."""
     await setup_integration(hass, mock_config_entry)
 
-    data = {ATTR_ENTITY_ID: ENTITY_ID}
+    data = {TargetKey.ENTITY_ID: ENTITY_ID}
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_TURN_ON, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_ON, data, True)
 
     mock_stream_magic_client.power_on.assert_called_once()
 
-    await hass.services.async_call(MP_DOMAIN, SERVICE_TURN_OFF, data, True)
+    await hass.services.async_call(MP_DOMAIN, MediaPlayerService.TURN_OFF, data, True)
 
     mock_stream_magic_client.power_off.assert_called_once()
 
@@ -351,8 +352,8 @@ async def test_media_seek(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_SEEK_POSITION: 100},
+        MediaPlayerService.MEDIA_SEEK,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SEEK_POSITION: 100},
     )
 
     mock_stream_magic_client.media_seek.assert_called_once_with(100)
@@ -371,8 +372,8 @@ async def test_media_volume(
     # Test volume up
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_UP,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.VOLUME_UP,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
     )
 
     mock_stream_magic_client.volume_up.assert_called_once()
@@ -380,16 +381,16 @@ async def test_media_volume(
     # Test volume down
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_DOWN,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        MediaPlayerService.VOLUME_DOWN,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
     )
 
     mock_stream_magic_client.volume_down.assert_called_once()
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.30},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.30},
     )
 
     mock_stream_magic_client.set_volume.assert_called_once_with(30)
@@ -405,11 +406,11 @@ async def test_play_media_preset_item_id(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "preset",
-            ATTR_MEDIA_CONTENT_ID: "1",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "preset",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "1",
         },
         blocking=True,
     )
@@ -419,11 +420,11 @@ async def test_play_media_preset_item_id(
     with pytest.raises(ServiceValidationError, match="Missing preset for media_id: 10"):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: "preset",
-                ATTR_MEDIA_CONTENT_ID: "10",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "preset",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "10",
             },
             blocking=True,
         )
@@ -433,11 +434,11 @@ async def test_play_media_preset_item_id(
     ):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: "preset",
-                ATTR_MEDIA_CONTENT_ID: "UNKNOWN_PRESET",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "preset",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "UNKNOWN_PRESET",
             },
             blocking=True,
         )
@@ -453,11 +454,11 @@ async def test_play_media_airable_radio_id(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "airable",
-            ATTR_MEDIA_CONTENT_ID: "12345678",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "airable",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "12345678",
         },
         blocking=True,
     )
@@ -477,11 +478,11 @@ async def test_play_media_internet_radio(
 
     await hass.services.async_call(
         MP_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
-            ATTR_MEDIA_CONTENT_TYPE: "internet_radio",
-            ATTR_MEDIA_CONTENT_ID: "https://example.com",
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "internet_radio",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "https://example.com",
         },
         blocking=True,
     )
@@ -501,15 +502,18 @@ async def test_play_media_unknown_type(
 
     with pytest.raises(
         HomeAssistantError,
-        match="Unsupported media type for Cambridge Audio device: unsupported_content_type",
+        match=(
+            "Unsupported media type for Cambridge Audio"
+            " device: unsupported_content_type"
+        ),
     ):
         await hass.services.async_call(
             MP_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
-                ATTR_MEDIA_CONTENT_TYPE: "unsupported_content_type",
-                ATTR_MEDIA_CONTENT_ID: "1",
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: "unsupported_content_type",
+                MediaPlayerServiceArgument.MEDIA_CONTENT_ID: "1",
             },
             blocking=True,
         )
@@ -548,6 +552,6 @@ async def test_media_artist(
     if (artist is None and source_id != "IR") or (
         source_id == "IR" and station is None
     ):
-        assert ATTR_MEDIA_ARTIST not in state.attributes
+        assert MediaPlayerEntityStateAttribute.MEDIA_ARTIST not in state.attributes
     else:
-        assert state.attributes[ATTR_MEDIA_ARTIST] == display
+        assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_ARTIST] == display

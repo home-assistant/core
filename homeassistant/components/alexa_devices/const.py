@@ -2,11 +2,18 @@
 
 import logging
 
-_LOGGER = logging.getLogger(__package__)
+from homeassistant.const import UnitOfTemperature
+
+LOGGER = logging.getLogger(__package__)
 
 DOMAIN = "alexa_devices"
 CONF_LOGIN_DATA = "login_data"
 CONF_SITE = "site"
+
+AMAZON_TO_UNIT = {
+    "CELSIUS": UnitOfTemperature.CELSIUS,
+    "FAHRENHEIT": UnitOfTemperature.FAHRENHEIT,
+}
 
 DEFAULT_DOMAIN = "com"
 COUNTRY_DOMAINS = {
@@ -26,9 +33,6 @@ COUNTRY_DOMAINS = {
     "us": DEFAULT_DOMAIN,
     "za": "co.za",
 }
-
-CATEGORY_SENSORS = "sensors"
-CATEGORY_NOTIFICATIONS = "notifications"
 
 # Map service translation keys to Alexa API
 INFO_SKILLS_MAPPING = {

@@ -4,12 +4,12 @@ from unittest.mock import patch
 
 from pyoctoprintapi import OctoprintPrinterInfo
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.octoprint import OctoprintDataUpdateCoordinator
 from homeassistant.components.octoprint.button import InvalidPrinterState
-from homeassistant.components.octoprint.const import DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -19,12 +19,11 @@ def platform() -> Platform:
     return Platform.BUTTON
 
 
-@pytest.mark.usefixtures("init_integration")
-async def test_pause_job(hass: HomeAssistant) -> None:
+async def test_pause_job(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
     """Test the pause job button."""
-    coordinator: OctoprintDataUpdateCoordinator = hass.data[DOMAIN]["uuid"][
-        "coordinator"
-    ]
+    coordinator: OctoprintDataUpdateCoordinator = init_integration.runtime_data
 
     # Test pausing the printer when it is printing
     with patch("pyoctoprintapi.OctoprintClient.pause_job") as pause_command:
@@ -33,9 +32,9 @@ async def test_pause_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_pause_job",
+                TargetKey.ENTITY_ID: "button.octoprint_pause_job",
             },
             blocking=True,
         )
@@ -49,9 +48,9 @@ async def test_pause_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_pause_job",
+                TargetKey.ENTITY_ID: "button.octoprint_pause_job",
             },
             blocking=True,
         )
@@ -69,20 +68,19 @@ async def test_pause_job(hass: HomeAssistant) -> None:
         with pytest.raises(InvalidPrinterState):
             await hass.services.async_call(
                 BUTTON_DOMAIN,
-                SERVICE_PRESS,
+                ButtonService.PRESS,
                 {
-                    ATTR_ENTITY_ID: "button.octoprint_pause_job",
+                    TargetKey.ENTITY_ID: "button.octoprint_pause_job",
                 },
                 blocking=True,
             )
 
 
-@pytest.mark.usefixtures("init_integration")
-async def test_resume_job(hass: HomeAssistant) -> None:
+async def test_resume_job(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
     """Test the resume job button."""
-    coordinator: OctoprintDataUpdateCoordinator = hass.data[DOMAIN]["uuid"][
-        "coordinator"
-    ]
+    coordinator: OctoprintDataUpdateCoordinator = init_integration.runtime_data
 
     # Test resuming the printer when it is paused
     with patch("pyoctoprintapi.OctoprintClient.resume_job") as resume_command:
@@ -91,9 +89,9 @@ async def test_resume_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_resume_job",
+                TargetKey.ENTITY_ID: "button.octoprint_resume_job",
             },
             blocking=True,
         )
@@ -107,9 +105,9 @@ async def test_resume_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_resume_job",
+                TargetKey.ENTITY_ID: "button.octoprint_resume_job",
             },
             blocking=True,
         )
@@ -127,20 +125,17 @@ async def test_resume_job(hass: HomeAssistant) -> None:
         with pytest.raises(InvalidPrinterState):
             await hass.services.async_call(
                 BUTTON_DOMAIN,
-                SERVICE_PRESS,
+                ButtonService.PRESS,
                 {
-                    ATTR_ENTITY_ID: "button.octoprint_resume_job",
+                    TargetKey.ENTITY_ID: "button.octoprint_resume_job",
                 },
                 blocking=True,
             )
 
 
-@pytest.mark.usefixtures("init_integration")
-async def test_stop_job(hass: HomeAssistant) -> None:
+async def test_stop_job(hass: HomeAssistant, init_integration: MockConfigEntry) -> None:
     """Test the stop job button."""
-    coordinator: OctoprintDataUpdateCoordinator = hass.data[DOMAIN]["uuid"][
-        "coordinator"
-    ]
+    coordinator: OctoprintDataUpdateCoordinator = init_integration.runtime_data
 
     # Test stopping the printer when it is paused
     with patch("pyoctoprintapi.OctoprintClient.cancel_job") as stop_command:
@@ -149,9 +144,9 @@ async def test_stop_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_stop_job",
+                TargetKey.ENTITY_ID: "button.octoprint_stop_job",
             },
             blocking=True,
         )
@@ -165,9 +160,9 @@ async def test_stop_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_stop_job",
+                TargetKey.ENTITY_ID: "button.octoprint_stop_job",
             },
             blocking=True,
         )
@@ -184,9 +179,9 @@ async def test_stop_job(hass: HomeAssistant) -> None:
         )
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: "button.octoprint_stop_job",
+                TargetKey.ENTITY_ID: "button.octoprint_stop_job",
             },
             blocking=True,
         )
@@ -206,8 +201,8 @@ async def test_shutdown_system(hass: HomeAssistant) -> None:
     ) as shutdown_command:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
-            {ATTR_ENTITY_ID: entity_id},
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -230,9 +225,9 @@ async def test_reboot_system(hass: HomeAssistant) -> None:
     ) as reboot_command:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )
@@ -256,9 +251,9 @@ async def test_restart_octoprint(hass: HomeAssistant) -> None:
     ) as restart_command:
         await hass.services.async_call(
             BUTTON_DOMAIN,
-            SERVICE_PRESS,
+            ButtonService.PRESS,
             {
-                ATTR_ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
             },
             blocking=True,
         )

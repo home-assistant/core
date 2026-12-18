@@ -1,6 +1,6 @@
 """Select entity for myUplink."""
 
-from typing import cast
+from typing import cast, override
 
 from aiohttp import ClientError
 from myuplink import DevicePoint
@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
-from .entity import MyUplinkEntity
+from .entity import MyUplinkEntity, async_add_device_entities
 from .helpers import find_matching_platform, skip_entity
 
 
@@ -23,25 +23,29 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up myUplink select."""
-    entities: list[SelectEntity] = []
     coordinator: MyUplinkDataCoordinator = config_entry.runtime_data
 
-    # Setup device point select entities
-    for device_id, point_data in coordinator.data.points.items():
-        for point_id, device_point in point_data.items():
-            if skip_entity(device_point.category, device_point):
+    def _entities_for_devices(device_ids: set[str]) -> list[SelectEntity]:
+        entities: list[SelectEntity] = []
+        # Setup device point select entities
+        for device_id, point_data in coordinator.data.points.items():
+            if device_id not in device_ids:
                 continue
-            if find_matching_platform(device_point, None) == Platform.SELECT:
-                entities.append(
-                    MyUplinkSelect(
-                        coordinator=coordinator,
-                        device_id=device_id,
-                        device_point=device_point,
-                        unique_id_suffix=point_id,
+            for point_id, device_point in point_data.items():
+                if skip_entity(device_point.category, device_point):
+                    continue
+                if find_matching_platform(device_point, None) == Platform.SELECT:
+                    entities.append(
+                        MyUplinkSelect(
+                            coordinator=coordinator,
+                            device_id=device_id,
+                            device_point=device_point,
+                            unique_id_suffix=point_id,
+                        )
                     )
-                )
+        return entities
 
-    async_add_entities(entities)
+    async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)
 
 
 class MyUplinkSelect(MyUplinkEntity, SelectEntity):
@@ -66,24 +70,30 @@ class MyUplinkSelect(MyUplinkEntity, SelectEntity):
         self._attr_name = device_point.parameter_name
 
         self._attr_options = [x["text"].capitalize() for x in device_point.enum_values]
+        # enum values are numeric strings, with decimals on some devices ("0.3"),
+        # so match them as numbers and keep the raw string to write back
         self.options_map = {
-            str(int(x["value"])): x["text"].capitalize()
-            for x in device_point.enum_values
+            float(x["value"]): x["text"].capitalize() for x in device_point.enum_values
         }
-        self.options_rev = {value: key for key, value in self.options_map.items()}
+        self.options_rev = {
+            x["text"].capitalize(): x["value"] for x in device_point.enum_values
+        }
 
     @property
+    @override
     def current_option(self) -> str | None:
         """Retrieve currently selected option."""
-        device_point = self.coordinator.data.points[self.device_id][self.point_id]
-        value = int(cast(int, device_point.value_t))
-        return self.options_map.get(str(value))
+        device_point = self.coordinator.data.points[self.device_id].get(self.point_id)
+        if device_point is None:
+            return None
+        return self.options_map.get(float(cast(float, device_point.value_t)))
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Set the current option."""
         try:
             await self.coordinator.api.async_set_device_points(
-                self.device_id, data={self.point_id: str(self.options_rev[option])}
+                self.device_id, data={self.point_id: self.options_rev[option]}
             )
         except ClientError as err:
             raise HomeAssistantError(

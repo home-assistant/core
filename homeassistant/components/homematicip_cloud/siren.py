@@ -1,18 +1,15 @@
 """Support for HomematicIP Cloud sirens."""
 
-from __future__ import annotations
-
 import logging
-from typing import Any
+from typing import Any, override
 
 from homematicip.base.functionalChannels import NotificationMp3SoundChannel
 from homematicip.device import CombinationSignallingDevice
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -60,27 +57,37 @@ class HomematicipMP3Siren(HomematicipGenericEntity, SirenEntity):
         self, hap: HomematicipHAP, device: CombinationSignallingDevice
     ) -> None:
         """Initialize the siren entity."""
-        super().__init__(hap, device, post="Siren", channel=1, is_multi_channel=False)
+        super().__init__(
+            hap,
+            device,
+            post="Siren",
+            channel=1,
+            is_multi_channel=False,
+            feature_id="siren",
+        )
 
     @property
     def _func_channel(self) -> NotificationMp3SoundChannel:
         return self._device.functionalChannels[self._channel]
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if siren is playing."""
         return self._func_channel.playingFileActive
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the siren on."""
-        tone = kwargs.get(ATTR_TONE, 0)
-        volume_level = kwargs.get(ATTR_VOLUME_LEVEL, 1.0)
+        tone = kwargs.get(SirenServiceArgument.TONE, 0)
+        volume_level = kwargs.get(SirenServiceArgument.VOLUME_LEVEL, 1.0)
 
         sound_file = _TONE_TO_SOUNDFILE.get(tone, "INTERNAL_SOUNDFILE")
         await self._func_channel.set_sound_file_volume_level_async(
             sound_file=sound_file, volume_level=volume_level
         )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the siren off."""
         await self._func_channel.stop_sound_async()

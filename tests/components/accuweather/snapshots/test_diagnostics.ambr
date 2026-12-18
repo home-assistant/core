@@ -5,7 +5,6 @@
       'api_key': '**REDACTED**',
       'latitude': '**REDACTED**',
       'longitude': '**REDACTED**',
-      'name': 'Home',
     }),
     'observation_data': dict({
       'ApparentTemperature': dict({
@@ -225,7 +224,7 @@
         }),
       }),
       'UVIndex': 6,
-      'UVIndexText': 'High',
+      'UVIndexText': 'high',
       'Visibility': dict({
         'Imperial': dict({
           'Unit': 'mi',

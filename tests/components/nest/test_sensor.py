@@ -8,20 +8,10 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
-    SensorDeviceClass,
-    SensorStateClass,
-)
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    PERCENTAGE,
-    STATE_UNAVAILABLE,
-    UnitOfTemperature,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -44,6 +34,8 @@ async def test_thermostat_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
     create_device: CreateDevice,
     setup_platform: PlatformSetup,
 ) -> None:
@@ -60,35 +52,9 @@ async def test_thermostat_device(
     )
     await setup_platform()
 
-    temperature = hass.states.get("sensor.my_sensor_temperature")
-    assert temperature is not None
-    assert temperature.state == "25.1"
-    assert (
-        temperature.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfTemperature.CELSIUS
-    )
-    assert (
-        temperature.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TEMPERATURE
-    )
-    assert temperature.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
-    assert temperature.attributes.get(ATTR_FRIENDLY_NAME) == "My Sensor Temperature"
-
-    humidity = hass.states.get("sensor.my_sensor_humidity")
-    assert humidity is not None
-    assert humidity.state == "35"
-    assert humidity.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == PERCENTAGE
-    assert humidity.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.HUMIDITY
-    assert humidity.attributes.get(ATTR_STATE_CLASS) == SensorStateClass.MEASUREMENT
-    assert humidity.attributes.get(ATTR_FRIENDLY_NAME) == "My Sensor Humidity"
-
-    entry = entity_registry.async_get("sensor.my_sensor_temperature")
-    assert entry.unique_id == f"{DEVICE_ID}-temperature"
-    assert entry.domain == "sensor"
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
     entry = entity_registry.async_get("sensor.my_sensor_humidity")
-    assert entry.unique_id == f"{DEVICE_ID}-humidity"
-    assert entry.domain == "sensor"
-
     device = device_registry.async_get(entry.device_id)
     assert device.name == "My Sensor"
     assert device.model == "Thermostat"
@@ -191,7 +157,7 @@ async def test_device_name_from_structure(
     )
     await setup_platform()
 
-    temperature = hass.states.get("sensor.some_room_temperature")
+    temperature = hass.states.get("sensor.some_room_some_room_temperature")
     assert temperature is not None
     assert temperature.state == "25.2"
 
@@ -260,7 +226,10 @@ async def test_device_with_unknown_type(
     temperature = hass.states.get("sensor.my_sensor_temperature")
     assert temperature is not None
     assert temperature.state == "25.1"
-    assert temperature.attributes.get(ATTR_FRIENDLY_NAME) == "My Sensor Temperature"
+    assert (
+        temperature.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
+        == "My Sensor Temperature"
+    )
 
     entry = entity_registry.async_get("sensor.my_sensor_temperature")
     assert entry.unique_id == f"{DEVICE_ID}-temperature"
@@ -287,3 +256,70 @@ async def test_temperature_rounding(
 
     temperature = hass.states.get("sensor.my_sensor_temperature")
     assert temperature.state == "25.2"
+
+
+async def test_thermostat_fan_timer_sensor(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    config_entry: MockConfigEntry,
+    create_device: CreateDevice,
+    setup_platform: PlatformSetup,
+) -> None:
+    """Test a thermostat with a fan timer sensor."""
+    create_device.create(
+        {
+            "sdm.devices.traits.Fan": {
+                "timerMode": "ON",
+                "timerTimeout": "2019-05-10T03:22:54Z",
+            },
+        }
+    )
+    await setup_platform()
+
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
+
+    entry = entity_registry.async_get("sensor.my_sensor_fan_timer_timeout")
+    device = device_registry.async_get(entry.device_id)
+    assert device.name == "My Sensor"
+    assert device.identifiers == {("nest", DEVICE_ID)}
+
+
+async def test_thermostat_fan_timer_sensor_not_active(
+    hass: HomeAssistant,
+    create_device: CreateDevice,
+    setup_platform: PlatformSetup,
+) -> None:
+    """Test a thermostat fan timer sensor when the timer is inactive."""
+    create_device.create(
+        {
+            "sdm.devices.traits.Fan": {
+                "timerMode": "OFF",
+            },
+        }
+    )
+    await setup_platform()
+
+    fan_timer = hass.states.get("sensor.my_sensor_fan_timer_timeout")
+    # When the timer is inactive, timer_timeout is None, rendering the sensor state unknown.
+    assert fan_timer is not None
+    assert fan_timer.state == STATE_UNKNOWN
+
+
+async def test_thermostat_fan_timer_sensor_unsupported(
+    hass: HomeAssistant,
+    create_device: CreateDevice,
+    setup_platform: PlatformSetup,
+) -> None:
+    """Test that the fan timer sensor is not created if the Fan trait lacks timer support."""
+    create_device.create(
+        {
+            "sdm.devices.traits.Fan": {},
+        }
+    )
+    await setup_platform()
+
+    fan_timer = hass.states.get("sensor.my_sensor_fan_timer_timeout")
+    # The sensor should not be created when timer_mode is unsupported/None
+    assert fan_timer is None

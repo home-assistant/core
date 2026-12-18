@@ -1,8 +1,6 @@
 """Support for HomematicIP Cloud climate devices."""
 
-from __future__ import annotations
-
-from typing import Any
+from typing import TYPE_CHECKING, Any, override
 
 from homematicip.base.enums import AbsenceType
 from homematicip.device import (
@@ -21,17 +19,20 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import HomematicipGenericEntity
 from .hap import HomematicIPConfigEntry, HomematicipHAP
+from .helpers import handle_errors
 
 HEATING_PROFILES = {"PROFILE_1": 0, "PROFILE_2": 1, "PROFILE_3": 2}
 COOLING_PROFILES = {"PROFILE_4": 3, "PROFILE_5": 4, "PROFILE_6": 5}
@@ -72,23 +73,26 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
 
     Heat mode is supported for all heating devices incl. their defined profiles.
     Boost is available for radiator thermostats only.
-    Cool mode is only available for floor heating systems, if basically enabled in the hmip app.
+    Cool mode is only available for floor heating systems, if
+    basically enabled in the hmip app.
     """
 
+    _attr_has_entity_name = False
     _attr_supported_features = (
         ClimateEntityFeature.PRESET_MODE | ClimateEntityFeature.TARGET_TEMPERATURE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, hap: HomematicipHAP, device: HeatingGroup) -> None:
         """Initialize heating group."""
         device.modelType = "HmIP-Heating-Group"
-        super().__init__(hap, device)
+        super().__init__(hap, device, feature_id="climate")
         self._simple_heating = None
         if device.actualTemperature is None:
             self._simple_heating = self._first_radiator_thermostat
 
     @property
+    @override
     def available(self) -> bool:
         """Heating group available.
 
@@ -100,34 +104,45 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         return True
 
     @property
+    @override
     def device_info(self) -> DeviceInfo:
         """Return device specific attributes."""
+        if TYPE_CHECKING:
+            assert self.platform.config_entry is not None
         return DeviceInfo(
             identifiers={(DOMAIN, self._device.id)},
             manufacturer="eQ-3",
             model=self._device.modelType,
             name=self._device.label,
-            via_device=(DOMAIN, self._device.homeId),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.hass,
+                (DOMAIN, self._device.homeId),
+                config_entry_id=self.platform.config_entry.entry_id,
+            ),
         )
 
     @property
-    def target_temperature(self) -> float:
+    @override
+    def native_target_temperature(self) -> float:
         """Return the temperature we try to reach."""
         return self._device.setPointTemperature
 
     @property
-    def current_temperature(self) -> float:
+    @override
+    def native_current_temperature(self) -> float:
         """Return the current temperature."""
         if self._simple_heating:
             return self._simple_heating.valveActualTemperature
         return self._device.actualTemperature
 
     @property
+    @override
     def current_humidity(self) -> int:
         """Return the current humidity."""
         return self._device.humidity
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode:
         """Return hvac operation ie."""
         if self._disabled_by_cooling_mode and not self._has_switch:
@@ -140,6 +155,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         return HVACMode.AUTO
 
     @property
+    @override
     def hvac_modes(self) -> list[HVACMode]:
         """Return the list of available hvac operation modes."""
         if self._disabled_by_cooling_mode and not self._has_switch:
@@ -150,6 +166,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         return [HVACMode.AUTO, HVACMode.COOL]
 
     @property
+    @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current hvac_action.
 
@@ -165,6 +182,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         return None
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode."""
         if self._device.boostMode:
@@ -189,6 +207,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         )
 
     @property
+    @override
     def preset_modes(self) -> list[str]:
         """Return a list of available preset modes incl. hmip profiles."""
         # Boost is only available if a radiator thermostat is in the room,
@@ -208,31 +227,35 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         return presets
 
     @property
+    @override
     def min_temp(self) -> float:
         """Return the minimum temperature."""
         return self._device.minTemperature
 
     @property
+    @override
     def max_temp(self) -> float:
         """Return the maximum temperature."""
         return self._device.maxTemperature
 
+    @handle_errors
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
-            return
+        return await self._device.set_point_temperature_async(
+            kwargs[ClimateServiceArgument.TEMPERATURE]
+        )
 
-        if self.min_temp <= temperature <= self.max_temp:
-            await self._device.set_point_temperature_async(temperature)
-
+    @handle_errors
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
-
         if hvac_mode == HVACMode.AUTO:
-            await self._device.set_control_mode_async(HMIP_AUTOMATIC_CM)
-        else:
-            await self._device.set_control_mode_async(HMIP_MANUAL_CM)
+            return await self._device.set_control_mode_async(HMIP_AUTOMATIC_CM)
 
+        return await self._device.set_control_mode_async(HMIP_MANUAL_CM)
+
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set new preset mode."""
         if self._device.boostMode and preset_mode != PRESET_BOOST:
@@ -248,6 +271,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
             await self._device.set_active_profile_async(profile_idx)
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the access point."""
         state_attr = super().extra_state_attributes
@@ -287,7 +311,7 @@ class HomematicipHeatingGroup(HomematicipGenericEntity, ClimateEntity):
         ]
 
     def _get_qualified_profile_name(self, profile: HeatingCoolingProfile) -> str:
-        """Get a name for the given profile. If exists, this is the name of the profile."""
+        """Get a name for the given profile."""
         if profile.name != "":
             return profile.name
         if profile.index in NICE_PROFILE_NAMES:

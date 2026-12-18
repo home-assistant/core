@@ -1,16 +1,21 @@
 """Support for Devialet speakers."""
 
-from __future__ import annotations
+from typing import Any, override
 
 from devialet.const import NORMAL_INPUTS
 
+from homeassistant.components import media_source
 from homeassistant.components.media_player import (
+    BrowseMedia,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
+    MediaType,
+    async_process_play_media_url,
 )
 from homeassistant.const import CONF_NAME
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -24,6 +29,10 @@ SUPPORT_DEVIALET = (
     | MediaPlayerEntityFeature.TURN_OFF
     | MediaPlayerEntityFeature.SELECT_SOURCE
     | MediaPlayerEntityFeature.SELECT_SOUND_MODE
+)
+
+SUPPORT_MEDIA = (
+    MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.PLAY_MEDIA
 )
 
 DEVIALET_TO_HA_FEATURE_MAP = {
@@ -67,6 +76,7 @@ class DevialetMediaPlayerEntity(
         )
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
         if not self.coordinator.client.is_available:
@@ -90,6 +100,7 @@ class DevialetMediaPlayerEntity(
         self.async_write_ha_state()
 
     @property
+    @override
     def state(self) -> MediaPlayerState | None:
         """Return the state of the device."""
         playing_state = self.coordinator.client.playing_state
@@ -103,14 +114,22 @@ class DevialetMediaPlayerEntity(
         return MediaPlayerState.ON
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the media player is available."""
         return self.coordinator.client.is_available
 
     @property
+    @override
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Flag media player features that are supported."""
         features = SUPPORT_DEVIALET
+
+        if (
+            self.coordinator.client.is_system_leader
+            and self.coordinator.client.upnp_available
+        ):
+            features |= SUPPORT_MEDIA
 
         if self.coordinator.client.source_state is None:
             return features
@@ -123,6 +142,7 @@ class DevialetMediaPlayerEntity(
         return features
 
     @property
+    @override
     def source(self) -> str | None:
         """Return the current input source."""
         source = self.coordinator.client.source
@@ -133,6 +153,7 @@ class DevialetMediaPlayerEntity(
         return None
 
     @property
+    @override
     def sound_mode(self) -> str | None:
         """Return the current sound mode."""
         if self.coordinator.client.equalizer is not None:
@@ -147,46 +168,92 @@ class DevialetMediaPlayerEntity(
                 return pretty_name
         return None
 
+    @override
+    async def async_browse_media(
+        self,
+        media_content_type: MediaType | str | None = None,
+        media_content_id: str | None = None,
+    ) -> BrowseMedia:
+        """Implement the WebSocket media browsing helper."""
+        return await media_source.async_browse_media(
+            self.hass,
+            media_content_id,
+            content_filter=lambda item: item.media_content_type.startswith("audio/"),
+        )
+
+    @override
+    async def async_play_media(
+        self, media_type: MediaType | str, media_id: str, **kwargs: Any
+    ) -> None:
+        """Play a piece of media."""
+        if media_source.is_media_source_id(media_id):
+            sourced_media = await media_source.async_resolve_media(
+                self.hass, media_id, self.entity_id
+            )
+            media_id = sourced_media.url
+            media_type = sourced_media.mime_type
+
+        media_id = async_process_play_media_url(self.hass, media_id)
+
+        if not await self.coordinator.client.async_play_url_source(
+            media_id, media_type, "Home Assistant", True
+        ):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="play_media_failed",
+            )
+
+    @override
     async def async_volume_up(self) -> None:
         """Volume up media player."""
         await self.coordinator.client.async_volume_up()
 
+    @override
     async def async_volume_down(self) -> None:
         """Volume down media player."""
         await self.coordinator.client.async_volume_down()
 
+    @override
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level, range 0..1."""
         await self.coordinator.client.async_set_volume_level(volume)
 
+    @override
     async def async_mute_volume(self, mute: bool) -> None:
         """Mute (true) or unmute (false) media player."""
         await self.coordinator.client.async_mute_volume(mute)
 
+    @override
     async def async_media_play(self) -> None:
         """Play media player."""
         await self.coordinator.client.async_media_play()
 
+    @override
     async def async_media_pause(self) -> None:
         """Pause media player."""
         await self.coordinator.client.async_media_pause()
 
+    @override
     async def async_media_stop(self) -> None:
         """Pause media player."""
         await self.coordinator.client.async_media_stop()
 
+    @override
     async def async_media_next_track(self) -> None:
         """Send the next track command."""
         await self.coordinator.client.async_media_next_track()
 
+    @override
     async def async_media_previous_track(self) -> None:
         """Send the previous track command."""
         await self.coordinator.client.async_media_previous_track()
 
+    @override
     async def async_media_seek(self, position: float) -> None:
         """Send seek command."""
         await self.coordinator.client.async_media_seek(position)
 
+    @override
     async def async_select_sound_mode(self, sound_mode: str) -> None:
         """Send sound mode command."""
         for pretty_name, mode in SOUND_MODES.items():
@@ -197,10 +264,12 @@ class DevialetMediaPlayerEntity(
                     await self.coordinator.client.async_set_night_mode(False)
                     await self.coordinator.client.async_set_equalizer(mode)
 
+    @override
     async def async_turn_off(self) -> None:
         """Turn off media player."""
         await self.coordinator.client.async_turn_off()
 
+    @override
     async def async_select_source(self, source: str) -> None:
         """Select input source."""
         await self.coordinator.client.async_select_source(source)

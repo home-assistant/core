@@ -1,21 +1,17 @@
 """RESTful platform for notify component."""
 
-from __future__ import annotations
-
 from http import HTTPStatus
 import logging
-from typing import Any
+from typing import Any, override
 
-import httpx
-import voluptuous as vol
+import httpx2
+import probatio
 
 from homeassistant.components.notify import (
-    ATTR_MESSAGE,
-    ATTR_TARGET,
-    ATTR_TITLE,
     ATTR_TITLE_DEFAULT,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import (
     CONF_AUTHENTICATION,
@@ -47,26 +43,26 @@ DEFAULT_VERIFY_SSL = True
 
 PLATFORM_SCHEMA = NOTIFY_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_RESOURCE): cv.url,
-        vol.Optional(
+        probatio.Required(CONF_RESOURCE): cv.url,
+        probatio.Optional(
             CONF_MESSAGE_PARAMETER_NAME, default=DEFAULT_MESSAGE_PARAM_NAME
         ): cv.string,
-        vol.Optional(CONF_METHOD, default=DEFAULT_METHOD): vol.In(
+        probatio.Optional(CONF_METHOD, default=DEFAULT_METHOD): probatio.In(
             ["POST", "GET", "POST_JSON"]
         ),
-        vol.Optional(CONF_HEADERS): vol.Schema({cv.string: cv.string}),
-        vol.Optional(CONF_PARAMS): vol.Schema({cv.string: cv.string}),
-        vol.Optional(CONF_NAME): cv.string,
-        vol.Optional(CONF_TARGET_PARAMETER_NAME): cv.string,
-        vol.Optional(CONF_TITLE_PARAMETER_NAME): cv.string,
-        vol.Optional(CONF_DATA): vol.All(dict, cv.template_complex),
-        vol.Optional(CONF_DATA_TEMPLATE): vol.All(dict, cv.template_complex),
-        vol.Optional(CONF_AUTHENTICATION): vol.In(
+        probatio.Optional(CONF_HEADERS): probatio.Schema({cv.string: cv.string}),
+        probatio.Optional(CONF_PARAMS): probatio.Schema({cv.string: cv.string}),
+        probatio.Optional(CONF_NAME): cv.string,
+        probatio.Optional(CONF_TARGET_PARAMETER_NAME): cv.string,
+        probatio.Optional(CONF_TITLE_PARAMETER_NAME): cv.string,
+        probatio.Optional(CONF_DATA): probatio.All(dict, cv.template_complex),
+        probatio.Optional(CONF_DATA_TEMPLATE): probatio.All(dict, cv.template_complex),
+        probatio.Optional(CONF_AUTHENTICATION): probatio.In(
             [HTTP_BASIC_AUTHENTICATION, HTTP_DIGEST_AUTHENTICATION]
         ),
-        vol.Optional(CONF_PASSWORD): cv.string,
-        vol.Optional(CONF_USERNAME): cv.string,
-        vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
+        probatio.Optional(probatio.Secret(CONF_PASSWORD)): cv.string,
+        probatio.Optional(CONF_USERNAME): cv.string,
+        probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
     }
 )
 
@@ -92,12 +88,12 @@ async def async_get_service(
     password: str | None = config.get(CONF_PASSWORD)
     verify_ssl: bool = config[CONF_VERIFY_SSL]
 
-    auth: httpx.Auth | None = None
+    auth: httpx2.Auth | None = None
     if username and password:
         if config.get(CONF_AUTHENTICATION) == HTTP_DIGEST_AUTHENTICATION:
-            auth = httpx.DigestAuth(username, password)
+            auth = httpx2.DigestAuth(username, password)
         else:
-            auth = httpx.BasicAuth(username, password)
+            auth = httpx2.BasicAuth(username, password)
 
     return RestNotificationService(
         hass,
@@ -130,7 +126,7 @@ class RestNotificationService(BaseNotificationService):
         target_param_name: str | None,
         data: dict[str, Any] | None,
         data_template: dict[str, Any] | None,
-        auth: httpx.Auth | None,
+        auth: httpx2.Auth | None,
         verify_ssl: bool,
     ) -> None:
         """Initialize the service."""
@@ -147,20 +143,26 @@ class RestNotificationService(BaseNotificationService):
         self._auth = auth
         self._verify_ssl = verify_ssl
 
+    @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
         data = {self._message_param_name: message}
 
         if self._title_param_name is not None:
-            data[self._title_param_name] = kwargs.get(ATTR_TITLE, ATTR_TITLE_DEFAULT)
+            data[self._title_param_name] = kwargs.get(
+                NotifyServiceArgument.TITLE, ATTR_TITLE_DEFAULT
+            )
 
-        if self._target_param_name is not None and ATTR_TARGET in kwargs:
+        if (
+            self._target_param_name is not None
+            and NotifyServiceArgument.TARGET in kwargs
+        ):
             # Target is a list as of 0.29 and we don't want to break existing
             # integrations, so just return the first target in the list.
-            data[self._target_param_name] = kwargs[ATTR_TARGET][0]
+            data[self._target_param_name] = kwargs[NotifyServiceArgument.TARGET][0]
 
         if self._data_template or self._data:
-            kwargs[ATTR_MESSAGE] = message
+            kwargs[NotifyServiceArgument.MESSAGE] = message
 
             def _data_template_creator(value: Any) -> Any:
                 """Recursive template creator helper function."""
@@ -187,7 +189,7 @@ class RestNotificationService(BaseNotificationService):
                 params=self._params,
                 data=data,
                 timeout=10,
-                auth=self._auth or httpx.USE_CLIENT_DEFAULT,
+                auth=self._auth or httpx2.USE_CLIENT_DEFAULT,
             )
         elif self._method == "POST_JSON":
             response = await websession.post(
@@ -196,7 +198,7 @@ class RestNotificationService(BaseNotificationService):
                 params=self._params,
                 json=data,
                 timeout=10,
-                auth=self._auth or httpx.USE_CLIENT_DEFAULT,
+                auth=self._auth or httpx2.USE_CLIENT_DEFAULT,
             )
         else:  # default GET
             response = await websession.get(
@@ -207,28 +209,23 @@ class RestNotificationService(BaseNotificationService):
                 auth=self._auth,
             )
 
-        if (
-            response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
-            and response.status_code < 600
-        ):
+        if HTTPStatus.INTERNAL_SERVER_ERROR <= response.status_code < 600:
             _LOGGER.exception(
                 "Server error. Response %d: %s:",
                 response.status_code,
                 response.reason_phrase,
             )
         elif (
-            response.status_code >= HTTPStatus.BAD_REQUEST
-            and response.status_code < HTTPStatus.INTERNAL_SERVER_ERROR
+            HTTPStatus.BAD_REQUEST
+            <= response.status_code
+            < HTTPStatus.INTERNAL_SERVER_ERROR
         ):
             _LOGGER.exception(
                 "Client error. Response %d: %s:",
                 response.status_code,
                 response.reason_phrase,
             )
-        elif (
-            response.status_code >= HTTPStatus.OK
-            and response.status_code < HTTPStatus.MULTIPLE_CHOICES
-        ):
+        elif HTTPStatus.OK <= response.status_code < HTTPStatus.MULTIPLE_CHOICES:
             _LOGGER.debug(
                 "Success. Response %d: %s:",
                 response.status_code,

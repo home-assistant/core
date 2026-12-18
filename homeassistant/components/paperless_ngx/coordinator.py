@@ -1,13 +1,13 @@
 """Paperless-ngx Status coordinator."""
 
-from __future__ import annotations
-
 from abc import abstractmethod
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import override
 
 from pypaperless import Paperless
 from pypaperless.exceptions import (
+    AsnRequestError,
     PaperlessConnectionError,
     PaperlessForbiddenError,
     PaperlessInactiveOrDeletedError,
@@ -24,6 +24,7 @@ from .const import DOMAIN, LOGGER
 
 type PaperlessConfigEntry = ConfigEntry[PaperlessData]
 
+UPDATE_INTERVAL_NEXT_ASN = timedelta(seconds=60)
 UPDATE_INTERVAL_STATISTICS = timedelta(seconds=120)
 UPDATE_INTERVAL_STATUS = timedelta(seconds=300)
 
@@ -34,6 +35,7 @@ class PaperlessData:
 
     statistics: PaperlessStatisticCoordinator
     status: PaperlessStatusCoordinator
+    next_asn: PaperlessAsnCoordinator
 
 
 class PaperlessCoordinator[DataT](DataUpdateCoordinator[DataT]):
@@ -60,6 +62,7 @@ class PaperlessCoordinator[DataT](DataUpdateCoordinator[DataT]):
             update_interval=update_interval,
         )
 
+    @override
     async def _async_update_data(self) -> DataT:
         """Update data via internal method."""
         try:
@@ -108,6 +111,7 @@ class PaperlessStatisticCoordinator(PaperlessCoordinator[Statistic]):
             update_interval=UPDATE_INTERVAL_STATISTICS,
         )
 
+    @override
     async def _async_update_data_internal(self) -> Statistic:
         """Fetch statistics data from API endpoint."""
         return await self.api.statistics()
@@ -131,6 +135,34 @@ class PaperlessStatusCoordinator(PaperlessCoordinator[Status]):
             update_interval=UPDATE_INTERVAL_STATUS,
         )
 
+    @override
     async def _async_update_data_internal(self) -> Status:
         """Fetch status data from API endpoint."""
         return await self.api.status()
+
+
+class PaperlessAsnCoordinator(PaperlessCoordinator[int]):
+    """Coordinator to manage the next archive serial number update."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: PaperlessConfigEntry,
+        api: Paperless,
+    ) -> None:
+        """Initialize Paperless-ngx ASN coordinator."""
+        super().__init__(
+            hass,
+            entry,
+            api,
+            name="Next ASN Coordinator",
+            update_interval=UPDATE_INTERVAL_NEXT_ASN,
+        )
+
+    @override
+    async def _async_update_data_internal(self) -> int:
+        """Fetch the next archive serial number from the API."""
+        try:
+            return await self.api.documents.get_next_asn()
+        except AsnRequestError as err:
+            raise UpdateFailed from err

@@ -1,13 +1,11 @@
 """Support for Habitica sensors."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 import logging
-from typing import Any
+from typing import Any, override
 from uuid import UUID
 
 from habiticalib import ContentData, GroupData, HabiticaClass, TaskData, UserData, ha
@@ -400,14 +398,14 @@ async def async_setup_entry(
 
     coordinator = config_entry.runtime_data
 
-    async_add_entities(
+    entities: list[SensorEntity] = [
         HabiticaSensor(coordinator, description)
         for description in SENSOR_DESCRIPTIONS + SENSOR_DESCRIPTIONS_COMMON
-    )
+    ]
 
     if party := coordinator.data.user.party.id:
         party_coordinator = hass.data[HABITICA_KEY][party]
-        async_add_entities(
+        entities.extend(
             HabiticaPartySensor(
                 party_coordinator,
                 config_entry,
@@ -434,6 +432,8 @@ async def async_setup_entry(
                     config_subentry_id=subentry_id,
                 )
 
+    async_add_entities(entities)
+
 
 class HabiticaSensor(HabiticaBase, SensorEntity):
     """A generic Habitica sensor."""
@@ -441,6 +441,7 @@ class HabiticaSensor(HabiticaBase, SensorEntity):
     entity_description: HabiticaSensorEntityDescription
 
     @property
+    @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the device."""
 
@@ -451,6 +452,7 @@ class HabiticaSensor(HabiticaBase, SensorEntity):
         )
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, float | None] | None:
         """Return entity specific state attributes."""
         if self.user is not None and (func := self.entity_description.attributes_fn):
@@ -458,6 +460,7 @@ class HabiticaSensor(HabiticaBase, SensorEntity):
         return None
 
     @property
+    @override
     def entity_picture(self) -> str | None:
         """Return the entity picture to use in the frontend, if any."""
         if (
@@ -494,6 +497,7 @@ class HabiticaPartySensor(HabiticaPartyBase, SensorEntity):
     entity_description: HabiticaPartySensorEntityDescription
 
     @property
+    @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the device."""
 
@@ -502,6 +506,7 @@ class HabiticaPartySensor(HabiticaPartyBase, SensorEntity):
         )
 
     @property
+    @override
     def entity_picture(self) -> str | None:
         """Return the entity picture to use in the frontend, if any."""
         pic = self.entity_description.entity_picture
@@ -521,6 +526,7 @@ class HabiticaPartySensor(HabiticaPartyBase, SensorEntity):
         )
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return entity specific state attributes."""
         if func := self.entity_description.attributes_fn:

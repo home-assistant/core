@@ -3,27 +3,29 @@
 from copy import deepcopy
 from unittest.mock import patch
 
+import aiounifi
 from aiounifi.models.message import MessageKey
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
+    LightService,
+    LightServiceArgument,
 )
-from homeassistant.components.unifi.const import CONF_SITE_ID
+from homeassistant.components.unifi.const import CONF_SITE_ID, DOMAIN
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_HOST,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import (
@@ -31,9 +33,6 @@ from .conftest import (
     WebsocketMessageMock,
     WebsocketStateManager,
 )
-
-from tests.common import MockConfigEntry, snapshot_platform
-from tests.test_util.aiohttp import AiohttpClientMocker
 
 DEVICE_WITH_LED = {
     "board_rev": 3,
@@ -105,6 +104,16 @@ DEVICE_WITH_LED_NO_RGB = {
 }
 
 
+DEVICE_WITH_PWM_LED = DEVICE_WITH_LED | {
+    "device_id": "mock-id-5",
+    "mac": "10:00:00:00:01:05",
+    "model": "UAPA6A9",
+    "name": "Device with PWM LED",
+    "led_override_color_brightness": 10,
+    "hw_caps": 53248,
+}
+
+
 @pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED, DEVICE_WITHOUT_LED]])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_lights(
@@ -154,8 +163,8 @@ async def test_light_turn_on_off(
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.device_with_led_led"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.device_with_led_led"},
         blocking=True,
     )
 
@@ -165,8 +174,8 @@ async def test_light_turn_on_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.device_with_led_led"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.device_with_led_led"},
         blocking=True,
     )
 
@@ -190,10 +199,10 @@ async def test_light_set_brightness(
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.device_with_led_led",
-            ATTR_BRIGHTNESS: 127,
+            TargetKey.ENTITY_ID: "light.device_with_led_led",
+            LightServiceArgument.BRIGHTNESS: 127,
         },
         blocking=True,
     )
@@ -218,10 +227,10 @@ async def test_light_set_rgb_color(
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.device_with_led_led",
-            ATTR_RGB_COLOR: (255, 0, 0),
+            TargetKey.ENTITY_ID: "light.device_with_led_led",
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
         },
         blocking=True,
     )
@@ -246,11 +255,11 @@ async def test_light_set_brightness_and_color(
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
+        LightService.TURN_ON,
         {
-            ATTR_ENTITY_ID: "light.device_with_led_led",
-            ATTR_RGB_COLOR: (0, 255, 0),
-            ATTR_BRIGHTNESS: 191,
+            TargetKey.ENTITY_ID: "light.device_with_led_led",
+            LightServiceArgument.RGB_COLOR: (0, 255, 0),
+            LightServiceArgument.BRIGHTNESS: 191,
         },
         blocking=True,
     )
@@ -341,6 +350,44 @@ async def test_light_platform_snapshot(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
+@pytest.mark.parametrize("device_payload", [[DEVICE_WITH_PWM_LED]])
+async def test_light_pwm_brightness(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test that PWM LEDs expose brightness and send it without color."""
+    entity_id = "light.device_with_pwm_led_led"
+    light = hass.states.get(entity_id)
+    assert light is not None
+    assert light.state == STATE_ON
+    assert light.attributes["supported_color_modes"] == ["brightness"]
+    assert light.attributes["color_mode"] == "brightness"
+    assert light.attributes["brightness"] == 26
+    assert "rgb_color" not in light.attributes
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}/rest/device/mock-id-5",
+    )
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            LightServiceArgument.BRIGHTNESS_PCT: 25,
+        },
+        blocking=True,
+    )
+
+    assert aioclient_mock.call_count == 1
+    assert aioclient_mock.mock_calls[0][2] == {
+        "led_override": "on",
+        "led_override_color_brightness": 25,
+    }
+
+
 @pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED_NO_RGB]])
 @pytest.mark.usefixtures("config_entry_setup")
 async def test_light_onoff_mode_only(
@@ -352,7 +399,6 @@ async def test_light_onoff_mode_only(
     light_entity = hass.states.get("light.device_led_no_rgb_led")
     assert light_entity is not None
     assert light_entity.state == STATE_ON
-    # Device without LED ring support should not expose brightness or RGB
     assert light_entity.attributes.get("brightness") is None
     assert light_entity.attributes.get("rgb_color") is None
     assert light_entity.attributes.get("supported_color_modes") == ["onoff"]
@@ -374,8 +420,8 @@ async def test_light_onoff_mode_turn_on_off(
     )
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "light.device_led_no_rgb_led"},
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.device_led_no_rgb_led"},
         blocking=True,
     )
 
@@ -388,8 +434,8 @@ async def test_light_onoff_mode_turn_on_off(
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "light.device_led_no_rgb_led"},
+        LightService.TURN_ON,
+        {TargetKey.ENTITY_ID: "light.device_led_no_rgb_led"},
         blocking=True,
     )
 
@@ -406,7 +452,7 @@ async def test_light_onoff_mode_turn_on_off(
 async def test_light_rgb_vs_onoff_modes(
     hass: HomeAssistant,
 ) -> None:
-    """Test that RGB and ONOFF modes are correctly assigned based on device capabilities."""
+    """Test RGB and ONOFF modes are assigned based on device capabilities."""
     assert len(hass.states.async_entity_ids(LIGHT_DOMAIN)) == 2
 
     # Device with LED ring support should have RGB mode
@@ -418,7 +464,6 @@ async def test_light_rgb_vs_onoff_modes(
     assert rgb_light.attributes.get("brightness") == 204
     assert rgb_light.attributes.get("rgb_color") == (0, 0, 255)
 
-    # Device without LED ring support should have ONOFF mode
     onoff_light = hass.states.get("light.device_led_no_rgb_led")
     assert onoff_light is not None
     assert onoff_light.state == STATE_ON
@@ -426,3 +471,51 @@ async def test_light_rgb_vs_onoff_modes(
     assert onoff_light.attributes.get("color_mode") == "onoff"
     assert onoff_light.attributes.get("brightness") is None
     assert onoff_light.attributes.get("rgb_color") is None
+
+
+@pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED]])
+async def test_light_turn_on_request_failed(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Verify HomeAssistantError is raised when turn on API request fails."""
+    with (
+        patch.object(
+            config_entry_setup.runtime_data.api,
+            "request",
+            side_effect=aiounifi.AiounifiException,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: "light.device_with_led_led"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "action_request_failed"
+
+
+@pytest.mark.parametrize("device_payload", [[DEVICE_WITH_LED]])
+async def test_light_turn_off_request_failed(
+    hass: HomeAssistant,
+    config_entry_setup: MockConfigEntry,
+) -> None:
+    """Verify HomeAssistantError is raised when turn off API request fails."""
+    with (
+        patch.object(
+            config_entry_setup.runtime_data.api,
+            "request",
+            side_effect=aiounifi.AiounifiException,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "light.device_with_led_led"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_domain == DOMAIN
+    assert exc_info.value.translation_key == "action_request_failed"

@@ -1,16 +1,8 @@
 """Support for AVM FRITZ!SmartHome lightbulbs."""
 
-from __future__ import annotations
+from typing import Any, cast, override
 
-from typing import Any, cast
-
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -86,16 +78,19 @@ class FritzboxLight(FritzBoxDeviceEntity, LightEntity):
             self._attr_min_color_temp_kelvin = int(min(supported_color_temps))
 
     @property
+    @override
     def is_on(self) -> bool:
         """If the light is currently on or off."""
         return self.data.state  # type: ignore [no-any-return]
 
     @property
+    @override
     def brightness(self) -> int:
         """Return the current Brightness."""
         return self.data.level  # type: ignore [no-any-return]
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float]:
         """Return the hs color value."""
         hue = self.data.hue
@@ -104,11 +99,13 @@ class FritzboxLight(FritzBoxDeviceEntity, LightEntity):
         return (hue, float(saturation) * 100.0 / 255.0)
 
     @property
+    @override
     def color_temp_kelvin(self) -> int:
         """Return the CT color value."""
         return self.data.color_temp  # type: ignore [no-any-return]
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         if self.data.has_color:
@@ -119,16 +116,17 @@ class FritzboxLight(FritzBoxDeviceEntity, LightEntity):
             return ColorMode.BRIGHTNESS
         return ColorMode.ONOFF
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        if kwargs.get(ATTR_BRIGHTNESS) is not None:
-            level = kwargs[ATTR_BRIGHTNESS]
+        if kwargs.get(LightServiceArgument.BRIGHTNESS) is not None:
+            level = kwargs[LightServiceArgument.BRIGHTNESS]
             await self.hass.async_add_executor_job(self.data.set_level, level, True)
-        if kwargs.get(ATTR_HS_COLOR) is not None:
+        if kwargs.get(LightServiceArgument.HS_COLOR) is not None:
             # HA gives 0..360 for hue, fritz light only supports 0..359
-            unmapped_hue = int(kwargs[ATTR_HS_COLOR][0] % 360)
+            unmapped_hue = int(kwargs[LightServiceArgument.HS_COLOR][0] % 360)
             unmapped_saturation = round(
-                cast(float, kwargs[ATTR_HS_COLOR][1]) * 255.0 / 100.0
+                cast(float, kwargs[LightServiceArgument.HS_COLOR][1]) * 255.0 / 100.0
             )
             if self.data.fullcolorsupport:
                 LOGGER.debug("device has fullcolorsupport, using 'setunmappedcolor'")
@@ -140,7 +138,8 @@ class FritzboxLight(FritzBoxDeviceEntity, LightEntity):
                 )
             else:
                 LOGGER.debug(
-                    "device has no fullcolorsupport, using supported colors with 'setcolor'"
+                    "device has no fullcolorsupport,"
+                    " using supported colors with 'setcolor'"
                 )
                 # find supported hs values closest to what user selected
                 hue = min(
@@ -154,14 +153,18 @@ class FritzboxLight(FritzBoxDeviceEntity, LightEntity):
                     self.data.set_color, (hue, saturation), 0, True
                 )
 
-        if kwargs.get(ATTR_COLOR_TEMP_KELVIN) is not None:
+        if kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN) is not None:
             await self.hass.async_add_executor_job(
-                self.data.set_color_temp, kwargs[ATTR_COLOR_TEMP_KELVIN], 0, True
+                self.data.set_color_temp,
+                kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+                0,
+                True,
             )
 
         await self.hass.async_add_executor_job(self.data.set_state_on, True)
         await self.coordinator.async_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         await self.hass.async_add_executor_job(self.data.set_state_off, True)

@@ -1,10 +1,9 @@
 """Platform for Kostal Plenticore select widgets."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+from typing import override
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory
@@ -23,18 +22,20 @@ class PlenticoreSelectEntityDescription(SelectEntityDescription):
     """A class that describes plenticore select entities."""
 
     module_id: str
+    # Setting that is enabled for each option, None if no setting is enabled
+    option_data_ids: dict[str, str | None]
 
 
 SELECT_SETTINGS_DATA = [
     PlenticoreSelectEntityDescription(
         module_id="devices:local",
         key="battery_charge",
-        name="Battery Charging / Usage mode",
-        options=[
-            "None",
-            "Battery:SmartBatteryControl:Enable",
-            "Battery:TimeControl:Enable",
-        ],
+        translation_key="battery_charging_usage_mode",
+        option_data_ids={
+            "none": None,
+            "smart_battery_control": "Battery:SmartBatteryControl:Enable",
+            "time_control": "Battery:TimeControl:Enable",
+        },
     )
 ]
 
@@ -54,11 +55,12 @@ async def async_setup_entry(
 
     entities = []
     for description in SELECT_SETTINGS_DATA:
-        assert description.options is not None
         if description.module_id not in available_settings_data:
             continue
         needed_data_ids = {
-            data_id for data_id in description.options if data_id != "None"
+            data_id
+            for data_id in description.option_data_ids.values()
+            if data_id is not None
         }
         available_data_ids = {
             setting.id for setting in available_settings_data[description.module_id]
@@ -70,7 +72,6 @@ async def async_setup_entry(
                 select_data_update_coordinator,
                 description,
                 entry_id=entry.entry_id,
-                platform_name=entry.title,
                 device_info=plenticore.device_info,
             )
         )
@@ -84,6 +85,7 @@ class PlenticoreDataSelect(
     """Representation of a Plenticore Select."""
 
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
     entity_description: PlenticoreSelectEntityDescription
 
     def __init__(
@@ -91,20 +93,28 @@ class PlenticoreDataSelect(
         coordinator: SelectDataUpdateCoordinator,
         description: PlenticoreSelectEntityDescription,
         entry_id: str,
-        platform_name: str,
         device_info: DeviceInfo,
     ) -> None:
         """Create a new Select Entity for Plenticore process data."""
         super().__init__(coordinator)
         self.entity_description = description
         self.entry_id = entry_id
-        self.platform_name = platform_name
         self.module_id = description.module_id
         self.data_id = description.key
         self._attr_device_info = device_info
         self._attr_unique_id = f"{entry_id}_{description.module_id}"
+        self._attr_options = list(description.option_data_ids)
+        self._data_ids = [
+            data_id
+            for data_id in description.option_data_ids.values()
+            if data_id is not None
+        ]
+        self._options_by_data_id = {
+            data_id: option for option, data_id in description.option_data_ids.items()
+        }
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return (
@@ -114,35 +124,42 @@ class PlenticoreDataSelect(
             and self.data_id in self.coordinator.data[self.module_id]
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register this entity on the Update Coordinator."""
         await super().async_added_to_hass()
         self.async_on_remove(
             self.coordinator.start_fetch_data(
-                self.module_id, self.data_id, self.options
+                self.module_id, self.data_id, self._data_ids
             )
         )
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Unregister this entity from the Update Coordinator."""
-        self.coordinator.stop_fetch_data(self.module_id, self.data_id, self.options)
+        self.coordinator.stop_fetch_data(self.module_id, self.data_id, self._data_ids)
         await super().async_will_remove_from_hass()
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Update the current selected option."""
-        for all_option in self.options:
-            if all_option != "None":
-                await self.coordinator.async_write_data(
-                    self.module_id, {all_option: "0"}
-                )
-        if option != "None":
-            await self.coordinator.async_write_data(self.module_id, {option: "1"})
+        for data_id in self._data_ids:
+            await self.coordinator.async_write_data(self.module_id, {data_id: "0"})
+        if (
+            enabled_data_id := self.entity_description.option_data_ids[option]
+        ) is not None:
+            await self.coordinator.async_write_data(
+                self.module_id, {enabled_data_id: "1"}
+            )
         self.async_write_ha_state()
 
     @property
+    @override
     def current_option(self) -> str | None:
         """Return the selected entity option to represent the entity state."""
         if self.available:
-            return self.coordinator.data[self.module_id][self.data_id]
+            # The coordinator reports "None" if no option setting is enabled
+            data_id = self.coordinator.data[self.module_id][self.data_id]
+            return self._options_by_data_id.get(None if data_id == "None" else data_id)
 
         return None

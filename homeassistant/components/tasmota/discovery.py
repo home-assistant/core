@@ -1,7 +1,5 @@
 """Support for Tasmota device discovery."""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 import logging
 from typing import TypedDict, cast
@@ -20,10 +18,10 @@ from hatasmota.entity import TasmotaEntityConfig
 from hatasmota.models import DiscoveryHashType, TasmotaDeviceConfig
 from hatasmota.mqtt import TasmotaMQTTClient
 from hatasmota.sensor import TasmotaBaseSensorConfig
+from hatasmota.update import TasmotaUpdateConfig
 from hatasmota.utils import get_topic_command, get_topic_stat
 
 from homeassistant.components import sensor
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     device_registry as dr,
@@ -34,6 +32,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_registry import async_entries_for_device
 
 from .const import DOMAIN, PLATFORMS
+from .coordinator import TasmotaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,6 +40,7 @@ ALREADY_DISCOVERED = "tasmota_discovered_components"
 DISCOVERY_DATA = "tasmota_discovery_data"
 TASMOTA_DISCOVERY_ENTITY_NEW = "tasmota_discovery_entity_new_{}"
 TASMOTA_DISCOVERY_ENTITY_UPDATED = "tasmota_discovery_entity_updated_{}_{}_{}_{}"
+TASMOTA_DISCOVERY_DEVICE_DISCOVERED = "tasmota_discovery_device_discovered"
 TASMOTA_DISCOVERY_INSTANCE = "tasmota_discovery_instance"
 
 MQTT_TOPIC_URL = "https://tasmota.github.io/docs/Home-Assistant/#tasmota-integration"
@@ -68,12 +68,14 @@ def warn_if_topic_duplicated(
     command_topic: str,
     own_mac: str | None,
     own_device_config: TasmotaDeviceConfig,
+    config_entry_id: str,
 ) -> bool:
     """Log and create repairs issue if several devices share the same topic."""
     duplicated = False
     offenders = []
     for other_mac, other_config in hass.data[DISCOVERY_DATA].items():
-        if own_mac and other_mac == own_mac:
+        # A removed device keeps an empty config in the discovery data
+        if (own_mac and other_mac == own_mac) or not other_config:
             continue
         if command_topic == get_topic_command(other_config):
             offenders.append((other_mac, tasmota_get_device_config(other_config)))
@@ -97,6 +99,7 @@ def warn_if_topic_duplicated(
             hass,
             DOMAIN,
             issue_id,
+            config_entry_id=config_entry_id,
             data={
                 "key": "topic_duplicated",
                 "mac": " ".join([mac for mac, _ in offenders]),
@@ -126,7 +129,7 @@ class DuplicatedTopicIssueData(TypedDict):
 async def async_start(  # noqa: C901
     hass: HomeAssistant,
     discovery_topic: str,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     tasmota_mqtt: TasmotaMQTTClient,
     setup_device: SetupDeviceCallback,
 ) -> None:
@@ -211,6 +214,7 @@ async def async_start(  # noqa: C901
                 hass,
                 DOMAIN,
                 issue_id,
+                config_entry_id=config_entry.entry_id,
                 data={"key": "topic_no_prefix"},
                 is_fixable=False,
                 learn_more_url=MQTT_TOPIC_URL,
@@ -242,7 +246,9 @@ async def async_start(  # noqa: C901
                     continue
                 if len(macs) > 2:
                     # This device is no longer duplicated, update the issue
-                    warn_if_topic_duplicated(hass, issue_data["topic"], None, {})
+                    warn_if_topic_duplicated(
+                        hass, issue_data["topic"], None, {}, config_entry.entry_id
+                    )
                     continue
                 ir.async_delete_issue(hass, DOMAIN, issue.issue_id)
 
@@ -251,7 +257,9 @@ async def async_start(  # noqa: C901
         assert isinstance(command_topic, str)
 
         # Warn and add issues if there are duplicated topics
-        if warn_if_topic_duplicated(hass, command_topic, mac, tasmota_device_config):
+        if warn_if_topic_duplicated(
+            hass, command_topic, mac, tasmota_device_config, config_entry.entry_id
+        ):
             add_entities = False
 
         if not add_entities:
@@ -295,6 +303,13 @@ async def async_start(  # noqa: C901
             for tasmota_entity_config, discovery_hash in tasmota_entities:
                 _discover_entity(tasmota_entity_config, discovery_hash, platform)
 
+        async_dispatcher_send(
+            hass,
+            TASMOTA_DISCOVERY_DEVICE_DISCOVERED,
+            mac,
+            TasmotaUpdateConfig.from_discovery_message(payload),
+        )
+
     async def async_sensors_discovered(
         sensors: list[tuple[TasmotaBaseSensorConfig, DiscoveryHashType]], mac: str
     ) -> None:
@@ -303,8 +318,8 @@ async def async_start(  # noqa: C901
 
         device_registry = dr.async_get(hass)
         entity_registry = er.async_get(hass)
-        device = device_registry.async_get_device(
-            connections={(dr.CONNECTION_NETWORK_MAC, mac)}
+        device = device_registry.async_get_device_by_connection(
+            (dr.CONNECTION_NETWORK_MAC, mac), config_entry.entry_id
         )
 
         if device is None:

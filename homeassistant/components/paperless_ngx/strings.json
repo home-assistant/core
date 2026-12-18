@@ -1,9 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::invalid_host%]",
@@ -103,6 +101,9 @@
           "ok": "[%key:component::paperless_ngx::entity::sensor::database_status::state::ok%]",
           "warning": "[%key:component::paperless_ngx::entity::sensor::database_status::state::warning%]"
         }
+      },
+      "next_archive_serial_number": {
+        "name": "Next archive serial number"
       },
       "redis_status": {
         "name": "Status Redis",

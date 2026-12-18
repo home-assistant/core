@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from contextlib import suppress
 import logging
+import re
 from tempfile import NamedTemporaryFile
 
 from aiohttp import ClientSession
@@ -74,6 +75,7 @@ _API_ALLOW_PATHS = (
     "/",  # UI static page and version control
     "/api",  # Main API path
     "/api/frame.jpeg",  # Snapshot functionality
+    "/api/preload",  # Preload functionality
     "/api/schemes",  # Supported stream schemes
     "/api/streams",  # Stream management
     "/api/webrtc",  # Webrtc functionality
@@ -102,6 +104,21 @@ _LOG_LEVEL_MAP = {
     "FTL": logging.ERROR,
     "PNC": logging.ERROR,
 }
+
+
+# go2rtc logs stream urls verbatim, which may embed camera credentials.
+# Upstream strips the url userinfo since AlexxIT/go2rtc#2051, but no release
+# includes it yet (v1.9.14 is the newest). It does not touch query parameters.
+_URL_USERINFO = re.compile(r"://[^/?#\s@]+@")
+_URL_CREDENTIAL_QUERY = re.compile(
+    r"([?&](?:auth|user|password)=)[^&\s]+", re.IGNORECASE
+)
+
+
+def _redact_url_credentials(msg: str) -> str:
+    """Redact credentials from urls in a go2rtc log message."""
+    msg = _URL_USERINFO.sub("://****@", msg)
+    return _URL_CREDENTIAL_QUERY.sub(r"\1****", msg)
 
 
 class Go2RTCServerStartError(HomeAssistantError):
@@ -224,7 +241,7 @@ class Server:
         except TimeoutError as err:
             msg = "Go2rtc server didn't start correctly"
             _LOGGER.exception(msg)
-            self._log_server_output(logging.WARNING)
+            self._log_server_output(logging.WARNING, "Go2rtc server log:")
             await self._stop()
             raise Go2RTCServerStartError from err
 
@@ -237,7 +254,7 @@ class Server:
         assert process.stdout is not None
 
         async for line in process.stdout:
-            msg = line[:-1].decode().strip()
+            msg = _redact_url_credentials(line[:-1].decode().strip())
             self._log_buffer.append(msg)
             loglevel = logging.WARNING
             if len(split_msg := msg.split(" ", 2)) == 3:
@@ -246,10 +263,9 @@ class Server:
             if not self._startup_complete.is_set() and _SUCCESSFUL_BOOT_MESSAGE in msg:
                 self._startup_complete.set()
 
-    def _log_server_output(self, loglevel: int) -> None:
-        """Log captured process output, then clear the log buffer."""
-        for line in list(self._log_buffer):  # Copy the deque to avoid mutation error
-            _LOGGER.log(loglevel, line)
+    def _log_server_output(self, loglevel: int, msg: str) -> None:
+        """Log a message with the captured process output, then clear the log buffer."""
+        _LOGGER.log(loglevel, "%s\n%s", msg, "\n".join(self._log_buffer))
         self._log_buffer.clear()
 
     async def _watchdog(self) -> None:
@@ -279,8 +295,9 @@ class Server:
                     await asyncio.sleep(_RESPAWN_COOLDOWN)
                     try:
                         await self._stop()
-                        _LOGGER.warning("Go2rtc unexpectedly stopped, server log:")
-                        self._log_server_output(logging.WARNING)
+                        self._log_server_output(
+                            logging.WARNING, "Go2rtc unexpectedly stopped, server log:"
+                        )
                         _LOGGER.debug("Spawning new go2rtc server")
                         with suppress(Go2RTCServerStartError):
                             await self._start()

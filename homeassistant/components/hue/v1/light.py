@@ -1,23 +1,15 @@
 """Support for the Philips Hue lights."""
 
-from __future__ import annotations
-
 import asyncio
 from datetime import timedelta
 from functools import partial
 import logging
 import random
-from typing import Any
+from typing import Any, override
 
 import aiohue
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_TRANSITION,
     DEFAULT_MAX_KELVIN,
     DEFAULT_MIN_KELVIN,
     EFFECT_COLORLOOP,
@@ -27,10 +19,12 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
     filter_supported_color_modes,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import PlatformNotReady
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -97,14 +91,6 @@ GAMUT_TYPE_UNAVAILABLE = "None"
 # 1.12 introduced the state object for groups
 # 1.13 introduced "any_on" to group state objects
 GROUP_MIN_API_VERSION = (1, 13, 0)
-
-
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
-    """Old way of setting up Hue lights.
-
-    Can only be called when a user accidentally mentions hue platform in their
-    config. But even in that case it would have been ignored.
-    """
 
 
 def create_light(item_class, coordinator, bridge, is_group, rooms, api, item_id):
@@ -315,8 +301,8 @@ def hass_to_hue_brightness(value):
     return max(1, round((value / 255) * 254))
 
 
-# pylint: disable-next=hass-enforce-class-module
-class HueLight(CoordinatorEntity, LightEntity):
+# pylint: disable-next=home-assistant-enforce-class-module
+class HueLight(CoordinatorEntity[DataUpdateCoordinator[None]], LightEntity):
     """Representation of a Hue light."""
 
     def __init__(
@@ -379,6 +365,7 @@ class HueLight(CoordinatorEntity, LightEntity):
                 self.gamut = None
 
     @property
+    @override
     def unique_id(self):
         """Return the unique ID of this Hue light."""
         unique_id = self.light.uniqueid
@@ -393,11 +380,13 @@ class HueLight(CoordinatorEntity, LightEntity):
         return self.unique_id
 
     @property
+    @override
     def name(self):
         """Return the name of the Hue light."""
         return self.light.name
 
     @property
+    @override
     def brightness(self):
         """Return the brightness of this light between 0..255."""
         if self.is_group:
@@ -411,6 +400,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return hue_brightness_to_hass(bri)
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return the color mode of the light."""
         if self._fixed_color_mode:
@@ -431,6 +421,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return self.light.state.get("colormode")
 
     @property
+    @override
     def hs_color(self):
         """Return the hs color value."""
         mode = self._color_mode
@@ -442,6 +433,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return None
 
     @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the color temperature value in Kelvin."""
         # Don't return color temperature unless in color temperature mode
@@ -454,6 +446,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return color_util.color_temperature_mired_to_kelvin(ct) if ct else None
 
     @property
+    @override
     def max_color_temp_kelvin(self) -> int:
         """Return the coldest color_temp_kelvin that this light supports."""
         if self.is_group:
@@ -468,6 +461,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return color_util.color_temperature_mired_to_kelvin(min_mireds)
 
     @property
+    @override
     def min_color_temp_kelvin(self) -> int:
         """Return the warmest color_temp_kelvin that this light supports."""
         if self.is_group:
@@ -483,6 +477,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return color_util.color_temperature_mired_to_kelvin(max_mireds)
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if device is on."""
         if self.is_group:
@@ -490,6 +485,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return self.light.state["on"]
 
     @property
+    @override
     def available(self):
         """Return if light is available."""
         return self.coordinator.last_update_success and (
@@ -497,11 +493,13 @@ class HueLight(CoordinatorEntity, LightEntity):
         )
 
     @property
+    @override
     def effect(self):
         """Return the current effect."""
         return self.light.state.get("effect", None)
 
     @property
+    @override
     def effect_list(self):
         """Return the list of supported effects."""
         if self.is_osram:
@@ -509,6 +507,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         return [EFFECT_COLORLOOP, EFFECT_RANDOM]
 
     @property
+    @override
     def device_info(self) -> DeviceInfo | None:
         """Return the device info."""
         if self.light.type in (
@@ -534,37 +533,55 @@ class HueLight(CoordinatorEntity, LightEntity):
             name=self.name,
             sw_version=self.light.swversion,
             suggested_area=suggested_area,
-            via_device=(DOMAIN, self.bridge.api.config.bridgeid),
+            via_device_id=dr.async_get_device_id_by_identifier(
+                self.bridge.hass,
+                (DOMAIN, self.bridge.api.config.bridgeid),
+                config_entry_id=self.bridge.config_entry.entry_id,
+            ),
         )
 
+    @override
     async def async_turn_on(self, **kwargs):
         """Turn the specified or all lights on."""
         command = {"on": True}
 
-        if ATTR_TRANSITION in kwargs:
-            command["transitiontime"] = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            command["transitiontime"] = int(
+                kwargs[LightServiceArgument.TRANSITION] * 10
+            )
 
-        if ATTR_HS_COLOR in kwargs:
+        if LightServiceArgument.HS_COLOR in kwargs:
             if self.is_osram:
-                command["hue"] = int(kwargs[ATTR_HS_COLOR][0] / 360 * 65535)
-                command["sat"] = int(kwargs[ATTR_HS_COLOR][1] / 100 * 255)
+                command["hue"] = int(
+                    kwargs[LightServiceArgument.HS_COLOR][0] / 360 * 65535
+                )
+                command["sat"] = int(
+                    kwargs[LightServiceArgument.HS_COLOR][1] / 100 * 255
+                )
             else:
                 # Philips hue bulb models respond differently to hue/sat
                 # requests, so we convert to XY first to ensure a consistent
                 # color.
-                xy_color = color_util.color_hs_to_xy(*kwargs[ATTR_HS_COLOR], self.gamut)
+                xy_color = color_util.color_hs_to_xy(
+                    *kwargs[LightServiceArgument.HS_COLOR], self.gamut
+                )
                 command["xy"] = xy_color
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             temp_k = max(
                 self.min_color_temp_kelvin,
-                min(self.max_color_temp_kelvin, kwargs[ATTR_COLOR_TEMP_KELVIN]),
+                min(
+                    self.max_color_temp_kelvin,
+                    kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
+                ),
             )
             command["ct"] = color_util.color_temperature_kelvin_to_mired(temp_k)
 
-        if ATTR_BRIGHTNESS in kwargs:
-            command["bri"] = hass_to_hue_brightness(kwargs[ATTR_BRIGHTNESS])
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            command["bri"] = hass_to_hue_brightness(
+                kwargs[LightServiceArgument.BRIGHTNESS]
+            )
 
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash == FLASH_LONG:
             command["alert"] = "lselect"
@@ -580,8 +597,8 @@ class HueLight(CoordinatorEntity, LightEntity):
         ):
             command["alert"] = "none"
 
-        if ATTR_EFFECT in kwargs:
-            effect = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect = kwargs[LightServiceArgument.EFFECT]
             if effect == EFFECT_COLORLOOP:
                 command["effect"] = "colorloop"
             elif effect == EFFECT_RANDOM:
@@ -597,14 +614,17 @@ class HueLight(CoordinatorEntity, LightEntity):
 
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs):
         """Turn the specified or all lights off."""
         command = {"on": False}
 
-        if ATTR_TRANSITION in kwargs:
-            command["transitiontime"] = int(kwargs[ATTR_TRANSITION] * 10)
+        if LightServiceArgument.TRANSITION in kwargs:
+            command["transitiontime"] = int(
+                kwargs[LightServiceArgument.TRANSITION] * 10
+            )
 
-        flash = kwargs.get(ATTR_FLASH)
+        flash = kwargs.get(LightServiceArgument.FLASH)
 
         if flash == FLASH_LONG:
             command["alert"] = "lselect"
@@ -623,6 +643,7 @@ class HueLight(CoordinatorEntity, LightEntity):
         await self.coordinator.async_request_refresh()
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
         if not self.is_group:

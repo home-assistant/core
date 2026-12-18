@@ -1,11 +1,9 @@
 """The Apple TV integration."""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from random import randrange
-from typing import Any, cast
+from typing import Any, cast, override
 
 from pyatv import connect, exceptions, scan
 from pyatv.conf import AppleTV
@@ -16,13 +14,6 @@ from pyatv.interface import AppleTV as AppleTVInterface, DeviceListener
 from homeassistant.components import zeroconf
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_CONNECTIONS,
-    ATTR_IDENTIFIERS,
-    ATTR_MANUFACTURER,
-    ATTR_MODEL,
-    ATTR_NAME,
-    ATTR_SUGGESTED_AREA,
-    ATTR_SW_VERSION,
     CONF_ADDRESS,
     CONF_NAME,
     EVENT_HOMEASSISTANT_STOP,
@@ -30,9 +21,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONF_CREDENTIALS,
@@ -42,8 +34,11 @@ from .const import (
     SIGNAL_CONNECTED,
     SIGNAL_DISCONNECTED,
 )
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 DEFAULT_NAME_TV = "Apple TV"
 DEFAULT_NAME_HP = "HomePod"
@@ -77,7 +72,13 @@ DEVICE_EXCEPTIONS = (
 type AppleTvConfigEntry = ConfigEntry[AppleTVManager]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: AppleTvConfigEntry) -> bool:
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Apple TV component."""
+    async_setup_services(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: AppleTvConfigEntry) -> None:
     """Set up a config entry for Apple TV."""
     manager = AppleTVManager(hass, entry)
 
@@ -112,12 +113,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AppleTvConfigEntry) -> b
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await manager.init()
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: AppleTvConfigEntry) -> None:
     """Unload an Apple TV config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 class AppleTVManager(DeviceListener):
@@ -130,10 +129,10 @@ class AppleTVManager(DeviceListener):
 
     atv: AppleTVInterface | None = None
     _connection_attempts = 0
-    _connection_was_lost = False
+    _unavailable_logged = False
     _task: asyncio.Task[None] | None = None
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, config_entry: AppleTvConfigEntry) -> None:
         """Initialize power manager."""
         self.config_entry = config_entry
         self.hass = hass
@@ -144,17 +143,16 @@ class AppleTVManager(DeviceListener):
         if self.is_on:
             await self.connect()
 
+    @override
     def connection_lost(self, exception: Exception) -> None:
         """Device was unexpectedly disconnected.
 
         This is a callback function from pyatv.interface.DeviceListener.
         """
-        _LOGGER.warning(
-            'Connection lost to Apple TV "%s"', self.config_entry.data[CONF_NAME]
-        )
-        self._connection_was_lost = True
+        self._log_unavailable(str(exception) or type(exception).__name__)
         self._handle_disconnect()
 
+    @override
     def connection_closed(self) -> None:
         """Device connection was (intentionally) closed.
 
@@ -167,8 +165,9 @@ class AppleTVManager(DeviceListener):
         if self.atv:
             self.atv.close()
             self.atv = None
-        self._dispatch_send(SIGNAL_DISCONNECTED)
         self._start_connect_loop()
+        # Entities must see reconnection before handling the lost transport.
+        self._dispatch_send(SIGNAL_DISCONNECTED)
 
     async def connect(self) -> None:
         """Connect to device."""
@@ -232,8 +231,20 @@ class AppleTVManager(DeviceListener):
             return
         except asyncio.CancelledError:
             pass
+        except (*CONNECTION_TIMEOUT_EXCEPTIONS, *DEVICE_EXCEPTIONS) as ex:
+            _LOGGER.debug("Failed to connect", exc_info=True)
+            self._log_unavailable(str(ex) or type(ex).__name__)
         except Exception:
             _LOGGER.exception("Failed to connect")
+
+    def _log_unavailable(self, reason: str) -> None:
+        """Log that the device is unavailable, once per outage."""
+        name = self.config_entry.data[CONF_NAME]
+        if self._unavailable_logged:
+            _LOGGER.debug('Apple TV "%s" is still unavailable: %s', name, reason)
+            return
+        _LOGGER.info('Apple TV "%s" is unavailable: %s', name, reason)
+        self._unavailable_logged = True
 
     async def _connect_loop(self) -> None:
         """Connect loop background task function."""
@@ -287,13 +298,11 @@ class AppleTVManager(DeviceListener):
         if atvs:
             return cast(AppleTV, atvs[0])
 
-        _LOGGER.debug(
-            "Failed to find device %s with address %s",
-            config_entry.title,
-            address,
-        )
-        # We no longer multicast scan for the device since as soon as async_step_zeroconf runs,
-        # it will update the address and reload the config entry when the device is found.
+        self._log_unavailable(f"not found at {address}")
+        # We no longer multicast scan for the device since as
+        # soon as async_step_zeroconf runs, it will update the
+        # address and reload the config entry when the device
+        # is found.
         return None
 
     async def _connect(self, conf: AppleTV, raise_missing_credentials: bool) -> None:
@@ -316,11 +325,7 @@ class AppleTVManager(DeviceListener):
                     f"Protocol(s) {missing_protocols_str} not yet found for {name},"
                     " waiting for discovery."
                 )
-            _LOGGER.debug(
-                "Protocol(s) %s not yet found for %s, trying later",
-                missing_protocols_str,
-                name,
-            )
+            self._log_unavailable(f"{missing_protocols_str} not found yet")
             return
 
         _LOGGER.debug("Connecting to device %s", self.config_entry.data[CONF_NAME])
@@ -334,42 +339,42 @@ class AppleTVManager(DeviceListener):
         self._async_setup_device_registry()
 
         self._connection_attempts = 0
-        if self._connection_was_lost:
-            _LOGGER.warning(
+        if self._unavailable_logged:
+            _LOGGER.info(
                 'Connection was re-established to device "%s"',
                 self.config_entry.data[CONF_NAME],
             )
-            self._connection_was_lost = False
+            self._unavailable_logged = False
 
     @callback
     def _async_setup_device_registry(self) -> None:
-        attrs = {
-            ATTR_IDENTIFIERS: {(DOMAIN, self.config_entry.unique_id)},
-            ATTR_MANUFACTURER: "Apple",
-            ATTR_NAME: self.config_entry.data[CONF_NAME],
-        }
-        attrs[ATTR_SUGGESTED_AREA] = (
-            attrs[ATTR_NAME]
-            .removesuffix(f" {DEFAULT_NAME_TV}")
-            .removesuffix(f" {DEFAULT_NAME_HP}")
+        assert self.config_entry.unique_id is not None
+        name: str = self.config_entry.data[CONF_NAME]
+        device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, self.config_entry.unique_id)},
+            manufacturer="Apple",
+            name=name,
+            suggested_area=name.removesuffix(f" {DEFAULT_NAME_TV}").removesuffix(
+                f" {DEFAULT_NAME_HP}"
+            ),
         )
 
         if self.atv:
             dev_info = self.atv.device_info
 
-            attrs[ATTR_MODEL] = (
+            device_info.model = (
                 dev_info.raw_model
-                if dev_info.model == DeviceModel.Unknown and dev_info.raw_model
+                if dev_info.model is DeviceModel.Unknown and dev_info.raw_model
                 else model_str(dev_info.model)
             )
-            attrs[ATTR_SW_VERSION] = dev_info.version
+            device_info.sw_version = dev_info.version
 
             if dev_info.mac:
-                attrs[ATTR_CONNECTIONS] = {(dr.CONNECTION_NETWORK_MAC, dev_info.mac)}
+                device_info.connections = {(dr.CONNECTION_NETWORK_MAC, dev_info.mac)}
 
         device_registry = dr.async_get(self.hass)
-        device_registry.async_get_or_create(
-            config_entry_id=self.config_entry.entry_id, **attrs
+        device_registry.async_get_or_create_from_info(
+            config_entry_id=self.config_entry.entry_id, device_info=device_info
         )
 
     @property

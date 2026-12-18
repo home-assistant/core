@@ -4,21 +4,20 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from zinvolt.models import BatteryListResponse, BatteryState, BatteryUnit
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from zinvolt.models import BatteryListResponse, BatteryState, BatteryUnit, UnitsResponse
 
 from homeassistant.components.zinvolt.const import DOMAIN
 from homeassistant.const import CONF_ACCESS_TOKEN
 
 from .const import TOKEN
 
-from tests.common import MockConfigEntry, load_fixture
-
 
 @pytest.fixture
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
-        "homeassistant.components.zinvolt.async_setup_entry", return_value=True
+        "homeassistant.components.zinvolt.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -48,6 +47,7 @@ def mock_zinvolt_client() -> Generator[AsyncMock]:
     ):
         client = mock_client.return_value
         client.login.return_value = TOKEN
+        client.get_user_id.return_value = "a0226b8f-98fe-4524-b369-272b466b8797"
         client.get_batteries.return_value = BatteryListResponse.from_json(
             load_fixture("batteries.json", DOMAIN)
         ).batteries
@@ -57,4 +57,7 @@ def mock_zinvolt_client() -> Generator[AsyncMock]:
         client.get_battery_unit.return_value = BatteryUnit.from_json(
             load_fixture("battery_unit.json", DOMAIN)
         )
+        client.get_units.return_value = UnitsResponse.from_json(
+            load_fixture("units.json", DOMAIN)
+        ).units
         yield client

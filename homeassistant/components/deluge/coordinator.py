@@ -1,11 +1,9 @@
 """Data update coordinator for the Deluge integration."""
 
-from __future__ import annotations
-
 from collections import Counter
 from datetime import timedelta
 from ssl import SSLError
-from typing import Any
+from typing import Any, override
 
 from deluge_client.client import DelugeRPCClient, FailedToReconnectException
 
@@ -39,7 +37,11 @@ class DelugeDataUpdateCoordinator(
     config_entry: DelugeConfigEntry
 
     def __init__(
-        self, hass: HomeAssistant, api: DelugeRPCClient, entry: DelugeConfigEntry
+        self,
+        hass: HomeAssistant,
+        api: DelugeRPCClient,
+        entry: DelugeConfigEntry,
+        daemon_version: str | None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -50,6 +52,7 @@ class DelugeDataUpdateCoordinator(
             update_interval=timedelta(seconds=30),
         )
         self.api = api
+        self.daemon_version = daemon_version
 
     def _get_deluge_data(self):
         """Get the latest data from Deluge."""
@@ -84,6 +87,7 @@ class DelugeDataUpdateCoordinator(
 
         return data
 
+    @override
     async def _async_update_data(self) -> dict[Platform, dict[str, Any]]:
         """Get the latest data from Deluge and updates the state."""
 
