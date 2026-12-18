@@ -706,13 +706,14 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
-async def test_check_pre_provisioned_device_on_setup(
+async def test_setup_links_pre_provisioned_device_with_one_provisioning_call(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     multisensor_6: Node,
 ) -> None:
-    """Test a pre-provisioned device of a node that exists during setup."""
+    """Test setup fetches the provisioning entries once and turns the pre-provisioned device into the node's device."""
+    # Register a pre-provisioned device whose provisioning entry names the node
     dsk = "test"
     node = multisensor_6
     entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
@@ -729,6 +730,8 @@ async def test_check_pre_provisioned_device_on_setup(
             "device_id": pre_provisioned_device.id,
         }
     )
+
+    # Set up the config entry while the server returns that entry in the list
     with (
         patch(
             f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entries",
@@ -739,9 +742,12 @@ async def test_check_pre_provisioned_device_on_setup(
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
+    # Setup asked for the list once and never for a single entry
     assert entry.state is ConfigEntryState.LOADED
     assert get_entries.call_count == 1
     assert get_entry.call_count == 0
+
+    # The pre-provisioned device is now the node's device
     device = device_registry.async_get(pre_provisioned_device.id)
     assert device
     assert device.identifiers == {
@@ -749,7 +755,7 @@ async def test_check_pre_provisioned_device_on_setup(
         get_device_id_ext(client.driver, node),
     }
     assert device.sw_version == node.firmware_version
-    # There should only be the controller and the pre-provisioned device
+    # Only the controller and the pre-provisioned device are registered
     assert len(device_registry.devices) == 2
 
 
@@ -3774,6 +3780,7 @@ async def test_server_logging(
         # because HA thinks it already is enabled
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+        # Setup sends only the get_provisioning_entries command
         assert len(client.async_send_command.call_args_list) == 1
         assert "driver.update_log_config" not in {
             call[0][0]["command"] for call in client.async_send_command.call_args_list

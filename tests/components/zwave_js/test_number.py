@@ -127,6 +127,7 @@ async def test_number_writeable(
         blocking=True,
     )
 
+    # Setup sends get_provisioning_entries and has_device_config_changed first
     assert len(client.async_send_command.call_args_list) == 3
     args = client.async_send_command.call_args[0][0]
     assert args["command"] == "node.set_value"
