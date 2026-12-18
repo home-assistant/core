@@ -3301,13 +3301,12 @@ async def test_node_hardware_change_on_ready(
     assert entity_state.state != STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("climate_heatit_z_trm3", "integration")
 async def test_replace_node_without_firmware_update_support(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
-    climate_heatit_z_trm3: Node,
     climate_heatit_z_trm3_state: NodeDataType,
-    integration: MockConfigEntry,
 ) -> None:
     """Test the firmware entities are removed with the old device.
 
