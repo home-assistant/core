@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
 import re
 from typing import Any, override
@@ -98,27 +98,33 @@ def async_register_api(hass: HomeAssistant, api: API) -> Callable[[], None]:
 
 
 async def async_get_api(
-    hass: HomeAssistant, api_id: str | list[str], llm_context: LLMContext
+    hass: HomeAssistant, api_id: str | Sequence[str | API], llm_context: LLMContext
 ) -> APIInstance:
     """Get an API.
 
     This returns a single APIInstance for one or more API ids, merging into
-    a single instance of necessary.
+    a single instance of necessary. The list can also hold API objects that
+    are not registered.
     """
     apis = _async_get_apis(hass)
 
     if isinstance(api_id, str):
         api_id = [api_id]
 
+    llm_apis: list[API] = []
     for key in api_id:
-        if key not in apis:
+        if isinstance(key, API):
+            llm_apis.append(key)
+        elif key in apis:
+            llm_apis.append(apis[key])
+        else:
             raise HomeAssistantError(f"API {key} not found")
 
     api: API
-    if len(api_id) == 1:
-        api = apis[api_id[0]]
+    if len(llm_apis) == 1:
+        api = llm_apis[0]
     else:
-        api = MergedAPI([apis[key] for key in api_id])
+        api = MergedAPI(llm_apis)
 
     return await async_get_authorized_api_instance(api, llm_context)
 
@@ -340,6 +346,24 @@ class API(ABC):
         rather than calling this directly to ensure permission checks are enforced.
         """
         raise NotImplementedError
+
+
+@dataclass(slots=True, kw_only=True)
+class StaticAPI(API):
+    """An API with a prompt and tools that do not depend on the LLM context."""
+
+    api_prompt: str
+    tools: list[Tool]
+
+    @override
+    async def async_get_api_instance(self, llm_context: LLMContext) -> APIInstance:
+        """Return the instance of the API."""
+        return APIInstance(
+            api=self,
+            api_prompt=self.api_prompt,
+            llm_context=llm_context,
+            tools=self.tools,
+        )
 
 
 @callback
