@@ -73,6 +73,7 @@ async def setup_integration_from_fixtures(
     library_podcasts = create_library_podcasts_from_fixture()
     music.get_library_podcasts = AsyncMock(return_value=library_podcasts)
     music.get_item_by_uri = AsyncMock()
+    music.browse = AsyncMock(return_value=[])
 
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)

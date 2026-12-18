@@ -8,6 +8,7 @@ from infrared_protocols.commands.lg_ac import (
     MIN_TEMP,
     LgAcCommand,
     LgAcFanSpeed,
+    LgAcFixedCommand,
     LgAcMode,
 )
 import pytest
@@ -32,14 +33,13 @@ from pytest_homeassistant.components.infrared.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_SWING_HORIZONTAL_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
     FAN_LOW,
     FAN_MEDIUM,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -53,6 +53,7 @@ from homeassistant.components.lg_infrared.climate import (
 from homeassistant.components.lg_infrared.const import LGDeviceType
 from homeassistant.const import (
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
     TargetKey,
     UnitOfTemperature,
@@ -68,6 +69,7 @@ from homeassistant.util.unit_system import (
 )
 
 _CLIMATE_ENTITY_ID = "climate.lg_ac"
+_RECEIVED_AT = "2026-01-01T12:00:00.000+00:00"
 _STORED_CLIMATE_DATA = {
     "native_current_temperature": None,
     "native_target_temperature": 25.0,
@@ -575,6 +577,7 @@ async def test_set_fan_mode_sends_command_when_active(
         pytest.param(LgAcFanSpeed.AUTO, FAN_AUTO, id="auto"),
     ],
 )
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_updates_state_on_cool_signal(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -595,6 +598,10 @@ async def test_receiver_updates_state_on_cool_signal(
     assert state.state == HVACMode.COOL
     assert state.attributes["fan_mode"] == expected_fan_mode
     assert float(state.attributes["temperature"]) == 24.0
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -662,6 +669,7 @@ async def test_turn_on_resumes_the_mode_seen_by_the_receiver(
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_ignores_unconfigured_hvac_mode(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -681,22 +689,41 @@ async def test_receiver_ignores_unconfigured_hvac_mode(
     assert state.state == HVACMode.OFF
     assert state.attributes["fan_mode"] == FAN_AUTO
 
+    # The frame is still from this unit's remote, so it is recognized.
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
 
 @pytest.mark.parametrize("has_receiver", [True])
 @pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    "timings",
+    [
+        pytest.param([500, -500, 300, -300], id="noise"),
+        pytest.param(
+            LgAcFixedCommand(code=0x1234).get_raw_timings(), id="unknown_fixed_code"
+        ),
+    ],
+)
 async def test_receiver_ignores_non_lg_ac_signal(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+    timings: list[int],
 ) -> None:
     """Test that an unrecognised IR signal does not change state."""
     mock_infrared_receiver_entity._handle_received_signal(
-        InfraredReceivedSignal(timings=[500, -500, 300, -300])
+        InfraredReceivedSignal(timings=timings)
     )
     await hass.async_block_till_done()
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.OFF
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == STATE_UNKNOWN
 
 
 @pytest.mark.parametrize(
@@ -743,8 +770,8 @@ async def test_target_temperature_feature_follows_configured_modes(
                 "fan_mode": FAN_HIGH,
                 "temperature": 29.0,
                 "temperature_unit": UnitOfTemperature.CELSIUS,
-                ATTR_SWING_MODE: "high",
-                ATTR_SWING_HORIZONTAL_MODE: "left",
+                ClimateEntityStateAttribute.SWING_MODE: "high",
+                ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE: "left",
             },
             (HVACMode.COOL, FAN_HIGH, 29.0, "high", "left"),
             id="full_state",
@@ -794,8 +821,11 @@ async def test_state_restored_on_restart(
     assert state.state == expected_mode
     assert state.attributes["fan_mode"] == expected_fan
     assert state.attributes["temperature"] == expected_temp
-    assert state.attributes[ATTR_SWING_MODE] == expected_swing
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == expected_swing_h
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == expected_swing
+    assert (
+        state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE]
+        == expected_swing_h
+    )
 
 
 @pytest.mark.parametrize(
@@ -1109,7 +1139,7 @@ async def test_set_swing_mode(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_MODE] == swing_mode
+    assert state.attributes[ClimateEntityStateAttribute.SWING_MODE] == swing_mode
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1150,7 +1180,10 @@ async def test_set_swing_horizontal_mode(
 
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == swing_mode
+    assert (
+        state.attributes[ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE]
+        == swing_mode
+    )
 
 
 @pytest.mark.parametrize("has_receiver", [True])
@@ -1159,16 +1192,20 @@ async def test_set_swing_horizontal_mode(
     ("button", "attribute", "expected"),
     [
         pytest.param(
-            LGACCode.SWING_V_HIGH, ATTR_SWING_MODE, "high", id="vertical_position"
+            LGACCode.SWING_V_HIGH,
+            ClimateEntityStateAttribute.SWING_MODE,
+            "high",
+            id="vertical_position",
         ),
         pytest.param(
             LGACCode.SWING_H_RIGHT,
-            ATTR_SWING_HORIZONTAL_MODE,
+            ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE,
             "right",
             id="horizontal_position",
         ),
     ],
 )
+@pytest.mark.freeze_time(_RECEIVED_AT)
 async def test_receiver_updates_swing_from_fixed_code(
     hass: HomeAssistant,
     mock_infrared_receiver_entity: MockInfraredReceiverEntity,
@@ -1185,3 +1222,32 @@ async def test_receiver_updates_swing_from_fixed_code(
     state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.attributes[attribute] == expected
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.freeze_time(_RECEIVED_AT)
+async def test_receiver_recognizes_fixed_code_without_swing(
+    hass: HomeAssistant,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Test a known fixed code that maps to no swing is recognized but changes nothing."""
+    initial_state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert initial_state is not None
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=LGACCode.JET.to_command().get_raw_timings())
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(_CLIMATE_ENTITY_ID)
+    assert state is not None
+    assert state.attributes == initial_state.attributes
+
+    receiver_state = hass.states.get(RECEIVER_ENTITY_ID)
+    assert receiver_state is not None
+    assert receiver_state.state == _RECEIVED_AT

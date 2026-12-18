@@ -1,6 +1,6 @@
 """Support for LIFX services."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lifx import ThemeLibrary
 import probatio
@@ -25,6 +25,7 @@ from homeassistant.helpers.typing import VolDictType
 from .const import DATA_LIFX_MANAGER, DOMAIN, LIFXService, LIFXServiceArgument
 
 if TYPE_CHECKING:
+    from .light import LIFXComponentLight, LIFXLight
     from .manager import LIFXManager
 
 BRIGHTNESS_GROUP = "brightness"
@@ -73,7 +74,7 @@ PULSE_MODES = [
     PULSE_MODE_SOLID,
 ]
 
-LIFX_EFFECT_SCHEMA = {
+LIFX_EFFECT_SCHEMA: VolDictType = {
     probatio.Optional(LIFXServiceArgument.POWER_ON, default=True): cv.boolean,
 }
 
@@ -219,27 +220,54 @@ LIFX_EFFECT_COLORSWEEP_SCHEMA = cv.make_entity_service_schema(
     }
 )
 
+LIFX_EFFECT_SKY_FIELDS: VolDictType = {
+    **LIFX_EFFECT_SCHEMA,
+    LIFXServiceArgument.PALETTE: probatio.All(
+        probatio.EnsureList(),
+        [HSBK_SCHEMA],
+        probatio.Length(min=1, max=EFFECT_SKY_PALETTE_MAX),
+    ),
+}
+
+LIFX_EFFECT_CLOUDS_FIELDS: VolDictType = {
+    **LIFX_EFFECT_SKY_FIELDS,
+    LIFXServiceArgument.SPEED: probatio.All(
+        probatio.Coerce(int), probatio.Clamp(min=0, max=86400)
+    ),
+    LIFXServiceArgument.DURATION: probatio.All(
+        probatio.Coerce(int), probatio.Clamp(min=0, max=86400)
+    ),
+    LIFXServiceArgument.CLOUD_SATURATION_MIN: probatio.All(
+        probatio.Coerce(int), probatio.Clamp(min=0, max=255)
+    ),
+    LIFXServiceArgument.CLOUD_SATURATION_MAX: probatio.All(
+        probatio.Coerce(int), probatio.Clamp(min=0, max=255)
+    ),
+}
+
+LIFX_EFFECT_CLOUDS_SCHEMA = cv.make_entity_service_schema(LIFX_EFFECT_CLOUDS_FIELDS)
+
 LIFX_EFFECT_SKY_SCHEMA = cv.make_entity_service_schema(
     {
-        **LIFX_EFFECT_SCHEMA,
-        LIFXServiceArgument.SPEED: probatio.All(
-            probatio.Coerce(int), probatio.Clamp(min=0, max=86400)
-        ),
-        LIFXServiceArgument.DURATION: probatio.All(
-            probatio.Coerce(int), probatio.Clamp(min=0, max=86400)
-        ),
+        **LIFX_EFFECT_CLOUDS_FIELDS,
         LIFXServiceArgument.SKY_TYPE: probatio.In(EFFECT_SKY_SKY_TYPES),
-        LIFXServiceArgument.CLOUD_SATURATION_MIN: probatio.All(
-            probatio.Coerce(int), probatio.Clamp(min=0, max=255)
-        ),
-        LIFXServiceArgument.CLOUD_SATURATION_MAX: probatio.All(
-            probatio.Coerce(int), probatio.Clamp(min=0, max=255)
-        ),
-        LIFXServiceArgument.PALETTE: probatio.All(
-            probatio.EnsureList(),
-            [HSBK_SCHEMA],
-            probatio.Length(min=1, max=EFFECT_SKY_PALETTE_MAX),
-        ),
+    }
+)
+
+# A sunrise or sunset plays once across its duration, so it needs one
+LIFX_EFFECT_SUNRISE_FIELDS: VolDictType = {
+    **LIFX_EFFECT_SKY_FIELDS,
+    LIFXServiceArgument.DURATION: probatio.All(
+        probatio.Coerce(int), probatio.Range(min=1, max=86400)
+    ),
+}
+
+LIFX_EFFECT_SUNRISE_SCHEMA = cv.make_entity_service_schema(LIFX_EFFECT_SUNRISE_FIELDS)
+
+LIFX_EFFECT_SUNSET_SCHEMA = cv.make_entity_service_schema(
+    {
+        **LIFX_EFFECT_SUNRISE_FIELDS,
+        probatio.Optional(LIFXServiceArgument.POWER_OFF, default=True): cv.boolean,
     }
 )
 
@@ -269,6 +297,7 @@ LIFX_SET_MOOD_SCHEMA = cv.make_entity_service_schema(
 )
 
 SERVICES_SCHEMA = {
+    LIFXService.EFFECT_CLOUDS: LIFX_EFFECT_CLOUDS_SCHEMA,
     LIFXService.EFFECT_COLORSWEEP: LIFX_EFFECT_COLORSWEEP_SCHEMA,
     LIFXService.EFFECT_COLORLOOP: LIFX_EFFECT_COLORLOOP_SCHEMA,
     LIFXService.EFFECT_FLAME: LIFX_EFFECT_FLAME_SCHEMA,
@@ -277,6 +306,8 @@ SERVICES_SCHEMA = {
     LIFXService.EFFECT_PULSE: LIFX_EFFECT_PULSE_SCHEMA,
     LIFXService.EFFECT_SKY: LIFX_EFFECT_SKY_SCHEMA,
     LIFXService.EFFECT_STOP: LIFX_EFFECT_STOP_SCHEMA,
+    LIFXService.EFFECT_SUNRISE: LIFX_EFFECT_SUNRISE_SCHEMA,
+    LIFXService.EFFECT_SUNSET: LIFX_EFFECT_SUNSET_SCHEMA,
     LIFXService.PAINT_THEME: LIFX_PAINT_THEME_SCHEMA,
     LIFXService.SET_MOOD: LIFX_SET_MOOD_SCHEMA,
 }
@@ -309,6 +340,13 @@ async def _async_start_effect(service: ServiceCall) -> None:
     )
 
 
+async def _async_set_state(
+    entity: LIFXLight | LIFXComponentLight[Any, Any], call: ServiceCall
+) -> None:
+    """Carry out lifx.set_state on one light, which may need the whole call."""
+    await entity.async_handle_set_state(call)
+
+
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the LIFX actions."""
@@ -318,7 +356,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         LIFXService.SET_STATE,
         entity_domain=LIGHT_DOMAIN,
         schema=LIFX_SET_STATE_SCHEMA,
-        func="set_state",
+        func=_async_set_state,
     )
     async_register_platform_entity_service(
         hass,

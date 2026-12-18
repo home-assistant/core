@@ -12,11 +12,9 @@ from . import KebaHandler
 from .const import (
     CONF_FS,
     CONF_FS_FALLBACK,
-    CONF_FS_INTERVAL,
     CONF_FS_PERSIST,
     CONF_FS_TIMEOUT,
     CONF_RFID,
-    DEFAULT_FS_INTERVAL,
     DEFAULT_RFID,
     DOMAIN,
 )
@@ -25,14 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STEP_USER_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
 
-OPTION_KEYS = (
-    CONF_RFID,
-    CONF_FS,
-    CONF_FS_TIMEOUT,
-    CONF_FS_FALLBACK,
-    CONF_FS_PERSIST,
-    CONF_FS_INTERVAL,
-)
+OPTION_KEYS = (CONF_RFID, CONF_FS, CONF_FS_TIMEOUT, CONF_FS_FALLBACK, CONF_FS_PERSIST)
 
 
 class KebaConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -45,7 +36,7 @@ class KebaConfigFlow(ConfigFlow, domain=DOMAIN):
 
         Raises OSError if the station does not answer.
         """
-        keba = KebaHandler(self.hass, host, DEFAULT_RFID, DEFAULT_FS_INTERVAL)
+        keba = KebaHandler(self.hass, host, DEFAULT_RFID)
         try:
             if not await keba.setup() or keba.serial is None:
                 raise ConnectionError(f"No serial number from {host}")

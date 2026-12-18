@@ -6,20 +6,22 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaConfigEntry, KebaHandler
+from . import KebaHandler
+from .const import DOMAIN
 from .entity import KebaEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: KebaConfigEntry,
+    entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the entities of a KEBA charging station."""
-    keba = entry.runtime_data
+    keba: KebaHandler = hass.data[DOMAIN]
 
     sensors = [
         KebaBinarySensor(
@@ -71,7 +73,7 @@ class KebaBinarySensor(KebaEntity, BinarySensorEntity):
         self._attributes: dict[str, Any] = {}
 
         self._attr_device_class = device_class
-        self._attr_name = name
+        self._attr_name = f"{keba.device_name} {name}"
 
     @property
     @override

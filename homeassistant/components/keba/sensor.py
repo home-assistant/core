@@ -8,21 +8,23 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaConfigEntry, KebaHandler
+from . import KebaHandler
+from .const import DOMAIN
 from .entity import KebaEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: KebaConfigEntry,
+    entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the entities of a KEBA charging station."""
-    keba = entry.runtime_data
+    keba = hass.data[DOMAIN]
 
     sensors = [
         KebaSensor(
@@ -93,6 +95,8 @@ class KebaSensor(KebaEntity, SensorEntity):
         """Initialize the KEBA Sensor."""
         super().__init__(keba, entity_type)
         self.entity_description = description
+
+        self._attr_name = f"{keba.device_name} {description.name}"
 
         self._attributes: dict[str, str] = {}
 

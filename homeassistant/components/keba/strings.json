@@ -26,9 +26,6 @@
     },
     "not_loaded": {
       "message": "The charging station is not set up."
-    },
-    "wrong_station": {
-      "message": "The charging station at {host} is not the one that was set up. Remove the integration and set it up again to use this charging station."
     }
   },
   "issues": {

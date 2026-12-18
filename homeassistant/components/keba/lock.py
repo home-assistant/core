@@ -3,20 +3,22 @@
 from typing import Any, override
 
 from homeassistant.components.lock import LockEntity
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import KebaConfigEntry, KebaHandler
+from . import KebaHandler
+from .const import DOMAIN
 from .entity import KebaEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: KebaConfigEntry,
+    entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the entities of a KEBA charging station."""
-    keba = entry.runtime_data
+    keba: KebaHandler = hass.data[DOMAIN]
 
     locks = [KebaLock(keba, "Authentication", "authentication")]
     async_add_entities(locks)
@@ -29,7 +31,7 @@ class KebaLock(KebaEntity, LockEntity):
         """Initialize the KEBA switch."""
         super().__init__(keba, entity_type)
         self._attr_is_locked = True
-        self._attr_name = name
+        self._attr_name = f"{keba.device_name} {name}"
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
