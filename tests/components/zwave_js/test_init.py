@@ -4096,22 +4096,27 @@ async def test_reported_serial_port_ignored_with_app(
     from_path.assert_not_called()
 
 
-async def test_value_entity_uses_node_device(
+async def test_value_entity_takes_node_device_from_registry(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     client: MagicMock,
     multisensor_6: Node,
     integration: MockConfigEntry,
 ) -> None:
-    """Test a value entity on the node device gets the registered node device."""
+    """Test a value entity on the node device has no device info and gets the registered node device."""
+    # Look up the node's registered device
     device = device_registry.async_get_device_by_identifier(
         get_device_id(client.driver, multisensor_6), integration.entry_id
     )
     assert device
+
+    # Find the air temperature entity of the node
     entity = next(
         platform.entities[AIR_TEMPERATURE_SENSOR]
         for platform in async_get_platforms(hass, DOMAIN)
         if AIR_TEMPERATURE_SENSOR in platform.entities
     )
+
+    # The entity has no device info and its device entry is the node's device
     assert entity.device_info is None
     assert entity.device_entry == device
