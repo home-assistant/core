@@ -10983,11 +10983,12 @@
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'off',
+        'flush_combustion_chamber',
         'fill_combustion_chamber',
         'filltime_ignition',
+        'refill_ignition',
         'load',
         'trailing_load',
-        'refill_ignition',
         'cleaning_grate',
         'cleaning',
       ]),
@@ -11029,11 +11030,12 @@
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Vitoligno300C Boiler operating phase',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'off',
+        'flush_combustion_chamber',
         'fill_combustion_chamber',
         'filltime_ignition',
+        'refill_ignition',
         'load',
         'trailing_load',
-        'refill_ignition',
         'cleaning_grate',
         'cleaning',
       ]),
@@ -11160,76 +11162,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '63',
-  })
-# ---
-# name: test_all_entities[sensor.vitoligno300c_device_status-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': dict({
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'buffer_drawing',
-        'fill_combustion_chamber',
-        'ignite_boiler',
-        'boiler_load_operation',
-        'boiler_run_on',
-        'boiler_ignite_recharge',
-        'grate_cleaning',
-      ]),
-    }),
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('vicare', 'gateway13_deviceSerialVitoligno300C')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.vitoligno300c_device_status',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Device status',
-    'options': dict({
-    }),
-    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
-    'original_icon': None,
-    'original_name': 'Device status',
-    'platform': 'vicare',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'device_status',
-    'unique_id': 'gateway13_deviceSerialVitoligno300C-device_status',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities[sensor.vitoligno300c_device_status-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Vitoligno300C Device status',
-      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'buffer_drawing',
-        'fill_combustion_chamber',
-        'ignite_boiler',
-        'boiler_load_operation',
-        'boiler_run_on',
-        'boiler_ignite_recharge',
-        'grate_cleaning',
-      ]),
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.vitoligno300c_device_status',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'buffer_drawing',
   })
 # ---
 # name: test_all_entities[sensor.vitoligno300c_primary_air_flap_position-entry]

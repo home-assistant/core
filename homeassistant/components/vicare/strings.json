@@ -224,6 +224,7 @@
           "cleaning_grate": "Cleaning grate",
           "fill_combustion_chamber": "Filling combustion chamber",
           "filltime_ignition": "Igniting",
+          "flush_combustion_chamber": "Flushing combustion chamber",
           "load": "Load operation",
           "off": "[%key:common::state::off%]",
           "refill_ignition": "Re-igniting",
@@ -381,18 +382,6 @@
       },
       "cop_total": {
         "name": "Coefficient of performance"
-      },
-      "device_status": {
-        "name": "Device status",
-        "state": {
-          "boiler_ignite_recharge": "Re-igniting and recharging",
-          "boiler_load_operation": "[%key:component::vicare::entity::sensor::boiler_operating_phase::state::load%]",
-          "boiler_run_on": "[%key:component::vicare::entity::sensor::boiler_operating_phase::state::trailing_load%]",
-          "buffer_drawing": "Drawing from buffer",
-          "fill_combustion_chamber": "[%key:component::vicare::entity::sensor::boiler_operating_phase::state::fill_combustion_chamber%]",
-          "grate_cleaning": "[%key:component::vicare::entity::sensor::boiler_operating_phase::state::cleaning_grate%]",
-          "ignite_boiler": "[%key:component::vicare::entity::sensor::boiler_operating_phase::state::filltime_ignition%]"
-        }
       },
       "dhw_storage_bottom_temperature": {
         "name": "DHW storage bottom temperature"

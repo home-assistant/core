@@ -24,7 +24,7 @@ import requests
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import STORAGE_DIR
-from homeassistant.util import dt as dt_util, slugify
+from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CACHE_DURATION, VICARE_TOKEN_FILENAME
 
@@ -234,8 +234,8 @@ def normalize_state(state: str) -> str:
 
 
 def to_snake_case(state: str) -> str:
-    """Return a camelCase or free text state in snake_case."""
-    return slugify(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", state))
+    """Return a camelCase state in snake_case."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", state).lower()
 
 
 def retry_after_from(error: PyViCareRateLimitError, floor: timedelta) -> float:

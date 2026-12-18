@@ -49,13 +49,11 @@ async def test_filter_state(
     ("state", "expected_result"),
     [
         ("off", "off"),
+        ("flushCombustionChamber", "flush_combustion_chamber"),
         ("fillCombustionChamber", "fill_combustion_chamber"),
         ("filltimeIgnition", "filltime_ignition"),
         ("refillIgnition", "refill_ignition"),
         ("trailingLoad", "trailing_load"),
-        ("Grate cleaning", "grate_cleaning"),
-        ("boiler ignite, recharge", "boiler_ignite_recharge"),
-        ("boiler run-on", "boiler_run_on"),
     ],
 )
 async def test_to_snake_case(state: str, expected_result: str) -> None:
