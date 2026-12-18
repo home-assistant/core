@@ -766,6 +766,150 @@ async def test_active_program_async_update_refreshes_selected_options_when_empty
     assert hass.states.get("switch.dishwasher_half_load")
 
 
+@pytest.mark.parametrize("platforms", [[Platform.SELECT, Platform.SWITCH]])
+@pytest.mark.parametrize("appliance", [ApplianceType.DISHWASHER], indirect=True)
+@pytest.mark.parametrize(
+    (
+        "initial_active_program",
+        "initial_selected_program",
+        "entity_id",
+        "client_method",
+        "updated_program",
+        "program_error",
+    ),
+    [
+        pytest.param(
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            Program(ProgramKey.DISHCARE_DISHWASHER_ECO_50),
+            "select.dishwasher_active_program",
+            "get_active_program",
+            Program(ProgramKey.DISHCARE_DISHWASHER_ECO_50),
+            None,
+            id="active-program",
+        ),
+        pytest.param(
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            Program(ProgramKey.DISHCARE_DISHWASHER_ECO_50),
+            "select.dishwasher_active_program",
+            "get_active_program",
+            None,
+            NoProgramActiveError("no active program"),
+            id="selected-program-fallback",
+        ),
+        pytest.param(
+            None,
+            Program(
+                ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                options=[Option(OptionKey.DISHCARE_DISHWASHER_HALF_LOAD, True)],
+            ),
+            "select.dishwasher_selected_program",
+            "get_selected_program",
+            Program(ProgramKey.DISHCARE_DISHWASHER_ECO_50),
+            None,
+            id="selected-program",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("error", "expected_reauth_flows"),
+    [
+        pytest.param(HomeConnectError("error.key"), 0, id="api-error"),
+        pytest.param(UnauthorizedError("unauthorized"), 1, id="unauthorized"),
+        pytest.param(
+            TooManyRequestsError("rate-limit-error", retry_after=0), 0, id="rate-limit"
+        ),
+    ],
+)
+async def test_program_select_async_update_option_definitions_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+    caplog: pytest.LogCaptureFixture,
+    initial_active_program: Program | None,
+    initial_selected_program: Program,
+    entity_id: str,
+    client_method: str,
+    updated_program: Program | None,
+    program_error: NoProgramActiveError | None,
+    error: HomeConnectError,
+    expected_reauth_flows: int,
+) -> None:
+    """Test option definitions are retained and retried after an update error."""
+    option_entity_id = "switch.dishwasher_half_load"
+    option_key = OptionKey.DISHCARE_DISHWASHER_HALF_LOAD
+    program_key = ProgramKey.DISHCARE_DISHWASHER_ECO_50
+    program_definition = ProgramDefinition(
+        program_key,
+        options=[
+            ProgramDefinitionOption(
+                option_key,
+                "Boolean",
+                constraints=ProgramDefinitionConstraints(default=True),
+            )
+        ],
+    )
+    client.get_all_programs = AsyncMock(
+        return_value=ArrayOfPrograms(
+            [
+                EnumerateProgram(
+                    ProgramKey.DISHCARE_DISHWASHER_AUTO_1,
+                    ProgramKey.DISHCARE_DISHWASHER_AUTO_1.value,
+                ),
+                EnumerateProgram(program_key, program_key.value),
+            ],
+            active=initial_active_program,
+            selected=initial_selected_program,
+        )
+    )
+    client.get_available_program = AsyncMock(return_value=program_definition)
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+    await async_setup_component(hass, HA_DOMAIN, {})
+    assert hass.states.is_state(option_entity_id, STATE_ON)
+
+    setattr(
+        client,
+        client_method,
+        AsyncMock(return_value=updated_program, side_effect=program_error),
+    )
+    client.get_available_program = AsyncMock(side_effect=[error, program_definition])
+
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert any(
+        record.exc_info and record.exc_info[1].__cause__ is error
+        for record in caplog.records
+    )
+    assert hass.states.is_state(option_entity_id, STATE_ON)
+    assert len(hass.config_entries.flow.async_progress()) == expected_reauth_flows
+
+    await hass.services.async_call(
+        HA_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+    assert client.get_available_program.await_count == 2
+    client.get_available_program.assert_awaited_with(
+        appliance.ha_id, program_key=program_key
+    )
+    assert hass.states.is_state(option_entity_id, STATE_ON)
+
+
 @pytest.mark.parametrize(
     ("entity_id", "client_method", "error"),
     [
