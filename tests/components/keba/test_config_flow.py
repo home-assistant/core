@@ -284,6 +284,7 @@ async def test_options_flow_shows_imported_options(
         ({"failsafe_fallback": 1}, {"failsafe_fallback": "invalid_fallback"}),
         # Not cut off to 0, which would stop charging.
         ({"failsafe_fallback": 0.5}, {"failsafe_fallback": "invalid_fallback"}),
+        ({"failsafe_fallback": 6.5}, {"failsafe_fallback": "invalid_fallback"}),
         ({"failsafe_fallback": 5}, {"failsafe_fallback": "invalid_fallback"}),
         (
             {"rfid": "xyz", "failsafe_fallback": 5},

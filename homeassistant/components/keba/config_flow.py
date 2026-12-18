@@ -62,6 +62,7 @@ OPTIONS_SCHEMA = probatio.Schema(
             probatio.Coerce(int),
         ),
         # Not coerced to int here: 0.5 A would become 0, which stops charging.
+        # The step refuses a fraction.
         probatio.Required(CONF_FS_FALLBACK): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=0,
@@ -172,7 +173,7 @@ class KebaOptionsFlow(OptionsFlowWithReload):
             ):
                 errors[CONF_RFID] = "invalid_rfid"
             fallback: float = user_input[CONF_FS_FALLBACK]
-            if 0 < fallback < 6:
+            if 0 < fallback < 6 or fallback % 1:
                 errors[CONF_FS_FALLBACK] = "invalid_fallback"
             if not errors:
                 return self.async_create_entry(
