@@ -147,14 +147,6 @@ async def test_failed_login(hass: HomeAssistant) -> None:
         api.assert_called_once()
 
 
-@pytest.fixture
-def worker() -> zabbix.ZabbixThread:
-    """Create a sender with an offline transport."""
-    sender = Mock(socket_wrapper=None)
-    sender.send.return_value = Mock(processed=1, failed=0)
-    return zabbix.ZabbixThread(sender, Mock(), "test")
-
-
 async def test_discovery_retry(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -215,26 +207,27 @@ async def test_discovery_retry(
     assert "Zabbix resumed after 2 failed batches" in caplog.messages
 
 
+@pytest.mark.parametrize("error", [ProcessingError("offline"), TimeoutError()])
 async def test_repeated_outages(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
     """Retry offline measurements, logging once per outage and once on recovery."""
     caplog.set_level(logging.INFO, logger=zabbix.__name__)
-    attempts: asyncio.Queue[str] = asyncio.Queue()
+    attempts: asyncio.Queue[ItemValue] = asyncio.Queue()
     accepted = Mock(processed=1, failed=0)
     # Two exhausted batches, a successful retry and a second outage.
     reply = Mock(
         side_effect=[
             accepted,
             *[OSError("offline")] * 8,
-            ProcessingError("offline"),
+            error,
             accepted,
             *[OSError("offline")] * 4,
         ]
     )
 
     def send(items: list[ItemValue]) -> Mock:
-        hass.loop.call_soon_threadsafe(attempts.put_nowait, items[0].key)
+        hass.loop.call_soon_threadsafe(attempts.put_nowait, items[0])
         return reply()
 
     with (
@@ -244,14 +237,14 @@ async def test_repeated_outages(
     ):
         sender.return_value.send.side_effect = send
         assert await async_setup_component(hass, DOMAIN, {DOMAIN: PUBLISHER})
-        hass.states.async_set(ROOM, "0")
-        assert await asyncio.wait_for(attempts.get(), timeout=5) == DISCOVERY
-        for _ in range(4):
-            assert await asyncio.wait_for(attempts.get(), timeout=5) == VALUE
-        for value, count in ((1, 4), (2, 2), (3, 4)):
+        for value, count in ((0, 4), (1, 4), (2, 2), (3, 4)):
             hass.states.async_set(ROOM, str(value))
-            for _ in range(count):
-                assert await asyncio.wait_for(attempts.get(), timeout=5) == VALUE
+            async with asyncio.timeout(5):
+                if value == 0:
+                    assert (await attempts.get()).key == DISCOVERY
+                for _ in range(count):
+                    item = await attempts.get()
+                    assert (item.key, item.value) == (VALUE, str(float(value)))
         await hass.async_stop()
         assert attempts.empty()
     assert [
@@ -265,21 +258,9 @@ async def test_repeated_outages(
     ]
 
 
-def test_uncertain_delivery(worker: zabbix.ZabbixThread) -> None:
-    """Do not replay a batch after a socket connected, even across chunks."""
-
-    def send(_items: list[ItemValue]) -> None:
-        worker.zabbix_sender.socket_wrapper(Mock(), {})
-        raise ProcessingError("connection to the next chunk failed")
-
-    worker.zabbix_sender.send.side_effect = send
-    with patch("homeassistant.components.zabbix.RETRY_DELAY", 0):
-        worker.write_to_zabbix([ItemValue("test", "key", 1)])
-    worker.zabbix_sender.send.assert_called_once()
-
-
-def test_backlog(worker: zabbix.ZabbixThread) -> None:
+def test_backlog() -> None:
     """Keep events queued for five minutes and drop expired events."""
+    worker = zabbix.ZabbixThread(Mock(), Mock(), "test")
     old, recent = Mock(), Mock()
     worker.queue.put((0, old))
     worker.queue.put((60, recent))

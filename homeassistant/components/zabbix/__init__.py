@@ -8,7 +8,6 @@ import logging
 import math
 import os
 import queue
-from socket import socket
 import threading
 import time
 from typing import override
@@ -217,9 +216,6 @@ class ZabbixThread(threading.Thread):
         threading.Thread.__init__(self, name="Zabbix", daemon=True)
         self.queue: queue.Queue = queue.Queue()
         self.zabbix_sender = zabbix_sender
-        self._wrap_socket = zabbix_sender.socket_wrapper
-        zabbix_sender.socket_wrapper = self._mark_connected
-        self._connected = False
         self.event_to_metrics = event_to_metrics
         self.write_errors = 0
         self.discovery_errors = 0
@@ -233,11 +229,6 @@ class ZabbixThread(threading.Thread):
         self.retry_discovery_at = 0.0
         self.refresh_at = 0.0
         self.rediscover = False
-
-    def _mark_connected(self, conn: socket, tls: dict) -> socket:
-        """Remember the first connection across all chunks of a send."""
-        self._connected = True
-        return self._wrap_socket(conn, tls) if self._wrap_socket else conn
 
     def setup(self, hass: HomeAssistant) -> None:
         """Set up the thread and start it."""
@@ -295,13 +286,12 @@ class ZabbixThread(threading.Thread):
         return count, metrics
 
     def _send(self, items: list[ItemValue], *, discovery: bool = False) -> bool:
-        """Retry only before the first connection, never after possible delivery."""
+        """Retry failed measurement sends, even if some values may have arrived."""
         failures = self.discovery_errors if discovery else self.write_errors
         kind = "discovery items" if discovery else "measurements"
         warn = _LOGGER.debug if failures else _LOGGER.warning
         error = _LOGGER.debug if failures else _LOGGER.error
         retries = 0 if discovery or self.stopping.is_set() else self.MAX_TRIES
-        self._connected = False
         for attempt in range(retries + 1):
             if time.monotonic() >= self._shutdown_deadline or (
                 attempt and self.stopping.is_set()
@@ -310,11 +300,6 @@ class ZabbixThread(threading.Thread):
             try:
                 response = self.zabbix_sender.send(items)
             except (OSError, ProcessingError) as err:
-                if self._connected:
-                    warn(
-                        "Zabbix delivery of %s uncertain (%s)", kind, type(err).__name__
-                    )
-                    return False
                 if attempt == retries or self.stopping.wait(RETRY_DELAY):
                     error("Failed to send Zabbix %s: %s", kind, err)
                     return False
