@@ -89,6 +89,77 @@ async def test_migrate_region_identifier_entry(
     assert mock_identifier_entry.title == "Test region"
 
 
+async def test_migrate_region_identifier_entry_api_unavailable(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+) -> None:
+    """Test region identifier migration waits for the API."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="Stadt Koblenz",
+        title="Stadt Koblenz",
+        version=1,
+    )
+
+    api = MagicMock(warncell_id=None, warncell_name=None)
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.version == 1
+    assert mock_identifier_entry.unique_id == "Stadt Koblenz"
+    assert mock_identifier_entry.title == "Stadt Koblenz"
+
+
+async def test_migrate_region_identifier_entry_existing_unique_id(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+) -> None:
+    """Test migration does not create a duplicate unique ID."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="Stadt Koblenz",
+        title="Stadt Koblenz",
+        version=1,
+    )
+    existing_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="807111000",
+        title="Existing region",
+        version=2,
+    )
+    existing_entry.add_to_hass(hass)
+
+    api = MagicMock(warncell_id=807111000, warncell_name="Test region")
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.version == 1
+    assert mock_identifier_entry.unique_id == "Stadt Koblenz"
+    assert mock_identifier_entry.title == "Stadt Koblenz"
+
+
 async def test_migrate_tracker_entry(
     hass: HomeAssistant,
     mock_tracker_entry: MockConfigEntry,

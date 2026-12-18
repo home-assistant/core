@@ -5,7 +5,13 @@ from dwdwfsapi import DwdWeatherWarningsAPI
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_REGION_IDENTIFIER, DOMAIN, PLATFORMS
+from .const import (
+    CONF_REGION_DEVICE_TRACKER,
+    CONF_REGION_IDENTIFIER,
+    DOMAIN,
+    LOGGER,
+    PLATFORMS,
+)
 from .coordinator import DwdWeatherWarningsConfigEntry, DwdWeatherWarningsCoordinator
 
 
@@ -13,20 +19,41 @@ async def async_migrate_entry(
     hass: HomeAssistant, entry: DwdWeatherWarningsConfigEntry
 ) -> None:
     """Migrate old config entries."""
+    LOGGER.debug(
+        "Migrating '%s' configuration from version %s.%s",
+        entry.title,
+        entry.version,
+        entry.minor_version,
+    )
+
     if entry.version < 2:
-        unique_id = entry.unique_id
-        title = entry.title
         if region_identifier := entry.data.get(CONF_REGION_IDENTIFIER):
             api = await hass.async_add_executor_job(
                 DwdWeatherWarningsAPI, region_identifier
             )
             if api and api.warncell_id is not None:
                 unique_id = str(api.warncell_id)
-                title = api.warncell_name
+                if any(
+                    existing_entry.entry_id != entry.entry_id
+                    and existing_entry.unique_id == unique_id
+                    for existing_entry in hass.config_entries.async_entries(DOMAIN)
+                ):
+                    return
+                hass.config_entries.async_update_entry(
+                    entry,
+                    unique_id=unique_id,
+                    title=api.warncell_name,
+                    version=2,
+                )
+        elif entry.data.get(CONF_REGION_DEVICE_TRACKER):
+            hass.config_entries.async_update_entry(entry, version=2)
 
-        hass.config_entries.async_update_entry(
-            entry, unique_id=unique_id, title=title, version=2
-        )
+    LOGGER.debug(
+        "Migration of '%s' configuration version %s.%s successful",
+        entry.title,
+        entry.version,
+        entry.minor_version,
+    )
 
 
 async def async_setup_entry(
