@@ -661,6 +661,9 @@ class ZWaveJSConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle USB Discovery."""
         if discovery_info.device.startswith(ESPHOME_SERIAL_PROXY_SCHEME):
             return self.async_abort(reason="serial_proxy_not_supported")
+        if self.hass.data.get(DATA_ENTRY_REMOVALS):
+            # The app config can be stale, and the last removal rediscovers
+            return self.async_abort(reason="entry_removed")
         on_supervisor = is_hassio(self.hass)
         if not on_supervisor and self._async_current_entries(include_ignore=False):
             # A config entry means that a server is set up, and the

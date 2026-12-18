@@ -22,7 +22,7 @@ from zwave_js_server.model.node import Node
 from zwave_js_server.version import VersionInfo
 
 from homeassistant import config_entries, data_entry_flow
-from homeassistant.components.usb import SerialDevice, USBDevice
+from homeassistant.components.usb import SerialDevice, USBDevice, async_rediscover
 from homeassistant.components.zwave_js.config_flow import (
     TITLE,
     ZWAVE_JS_SERVER_INSTRUCTIONS,
@@ -9378,6 +9378,56 @@ async def test_remove_entry_aborts_reconfigure_flow_that_unloaded_it(
 
     assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
     assert "Error removing zwave_js flow" not in caplog.text
+
+
+@pytest.mark.usefixtures(
+    "supervisor", "addon_running", "force_usb_polling_watcher", "zwa2_connected"
+)
+async def test_usb_discovery_during_entry_removal(
+    hass: HomeAssistant, stop_addon: AsyncMock
+) -> None:
+    """Test a USB discovery during an entry removal is left to the removal."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "url": "ws://localhost:3000",
+            "use_addon": True,
+            "integration_created_addon": True,
+        },
+        title=TITLE,
+        unique_id="1234",
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+    await _async_usb_discovery(hass)
+    flows_while_stopping: list[config_entries.ConfigFlowResult] = []
+
+    async def mock_stop_addon(addon_slug: str) -> None:
+        # A discovery while the app of the removed entry is being removed
+        async_rediscover(hass, DOMAIN)
+        await asyncio.gather(
+            *(
+                task
+                for task in asyncio.all_tasks()
+                if task.get_name().startswith("discovery flow")
+            )
+        )
+        flows_while_stopping.extend(
+            hass.config_entries.flow.async_progress_by_handler(
+                DOMAIN, include_uninitialized=True
+            )
+        )
+
+    stop_addon.side_effect = mock_stop_addon
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await _async_wait_for_discovery_flows(hass)
+
+    assert stop_addon.call_count == 1
+    assert flows_while_stopping == []
+    flows = _usb_flows(hass)
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "installation_type"
 
 
 @pytest.mark.usefixtures("supervisor", "addon_installed")
