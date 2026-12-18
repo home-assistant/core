@@ -7,6 +7,11 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from switchbot_api import Device, SwitchBotAPI
 from switchbot_api.common import Commands
+from switchbot_api.exceptions import (
+    SwitchBotConnectionError,
+    SwitchBotDeviceOfflineError,
+    SwitchBotError,
+)
 from switchbot_api.light import (
     CandleWarmerLampCommands,
     CeilingLightCommands,
@@ -35,7 +40,7 @@ from homeassistant.components.light import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
 
@@ -756,3 +761,132 @@ async def test_rgbicww_ceiling_light_cancel_effect(
     assert color.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
     assert color.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
     assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("api_error", "translation_key"),
+    [
+        (SwitchBotDeviceOfflineError("offline"), "device_offline"),
+        (SwitchBotConnectionError("conn"), "connection_error"),
+        (SwitchBotError("boom"), "command_failed"),
+    ],
+)
+async def test_rgbicww_ceiling_color_light_api_error(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    api_error: Exception,
+    translation_key: str,
+) -> None:
+    """Test that color light command errors are translated."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = RGBICWW_CEILING_STATUS
+    await configure_integration(hass)
+
+    with (
+        patch.object(
+            SwitchBotAPI, "send_command", side_effect=api_error
+        ) as mock_send_command,
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.__cause__ is api_error
+    mock_send_command.assert_awaited_once_with(
+        DEVICE_ID, RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT, "command", "default"
+    )
+
+
+@pytest.mark.parametrize(
+    ("rgb", "args"),
+    [
+        pytest.param("255:70:5", {}, id="reported-color"),
+        pytest.param(
+            None,
+            {LightServiceArgument.RGB_COLOR: (255, 70, 5)},
+            id="requested-color",
+        ),
+    ],
+)
+async def test_rgbicww_ceiling_light_cancel_unknown_effect(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    rgb: str | None,
+    args: dict[str, tuple[int, int, int]],
+) -> None:
+    """Test canceling an effect started outside Home Assistant."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    status = {
+        **RGBICWW_CEILING_STATUS,
+        "mainLightPower": "on",
+        "colorLightPower": "on",
+    }
+    mock_get_status.return_value = {**status, "colorLightRGB": rgb}
+    await configure_integration(hass)
+
+    color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
+    assert color.attributes.get(LightEntityStateAttribute.EFFECT) is None
+    mock_get_status.return_value = status
+
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                LightServiceArgument.EFFECT: EFFECT_OFF,
+                **args,
+            },
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(
+        DEVICE_ID,
+        RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_RGB,
+        "command",
+        "255:70:5",
+    )
+    color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
+    assert color.state == STATE_ON
+    assert color.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
+    assert color.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_ON
+
+
+async def test_rgbicww_ceiling_light_cancel_unknown_effect_without_color(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+) -> None:
+    """Test that canceling an unknown effect requires a static color."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = {
+        **RGBICWW_CEILING_STATUS,
+        "colorLightPower": "on",
+        "colorLightRGB": None,
+    }
+    await configure_integration(hass)
+
+    with (
+        patch.object(SwitchBotAPI, "send_command") as mock_send_command,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                LightServiceArgument.EFFECT: EFFECT_OFF,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "missing_static_color"
+    mock_send_command.assert_not_called()
