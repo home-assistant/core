@@ -623,7 +623,12 @@ def _async_get_target_nodes(call: ServiceCall) -> set[ZwaveNode]:
     """Get the nodes targeted by the action call."""
     try:
         return async_get_nodes_from_targets(
-            call.hass, call.data, logger=_LOGGER, raise_on_driver_not_ready=True
+            call.hass,
+            entity_ids=call.data.get(CommonServiceArgument.ENTITY_ID, []),
+            device_ids=call.data.get(CommonServiceArgument.DEVICE_ID, []),
+            area_ids=call.data.get(ZWaveJSServiceArgument.AREA_ID, []),
+            logger=_LOGGER,
+            raise_on_driver_not_ready=True,
         )
     except DriverNotReadyError as err:
         # Not a validation error, so continue_on_error can tolerate it
