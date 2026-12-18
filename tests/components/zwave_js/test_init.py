@@ -706,6 +706,65 @@ async def test_check_pre_provisioned_device_remove_device(
         assert len(device_registry.devices) == 2
 
 
+@pytest.mark.parametrize("event_type", ["node added", "node removed"])
+async def test_nodes_change_during_setup(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch: Node,
+    climate_radio_thermostat_ct100_plus: Node,
+    zp3111_not_ready_state: NodeDataType,
+    event_type: str,
+) -> None:
+    """Test setup continues when the nodes change while they are set up."""
+    removed_node = climate_radio_thermostat_ct100_plus
+    event = Event(
+        event_type,
+        {
+            "source": "controller",
+            "event": event_type,
+            "node": {**deepcopy(zp3111_not_ready_state), "isSecure": False},
+            "result": {},
+        }
+        if event_type == "node added"
+        else {
+            "source": "controller",
+            "event": event_type,
+            "reason": 0,
+            "node": {"nodeId": removed_node.node_id},
+        },
+    )
+
+    def get_provisioning_entry(node_id: int) -> None:
+        # Change the nodes while the setup loop has the removed node left to start
+        if node_id == multisensor_6.node_id:
+            hass.loop.call_soon(client.driver.controller.receive_event, event)
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
+        side_effect=get_provisioning_entry,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    for node in (multisensor_6, hank_binary_switch):
+        assert device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+    if event_type == "node removed":
+        assert not device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, removed_node), entry.entry_id
+        )
+        assert removed_node.node_id not in {
+            call_args[0][0].get("nodeId")
+            for call_args in client.async_send_command.call_args_list
+        }
+
+
 @pytest.mark.usefixtures("integration")
 async def test_on_node_added_not_ready(
     hass: HomeAssistant,
