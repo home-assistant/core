@@ -38,7 +38,11 @@ from .const import (
 )
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-from .util import get_device_temp_unit_convert, has_multiple_switch_channels
+from .util import (
+    get_device_temp_unit_convert,
+    has_multiple_switch_channels,
+    supports_thermostat_setting,
+)
 
 
 @dataclass(frozen=True)
@@ -489,6 +493,35 @@ NUMBERS: dict[str, tuple[TuyaNumberEntityDescription, ...]] = {
     ),
     DeviceCategory.WK: (
         TuyaNumberEntityDescription(
+            key=DPCode.BRIGHTNESS,
+            translation_key="brightness",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.ECO_COOL_TEMP,
+            translation_key="eco_cool_temp",
+            device_class=NumberDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.ECO_HEAT_TEMP,
+            translation_key="eco_heat_temp",
+            device_class=NumberDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.LOWER_TEMP,
+            translation_key="lower_temp",
+            device_class=NumberDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
+            key=DPCode.UPPER_TEMP,
+            translation_key="upper_temp",
+            device_class=NumberDeviceClass.TEMPERATURE,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaNumberEntityDescription(
             key=DPCode.TEMP_CORRECTION,
             translation_key="temp_correction",
             entity_category=EntityCategory.CONFIG,
@@ -578,7 +611,8 @@ async def async_setup_entry(
                         ),
                     )
                     for description in descriptions
-                    if (definition := get_default_definition(device, description.key))
+                    if supports_thermostat_setting(device, description.key)
+                    and (definition := get_default_definition(device, description.key))
                 )
 
         async_add_entities(entities)

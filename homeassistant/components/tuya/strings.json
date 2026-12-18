@@ -325,6 +325,9 @@
       "battery_backup_reserve": {
         "name": "Battery backup reserve"
       },
+      "brightness": {
+        "name": "[%key:component::tuya::entity::select::brightness::name%]"
+      },
       "charging_current": {
         "name": "Charging current"
       },
@@ -345,6 +348,12 @@
       },
       "down_delay": {
         "name": "Down delay"
+      },
+      "eco_cool_temp": {
+        "name": "Eco cooling temperature"
+      },
+      "eco_heat_temp": {
+        "name": "Eco heating temperature"
       },
       "far_detection": {
         "name": "Far detection"
@@ -378,6 +387,9 @@
       },
       "irrigation_duration": {
         "name": "Irrigation duration"
+      },
+      "lower_temp": {
+        "name": "Lower temperature limit"
       },
       "maximum_brightness": {
         "name": "Maximum brightness"
@@ -426,6 +438,9 @@
       },
       "time": {
         "name": "Time"
+      },
+      "upper_temp": {
+        "name": "Upper temperature limit"
       },
       "video_brightness": {
         "name": "Video brightness"
