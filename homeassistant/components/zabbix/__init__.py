@@ -2,15 +2,12 @@
 
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
 from datetime import datetime
-import errno
 import json
 import logging
 import math
 import os
 import queue
-import socket
 import threading
 import time
 from typing import override
@@ -44,6 +41,7 @@ from homeassistant.helpers.entityfilter import (
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
+from .send_stats import _SendStats
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -202,92 +200,6 @@ def setup(hass: HomeAssistant, config: ConfigType) -> bool:
         instance.setup(hass)
 
     return True
-
-
-def _send_error_description(err: Exception) -> str:
-    """Describe the failure without logging exception text or server data."""
-    match err:
-        case ProcessingError():
-            message = str(err)
-            if message.startswith("Couldn't connect to all of cluster nodes:"):
-                return "could not connect to any Zabbix node"
-            if message.startswith("Error creating socket for "):
-                return "could not create a network socket"
-            if message.startswith("Received unexpected response:"):
-                return "response is missing processing statistics"
-        case OSError(args=(dict(),)):
-            # zabbix-utils raises OSError with the entire unsuccessful reply.
-            return "server returned an unsuccessful response"
-        case socket.gaierror():
-            return "host name resolution failed"
-        case TimeoutError():
-            return "operation timed out"
-        case ConnectionResetError():
-            return "connection reset by peer"
-        case ConnectionRefusedError():
-            return "connection refused"
-        case OSError():
-            if type(err.errno) is int and err.errno in errno.errorcode:
-                return os.strerror(err.errno)
-            return "network operation failed"
-        case json.JSONDecodeError():
-            return "response is not valid JSON"
-        case UnicodeDecodeError():
-            return "response contains invalid text encoding"
-        case UnicodeEncodeError():
-            return "could not encode outgoing data"
-    return "could not process the request or response"
-
-
-@dataclass(slots=True)
-class _SendStats:
-    """Track failed sends separately from valid replies that reject items."""
-
-    kind: str
-    failures: int = 0
-    rejections: int = 0
-    reported_failures: set[str] = field(default_factory=set)
-
-    def record_failure(self, err: Exception) -> None:
-        """Log each distinct cause once until the next valid reply."""
-        cause = type(err).__name__
-        if isinstance(err, OSError) and type(err.errno) is int:
-            cause = f"{cause}, errno={err.errno}"
-        reason = f"{_send_error_description(err)} ({cause})"
-
-        log = _LOGGER.debug if reason in self.reported_failures else _LOGGER.error
-        self.reported_failures.add(reason)
-        self.failures += 1
-        if isinstance(err, (OSError, ProcessingError)):
-            log("Failed to send Zabbix %s: %s", self.kind, reason)
-        else:
-            log("Zabbix error for %s: %s", self.kind, reason)
-
-    def record_response(self, processed: int, failed: int, total: int) -> bool:
-        """A valid reply ends an outage even when Zabbix rejects some items."""
-        if self.failures:
-            _LOGGER.info(
-                "Zabbix is responding again for %s (failed sends=%d)",
-                self.kind,
-                self.failures,
-            )
-            self.failures = 0
-            self.reported_failures.clear()
-
-        if failed or processed != total:
-            warn = _LOGGER.debug if self.rejections else _LOGGER.warning
-            self.rejections += 1
-            warn("Zabbix accepted %d of %d %s", processed, total, self.kind)
-            return False
-
-        if self.rejections:
-            _LOGGER.info(
-                "Zabbix accepted all %s in this batch (batches with rejections=%d)",
-                self.kind,
-                self.rejections,
-            )
-            self.rejections = 0
-        return True
 
 
 class ZabbixThread(threading.Thread):

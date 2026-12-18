@@ -4,7 +4,6 @@ import asyncio
 from datetime import timedelta
 import json
 import logging
-import os
 import socket
 import threading
 from unittest.mock import Mock, patch
@@ -101,42 +100,34 @@ async def test_sender_only(hass: HomeAssistant, count: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "description"),
+    ("error", "reason"),
     [
         (
             UnicodeEncodeError("utf-8", "private\ud800", 7, 8, "private"),
-            "could not encode outgoing data",
+            "UnicodeEncodeError",
         ),
-        (KeyError("private"), "could not process the request or response"),
-        (socket.gaierror(-2, "private"), "host name resolution failed"),
-        (ConnectionResetError("private"), "connection reset by peer"),
-        (ConnectionRefusedError("private"), "connection refused"),
-        (
-            OSError({"response": "failed", "info": "private"}),
-            "server returned an unsuccessful response",
-        ),
-        (
-            ProcessingError("Error creating socket for private"),
-            "could not create a network socket",
-        ),
-        (
-            ProcessingError("private\nforged log entry"),
-            "could not process the request or response",
-        ),
-        (json.JSONDecodeError("private", "private", 0), "response is not valid JSON"),
+        (KeyError("private"), "KeyError"),
+        (socket.gaierror(-2, "private"), "gaierror (errno=-2)"),
+        (ConnectionResetError("private"), "ConnectionResetError"),
+        (ConnectionRefusedError("private"), "ConnectionRefusedError"),
+        (OSError({"response": "failed", "info": "private"}), "OSError"),
+        (OSError("private", "private"), "OSError"),
+        (OSError(5, "private"), "OSError (errno=5)"),
+        (ProcessingError("private\nforged log entry"), "ProcessingError"),
+        (json.JSONDecodeError("private", "private", 0), "JSONDecodeError"),
         (
             UnicodeDecodeError("utf-8", b"private", 0, 1, "private"),
-            "response contains invalid text encoding",
+            "UnicodeDecodeError",
         ),
     ],
 )
-async def test_safe_error_descriptions(
+async def test_safe_error_logging(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
     error: Exception,
-    description: str,
+    reason: str,
 ) -> None:
-    """Describe discovery and measurement failures without exposing reply data."""
+    """Only log the exception class and numeric errno for failed sends."""
     caplog.set_level(logging.DEBUG, logger=zabbix.__name__)
     with (
         patch("homeassistant.components.zabbix.Sender") as sender,
@@ -151,22 +142,19 @@ async def test_safe_error_descriptions(
         await hass.async_stop()
 
     records = [record for record in caplog.records if record.name == zabbix.__name__]
-    errors = [
-        record.getMessage() for record in records if record.levelno == logging.ERROR
+    assert [r.getMessage() for r in records if r.levelno == logging.ERROR] == [
+        f"Zabbix error for discovery items: {reason}",
+        f"Zabbix error for measurements: {reason}",
     ]
-    assert len(errors) == 2
-    assert "discovery items" in errors[0]
-    assert "measurements" in errors[1]
-    assert all(description in message for message in errors)
     assert any(
-        record.levelno == logging.DEBUG and record.getMessage() == errors[1]
-        for record in records
+        r.levelno == logging.DEBUG
+        and r.getMessage() == f"Zabbix error for measurements: {reason}"
+        for r in records
     )
     formatter = logging.Formatter()
     for record in records:
         assert record.exc_info is None
         assert "private" not in formatter.format(record)
-        assert "Invalid Zabbix response" not in record.getMessage()
 
 
 @pytest.mark.parametrize("error", [ProcessingError("offline"), TimeoutError()])
@@ -294,13 +282,12 @@ async def test_repeated_outages(
     accepted = Mock(processed=2, failed=0)
     partial = Mock(processed=1, failed=1)
     # Each group contains the sender replies for one state change.
-    connection_error = ProcessingError("Couldn't connect to all of cluster nodes: []")
     replies = (
         [ValueError()],
         [ValueError()],
         [ProcessingError("Received unexpected response: id=1")] * 4,
         [ProcessingError("Received unexpected response: id=2")] * 4,
-        [connection_error] * 4,
+        [ProcessingError("connection failed")] * 4,
         [OSError(5, "offline")] * 4,
         [TimeoutError()] * 4,
         [OSError(5, "still offline")] * 4,
@@ -361,35 +348,13 @@ async def test_repeated_outages(
         if record.name == zabbix.__name__ and record.levelno >= logging.INFO
     ] == [
         (logging.WARNING, "Zabbix accepted 1 of 2 measurements"),
-        (
-            logging.ERROR,
-            "Zabbix error for measurements: could not process the request or response (ValueError)",
-        ),
-        (
-            logging.ERROR,
-            "Failed to send Zabbix measurements: response is missing processing statistics (ProcessingError)",
-        ),
-        (
-            logging.ERROR,
-            "Failed to send Zabbix measurements: could not connect to any Zabbix node (ProcessingError)",
-        ),
-        (
-            logging.ERROR,
-            f"Failed to send Zabbix measurements: {os.strerror(5)} (OSError, errno=5)",
-        ),
-        (
-            logging.ERROR,
-            "Failed to send Zabbix measurements: operation timed out (TimeoutError)",
-        ),
-        (
-            logging.ERROR,
-            f"Failed to send Zabbix measurements: {os.strerror(6)} (OSError, errno=6)",
-        ),
+        (logging.ERROR, "Zabbix error for measurements: ValueError"),
+        (logging.ERROR, "Zabbix error for measurements: ProcessingError"),
+        (logging.ERROR, "Zabbix error for measurements: OSError (errno=5)"),
+        (logging.ERROR, "Zabbix error for measurements: TimeoutError"),
+        (logging.ERROR, "Zabbix error for measurements: OSError (errno=6)"),
         (logging.INFO, "Zabbix is responding again for measurements (failed sends=9)"),
-        (
-            logging.ERROR,
-            f"Failed to send Zabbix measurements: {os.strerror(5)} (OSError, errno=5)",
-        ),
+        (logging.ERROR, "Zabbix error for measurements: OSError (errno=5)"),
         (logging.INFO, "Zabbix is responding again for measurements (failed sends=1)"),
         (
             logging.INFO,
