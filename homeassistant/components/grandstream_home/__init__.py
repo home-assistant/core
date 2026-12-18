@@ -196,6 +196,7 @@ def _async_register_push_url_retry(
         if registration is PushUrlRegistration.UNSUPPORTED:
             _LOGGER.debug("The device does not support event notifications")
         else:
+            entry.runtime_data.push_url_registered = True
             _LOGGER.debug("Registered the device push URLs on the device")
 
     @callback
@@ -296,6 +297,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrandstreamConfigEntry) 
         registration = await _async_set_device_push_urls(
             hass, api, push_url, entry.entry_id
         )
+        entry.runtime_data.push_url_registered = (
+            registration is PushUrlRegistration.SUCCESS
+        )
         if registration is PushUrlRegistration.FAILED:
             entry.runtime_data.push_url_retry = _async_register_push_url_retry(
                 hass, entry, coordinator, api, push_url
@@ -315,4 +319,6 @@ async def async_unload_entry(
         # a registration still running would answer after the clear and restore the URL
         await runtime_data.push_url_retry()
 
-    await _async_set_device_push_urls(hass, runtime_data.api, "", None)
+    if runtime_data.push_url_registered:
+        # an entry that never wrote a URL must not wipe the configuration of the device
+        await _async_set_device_push_urls(hass, runtime_data.api, "", None)

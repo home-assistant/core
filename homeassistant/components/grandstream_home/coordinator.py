@@ -33,6 +33,8 @@ class GrandstreamRuntimeData:
     unique_id: str
     # stops the pending push URL retry, set only when the device was unreachable
     push_url_retry: Callable[[], Awaitable[None]] | None = None
+    # the push URLs this entry wrote, only those are cleared again on unload
+    push_url_registered: bool = False
 
 
 class GrandstreamCoordinator(DataUpdateCoordinator[str]):

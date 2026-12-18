@@ -338,6 +338,12 @@ async def test_push_url_rejected_by_device(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert "Device rejected the push URL update" in caplog.text
 
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # a firmware that never accepted a URL keeps the configuration it had
+    assert mock_gds_api.register_ha_urls.call_count == 1
+
 
 async def test_push_url_registration_is_retried_when_the_device_goes_offline(
     hass: HomeAssistant,
@@ -362,12 +368,19 @@ async def test_push_url_registration_is_retried_when_the_device_goes_offline(
     assert "Device unreachable while updating the push URLs" in caplog.text
 
     mock_gds_api.is_online = True
+    mock_gds_api.register_ha_urls.return_value = {"response": "success"}
 
     freezer.tick(COORDINATOR_UPDATE_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert mock_gds_api.register_ha_urls.call_count == 2
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # the registration that succeeded on the retry is cleared again
+    assert mock_gds_api.register_ha_urls.call_args_list[-1] == call("", "", None)
 
 
 async def test_push_urls_cleared_on_unload(
@@ -428,6 +441,12 @@ async def test_setup_without_an_internal_url(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     mock_gds_api.register_ha_urls.assert_not_called()
     assert "Cannot reach the device with notifications" in caplog.text
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # nothing was registered, so unloading must not clear the URLs of the device
+    mock_gds_api.register_ha_urls.assert_not_called()
 
 
 async def test_unload_keeps_the_notifications_on_a_platform_failure(
