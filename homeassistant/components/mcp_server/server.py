@@ -46,8 +46,7 @@ def _format_tool(
         custom_serializer=custom_serializer,
         openapi_version="3.1.0",
     )
-    # A tool without parameters may have no "properties" key, for example a
-    # tool proxied from an MCP server that declares {"type": "object"}.
+    # to_openapi omits "properties" for an open object without declared keys.
     mcp_schema: dict[str, Any] = {
         "type": "object",
         "properties": input_schema.get("properties", {}),
