@@ -74,7 +74,7 @@
       },
       "update_sensor": {
         "data": {
-          "id": "Sensor ID"
+          "id": "[%key:component::lacrosse::options::step::add_sensor::data::id%]"
         },
         "data_description": {
           "id": "The ID the sensor reports now, for example after a battery replacement."
