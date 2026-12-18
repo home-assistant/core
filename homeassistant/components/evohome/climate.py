@@ -192,12 +192,6 @@ class EvoZone(EvoChild, EvoClimateEntity):
 
     @property
     @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
-
-    @property
-    @override
     def hvac_mode(self) -> HVACMode | None:
         """Return the current operating mode of a Zone."""
         if self._evo_tcs.mode in (EvoSystemMode.AWAY, EvoSystemMode.HEATING_OFF):
@@ -330,7 +324,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]

@@ -41,6 +41,7 @@ class EvoResetButtonBase(CoordinatorEntity[EvoLocationCoordinator], ButtonEntity
 
     # for _attr_device_class, ButtonDeviceClass.RESET is not available
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_has_entity_name = True
 
     _evo_device: evo.ControlSystem | evo.HotWater | evo.Zone
 
@@ -69,24 +70,12 @@ class EvoSystemResetButton(EvoResetButtonBase):
     _attr_translation_key = "reset_system_mode"
     _evo_device: evo.ControlSystem
 
-    @property
-    @override
-    def name(self) -> str:
-        """Return the entity name (follows location renames)."""
-        return f"Reset {self._evo_device.location.name}"
-
 
 class EvoDhwResetButton(EvoResetButtonBase):
     """Button entity for DHW override reset."""
 
     _attr_translation_key = "clear_dhw_override"
     _evo_device: evo.HotWater
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the entity name (follows location renames)."""
-        return f"Reset {self._evo_device.location.name} DHW"
 
 
 class EvoZoneResetButton(EvoResetButtonBase):
@@ -104,9 +93,3 @@ class EvoZoneResetButton(EvoResetButtonBase):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = f"{unique_zone_id(evo_device)}_reset"
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the entity name (follows zone renames)."""
-        return f"Reset {self._evo_device.name}"

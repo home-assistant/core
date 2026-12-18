@@ -45,6 +45,19 @@
       }
     }
   },
+  "entity": {
+    "button": {
+      "clear_dhw_override": {
+        "name": "[%key:component::evohome::entity::button::reset_system_mode::name%]"
+      },
+      "clear_zone_override": {
+        "name": "[%key:component::evohome::entity::button::reset_system_mode::name%]"
+      },
+      "reset_system_mode": {
+        "name": "Reset"
+      }
+    }
+  },
   "exceptions": {
     "api_connection_failed": {
       "message": "Unable to connect to the vendor's API"
