@@ -159,6 +159,8 @@ async def test_setup_unreachable_station_is_retried(
     await async_settle(hass)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+    assert mock_config_entry.error_reason_translation_placeholders == {"host": HOST}
     mock_keba.set_failsafe.assert_not_awaited()
     mock_keba.request_data.assert_not_awaited()
     # The library binds the port before it fails; a retry could not bind it again.
@@ -192,6 +194,8 @@ async def test_setup_without_serial(
     await async_settle(hass)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == "cannot_connect"
+    assert mock_config_entry.error_reason_translation_placeholders == {"host": HOST}
     mock_keba.set_failsafe.assert_not_awaited()
     assert mock_keba.request_data.await_count == 1
     mock_keba.transports[0].close.assert_called_once_with()
@@ -391,9 +395,11 @@ async def test_yaml_import(
     assert await async_seconds_until_poll(hass, freezer, mock_keba) == 5
     await hass.services.async_call(DOMAIN, KebaService.AUTHORIZE, blocking=True)
     mock_keba.start.assert_awaited_once_with("1234ABCD")
-    assert issue_registry.async_get_issue(
+    issue = issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
+    assert issue is not None
+    assert issue.is_fixable is False
     assert len(issue_registry.issues) == 1
 
 
@@ -501,6 +507,7 @@ async def test_yaml_import_unreachable_station(
         DOMAIN, f"deprecated_yaml_import_issue_{reason}"
     )
     assert issue is not None
+    assert issue.is_fixable is False
     assert issue.translation_placeholders == {
         "domain": DOMAIN,
         "integration_title": "Keba Charging Station",
@@ -518,3 +525,27 @@ async def test_yaml_import_unreachable_station(
     mock_keba.transports[0].close.assert_called_once_with()
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
+
+
+@pytest.mark.parametrize("keba_options", [{"rfid": "CAFE0001"}])
+async def test_yaml_with_an_entry(
+    hass: HomeAssistant,
+    mock_keba: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test YAML left in place after the import changes nothing, and stays flagged."""
+    mock_config_entry.add_to_hass(hass)
+
+    await _async_setup_yaml(hass, {CONF_HOST: "192.0.2.99", **YAML_OPTIONS})
+
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data == {CONF_HOST: HOST}
+    assert mock_config_entry.options == {"rfid": "CAFE0001"}
+    # Only the entry connected; the import did not touch the UDP port.
+    assert len(mock_keba.transports) == 1
+    assert issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert len(issue_registry.issues) == 1
