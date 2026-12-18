@@ -18,7 +18,6 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.homekit_controller.const import (
     DEBOUNCE_COOLDOWN,
     ENTITY_MAP,
-    KNOWN_DEVICES,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_OFF, STATE_UNAVAILABLE
@@ -188,6 +187,7 @@ async def test_offline_device_raises(
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hasattr(config_entry, "runtime_data")
 
     is_connected = True
 
@@ -383,19 +383,6 @@ async def test_ble_device_polls_after_reload(
     mock_get_characteristics.assert_called()
 
 
-async def test_connection_in_runtime_data_and_known_devices(
-    hass: HomeAssistant, get_next_aid: Callable[[], int]
-) -> None:
-    """Test the connection is in runtime_data and still in KNOWN_DEVICES."""
-    helper: Helper = await setup_test_component(
-        hass, get_next_aid(), create_alive_service
-    )
-    config_entry = helper.config_entry
-    hkid = config_entry.data["AccessoryPairingID"]
-
-    assert hass.data[KNOWN_DEVICES][hkid] is config_entry.runtime_data
-
-
 async def test_device_remove_refused_when_entry_not_loaded(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
@@ -420,3 +407,8 @@ async def test_device_remove_refused_when_entry_not_loaded(
     client = await hass_ws_client(hass)
     response = await client.remove_device(dead_device_entry.id)
     assert not response["success"]
+    assert (
+        response["error"]["message"]
+        == "Failed to remove device entry, rejected by integration"
+    )
+    assert device_registry.async_get(dead_device_entry.id)
