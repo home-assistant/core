@@ -217,6 +217,25 @@ async def test_matter_exception_on_command(
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("service", ["turn_on", "turn_off"])
+async def test_matter_exception_on_generic_command(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    service: str,
+) -> None:
+    """Test MatterError converts to HomeAssistantError for a command switch."""
+    matter_client.send_device_command.side_effect = MatterError("Boom")
+    with pytest.raises(HomeAssistantError, match="Boom"):
+        await hass.services.async_call(
+            "switch",
+            service,
+            {"entity_id": "switch.evse_enable_charging"},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
     matter_client: MagicMock,
@@ -305,6 +324,9 @@ async def test_evse_charging_switch_without_circuit_capacity(
             blocking=True,
         )
     assert exc_info.value.translation_key == "evse_circuit_capacity_unknown"
+    assert str(exc_info.value) == (
+        "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)"
+    )
     assert matter_client.send_device_command.call_count == 0
 
 
@@ -782,7 +804,7 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncEnabled,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.EnableMusicSync,
         ),
         value=False,
     )

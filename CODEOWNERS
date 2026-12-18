@@ -1001,6 +1001,7 @@ AGENTS.md @home-assistant/core
 /homeassistant/components/iotty/ @shapournemati-iotty
 /tests/components/iotty/ @shapournemati-iotty
 /homeassistant/components/iperf3/ @rohankapoorcom
+/tests/components/iperf3/ @rohankapoorcom
 /homeassistant/components/ipma/ @dgomes
 /tests/components/ipma/ @dgomes
 /homeassistant/components/ipp/ @ctalkington @brianegge
@@ -2205,6 +2206,8 @@ AGENTS.md @home-assistant/core
 /tests/components/volumio/ @OnFreund
 /homeassistant/components/volvo/ @thomasddn
 /tests/components/volvo/ @thomasddn
+/homeassistant/components/wake_on_lan/ @Jump-333
+/tests/components/wake_on_lan/ @Jump-333
 /homeassistant/components/wake_word/ @home-assistant/core @synesthesiam
 /tests/components/wake_word/ @home-assistant/core @synesthesiam
 /homeassistant/components/wallbox/ @hesselonline
