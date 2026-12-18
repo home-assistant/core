@@ -1,10 +1,21 @@
 """Tests for the Fumis sensor entities."""
 
+from unittest.mock import AsyncMock, patch
+
+from freezegun.api import FrozenDateTimeFactory
+from fumis import FumisInfo
+import orjson
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    load_fixture,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.components.fumis.const import DOMAIN, SCAN_INTERVAL
+from homeassistant.const import CONF_MAC, CONF_PIN, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -128,3 +139,50 @@ async def test_sensors_conditional_creation(
         "wifi_signal_strength",
     ):
         assert f"{UNIQUE_ID}_{key}" in unique_ids, key
+
+
+@pytest.mark.freeze_time("2026-04-20 12:00:00+00:00")
+@pytest.mark.usefixtures("init_integration")
+async def test_uptime_kept_per_stove(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test two stoves that booted close together keep their own uptime."""
+    # A second stove that booted one minute after the first one
+    info = orjson.loads(load_fixture("info.json", DOMAIN))
+    info["controller"]["statistic"]["uptime"] -= 60
+    second_entry = MockConfigEntry(
+        title="Clou Duo",
+        domain=DOMAIN,
+        data={CONF_MAC: "112233445566", CONF_PIN: "1234"},
+        unique_id="11:22:33:44:55:66",
+    )
+    second_entry.add_to_hass(hass)
+    with (
+        patch("homeassistant.components.fumis.PLATFORMS", [Platform.SENSOR]),
+        patch("homeassistant.components.fumis.coordinator.Fumis") as second_fumis,
+    ):
+        second_fumis.return_value.update_info = AsyncMock(
+            return_value=FumisInfo.from_json(orjson.dumps(info).decode())
+        )
+        await hass.config_entries.async_setup(second_entry.entry_id)
+        await hass.async_block_till_done()
+
+    first_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{UNIQUE_ID}_uptime"
+    )
+    second_id = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, "11:22:33:44:55:66_uptime"
+    )
+    assert first_id
+    assert second_id
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(first_id))
+    assert state.state == "2026-04-19T11:54:00+00:00"
+    assert (state := hass.states.get(second_id))
+    assert state.state == "2026-04-19T11:55:00+00:00"
