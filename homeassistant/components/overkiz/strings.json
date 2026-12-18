@@ -251,6 +251,12 @@
     }
   },
   "exceptions": {
+    "absence_end_before_start": {
+      "message": "The absence must end after it starts."
+    },
+    "absence_not_supported": {
+      "message": "{entity_id} does not support planning an absence."
+    },
     "unsupported_set_position_and_tilt": {
       "message": "This device does not support setting position and tilt simultaneously."
     }
@@ -266,6 +272,24 @@
     }
   },
   "services": {
+    "cancel_absence": {
+      "description": "Ends the running absence of an Atlantic zone control or cancels the planned one.",
+      "name": "Cancel absence"
+    },
+    "set_absence": {
+      "description": "Plans an absence on an Atlantic zone control. All zones are kept at the absence temperature during this period.",
+      "fields": {
+        "end": {
+          "description": "End of the absence.",
+          "name": "End"
+        },
+        "start": {
+          "description": "Start of the absence. Defaults to now.",
+          "name": "Start"
+        }
+      },
+      "name": "Set absence"
+    },
     "set_cover_position_and_tilt": {
       "description": "Moves the cover and tilt to the target position simultaneously, preventing the motor from stopping between movements.",
       "fields": {

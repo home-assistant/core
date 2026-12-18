@@ -24,15 +24,21 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import Platform
+from homeassistant.components.overkiz.const import (
+    DOMAIN,
+    OverkizService,
+    OverkizServiceArgument,
+)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, restore_state as rs
 from homeassistant.util import dt as dt_util
 
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_available_event,
     device_removed_event,
@@ -87,6 +93,18 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
     "setup/local_somfy_tahoma_switch_europe.json",
     "io://1234-5678-6508/2840629#1",
     "climate.ventilation",
+)
+# io:AtlanticPassAPCZoneControlMainComponent, no absence planned (2016-01-01 00:00)
+ZONE_CONTROL = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#1",
+    "climate.my_home_zone_control",
+)
+# io:AtlanticPassAPCZoneControlZoneComponent
+ZONE_CONTROL_ZONE = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "climate.my_home_zone_control_living_room",
 )
 
 SNAPSHOT_FIXTURES = [
@@ -1416,3 +1434,150 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
+
+
+@pytest.mark.parametrize(
+    ("service_data", "expected_commands"),
+    [
+        pytest.param(
+            {
+                OverkizServiceArgument.START: "2026-12-24 18:30:00",
+                OverkizServiceArgument.END: "2027-01-02 09:00:00",
+            },
+            [
+                (
+                    "setAbsenceStartDateTime",
+                    [{"year": 2026, "month": 12, "day": 24, "hour": 18, "minute": 30}],
+                ),
+                (
+                    "setAbsenceEndDateTime",
+                    [{"year": 2027, "month": 1, "day": 2, "hour": 9, "minute": 0}],
+                ),
+            ],
+            id="start_and_end",
+        ),
+        pytest.param(
+            {OverkizServiceArgument.END: "2027-01-02 09:00:00"},
+            [
+                (
+                    "setAbsenceStartDateTime",
+                    [{"year": 2026, "month": 12, "day": 20, "hour": 7, "minute": 45}],
+                ),
+                (
+                    "setAbsenceEndDateTime",
+                    [{"year": 2027, "month": 1, "day": 2, "hour": 9, "minute": 0}],
+                ),
+            ],
+            id="start_defaults_to_now",
+        ),
+        pytest.param(
+            {
+                OverkizServiceArgument.START: "2015-12-24 18:30:00",
+                OverkizServiceArgument.END: "2016-01-01 00:00:00",
+            },
+            [
+                (
+                    "setAbsenceStartDateTime",
+                    [{"year": 2015, "month": 12, "day": 24, "hour": 18, "minute": 30}],
+                ),
+            ],
+            id="unchanged_end_not_sent",
+        ),
+    ],
+)
+@pytest.mark.freeze_time("2026-12-20 07:45:30-08:00")
+async def test_set_absence(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    service_data: dict[str, str],
+    expected_commands: list[tuple[str, list[Any] | None]],
+) -> None:
+    """Test an absence is planned in one execution with only the changed dates."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_ABSENCE,
+        {TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id, **service_data},
+        blocking=True,
+    )
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=expected_commands,
+    )
+
+
+async def test_set_absence_end_before_start(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test an absence that ends before it starts is rejected."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.SET_ABSENCE,
+            {
+                TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+                OverkizServiceArgument.START: "2027-01-02 09:00:00",
+                OverkizServiceArgument.END: "2026-12-24 18:30:00",
+            },
+            blocking=True,
+        )
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_cancel_absence(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test an absence is cancelled."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.CANCEL_ABSENCE,
+        {TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id},
+        blocking=True,
+    )
+
+    assert_command_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        command_name="cancelAbsence",
+    )
+
+
+@pytest.mark.parametrize(
+    ("service", "service_data"),
+    [
+        (OverkizService.SET_ABSENCE, {OverkizServiceArgument.END: "2027-01-02 09:00"}),
+        (OverkizService.CANCEL_ABSENCE, {}),
+    ],
+)
+async def test_absence_services_not_supported(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    service: str,
+    service_data: dict[str, str],
+) -> None:
+    """Test the absence services reject entities other than a zone control."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ZONE_CONTROL_ZONE.entity_id, **service_data},
+            blocking=True,
+        )
+
+    assert mock_client.execute_action_group.await_count == 0

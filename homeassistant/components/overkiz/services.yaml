@@ -1,3 +1,22 @@
+cancel_absence:
+  target:
+    entity:
+      integration: overkiz
+      domain: climate
+set_absence:
+  target:
+    entity:
+      integration: overkiz
+      domain: climate
+  fields:
+    start:
+      required: false
+      selector:
+        datetime:
+    end:
+      required: true
+      selector:
+        datetime:
 set_cover_position_and_tilt:
   target:
     entity:

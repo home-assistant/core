@@ -1,8 +1,10 @@
 """Support for Atlantic Pass APC Zone Control."""
 
+from datetime import datetime
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
+from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -10,7 +12,10 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
 
+from ..const import DOMAIN
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..entity import OverkizEntity
 
@@ -96,3 +101,46 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         await self.executor.async_execute_command(
             OverkizCommand.SET_PASS_APC_OPERATING_MODE, HVAC_MODE_TO_OVERKIZ[hvac_mode]
         )
+
+    async def async_set_absence(self, start: datetime | None, end: datetime) -> None:
+        """Plan an absence, during which the zones are kept frost free."""
+        start = dt_util.as_local(start) if start else dt_util.now()
+        end = dt_util.as_local(end)
+        if end <= start:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="absence_end_before_start",
+            )
+
+        # The device rejects an execution with a command that changes nothing
+        await self.executor.async_execute_commands(
+            [
+                Command(name=command, parameters=[date_time])
+                for command, state, value in (
+                    (
+                        OverkizCommand.SET_ABSENCE_START_DATE_TIME,
+                        OverkizState.CORE_ABSENCE_START_DATE_TIME,
+                        start,
+                    ),
+                    (
+                        OverkizCommand.SET_ABSENCE_END_DATE_TIME,
+                        OverkizState.CORE_ABSENCE_END_DATE_TIME,
+                        end,
+                    ),
+                )
+                if (
+                    date_time := {
+                        "year": value.year,
+                        "month": value.month,
+                        "day": value.day,
+                        "hour": value.hour,
+                        "minute": value.minute,
+                    }
+                )
+                != self.device.states.get_value(state)
+            ]
+        )
+
+    async def async_cancel_absence(self) -> None:
+        """End the running absence or cancel the planned one."""
+        await self.executor.async_execute_command(OverkizCommand.CANCEL_ABSENCE)
