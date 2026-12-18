@@ -27,7 +27,6 @@ from .helpers import (
     get_discovery_key,
     get_entity_unique_id,
     get_legacy_device_id,
-    get_node_device_identifier,
     get_power_topology_endpoint_id,
 )
 from .util import get_clean_name
@@ -250,19 +249,21 @@ class MatterAdapter:
             endpoint = node.endpoints.get(data["endpoint_id"])
             if not endpoint:
                 return  # race condition
-            if get_device_endpoint(endpoint) != endpoint:
-                # A composed device is represented by a single HA device, which is
-                # only removed once its compose parent endpoint is removed. Parts
-                # are removed before their parent, which then no longer finds them.
-                self._remove_endpoint_entities(node, endpoint)
-                return
             # An endpoint split into its own child device is removed on its own,
-            # without touching the node (parent) device.
+            # without touching the node (parent) device. This also applies to a
+            # composed part split off from its compose parent's other composed
+            # parts, so it is checked before the composed-device collapse below.
             child_identifier = get_child_device_identifier(server_info, endpoint)
             if child_device := device_registry.async_get_child_device_by_identifier(
                 child_identifier, self.config_entry.entry_id
             ):
                 self._remove_child_device(node, endpoint, child_device)
+                return
+            if get_device_endpoint(endpoint) != endpoint:
+                # A composed device is represented by a single HA device, which is
+                # only removed once its compose parent endpoint is removed. Parts
+                # are removed before their parent, which then no longer finds them.
+                self._remove_endpoint_entities(node, endpoint)
                 return
             if endpoint.endpoint_id != 0 and not endpoint.is_bridged_device:
                 # The device of any other endpoint is shared with the remaining
@@ -357,23 +358,39 @@ class MatterAdapter:
         When the set of endpoints changes, a child device can become stale in two
         ways. If its endpoint still exists but no longer needs its own device (e.g.
         a sibling output was removed so it no longer collides), its entities are
-        moved back to the node device to preserve user customizations. If its
-        endpoint is gone entirely, the child device is removed together with its
-        now-orphaned entities.
+        moved back to the device it is otherwise on (the node device, or for a
+        composed part behind a bridge, its compose parent's bridged device) to
+        preserve user customizations. If its endpoint is gone entirely, the child
+        device is removed together with its now-orphaned entities.
 
         Entities created on a child device have no name suffix. When live entities
-        are moved back to the node device, the config entry is reloaded so they are
-        recreated with the suffixed names of endpoints that don't split. During the
-        first setup of a node its entities are created after the split changed, so
-        no reload is needed.
+        are moved back, the config entry is reloaded so they are recreated with the
+        suffixed names of endpoints that don't split. During the first setup of a
+        node its entities are created after the split changed, so no reload is
+        needed.
         """
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
-        node_device = device_registry.async_get_device_by_identifier(
-            get_node_device_identifier(server_info, node.node_id),
-            self.config_entry.entry_id,
-        )
-        if node_device is None:
+        # A child device is parented to the node device, or to the bridged device
+        # of the compose parent it splits off from.
+        parent_devices = {
+            device.id: device
+            for device_endpoint in {
+                get_device_endpoint(endpoint) for endpoint in node.endpoints.values()
+            }
+            if (
+                device := device_registry.async_get_device_by_identifier(
+                    (
+                        DOMAIN,
+                        f"{ID_TYPE_DEVICE_ID}_"
+                        f"{get_device_id(server_info, device_endpoint)}",
+                    ),
+                    self.config_entry.entry_id,
+                )
+            )
+            is not None
+        }
+        if not parent_devices:
             return
         expected_child_identifiers: set[tuple[str, str]] = set()
         current_child_identifiers: set[tuple[str, str]] = set()
@@ -382,67 +399,93 @@ class MatterAdapter:
             current_child_identifiers.add(child_identifier)
             if endpoint_requires_child_device(endpoint):
                 expected_child_identifiers.add(child_identifier)
-        entity_registry = er.async_get(self.hass)
         node_unique_id_prefix = f"{get_device_id(server_info, node.endpoints[0])}-"
         current_unique_id_prefixes = _get_unique_id_prefixes(
             server_info, node, node.endpoints
         )
         moved_entities = False
-        for child_device in dr.async_entries_for_parent_device(
-            device_registry, node_device.id
-        ):
-            if child_device.identifiers & expected_child_identifiers:
-                continue
-            endpoint_id = _child_device_endpoint_id(child_device)
-            if child_device.identifiers & current_child_identifiers:
-                # Include disabled entities so their customizations are kept.
-                for entity_entry in er.async_entries_for_device(
-                    entity_registry, child_device.id, include_disabled_entities=True
-                ):
-                    # Entities of an endpoint that vanished while unloaded, e.g. a
-                    # Power Topology measurement endpoint, aren't moved.
-                    if entity_entry.unique_id.startswith(
-                        node_unique_id_prefix
-                    ) and not entity_entry.unique_id.startswith(
-                        current_unique_id_prefixes
-                    ):
-                        entity_registry.async_remove(entity_entry.entity_id)
-                        continue
-                    _move_entity_to_node_device(
-                        entity_registry, entity_entry, child_device, node_device.id
-                    )
-                    # Disabled entities have no live entity object to rename.
-                    if entity_entry.disabled_by is None:
-                        moved_entities = True
-                if endpoint_id is not None:
-                    self._set_moved_to_node_device(
-                        node.node_id, _get_child_device_endpoint_ids(node, endpoint_id)
-                    )
-            elif endpoint_id is not None:
-                for entity_entry in er.async_entries_for_device(
-                    entity_registry, child_device.id, include_disabled_entities=True
-                ):
-                    if (
-                        disabled_by := _user_disabled_by(entity_entry, child_device)
-                    ) is not Undefined:
-                        entity_registry.async_update_entity(
-                            entity_entry.entity_id, disabled_by=disabled_by
-                        )
-                self._forget_endpoint_entities(
-                    node.node_id, _get_child_device_endpoint_ids(node, endpoint_id)
+        for parent_device in parent_devices.values():
+            for child_device in dr.async_entries_for_parent_device(
+                device_registry, parent_device.id
+            ):
+                moved_entities |= self._prune_child_device(
+                    node,
+                    parent_device,
+                    child_device,
+                    expected_child_identifiers,
+                    current_child_identifiers,
+                    node_unique_id_prefix,
+                    current_unique_id_prefixes,
                 )
-                # Entities of the gone endpoint placed on the node device, like
-                # those of a vendor cluster covering the node, aren't removed
-                # with the child device.
-                if unique_id_prefix := _child_device_unique_id_prefix(child_device):
-                    for entity_entry in er.async_entries_for_device(
-                        entity_registry, node_device.id, include_disabled_entities=True
-                    ):
-                        if entity_entry.unique_id.startswith(unique_id_prefix):
-                            entity_registry.async_remove(entity_entry.entity_id)
-            device_registry.async_remove_device(child_device.id)
         if moved_entities and node_was_set_up:
             self._schedule_reload()
+
+    def _prune_child_device(
+        self,
+        node: MatterNode,
+        parent_device: dr.DeviceEntry,
+        child_device: dr.ChildDeviceEntry,
+        expected_child_identifiers: set[tuple[str, str]],
+        current_child_identifiers: set[tuple[str, str]],
+        node_unique_id_prefix: str,
+        current_unique_id_prefixes: tuple[str, ...],
+    ) -> bool:
+        """Prune one stale child device of `_prune_node_child_devices`.
+
+        Returns whether live entities were moved back to the parent device.
+        """
+        if child_device.identifiers & expected_child_identifiers:
+            return False
+        device_registry = dr.async_get(self.hass)
+        entity_registry = er.async_get(self.hass)
+        endpoint_id = _child_device_endpoint_id(child_device)
+        moved_entities = False
+        if child_device.identifiers & current_child_identifiers:
+            # Include disabled entities so their customizations are kept.
+            for entity_entry in er.async_entries_for_device(
+                entity_registry, child_device.id, include_disabled_entities=True
+            ):
+                # Entities of an endpoint that vanished while unloaded, e.g. a
+                # Power Topology measurement endpoint, aren't moved.
+                if entity_entry.unique_id.startswith(
+                    node_unique_id_prefix
+                ) and not entity_entry.unique_id.startswith(current_unique_id_prefixes):
+                    entity_registry.async_remove(entity_entry.entity_id)
+                    continue
+                _move_entity_to_node_device(
+                    entity_registry, entity_entry, child_device, parent_device.id
+                )
+                # Disabled entities have no live entity object to rename.
+                if entity_entry.disabled_by is None:
+                    moved_entities = True
+            if endpoint_id is not None:
+                self._set_moved_to_node_device(
+                    node.node_id, _get_child_device_endpoint_ids(node, endpoint_id)
+                )
+        elif endpoint_id is not None:
+            for entity_entry in er.async_entries_for_device(
+                entity_registry, child_device.id, include_disabled_entities=True
+            ):
+                if (
+                    disabled_by := _user_disabled_by(entity_entry, child_device)
+                ) is not Undefined:
+                    entity_registry.async_update_entity(
+                        entity_entry.entity_id, disabled_by=disabled_by
+                    )
+            self._forget_endpoint_entities(
+                node.node_id, _get_child_device_endpoint_ids(node, endpoint_id)
+            )
+            # Entities of the gone endpoint placed on the parent device, like
+            # those of a vendor cluster covering the node, aren't removed with
+            # the child device.
+            if unique_id_prefix := _child_device_unique_id_prefix(child_device):
+                for entity_entry in er.async_entries_for_device(
+                    entity_registry, parent_device.id, include_disabled_entities=True
+                ):
+                    if entity_entry.unique_id.startswith(unique_id_prefix):
+                        entity_registry.async_remove(entity_entry.entity_id)
+        device_registry.async_remove_device(child_device.id)
+        return moved_entities
 
     def _set_moved_to_node_device(
         self, node_id: int, endpoint_ids: Iterable[int]
@@ -467,11 +510,13 @@ class MatterAdapter:
         """Remove an endpoint's child device with the endpoint's entities.
 
         Entities of other endpoints on it, e.g. of a Power Topology measurement
-        endpoint, stay and are moved to the node device. As they were created
-        without a name suffix, they are recorded as pending a rename, so the
-        owner check after the node update that follows the removal reloads the
-        config entry to recreate them with the names of the node device, unless
-        their endpoint is removed by then too.
+        endpoint, stay and are moved to the device the endpoint is otherwise on
+        (the node device, or for a composed part behind a bridge, its compose
+        parent's bridged device). As they were created without a name suffix,
+        they are recorded as pending a rename, so the owner check after the node
+        update that follows the removal reloads the config entry to recreate
+        them with the names of that device, unless their endpoint is removed by
+        then too.
         """
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
@@ -488,8 +533,12 @@ class MatterAdapter:
             other_id: _get_unique_id_prefixes(server_info, node, (other_id,))
             for other_id in other_endpoint_ids
         }
+        node_device_identifier = (
+            DOMAIN,
+            f"{ID_TYPE_DEVICE_ID}_{get_device_id(server_info, endpoint)}",
+        )
         if node_device := device_registry.async_get_device_by_identifier(
-            get_node_device_identifier(server_info, node.node_id),
+            node_device_identifier,
             self.config_entry.entry_id,
         ):
             live_endpoint_ids: set[int] = set()
@@ -552,8 +601,6 @@ class MatterAdapter:
         The same goes for a child device whose name changed, which is otherwise
         only renamed when one of its entities is added.
         """
-        if node.is_bridge_device:
-            return
         for endpoint in node.endpoints.values():
             key = (node.node_id, endpoint.endpoint_id)
             if key not in self._child_device_owners:
