@@ -11,6 +11,7 @@ import pytest
 from homeassistant.components.matter.helpers import get_child_device_names
 from homeassistant.components.matter.semantic_tags import (
     ChildDeviceName,
+    resolve_extended_group_names,
     resolve_group_names,
 )
 
@@ -598,3 +599,12 @@ def test_null_manufacturer_code_is_standard(mfg_code: Any) -> None:
         1: _key("position_top"),
         2: _key("position_bottom"),
     }
+
+
+def test_extended_group_names_need_a_named_group() -> None:
+    """Test a group that no source names can't be extended."""
+    node = create_node_from_fixture(NODE_FIXTURE)
+
+    assert (
+        resolve_extended_group_names([node.endpoints[1]], [node.endpoints[2]]) is None
+    )

@@ -1,7 +1,7 @@
 """Test the Matter helpers."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from chip.clusters import Objects as clusters
 from matter_server.client.models.node import MatterNode
@@ -15,6 +15,13 @@ from homeassistant.components.matter.helpers import (
     get_device_id,
     get_node_from_device_entry,
     write_error_status,
+)
+from homeassistant.components.matter.semantic_tags import (
+    POSITION_BOTTOM,
+    POSITION_LEFT,
+    POSITION_RIGHT,
+    POSITION_TOP,
+    VENDOR_LABELING_LIST,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -76,6 +83,32 @@ def test_buttons_colliding_with_outputs_stay_on_node() -> None:
     assert endpoint_requires_child_device(node.endpoints[1]) is True
     assert endpoint_requires_child_device(node.endpoints[5]) is False
     assert endpoint_requires_child_device(node.endpoints[6]) is False
+
+
+def test_buttons_named_by_another_source_stay_on_node() -> None:
+    """Test buttons stay on the node device unless the outputs' source names them."""
+    # A node from before Matter 1.3: the outputs are named by their position tags
+    # and their vendor labels read the same, but the button only has a label.
+    attributes: dict[str, Any] = {
+        "0/40/21": 0x01020000,
+        "5/29/4": [],
+        "5/64/0": [{"0": "label", "1": "Middle"}],
+        # Endpoint 6 is no button here
+        "6/29/0": [{"0": 1296, "1": 1}],
+    }
+    for endpoint_id, (tag, label) in {
+        1: (POSITION_TOP, "Top"),
+        2: (POSITION_BOTTOM, "Bottom"),
+        3: (POSITION_LEFT, "Left"),
+        4: (POSITION_RIGHT, "Right"),
+    }.items():
+        attributes[f"{endpoint_id}/29/4"] = [{"0": None, "1": 8, "2": tag}]
+        attributes[f"{endpoint_id}/64/0"] = [{"0": "label", "1": label}]
+    with patch.dict(VENDOR_LABELING_LIST, {5410: {4166: ["label"]}}):
+        node = create_node_from_fixture("zimi_smarter_switch_6_gang", attributes)
+
+        assert endpoint_requires_child_device(node.endpoints[1]) is True
+        assert endpoint_requires_child_device(node.endpoints[5]) is False
 
 
 EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {

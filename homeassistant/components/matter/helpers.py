@@ -14,7 +14,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN, ID_TYPE_DEVICE_ID
-from .semantic_tags import ChildDeviceName, resolve_group_names
+from .semantic_tags import (
+    ChildDeviceName,
+    resolve_extended_group_names,
+    resolve_group_names,
+)
 
 if TYPE_CHECKING:
     from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
@@ -283,7 +287,7 @@ def _button_child_device_names(
     if not buttons:
         return {}
     outputs = [node.endpoints[endpoint_id] for endpoint_id in output_names]
-    names = resolve_group_names([*outputs, *buttons])
+    names = resolve_extended_group_names(outputs, buttons)
     if names is None or any(
         names[endpoint_id] != name for endpoint_id, name in output_names.items()
     ):

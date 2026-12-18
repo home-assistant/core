@@ -323,3 +323,25 @@ def resolve_group_names(
         ):
             return names
     return None
+
+
+def resolve_extended_group_names(
+    group: Sequence[MatterEndpoint], extension: Sequence[MatterEndpoint]
+) -> dict[int, ChildDeviceName] | None:
+    """Return the names of a group and of endpoints added to it.
+
+    The source that names the group (see `resolve_group_names`) must name the
+    added endpoints too, all with distinct names, and give the group the same
+    names as before. If it doesn't, return None.
+    """
+    for source in NAME_SOURCES:
+        if (names := source(group)) is None or not _names_are_distinct(names.values()):
+            continue
+        if (
+            (extended := source([*group, *extension])) is None
+            or not _names_are_distinct(extended.values())
+            or any(extended[endpoint_id] != name for endpoint_id, name in names.items())
+        ):
+            return None
+        return extended
+    return None
