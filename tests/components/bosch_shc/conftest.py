@@ -408,7 +408,6 @@ def smart_plug_device(
     | None = None,
     led_brightness: int | None = None,
     energy_yield: float | None = None,
-    powerconsumption: float = 0.0,
 ) -> SHCSmartPlug:
     """Build a minimal device double for the smart_plugs bucket."""
     device = create_autospec(SHCSmartPlug, instance=True, spec_set=True)
@@ -418,7 +417,7 @@ def smart_plug_device(
     device.serial = f"serial-{device_id}"
     device.supports_energy_yield = energy_yield is not None
     device.energy_yield = energy_yield
-    device.powerconsumption = powerconsumption
+    device.powerconsumption = 0.0
     device.energyconsumption = 1000.0
     device.manufacturer = "Bosch"
     device.device_model = "PSM"
@@ -454,7 +453,6 @@ def smart_plug_compact_device(
         CommunicationQualityService.State.GOOD
     ),
     energy_yield: float | None = None,
-    powerconsumption: float = 0.0,
 ) -> SHCSmartPlugCompact:
     """Build a minimal device double for the smart_plugs_compact bucket."""
     device = create_autospec(SHCSmartPlugCompact, instance=True, spec_set=True)
@@ -464,7 +462,7 @@ def smart_plug_compact_device(
     device.serial = f"serial-{device_id}"
     device.supports_energy_yield = energy_yield is not None
     device.energy_yield = energy_yield
-    device.powerconsumption = powerconsumption
+    device.powerconsumption = 0.0
     device.energyconsumption = 1000.0
     device.manufacturer = "Bosch"
     device.device_model = "PLUG_COMPACT"

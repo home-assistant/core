@@ -536,7 +536,6 @@ async def test_communication_quality_sensors(
                 smart_plug_device(
                     device_id="hdm:ZigBee:plug-pv",
                     energy_yield=2500.0,
-                    powerconsumption=-120.0,
                 )
             ],
             "smart_plugs_compact": [
@@ -544,7 +543,6 @@ async def test_communication_quality_sensors(
                     device_id="hdm:ZigBee:compact-pv",
                     name="Compact PV",
                     energy_yield=500.0,
-                    powerconsumption=30.0,
                 )
             ],
         }
