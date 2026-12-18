@@ -21,7 +21,7 @@ from homeassistant.components.light import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
@@ -420,34 +420,43 @@ class MatterLight(MatterEntity, LightEntity):
         if self._transitions_disabled:
             transition = 0
 
-        if brightness is None and self._off_brightness is not None:
+        # Any turn_on consumes or supersedes the cached value. Clear it before
+        # sending, so a fade-off while we wait for the device can cache a new one.
+        off_brightness = self._off_brightness
+        self._off_brightness = None
+        if brightness is None and off_brightness is not None:
             # The light was turned off with a transition, which left it at the
             # minimum level. Restore the brightness it had before being turned off.
-            brightness = self._off_brightness
+            brightness = off_brightness
 
-        if effect not in (None, EFFECT_OFF) and self._supports_aqara_effects:
-            await self._set_aqara_effect(effect)
-        elif self.supported_color_modes is not None:
-            if hs_color is not None and ColorMode.HS in self.supported_color_modes:
-                await self._set_hs_color(hs_color, transition)
-            elif xy_color is not None and ColorMode.XY in self.supported_color_modes:
-                await self._set_xy_color(xy_color, transition)
-            elif (
-                color_temp_kelvin is not None
-                and ColorMode.COLOR_TEMP in self.supported_color_modes
-            ):
-                await self._set_color_temp(color_temp_kelvin, transition)
+        try:
+            if effect not in (None, EFFECT_OFF) and self._supports_aqara_effects:
+                await self._set_aqara_effect(effect)
+            elif self.supported_color_modes is not None:
+                if hs_color is not None and ColorMode.HS in self.supported_color_modes:
+                    await self._set_hs_color(hs_color, transition)
+                elif (
+                    xy_color is not None and ColorMode.XY in self.supported_color_modes
+                ):
+                    await self._set_xy_color(xy_color, transition)
+                elif (
+                    color_temp_kelvin is not None
+                    and ColorMode.COLOR_TEMP in self.supported_color_modes
+                ):
+                    await self._set_color_temp(color_temp_kelvin, transition)
 
-        if brightness is not None and self._supports_brightness:
-            await self._set_brightness(brightness, transition)
-        else:
-            await self.send_device_command(
-                clusters.OnOff.Commands.On(),
-            )
-
-        # Any turn_on consumes or supersedes the cached value, so clear it once
-        # the light was turned on. A failed command keeps it for the next try.
-        self._off_brightness = None
+            if brightness is not None and self._supports_brightness:
+                await self._set_brightness(brightness, transition)
+            else:
+                await self.send_device_command(
+                    clusters.OnOff.Commands.On(),
+                )
+        except HomeAssistantError:
+            # Keep the cached value for the next try, unless a newer one was
+            # cached in the meantime.
+            if self._off_brightness is None:
+                self._off_brightness = off_brightness
+            raise
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -472,15 +481,22 @@ class MatterLight(MatterEntity, LightEntity):
             # A brightness of 0 is the minimum level, which would leave the
             # light off on the next turn_on, so don't cache it. Keep an existing
             # value, as the light reports intermediate levels while it fades.
-            if self._off_brightness is None and self._attr_brightness:
+            cached = self._off_brightness is None and bool(self._attr_brightness)
+            if cached:
                 self._off_brightness = self._attr_brightness
-            await self.send_device_command(
-                clusters.LevelControl.Commands.MoveToLevelWithOnOff(
-                    level=min_level,
-                    # transition in matter is measured in tenths of a second
-                    transitionTime=int(transition * 10),
+            try:
+                await self.send_device_command(
+                    clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+                        level=min_level,
+                        # transition in matter is measured in tenths of a second
+                        transitionTime=int(transition * 10),
+                    )
                 )
-            )
+            except HomeAssistantError:
+                # The light didn't fade, so drop the value we just cached.
+                if cached:
+                    self._off_brightness = None
+                raise
             return
 
         await self.send_device_command(

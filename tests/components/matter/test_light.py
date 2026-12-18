@@ -372,6 +372,125 @@ async def test_off_transition_brightness_kept_when_turn_on_fails(
         ("mock_dimmable_light", "light.mock_dimmable_light"),
     ],
 )
+async def test_off_transition_during_turn_on_keeps_brightness(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+) -> None:
+    """Test a fade-off while a turn_on is in flight keeps its cached brightness."""
+
+    # The light is on at level 50 (out of 254)
+    set_node_attribute(matter_node, 1, 8, 0, 50)
+    await trigger_subscription_callback(hass, matter_client)
+
+    async def fade_off_during_turn_on(**kwargs: Any) -> None:
+        """Start a fade-off while the device handles the turn_on command."""
+        if kwargs["command"] == clusters.OnOff.Commands.On():
+            await hass.services.async_call(
+                "light",
+                "turn_off",
+                {"entity_id": entity_id, "transition": 3},
+                blocking=True,
+            )
+
+    matter_client.send_device_command.side_effect = fade_off_during_turn_on
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    matter_client.send_device_command.side_effect = None
+
+    # The device reports it has reached the minimum level and turned off
+    set_node_attribute(matter_node, 1, 8, 0, 1)
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+    matter_client.send_device_command.reset_mock()
+
+    # The finished turn_on must not have cleared the newer cached brightness
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+            level=50,
+            transitionTime=0,
+        ),
+    )
+    matter_client.send_device_command.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_dimmable_light", "light.mock_dimmable_light"),
+    ],
+)
+async def test_off_transition_brightness_dropped_when_fade_fails(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+) -> None:
+    """Test a failed fade-off doesn't leave a cached brightness behind."""
+
+    # The light is on at level 50 (out of 254)
+    set_node_attribute(matter_node, 1, 8, 0, 50)
+    await trigger_subscription_callback(hass, matter_client)
+
+    matter_client.send_device_command.side_effect = MatterError("Boom")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "light",
+            "turn_off",
+            {"entity_id": entity_id, "transition": 3},
+            blocking=True,
+        )
+    matter_client.send_device_command.side_effect = None
+
+    # The light is turned off without a transition and keeps its level
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+    matter_client.send_device_command.reset_mock()
+
+    # Nothing was cached, so a plain turn_on uses the OnOff cluster
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.On(),
+    )
+    matter_client.send_device_command.reset_mock()
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id"),
+    [
+        ("mock_dimmable_light", "light.mock_dimmable_light"),
+    ],
+)
 async def test_off_transition_brightness_invalidated_when_level_raised_externally(
     hass: HomeAssistant,
     matter_client: MagicMock,
