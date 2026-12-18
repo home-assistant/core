@@ -776,6 +776,68 @@ async def test_setup_finishes_when_nodes_change_during_setup(
         }
 
 
+async def test_setup_cancels_started_node_setups_when_cancelled(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    multisensor_6: Node,
+    hank_binary_switch: Node,
+    climate_radio_thermostat_ct100_plus: Node,
+) -> None:
+    """Test cancelling setup while it starts node setups cancels the started node setups before they add a device."""
+    # Hold every node setup at the provisioning lookup until the test releases it
+    controller_node_id = client.driver.controller.own_node.node_id
+    node_setup_started = asyncio.Event()
+    release_node_setups = asyncio.Event()
+    started_node_ids: list[int] = []
+    cancelled_node_ids: list[int] = []
+
+    async def get_provisioning_entry(node_id: int) -> None:
+        if node_id == controller_node_id:
+            return
+        started_node_ids.append(node_id)
+        node_setup_started.set()
+        try:
+            await release_node_setups.wait()
+        except asyncio.CancelledError:
+            cancelled_node_ids.append(node_id)
+            raise
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"url": "ws://test.org"})
+    entry.add_to_hass(hass)
+    with patch(
+        f"{CONTROLLER_PATCH_PREFIX}.async_get_provisioning_entry",
+        side_effect=get_provisioning_entry,
+    ):
+        # Start setup and wait until the first node setup is held
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(entry.entry_id)
+        )
+        await node_setup_started.wait()
+
+        # Cancel setup while its loop still starts node setups and release the held node setups
+        setup_task.cancel()
+        release_node_setups.set()
+        with pytest.raises(asyncio.CancelledError):
+            await setup_task
+        await hass.async_block_till_done()
+
+    # The entry failed setup and every started node setup was cancelled
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert started_node_ids == [multisensor_6.node_id]
+    assert cancelled_node_ids == started_node_ids
+
+    # No node got a device
+    for node in (
+        multisensor_6,
+        hank_binary_switch,
+        climate_radio_thermostat_ct100_plus,
+    ):
+        assert not device_registry.async_get_device_by_identifier(
+            get_device_id(client.driver, node), entry.entry_id
+        )
+
+
 @pytest.mark.usefixtures("integration")
 async def test_on_node_added_not_ready(
     hass: HomeAssistant,
