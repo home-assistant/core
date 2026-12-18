@@ -80,6 +80,8 @@ CONFIG_SCHEMA = probatio.Schema(
     extra=probatio.ALLOW_EXTRA,
 )
 
+type KebaConfigEntry = ConfigEntry[KebaHandler]
+
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the KEBA charging station integration."""
@@ -135,7 +137,7 @@ async def _async_import_yaml(hass: HomeAssistant, import_data: dict[str, Any]) -
     )
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None:
     """Set up a KEBA charging station from a config entry."""
     host: str = entry.data[CONF_HOST]
     options = entry.options
@@ -172,7 +174,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except ValueError as ex:
         _LOGGER.warning("Could not set failsafe mode %s", ex)
 
-    hass.data[DOMAIN] = keba
+    entry.runtime_data = keba
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -199,10 +201,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     keba.start_periodic_request()
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_unload_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    del hass.data[DOMAIN]
 
 
 class KebaHandler(KebaKeContact):

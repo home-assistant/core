@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
+from . import KebaConfigEntry
 from .const import DOMAIN
 
 
@@ -32,7 +33,10 @@ class KebaNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send the message."""
-        if (keba := self.hass.data.get(DOMAIN)) is None:
+        entries: list[KebaConfigEntry] = self.hass.config_entries.async_loaded_entries(
+            DOMAIN
+        )
+        if not entries:
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="not_loaded"
             )
@@ -43,4 +47,4 @@ class KebaNotificationService(BaseNotificationService):
         min_time = float(data.get("min_time", 2))
         max_time = float(data.get("max_time", 10))
 
-        await keba.set_text(text, min_time, max_time)
+        await entries[0].runtime_data.set_text(text, min_time, max_time)
