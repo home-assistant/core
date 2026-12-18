@@ -78,7 +78,7 @@ async def async_setup_entry(
     # entries set up in the UI keep their existing unique ID
     unique_id = entry.entry_id if entry.source == SOURCE_IMPORT else entry.title
     prowl = ProwlNotificationEntity(
-        hass, name, unique_id, entry.data[CONF_API_KEY], get_async_client(hass)
+        hass, name, unique_id, entry.data[CONF_API_KEY], get_async_client(hass), entry
     )
     async_add_entities([prowl])
 
@@ -192,6 +192,7 @@ class ProwlNotificationEntity(NotifyEntity):
         unique_id: str,
         api_key: str,
         httpx_client: httpx2.AsyncClient,
+        entry: ConfigEntry,
     ) -> None:
         """Initialize the service."""
         self._hass = hass
@@ -202,7 +203,7 @@ class ProwlNotificationEntity(NotifyEntity):
             entry_type=DeviceEntryType.SERVICE,
             name=name,
             manufacturer="Prowl Solutions LLC",
-            identifiers={(DOMAIN, unique_id)},
+            identifiers={(DOMAIN, entry.entry_id)},
         )
 
     @override

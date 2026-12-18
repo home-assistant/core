@@ -53,7 +53,7 @@ async def test_setup(
     )
 
     assert device_registry.async_get_device_by_identifier(
-        (DOMAIN, "TestProwl"), mock_prowlpy_config_entry.entry_id
+        (DOMAIN, mock_prowlpy_config_entry.entry_id), mock_prowlpy_config_entry.entry_id
     ) == snapshot(name="DeviceInfo")
 
 
