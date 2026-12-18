@@ -114,7 +114,7 @@ def _kodi_error(entity: KodiEntity, func: str, exc: Exception) -> HomeAssistantE
     return HomeAssistantError(
         translation_domain=DOMAIN,
         translation_key=translation_key,
-        translation_placeholders={"name": entity.device_name, "func": func},
+        translation_placeholders={"name": entity.device_name},
     )
 
 

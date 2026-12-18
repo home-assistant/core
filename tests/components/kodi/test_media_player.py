@@ -1747,33 +1747,27 @@ async def test_empty_series_title_and_album(
     assert MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME not in attributes
 
 
-def command(service: str, data: dict[str, Any], method: str, func: str) -> Any:
+def command(service: str, data: dict[str, Any], method: str) -> Any:
     """Return a media player action and the Kodi request it sends."""
-    return pytest.param(service, data, method, func, id=service)
+    return pytest.param(service, data, method, id=service)
 
 
 COMMANDS = [
-    command("volume_up", {}, "volume_up", "async_volume_up"),
-    command("volume_down", {}, "volume_down", "async_volume_down"),
-    command(
-        "volume_set",
-        {"volume_level": 0.5},
-        "set_volume_level",
-        "async_set_volume_level",
-    ),
-    command("volume_mute", {"is_volume_muted": True}, "mute", "async_mute_volume"),
-    command("media_play_pause", {}, "play_pause", "async_media_play_pause"),
-    command("media_play", {}, "play", "async_media_play"),
-    command("media_pause", {}, "pause", "async_media_pause"),
-    command("media_stop", {}, "stop", "async_media_stop"),
-    command("media_next_track", {}, "next_track", "async_media_next_track"),
-    command("media_previous_track", {}, "previous_track", "async_media_previous_track"),
-    command("media_seek", {"seek_position": 10}, "media_seek", "async_media_seek"),
+    command("volume_up", {}, "volume_up"),
+    command("volume_down", {}, "volume_down"),
+    command("volume_set", {"volume_level": 0.5}, "set_volume_level"),
+    command("volume_mute", {"is_volume_muted": True}, "mute"),
+    command("media_play_pause", {}, "play_pause"),
+    command("media_play", {}, "play"),
+    command("media_pause", {}, "pause"),
+    command("media_stop", {}, "stop"),
+    command("media_next_track", {}, "next_track"),
+    command("media_previous_track", {}, "previous_track"),
+    command("media_seek", {"seek_position": 10}, "media_seek"),
     command(
         "play_media",
         {"media_content_type": "channel", "media_content_id": "5"},
         "play_channel",
-        "async_play_media",
     ),
 ]
 
@@ -1815,11 +1809,8 @@ async def turn_off_by_poll(
 
 
 @pytest.mark.parametrize(
-    ("service", "data", "method", "func"),
-    [
-        *COMMANDS,
-        command("shuffle_set", {"shuffle": True}, "set_shuffle", "async_set_shuffle"),
-    ],
+    ("service", "data", "method"),
+    [*COMMANDS, command("shuffle_set", {"shuffle": True}, "set_shuffle")],
 )
 async def test_command_error(
     hass: HomeAssistant,
@@ -1829,7 +1820,6 @@ async def test_command_error(
     service: str,
     data: dict[str, Any],
     method: str,
-    func: str,
 ) -> None:
     """Test a command Kodi fails raises a translated error."""
     await set_playing(hass, mock_kodi)
@@ -1842,7 +1832,7 @@ async def test_command_error(
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "communication_error"
-    assert exc_info.value.translation_placeholders == {"name": "name", "func": func}
+    assert exc_info.value.translation_placeholders == {"name": "name"}
     assert exc_info.value.__cause__ is error
 
 
@@ -1882,10 +1872,7 @@ async def test_command_error_reason(
         await media_player_action(hass, "media_play_pause", {})
 
     assert exc_info.value.translation_key == translation_key
-    assert exc_info.value.translation_placeholders == {
-        "name": "name",
-        "func": "async_media_play_pause",
-    }
+    assert exc_info.value.translation_placeholders == {"name": "name"}
     assert exc_info.value.__cause__ is error
     assert [
         (record.name, record.levelno, record.getMessage())
@@ -1900,7 +1887,7 @@ async def test_command_error_reason(
     ]
 
 
-@pytest.mark.parametrize(("service", "data", "method", "func"), COMMANDS)
+@pytest.mark.parametrize(("service", "data", "method"), COMMANDS)
 async def test_command_while_kodi_is_off(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1910,7 +1897,6 @@ async def test_command_while_kodi_is_off(
     service: str,
     data: dict[str, Any],
     method: str,
-    func: str,
 ) -> None:
     """Test a command Kodi fails while it is off says that Kodi is off."""
     await set_playing(hass, mock_kodi)
@@ -1924,7 +1910,7 @@ async def test_command_while_kodi_is_off(
 
     assert exc_info.value.translation_domain == DOMAIN
     assert exc_info.value.translation_key == "kodi_off"
-    assert exc_info.value.translation_placeholders == {"name": "name", "func": func}
+    assert exc_info.value.translation_placeholders == {"name": "name"}
     assert exc_info.value.__cause__ is error
 
 
@@ -2049,11 +2035,8 @@ async def test_command_error_names_a_kodi_added_by_hand(
 
 
 @pytest.mark.parametrize(
-    ("can_subscribe", "level"),
-    [
-        pytest.param(False, logging.ERROR, id="http"),
-        pytest.param(True, logging.ERROR, id="websocket"),
-    ],
+    "can_subscribe",
+    [pytest.param(False, id="http"), pytest.param(True, id="websocket")],
 )
 async def test_refresh_error_keeps_the_credentials_out_of_the_log(
     hass: HomeAssistant,
@@ -2061,7 +2044,6 @@ async def test_refresh_error_keeps_the_credentials_out_of_the_log(
     mock_connection: MagicMock,
     mock_kodi: MagicMock,
     caplog: pytest.LogCaptureFixture,
-    level: int,
 ) -> None:
     """Test the log of a failed refresh leaves out the login sent to Kodi."""
     assert await async_setup_component(hass, "homeassistant", {})
@@ -2082,7 +2064,7 @@ async def test_refresh_error_keeps_the_credentials_out_of_the_log(
         if record.getMessage().startswith("Error refreshing")
     ] == [
         (
-            level,
+            logging.ERROR,
             "Error refreshing name: 200, message='Attempt to decode JSON "
             "with unexpected mimetype: text/html', url='http://1.1.1.1:8080/jsonrpc'",
         )
@@ -2118,12 +2100,12 @@ async def test_refresh_error_while_kodi_is_off_is_a_debug_message(
     [
         pytest.param(
             make_kodi_idle,
-            "Could not communicate with name to run async_volume_up",
+            "Could not communicate with name",
             id="idle",
         ),
         pytest.param(
             turn_off_by_poll,
-            "name is off and cannot run async_volume_up",
+            "Cannot run the action while name is off",
             id="off",
         ),
     ],

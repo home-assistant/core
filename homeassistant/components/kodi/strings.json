@@ -86,7 +86,7 @@
   },
   "exceptions": {
     "communication_error": {
-      "message": "Could not communicate with {name} to run {func}."
+      "message": "Could not communicate with {name}."
     },
     "invalid_media_id": {
       "message": "Media ID {media_id} is not a number."
@@ -95,10 +95,10 @@
       "message": "Seek position {position} is out of range."
     },
     "kodi_error": {
-      "message": "{name} returned an error or an invalid response for {func}."
+      "message": "{name} returned an error or an invalid response."
     },
     "kodi_off": {
-      "message": "{name} is off and cannot run {func}."
+      "message": "Cannot run the action while {name} is off."
     },
     "login_failed": {
       "message": "Login to {host} failed"
