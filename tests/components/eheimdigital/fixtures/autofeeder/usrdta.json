@@ -16,20 +16,9 @@
   "meshing": 1,
   "firstStart": 0,
   "remote": 0,
-  "revision": [
-    1032,
-    1032
-  ],
-  "build": [
-    "1780398416000",
-    "1780391169576"
-  ],
-  "latestAvailableRevision": [
-    1032,
-    1032,
-    2046,
-    2046
-  ],
+  "revision": [1032, 1032],
+  "build": ["1780398416000", "1780391169576"],
+  "latestAvailableRevision": [1032, 1032, 2046, 2046],
   "firmwareAvailable": 0,
   "emailAddr": "",
   "stMail": 0,
