@@ -530,6 +530,7 @@ class DriverEvents:
         )
 
         async def handle_node_added(node: ZwaveNode) -> None:
+            """Handle node added event."""
             await self.controller_events.async_on_node_added(
                 node, await controller.async_get_provisioning_entry(node.node_id)
             )
