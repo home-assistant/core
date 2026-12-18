@@ -830,6 +830,12 @@ async def test_device_class(
             SensorDeviceClass.MONETARY, "EUR", SensorDeviceClass.MONETARY, id="monetary"
         ),
         pytest.param(SensorDeviceClass.POWER, "W", None, id="power"),
+        pytest.param(
+            SensorDeviceClass.TEMPERATURE_DELTA,
+            "°C",
+            SensorDeviceClass.TEMPERATURE_DELTA,
+            id="temperature_delta",
+        ),
     ],
 )
 async def test_state_class_without_total_increasing(
