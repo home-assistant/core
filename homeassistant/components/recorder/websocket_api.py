@@ -605,7 +605,6 @@ async def ws_adjust_sum_statistics(
     {
         probatio.Required("type"): "recorder/import_statistics",
         probatio.Required("metadata"): {
-            probatio.Optional("has_mean"): bool,
             probatio.Required("mean_type"): probatio.All(
                 probatio.In(StatisticMeanType.__members__.values()),
                 probatio.Coerce(StatisticMeanType),

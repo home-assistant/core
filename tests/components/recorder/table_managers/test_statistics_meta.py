@@ -79,7 +79,6 @@ async def test_invalid_mean_types(
             1,
             {
                 "mean_type": StatisticMeanType.NONE,
-                "has_mean": False,
                 "has_sum": True,
                 "name": "Total imported energy",
                 "source": "recorder",
@@ -92,7 +91,6 @@ async def test_invalid_mean_types(
             2,
             {
                 "mean_type": StatisticMeanType.CIRCULAR,
-                "has_mean": False,
                 "has_sum": False,
                 "name": "Wind direction",
                 "source": "recorder",
@@ -105,7 +103,6 @@ async def test_invalid_mean_types(
             3,
             {
                 "mean_type": StatisticMeanType.ARITHMETIC,
-                "has_mean": True,
                 "has_sum": False,
                 "name": "Wind speed",
                 "source": "recorder",
