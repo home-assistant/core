@@ -174,8 +174,13 @@ class SetFanModeIntent(intent.IntentHandler):
         assert match_result.states
         climate_state = match_result.states[0]
 
-        fan_mode = await _async_resolve_fan_mode(
-            hass, intent_obj.language, climate_state, requested_fan_mode
+        fan_mode = await _async_resolve_mode(
+            hass,
+            intent_obj.language,
+            climate_state,
+            requested_fan_mode,
+            ClimateEntityCapabilityAttribute.FAN_MODES,
+            FAN_MODE_TRANSLATION_PREFIX,
         )
         if fan_mode is None:
             raise intent.IntentHandleError(
@@ -263,8 +268,13 @@ class SetHvacModeIntent(intent.IntentHandler):
 
         climate_state = match_result.states[0]
 
-        hvac_mode = await _async_resolve_hvac_mode(
-            hass, intent_obj.language, climate_state, requested_hvac_mode
+        hvac_mode = await _async_resolve_mode(
+            hass,
+            intent_obj.language,
+            climate_state,
+            requested_hvac_mode,
+            ClimateEntityCapabilityAttribute.HVAC_MODES,
+            HVAC_MODE_TRANSLATION_PREFIX,
         )
         if hvac_mode is None:
             raise intent.IntentHandleError(
@@ -295,53 +305,30 @@ class SetHvacModeIntent(intent.IntentHandler):
         return response
 
 
-async def _async_resolve_fan_mode(
-    hass: HomeAssistant, language: str, climate_state: State, requested: str
+async def _async_resolve_mode(
+    hass: HomeAssistant,
+    language: str,
+    climate_state: State,
+    requested: str,
+    attribute: ClimateEntityCapabilityAttribute,
+    translation_prefix: str,
 ) -> str | None:
-    """Return a matching fan mode using translations if necessary."""
-    available: list[str] = (
-        climate_state.attributes.get(ClimateEntityCapabilityAttribute.FAN_MODES) or []
-    )
+    available: list[str] = climate_state.attributes.get(attribute) or []
+
     if requested in available:
         return requested
 
     by_casefold = {mode.casefold(): mode for mode in available}
-    if (fan_mode := by_casefold.get(requested.casefold())) is not None:
-        return fan_mode
+    if (mode := by_casefold.get(requested.casefold())) is not None:
+        return mode
 
     translations = await translation.async_get_translations(
         hass, language, "entity_component", {DOMAIN}
     )
     for key, localized in translations.items():
-        if key.startswith(FAN_MODE_TRANSLATION_PREFIX) and (
+        if key.startswith(translation_prefix) and (
             localized.casefold() == requested.casefold()
         ):
-            return by_casefold.get(key.removeprefix(FAN_MODE_TRANSLATION_PREFIX))
-
-    return None
-
-
-async def _async_resolve_hvac_mode(
-    hass: HomeAssistant, language: str, climate_state: State, requested: str
-) -> str | None:
-    """Return a matching HVAC mode using translations if necessary."""
-    available: list[str] = (
-        climate_state.attributes.get(ClimateEntityCapabilityAttribute.HVAC_MODES) or []
-    )
-    if requested in available:
-        return requested
-
-    by_casefold = {mode.casefold(): mode for mode in available}
-    if (hvac_mode := by_casefold.get(requested.casefold())) is not None:
-        return hvac_mode
-
-    translations = await translation.async_get_translations(
-        hass, language, "entity_component", {DOMAIN}
-    )
-    for key, localized in translations.items():
-        if key.startswith(HVAC_MODE_TRANSLATION_PREFIX) and (
-            localized.casefold() == requested.casefold()
-        ):
-            return by_casefold.get(key.removeprefix(HVAC_MODE_TRANSLATION_PREFIX))
+            return by_casefold.get(key.removeprefix(translation_prefix))
 
     return None
