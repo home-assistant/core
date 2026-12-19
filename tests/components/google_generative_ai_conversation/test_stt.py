@@ -6,6 +6,7 @@ import json
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from google.genai import interactions, types
+import httpx
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -690,3 +691,48 @@ async def test_stt_interactions_wire_parameters(
             ],
         }
     ]
+
+
+@pytest.mark.usefixtures("mock_init_component")
+async def test_stt_interactions_rate_limited(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a long Retry-After, which the SDK waits out, doesn't block the pipeline."""
+    subentry = mock_config_entry.subentries["ulid-stt"]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={**subentry.data, CONF_CHAT_MODEL: "gemini-3.5-transcribe"},
+    )
+    await hass.async_block_till_done()
+    entity = hass.data[stt.DOMAIN].get_entity("stt.google_ai_stt")
+    metadata = stt.SpeechMetadata(
+        language="en-US",
+        format=stt.AudioFormats.OGG,
+        codec=stt.AudioCodecs.OPUS,
+        bit_rate=stt.AudioBitRates.BITRATE_16,
+        sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+        channel=stt.AudioChannels.CHANNEL_MONO,
+    )
+    with (
+        patch(
+            "httpx.AsyncClient.send",
+            side_effect=lambda request, **kwargs: httpx.Response(
+                429, headers={"Retry-After": "22925"}, json={}, request=request
+            ),
+        ) as mock_send,
+        patch(
+            "homeassistant.components.google_generative_ai_conversation.stt.TIMEOUT_MILLIS",
+            100,
+        ),
+    ):
+        result = await entity.async_process_audio_stream(
+            metadata, _async_get_audio_stream(b"audio")
+        )
+
+    mock_send.assert_called_once()
+    assert result.result is stt.SpeechResultState.ERROR
+    assert result.text is None
+    assert "Timeout during STT: no response from gemini-3.5-transcribe" in caplog.text
