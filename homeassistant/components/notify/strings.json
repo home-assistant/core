@@ -55,12 +55,12 @@
       "description": "Sends a notification that is visible in the notifications panel.",
       "fields": {
         "data": {
-          "description": "Some integrations provide extended functionality via this field. For more information, refer to the integration documentation.",
-          "name": "Data"
+          "description": "[%key:component::notify::services::notify::fields::data::description%]",
+          "name": "[%key:component::notify::services::notify::fields::data::name%]"
         },
         "message": {
-          "description": "Message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "title": {
           "description": "Title of the notification.",

@@ -74,12 +74,12 @@
           "name": "End date"
         },
         "end_date_time": {
-          "description": "The date and time the event should end.",
-          "name": "End time"
+          "description": "[%key:component::calendar::services::create_event::fields::end_date_time::description%]",
+          "name": "[%key:component::calendar::services::create_event::fields::end_date_time::name%]"
         },
         "in": {
-          "description": "Days or weeks that you want to create the event in.",
-          "name": "In"
+          "description": "[%key:component::calendar::services::create_event::fields::in::description%]",
+          "name": "[%key:component::calendar::services::create_event::fields::in::name%]"
         },
         "location": {
           "description": "The location of the event. Optional.",
@@ -90,8 +90,8 @@
           "name": "Start date"
         },
         "start_date_time": {
-          "description": "The date and time the event should start.",
-          "name": "Start time"
+          "description": "[%key:component::calendar::services::create_event::fields::start_date_time::description%]",
+          "name": "[%key:component::calendar::services::create_event::fields::start_date_time::name%]"
         },
         "summary": {
           "description": "Acts as the title of the event.",

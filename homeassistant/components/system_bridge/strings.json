@@ -656,8 +656,8 @@
           "name": "Icon"
         },
         "message": {
-          "description": "The message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "path": {
           "description": "File or folder on the computer to open when the notification is clicked. Can't be used with URL.",
@@ -668,8 +668,8 @@
           "name": "Sound"
         },
         "title": {
-          "description": "Title of the notification.",
-          "name": "Title"
+          "description": "[%key:component::notify::services::persistent_notification::fields::title::description%]",
+          "name": "[%key:component::notify::services::persistent_notification::fields::title::name%]"
         },
         "urgency": {
           "description": "How urgent the notification is. Critical notifications stay until they're dismissed. Linux only.",
