@@ -144,3 +144,71 @@ def test_plan_consolidation_moves_devices(
         )
         == expected
     )
+
+
+@pytest.mark.parametrize(
+    ("bridges", "devices", "capacity", "extra", "expected"),
+    [
+        pytest.param(
+            {"main": [], "other": []},
+            {"main": ["doorbell"], "other": ["doorbell"]},
+            1,
+            0,
+            Consolidation(entities={"main": []}, removed_bridges=["other"]),
+            id="shared_device_stays",
+        ),
+        pytest.param(
+            {"main": ["light.a"], "small": ["light.b"], "big": ["light.b", "light.c"]},
+            {},
+            2,
+            0,
+            Consolidation(
+                entities={"main": ["light.a"], "big": ["light.b", "light.c"]},
+                removed_bridges=["small"],
+                dropped={"light.b"},
+            ),
+            id="kept_bridge_keeps_the_shared_entity",
+        ),
+        pytest.param(
+            {
+                "main": ["light.a1", "light.a2", "light.a3"],
+                "big": ["light.b1", "light.b2", "light.b3"],
+                "small": ["light.c1"],
+            },
+            {"main": ["doorbell"], "big": ["doorbell"]},
+            3,
+            0,
+            Consolidation(
+                entities={
+                    "main": ["light.a1", "light.a2", "light.a3"],
+                    "big": ["light.b1", "light.b2", "light.b3"],
+                    "small": ["light.c1"],
+                },
+                removed_bridges=[],
+            ),
+            id="device_on_each_kept_bridge_takes_a_slot",
+        ),
+        pytest.param(
+            {"main": ["light.a"], "other": []},
+            {},
+            1,
+            1,
+            Consolidation(
+                entities={"main": ["light.a"], "other": []}, removed_bridges=[]
+            ),
+            id="room_for_what_the_rules_add",
+        ),
+    ],
+)
+def test_plan_consolidation_counts_once(
+    bridges: dict[str, list[str]],
+    devices: dict[str, list[str]],
+    capacity: int,
+    extra: int,
+    expected: Consolidation,
+) -> None:
+    """Test shared entities and devices count once, and what the rules add counts."""
+    assert (
+        plan_consolidation(bridges, list(bridges), lambda _: capacity, devices, extra)
+        == expected
+    )

@@ -2,15 +2,12 @@
 
 from collections.abc import Iterable
 from copy import deepcopy
-from operator import itemgetter
 import random
-import re
 import string
 from typing import Any, Final, TypedDict, override
 
 import probatio
 
-from homeassistant.components import device_automation
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
@@ -72,7 +69,7 @@ from .const import (
 )
 from .models import HomeKitConfigEntry, HomeKitEntryData, entry_is_accessory
 from .rules import Rules
-from .util import async_find_next_available_port
+from .util import async_find_next_available_port, async_get_trigger_devices, mdns_name
 
 CONF_SHARE = "share"
 SHARE_RECOMMENDED = "recommended"
@@ -311,9 +308,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
         port = async_find_next_available_port(self.hass, DEFAULT_CONFIG_FLOW_PORT)
         title = state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) or entity_id
         # A name in another script has no character mDNS takes
-        name = self._async_available_name(
-            title if re.search("[A-Za-z0-9]", title) else entity_id
-        )
+        name = self._async_available_name(title if mdns_name(title) else entity_id)
 
         entry_data = {
             CONF_PORT: port,
@@ -355,7 +350,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
     def _async_available_name(self, requested_name: str) -> str:
         """Return an available for the bridge."""
         current_names = self._async_current_names()
-        valid_mdns_name = re.sub("[^A-Za-z0-9 ]+", " ", requested_name)
+        valid_mdns_name = mdns_name(requested_name)
 
         if valid_mdns_name not in current_names:
             return valid_mdns_name
@@ -518,8 +513,17 @@ class OptionsFlowHandler(OptionsFlow):
             hk_options.pop(CONF_INCLUDE_EXCLUDE_MODE, None)
             return self.async_create_entry(title="", data=self.hk_options)
 
-        all_supported_devices = await _async_get_supported_devices(self.hass)
-        # Strip out devices that no longer exist to prevent error in the UI
+        all_supported_devices = await async_get_trigger_devices(self.hass)
+        # One chosen before stays, also while its triggers are not there, so
+        # its button comes back with them; one that is gone is left out
+        dev_reg = dr.async_get(self.hass)
+        for device_id in self.hk_options.get(CONF_DEVICES, []):
+            if device_id not in all_supported_devices and (
+                device := dev_reg.async_get(device_id, include_child_devices=False)
+            ):
+                all_supported_devices[device_id] = (
+                    device.name_by_user or device.name or device_id
+                )
         devices = [
             device_id
             for device_id in self.hk_options.get(CONF_DEVICES, [])
@@ -810,19 +814,6 @@ class OptionsFlowHandler(OptionsFlow):
                 }
             ),
         )
-
-
-async def _async_get_supported_devices(hass: HomeAssistant) -> dict[str, str]:
-    """Return all supported devices."""
-    results = await device_automation.async_get_device_automations(
-        hass, device_automation.DeviceAutomationType.TRIGGER
-    )
-    dev_reg = dr.async_get(hass)
-    unsorted: dict[str, str] = {}
-    for device_id in results:
-        entry = dev_reg.async_get(device_id)
-        unsorted[device_id] = entry.name or device_id if entry else device_id
-    return dict(sorted(unsorted.items(), key=itemgetter(1)))
 
 
 def _exclude_by_entity_registry(

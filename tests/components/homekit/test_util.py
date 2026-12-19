@@ -11,6 +11,7 @@ from homeassistant.components.homekit.const import (
     CONF_AUDIO_CODEC,
     CONF_AUDIO_MAP,
     CONF_AUDIO_PACKET_SIZE,
+    CONF_CAMERA_MODE,
     CONF_FEATURE,
     CONF_FEATURE_LIST,
     CONF_LINKED_BATTERY_SENSOR,
@@ -33,6 +34,7 @@ from homeassistant.components.homekit.const import (
     DEFAULT_AUDIO_CODEC,
     DEFAULT_AUDIO_MAP,
     DEFAULT_AUDIO_PACKET_SIZE,
+    DEFAULT_CAMERA_MODE,
     DEFAULT_CONFIG_FLOW_PORT,
     DEFAULT_LOW_BATTERY_THRESHOLD,
     DEFAULT_MAX_FPS,
@@ -321,6 +323,7 @@ def test_validate_entity_config() -> None:
             CONF_AUDIO_PACKET_SIZE: DEFAULT_AUDIO_PACKET_SIZE,
             CONF_VIDEO_PACKET_SIZE: DEFAULT_VIDEO_PACKET_SIZE,
             CONF_LOW_BATTERY_THRESHOLD: DEFAULT_LOW_BATTERY_THRESHOLD,
+            CONF_CAMERA_MODE: DEFAULT_CAMERA_MODE,
         }
     }
     config = {

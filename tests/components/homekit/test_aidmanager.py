@@ -801,3 +801,16 @@ async def test_accessory_type_survives_entity_renames(
     aid_storage.async_set_accessory_type("climate.renamed", None)
     assert aid_storage.get_accessory_type("climate.renamed") is None
     assert not aid_storage.accessory_types
+
+
+async def test_rename_takes_the_accessory_type_along(hass: HomeAssistant) -> None:
+    """Test renaming an entity known by its entity ID keeps its accessory type."""
+    aid_storage = AccessoryAidStorage(hass, "entry")
+    await aid_storage.async_initialize()
+    aid_storage.allocations["climate.old"] = 2
+    aid_storage.accessory_types["climate.old"] = "HeaterCooler"
+
+    assert aid_storage.async_rename_entity_id("climate.old", "climate.new")
+
+    assert aid_storage.allocations == {"climate.new": 2}
+    assert aid_storage.accessory_types == {"climate.new": "HeaterCooler"}

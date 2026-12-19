@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.device_tracker.legacy import YAML_DEVICES
 from homeassistant.components.homekit.accessories import HomeDriver
@@ -20,6 +21,8 @@ from homeassistant.components.homekit.const import (
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
 from homeassistant.components.homekit.type_cameras import Camera
 from homeassistant.core import Event, HomeAssistant
+
+from .util import AppleHomeClient
 
 
 @pytest.fixture
@@ -171,6 +174,10 @@ def mock_homekit_runtime(mock_async_zeroconf: MagicMock) -> Generator[None]:
             return_value=True,
         ),
         patch(
+            "homeassistant.components.homekit.websocket_api.async_port_is_available",
+            return_value=True,
+        ),
+        patch(
             "homeassistant.components.homekit.config_flow.async_find_next_available_port",
             side_effect=lambda _hass, _start: next(ports),
         ),
@@ -180,6 +187,14 @@ def mock_homekit_runtime(mock_async_zeroconf: MagicMock) -> Generator[None]:
         ),
     ):
         yield
+
+
+@pytest.fixture
+async def ws_client(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> AppleHomeClient:
+    """Return the one websocket connection of a test."""
+    return AppleHomeClient(hass, await hass_ws_client(hass))
 
 
 @pytest.fixture

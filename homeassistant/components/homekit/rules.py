@@ -1,7 +1,9 @@
 """Rules that decide which entities Apple Home shares through a bridge."""
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from hashlib import sha256
+import json
 from typing import Any, Self
 
 import probatio
@@ -357,6 +359,11 @@ class Preview:
     removed_duplicates: list[str] = field(default_factory=list)
     # Buttons and doorbells that move to another bridge
     moved_devices: list[str] = field(default_factory=list)
+
+    def token(self, *scope: Any) -> str:
+        """Return what the preview shows, and where, as a token to tell it changed."""
+        shown = json.dumps([asdict(self), scope], sort_keys=True)
+        return sha256(shown.encode()).hexdigest()
 
 
 @callback
