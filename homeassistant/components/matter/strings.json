@@ -936,6 +936,12 @@
       "energy_exported": {
         "name": "Energy exported"
       },
+      "energy_periodic": {
+        "name": "Periodic energy"
+      },
+      "energy_periodic_exported": {
+        "name": "Periodic energy exported"
+      },
       "esa_opt_out_state": {
         "name": "Energy optimization opt-out",
         "state": {
