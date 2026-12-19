@@ -8,9 +8,10 @@ from freezegun.api import FrozenDateTimeFactory
 from pyoverkiz.enums import OverkizCommand, OverkizState
 from pyoverkiz.models import CommandDefinitions, Setup
 import pytest
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.overkiz.switch import REFRESH_DELAY
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
     STATE_OFF,
@@ -25,6 +26,7 @@ from homeassistant.helpers import entity_registry as er
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_state_changed_event,
     device_unavailable_event,
@@ -251,6 +253,65 @@ async def test_zone_switch_requires_command(
 
     assert hass.states.get(ZONE_HEATING.entity_id) is None
     assert hass.states.get(ZONE_COOLING.entity_id) is not None
+
+
+async def test_zone_switch_refreshes_states_later(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the states the zone does not report are refreshed once, a while later."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
+
+    for service in (SwitchService.TURN_OFF, SwitchService.TURN_ON):
+        await hass.services.async_call(
+            SWITCH_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: ZONE_HEATING.entity_id},
+            blocking=True,
+        )
+    assert mock_client.execute_action_group.await_count == 2
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_HEATING.device_url,
+        commands=[
+            ("refreshTargetTemperature", None),
+            ("refreshPassAPCHeatingProfile", None),
+            ("refreshPassAPCCoolingProfile", None),
+        ],
+    )
+
+
+async def test_zone_switch_refresh_cancelled_on_unload(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a planned refresh is not sent after the entry is unloaded."""
+    entry = await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ZONE_HEATING.entity_id},
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.execute_action_group.await_count == 0
 
 
 async def test_switch_state_update(

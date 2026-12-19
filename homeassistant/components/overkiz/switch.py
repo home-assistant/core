@@ -2,10 +2,12 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
 from pyoverkiz.enums.ui import UIClass, UIWidget
+from pyoverkiz.models import Command
 from pyoverkiz.types import StateType as OverkizStateType
 
 from homeassistant.components.switch import (
@@ -14,11 +16,13 @@ from homeassistant.components.switch import (
     SwitchEntityDescription,
 )
 from homeassistant.const import EntityCategory, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 
 from . import OverkizDataConfigEntry
-from .const import IGNORED_OVERKIZ_DEVICES
+from .const import IGNORED_OVERKIZ_DEVICES, LOGGER
 from .entity import OverkizExecutableEntity
 
 
@@ -33,6 +37,9 @@ class OverkizSwitchDescription(SwitchEntityDescription):
     turn_off_args: OverkizStateType | list[OverkizStateType] | None = None
     # Limit a description that is looked up by state to devices with this widget
     widget: UIWidget | None = None
+    # Commands sent a while after the switch command, for states the device does
+    # not report by itself
+    refresh: tuple[OverkizCommand, ...] = ()
 
 
 SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
@@ -126,6 +133,15 @@ SUPPORTED_DEVICES = {
     description.key: description for description in SWITCH_DESCRIPTIONS
 }
 
+# The zone does not report its new target temperature and profile by itself, and
+# a refresh returns the previous values until the zone has worked them out again.
+REFRESH_DELAY = timedelta(seconds=60)
+ZONE_REFRESH_COMMANDS = (
+    OverkizCommand.REFRESH_TARGET_TEMPERATURE,
+    OverkizCommand.REFRESH_PASS_APC_HEATING_PROFILE,
+    OverkizCommand.REFRESH_PASS_APC_COOLING_PROFILE,
+)
+
 STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
     # AtlanticPassAPCHeatingAndCoolingZone
     OverkizSwitchDescription(
@@ -139,6 +155,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
             select_state(OverkizState.CORE_HEATING_ON_OFF) == OverkizCommandParam.ON
         ),
         entity_category=EntityCategory.CONFIG,
+        refresh=ZONE_REFRESH_COMMANDS,
     ),
     OverkizSwitchDescription(
         key=OverkizState.CORE_COOLING_ON_OFF,
@@ -151,6 +168,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
             select_state(OverkizState.CORE_COOLING_ON_OFF) == OverkizCommandParam.ON
         ),
         entity_category=EntityCategory.CONFIG,
+        refresh=ZONE_REFRESH_COMMANDS,
     ),
     OverkizSwitchDescription(
         key=OverkizState.CORE_DEROGATION_ON_OFF,
@@ -164,6 +182,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
         ),
         # The state also exists on other devices, where the switch is untested
         widget=UIWidget.ATLANTIC_PASS_APC_HEATING_AND_COOLING_ZONE,
+        refresh=ZONE_REFRESH_COMMANDS,
     ),
 ]
 
@@ -223,6 +242,7 @@ class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
     """Representation of an Overkiz Switch."""
 
     entity_description: OverkizSwitchDescription
+    _cancel_refresh: CALLBACK_TYPE | None = None
 
     @property
     @override
@@ -236,7 +256,7 @@ class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
-        await self.executor.async_execute_command(
+        await self._async_execute(
             self.entity_description.turn_on,
             self.entity_description.turn_on_args,
         )
@@ -244,7 +264,40 @@ class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
-        await self.executor.async_execute_command(
+        await self._async_execute(
             self.entity_description.turn_off,
             self.entity_description.turn_off_args,
         )
+
+    async def _async_execute(
+        self, command: str, args: OverkizStateType | list[OverkizStateType] | None
+    ) -> None:
+        """Send the command and plan the refresh commands of the description."""
+        await self.executor.async_execute_command(command, args)
+
+        if not self.entity_description.refresh:
+            return
+
+        if self._cancel_refresh:
+            self._cancel_refresh()
+        self._cancel_refresh = async_call_later(
+            self.hass, REFRESH_DELAY, self._async_refresh
+        )
+
+    async def _async_refresh(self, _: datetime) -> None:
+        """Ask the device for the states it does not report by itself."""
+        self._cancel_refresh = None
+        try:
+            await self.executor.async_execute_commands(
+                [Command(name=refresh) for refresh in self.entity_description.refresh]
+            )
+        except HomeAssistantError as err:
+            LOGGER.debug("Refresh for %s failed: %s", self.entity_id, err)
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel a planned refresh."""
+        if self._cancel_refresh:
+            self._cancel_refresh()
+            self._cancel_refresh = None
+        await super().async_will_remove_from_hass()
