@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pylint-homeassistant"
-version = "1.0.0"
+version = "0.0.0"
 license = "Apache-2.0"
 license-files = ["LICENSE.md"]
 description = "Pylint plugin for Home Assistant integration development."
