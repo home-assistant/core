@@ -119,6 +119,69 @@ async def test_migrate_region_identifier_entry(
     }
 
 
+async def test_migrate_region_identifier_entry_numeric_id(
+    hass: HomeAssistant,
+    mock_identifier_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test numeric identifier migration skips unchanged registry IDs."""
+    mock_identifier_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_identifier_entry,
+        unique_id="807111000",
+        version=1,
+    )
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_identifier_entry.entry_id,
+        identifiers={(DOMAIN, "807111000")},
+        entry_type=DeviceEntryType.SERVICE,
+        name="Test region",
+    )
+    entities = [
+        entity_registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"807111000-{sensor}",
+            config_entry=mock_identifier_entry,
+            device_id=device.id,
+        )
+        for sensor in (CURRENT_WARNING_SENSOR, ADVANCE_WARNING_SENSOR)
+    ]
+
+    api = MagicMock(warncell_id=807111000, warncell_name="Test region")
+    with (
+        patch(
+            "homeassistant.components.dwd_weather_warnings.DwdWeatherWarningsAPI",
+            return_value=api,
+        ),
+        patch(
+            "homeassistant.components.dwd_weather_warnings.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(mock_identifier_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_identifier_entry.version == 2
+    assert mock_identifier_entry.unique_id == "807111000"
+    assert mock_identifier_entry.title == "Test region"
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.identifiers == {(DOMAIN, "807111000")}
+    assert {
+        entity.unique_id
+        for entity in (
+            entity_registry.async_get(entity.entity_id) for entity in entities
+        )
+        if entity is not None
+    } == {
+        "807111000-current_warning_level",
+        "807111000-advance_warning_level",
+    }
+
+
 async def test_migrate_region_identifier_entry_api_unavailable(
     hass: HomeAssistant,
     mock_identifier_entry: MockConfigEntry,
