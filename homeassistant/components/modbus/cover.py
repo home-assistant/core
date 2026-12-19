@@ -1,5 +1,6 @@
 """Support for Modbus covers."""
 
+import logging
 from typing import Any, override
 
 from homeassistant.components.cover import CoverEntity, CoverEntityFeature, CoverState
@@ -23,6 +24,8 @@ from .const import (
 )
 from .entity import ModbusBaseEntity
 from .modbus import ModbusHub
+
+_LOGGER = logging.getLogger(__name__)
 
 PARALLEL_UPDATES = 1
 
@@ -102,6 +105,18 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
 
     def _set_attr_state(self, value: str | bool | int) -> None:
         """Convert received value to HA state."""
+        if value not in (
+            self._state_open,
+            self._state_closed,
+            self._state_opening,
+            self._state_closing,
+        ):
+            _LOGGER.debug(
+                "%s: status value %s matches no configured state, keeping the previous state",
+                self.entity_id,
+                value,
+            )
+            return
         self._attr_is_opening = value == self._state_opening
         self._attr_is_closing = value == self._state_closing
         self._attr_is_closed = value == self._state_closed
