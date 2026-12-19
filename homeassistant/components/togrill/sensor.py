@@ -114,6 +114,7 @@ ENTITY_DESCRIPTIONS = (
 
 
 PHASE_STATES = {
+    Phase.COLLECTING: "collecting",
     Phase.STEADY: "steady",
     Phase.COOLING: "cooling",
     Phase.WARMING_UP: "warming_up",

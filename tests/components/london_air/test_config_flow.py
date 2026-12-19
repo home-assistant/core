@@ -231,3 +231,50 @@ async def test_reconfigure_removes_dropped_location_device(
     )
     assert merton_device is not None
     assert len(er.async_entries_for_device(entity_registry, merton_device.id)) == 1
+
+
+async def test_reconfigure_dropped_location_without_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_london_air_client: AsyncMock,
+    london_air_data: LondonAirData,
+) -> None:
+    """Test reconfigure succeeds when the dropped location has no device."""
+    mock_london_air_client.async_update.return_value = london_air_data
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_LOCATIONS: ["Merton", "Barnet"]},
+        title="London Air",
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Simulate the dropped location's device no longer existing
+    barnet_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "Barnet"), entry.entry_id
+    )
+    assert barnet_device is not None
+    device_registry.async_remove_device(barnet_device.id)
+    await hass.async_block_till_done()
+
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_LOCATIONS: ["Merton"]},
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_LOCATIONS: ["Merton"]}
+    await hass.async_block_till_done()
+
+    merton_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "Merton"), entry.entry_id
+    )
+    assert merton_device is not None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "Barnet"), entry.entry_id
+        )
+        is None
+    )
