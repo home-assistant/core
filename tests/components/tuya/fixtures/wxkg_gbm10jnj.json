@@ -18,31 +18,19 @@
     "switch1_value": {
       "type": "Enum",
       "value": {
-        "range": [
-          "single_click",
-          "double_click",
-          "long_press"
-        ]
+        "range": ["single_click", "double_click", "long_press"]
       }
     },
     "switch_mode2": {
       "type": "Enum",
       "value": {
-        "range": [
-          "click",
-          "double_click",
-          "press"
-        ]
+        "range": ["click", "double_click", "press"]
       }
     },
     "switch_mode3": {
       "type": "Enum",
       "value": {
-        "range": [
-          "click",
-          "double_click",
-          "press"
-        ]
+        "range": ["click", "double_click", "press"]
       }
     },
     "battery_percentage": {
