@@ -24,6 +24,7 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
@@ -411,48 +412,31 @@ class TibberFetchPriceCoordinator(TibberCoordinator[dict[str, tibber.TibberHome]
 
         now = dt_util.now()
         today_start = dt_util.start_of_local_day(now)
-        today_end = today_start + timedelta(days=1)
-        tomorrow_start = today_end
-        tomorrow_end = tomorrow_start + timedelta(days=1)
-
-        def _has_prices_today(home: tibber.TibberHome) -> bool:
-            """Return True if the home has any prices today."""
-            for start in home.price_total:
-                start_dt = dt_util.as_local(datetime.fromisoformat(str(start)))
-                if today_start <= start_dt < today_end:
-                    return True
-            return False
-
-        def _has_prices_tomorrow(home: tibber.TibberHome) -> bool:
-            """Return True if the home has any prices tomorrow."""
-            for start in home.price_total:
-                start_dt = dt_util.as_local(datetime.fromisoformat(str(start)))
-                if tomorrow_start <= start_dt < tomorrow_end:
-                    return True
-            return False
+        today = today_start.date()
+        tomorrow = today + timedelta(days=1)
 
         def _needs_update(home: tibber.TibberHome) -> bool:
             """Return True if the home needs to be updated."""
-            if not _has_prices_today(home):
+            days = {dt_util.as_local(interval.start).date() for interval in home.prices}
+            if today not in days:
                 return True
-            if _has_prices_tomorrow(home):
+            if tomorrow in days:
                 return False
-            if now >= today_start + timedelta(
+            return now >= today_start + timedelta(
                 seconds=self._tomorrow_price_poll_threshold_seconds
-            ):
-                return True
-            return False
+            )
 
         self.update_interval = timedelta(seconds=random.uniform(60, 60 * 10))
 
         try:
             await asyncio.gather(
-                *(
-                    home.update_info_and_price_info()
-                    for home in active_homes
-                    if _needs_update(home)
-                )
+                *(home.update_prices() for home in active_homes if _needs_update(home))
             )
+        except tibber.InsufficientScopeError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="data_api_reauth_required",
+            ) from err
         except tibber.exceptions.RateLimitExceededError as err:
             raise UpdateFailed(
                 f"Rate limit exceeded, retry after {err.retry_after} seconds",

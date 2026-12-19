@@ -13,6 +13,7 @@ type TibberConfigEntry = ConfigEntry[TibberRuntimeData]
 AUTH_IMPLEMENTATION = "auth_implementation"
 DOMAIN = "tibber"
 MANUFACTURER = "Tibber"
+DATA_API_PRICES_SCOPE = "data-api-prices-read"
 DATA_API_DEFAULT_SCOPES = [
     "openid",
     "profile",
@@ -26,5 +27,5 @@ DATA_API_DEFAULT_SCOPES = [
     "data-api-vehicles-read",
     "data-api-inverters-read",
     "data-api-meters-read",
-    "data-api-prices-read",
+    DATA_API_PRICES_SCOPE,
 ]
