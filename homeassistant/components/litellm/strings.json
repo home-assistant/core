@@ -81,7 +81,7 @@
             "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
             "model": "The model to use for the conversation agent",
             "prompt": "Instruct how the LLM should respond. This can be a template.",
-            "reasoning_effort": "How much the model reasons before it answers. Leave empty to use the proxy default.",
+            "reasoning_effort": "How much the model reasons before it answers. Select Proxy default to let the proxy choose.",
             "web_search": "Let the model search the web. The LiteLLM proxy runs the search server-side, so it needs a search tool configured and the `websearch_interception` callback enabled."
           },
           "description": "Configure the conversation agent"
