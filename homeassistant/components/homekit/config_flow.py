@@ -11,8 +11,10 @@ from typing import Any, Final, TypedDict, override
 import probatio
 
 from homeassistant.components import device_automation
+from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
 from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.event import DOMAIN as EVENT_DOMAIN
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.media_player import DOMAIN as MEDIA_PLAYER_DOMAIN
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
@@ -50,6 +52,7 @@ from .const import (
     CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
     CONF_HOMEKIT_MODE,
+    CONF_LINKED_MOTION_SENSOR,
     CONF_SUPPORT_AUDIO,
     CONF_VIDEO_CODEC,
     DEFAULT_CONFIG_FLOW_PORT,
@@ -571,6 +574,12 @@ class OptionsFlowHandler(OptionsFlow):
                 else:
                     entity_config.pop(CONF_CAMERA_MODE, None)
 
+                if hk_options[CONF_HOMEKIT_MODE] == HOMEKIT_MODE_ACCESSORY:
+                    if motion_sensor := user_input.get(CONF_LINKED_MOTION_SENSOR):
+                        entity_config[CONF_LINKED_MOTION_SENSOR] = motion_sensor
+                    else:
+                        entity_config.pop(CONF_LINKED_MOTION_SENSOR, None)
+
                 if not entity_config:
                     all_entity_config.pop(entity_id)
 
@@ -611,7 +620,21 @@ class OptionsFlowHandler(OptionsFlow):
                     )
                 )
             )
+            motion_sensor = all_entity_config.get(self.included_cameras[0], {}).get(
+                CONF_LINKED_MOTION_SENSOR
+            )
+            schema[probatio.Optional(CONF_LINKED_MOTION_SENSOR)] = (
+                selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=[BINARY_SENSOR_DOMAIN, EVENT_DOMAIN]
+                    )
+                )
+            )
         data_schema = probatio.Schema(schema)
+        if hk_options[CONF_HOMEKIT_MODE] == HOMEKIT_MODE_ACCESSORY and motion_sensor:
+            data_schema = self.add_suggested_values_to_schema(
+                data_schema, {CONF_LINKED_MOTION_SENSOR: motion_sensor}
+            )
         return self.async_show_form(step_id="cameras", data_schema=data_schema)
 
     async def async_step_accessory(

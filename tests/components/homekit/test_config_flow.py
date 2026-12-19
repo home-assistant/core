@@ -847,6 +847,9 @@ async def test_options_flow_include_mode_with_cameras(hass: HomeAssistant) -> No
     assert result2["step_id"] == "cameras"
     # Bridged cameras cannot record to HomeKit Secure Video.
     assert "camera_mode" not in {str(key) for key in result2["data_schema"].schema}
+    assert "linked_motion_sensor" not in {
+        str(key) for key in result2["data_schema"].schema
+    }
 
     result3 = await hass.config_entries.options.async_configure(
         result2["flow_id"],
@@ -1002,6 +1005,43 @@ async def test_options_flow_with_camera_secure_video(hass: HomeAssistant) -> Non
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options["entity_config"] == {}
+
+
+async def test_options_flow_with_camera_linked_motion_sensor(
+    hass: HomeAssistant,
+) -> None:
+    """Test selecting, changing and clearing a camera's linked motion sensor."""
+    config_entry = _mock_config_entry_with_options_populated()
+    config_entry.add_to_hass(hass)
+    hass.states.async_set("camera.front", "idle")
+    hass.states.async_set("binary_sensor.motion", "off")
+    hass.states.async_set("event.motion", "unknown")
+
+    for motion_sensor in ("binary_sensor.motion", "event.motion"):
+        result = await _async_options_flow_to_cameras(hass, config_entry)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                "camera_mode": "secure_video",
+                "linked_motion_sensor": motion_sensor,
+            },
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert config_entry.options["entity_config"] == {
+            "camera.front": {
+                "camera_mode": "secure_video",
+                "linked_motion_sensor": motion_sensor,
+            }
+        }
+
+    result = await _async_options_flow_to_cameras(hass, config_entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], user_input={"camera_mode": "secure_video"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options["entity_config"] == {
+        "camera.front": {"camera_mode": "secure_video"}
+    }
 
 
 async def test_options_flow_with_camera_audio(hass: HomeAssistant) -> None:
