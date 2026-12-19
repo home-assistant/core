@@ -5,11 +5,17 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from tibber import LiveMeasurement, RealTimeConsumptionDisabledError
+from tibber import (
+    InsufficientScopeError,
+    InvalidLoginError,
+    LiveMeasurement,
+    RealTimeConsumptionDisabledError,
+)
 from tibber.data_api import PriceDetails, PriceInterval
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.tibber.const import DATA_API_PRICES_SCOPE, DOMAIN
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
@@ -72,10 +78,6 @@ async def test_realtime_error_recovery(
     assert state is not None
     assert state.state == "200"
 
-    on_update(LiveMeasurement(device_id="other", power=750))
-    await hass.async_block_till_done()
-    assert hass.states.get(RT_POWER_ENTITY_ID).state == "200"
-
     caplog.clear()
     on_error(TimeoutError("Realtime measurement failed"))
     await hass.async_block_till_done()
@@ -89,6 +91,91 @@ async def test_realtime_error_recovery(
     state = hass.states.get(RT_POWER_ENTITY_ID)
     assert state is not None
     assert state.state == "200"
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_realtime_follows_the_meter_the_library_streams(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+) -> None:
+    """One meter is streamed per home, and a meter that replaces it updates the same sensors."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    subscribe = realtime_home.rt_subscribe.call_args
+    assert subscribe.kwargs["max_devices"] == 1
+
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
+    await hass.async_block_till_done()
+    subscribe.args[0](LiveMeasurement(device_id="replacement", power=750))
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
+    assert state.state == "750"
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("error", "times", "expected_flow_sources"),
+    [
+        pytest.param(
+            InsufficientScopeError(403, "Forbidden"),
+            1,
+            [SOURCE_REAUTH],
+            id="missing_scope",
+        ),
+        pytest.param(
+            InvalidLoginError(401, "Invalid token"),
+            2,
+            [SOURCE_REAUTH],
+            id="repeated_invalid_login",
+        ),
+        pytest.param(
+            InvalidLoginError(401, "Invalid token"), 1, [], id="first_invalid_login"
+        ),
+        pytest.param(TimeoutError(), 2, [], id="timeout"),
+    ],
+)
+async def test_realtime_auth_error_starts_reauth(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+    error: Exception,
+    times: int,
+    expected_flow_sources: list[str],
+) -> None:
+    """A live stream that the token can't open asks the user to reauthenticate."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_error = realtime_home.rt_subscribe.call_args.kwargs["on_error"]
+
+    for _ in range(times):
+        on_error(error)
+    await hass.async_block_till_done()
+
+    assert [
+        flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
+    ] == expected_flow_sources
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_realtime_invalid_login_after_measurement_is_a_first_one(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+) -> None:
+    """A measurement between two rejected tokens shows that the first one was refreshed."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    subscribe = realtime_home.rt_subscribe.call_args
+    on_error = subscribe.kwargs["on_error"]
+
+    on_error(InvalidLoginError(401, "Invalid token"))
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
+    on_error(InvalidLoginError(401, "Invalid token"))
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
