@@ -23,13 +23,13 @@
       "reconfigure": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
-          "headers": "Custom HTTP headers",
+          "headers": "[%key:component::litellm::config::step::user::data::headers%]",
           "url": "[%key:common::config_flow::data::url%]"
         },
         "data_description": {
-          "api_key": "The LiteLLM API key or virtual key to use for the proxy.",
-          "headers": "Optional HTTP headers sent with every request to the proxy. Use them to identify Home Assistant or the user to the proxy or to a usage tracking service.",
-          "url": "The base URL of your LiteLLM proxy, including the host and port"
+          "api_key": "[%key:component::litellm::config::step::reauth_confirm::data_description::api_key%]",
+          "headers": "[%key:component::litellm::config::step::user::data_description::headers%]",
+          "url": "[%key:component::litellm::config::step::user::data_description::url%]"
         },
         "description": "Update the connection to your LiteLLM proxy."
       },
