@@ -136,7 +136,7 @@ async def test_unknown_alert_type_logged_once(
 ) -> None:
     """Test an unknown alert type is logged once, not at every refresh."""
     mock_tcl_client.get_tcl_alerts.return_value = [
-        replace(MOCK_TCL_ALERTS[0], ligne_com="OTHER", **alert_changes)
+        replace(MOCK_TCL_ALERTS[0], ligne_cli="OTHER", **alert_changes)
     ]
     mock_line_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_line_config_entry.entry_id)
