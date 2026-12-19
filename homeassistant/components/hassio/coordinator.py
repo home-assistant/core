@@ -66,11 +66,9 @@ from .const import (
     ATTR_HEALTHY,
     ATTR_REPOSITORIES,
     ATTR_SLUG,
-    ATTR_STARTUP,
     ATTR_SUPPORTED,
     ATTR_UNHEALTHY_REASONS,
     ATTR_UNSUPPORTED_REASONS,
-    ATTR_UPDATE_KEY,
     ATTR_WS_EVENT,
     CONTAINER_STATS,
     CORE_CONTAINER,
@@ -95,7 +93,6 @@ from .const import (
     EVENT_JOB,
     EVENT_STORE_RELOADED,
     EVENT_SUPERVISOR_EVENT,
-    EVENT_SUPERVISOR_UPDATE,
     EVENT_SUPPORTED_CHANGED,
     EXTRA_PLACEHOLDERS,
     HASSIO_ADDON_UPDATE_INTERVAL,
@@ -121,10 +118,9 @@ from .const import (
     PLACEHOLDER_KEY_REASON,
     PLACEHOLDER_KEY_REFERENCE,
     REQUEST_REFRESH_DELAY,
-    STARTUP_COMPLETE,
+    SIGNAL_SUPERVISOR_RESTARTED,
     SUPERVISOR_CONTAINER,
     SUPERVISOR_JOBS_UPDATE_INTERVAL,
-    UPDATE_KEY_SUPERVISOR,
     SupervisorEntityModel,
 )
 from .exceptions import HassioNotReadyError
@@ -261,6 +257,11 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
         self._dispatcher_disconnect: Callable[[], None] | None = (
             async_dispatcher_connect(
                 self.hass, EVENT_SUPERVISOR_EVENT, self._supervisor_events_to_issues
+            )
+        )
+        config_entry.async_on_unload(
+            async_dispatcher_connect(
+                hass, SIGNAL_SUPERVISOR_RESTARTED, self.async_refresh
             )
         )
         # Keep polling active even if initial refresh fails so coordinator can recover.
@@ -572,14 +573,6 @@ class SupervisorIssuesCoordinator(DataUpdateCoordinator[SupervisorIssuesData]):
         if ATTR_WS_EVENT not in event:
             return
 
-        if (
-            event[ATTR_WS_EVENT] == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_refresh())
-            return
-
         previous_data = self.data_or_none or SupervisorIssuesData(set(), set(), {})
 
         if event[ATTR_WS_EVENT] == EVENT_HEALTH_CHANGED:
@@ -807,17 +800,7 @@ class SupervisorJobsCoordinator(DataUpdateCoordinator[dict[UUID, Job]]):
     @callback
     def _supervisor_events_to_jobs(self, event: dict[str, Any]) -> None:
         """Update job data cache from supervisor events."""
-        if ATTR_WS_EVENT not in event:
-            return
-
-        if (
-            event[ATTR_WS_EVENT] == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
-
-        elif event[ATTR_WS_EVENT] == EVENT_JOB:
+        if event.get(ATTR_WS_EVENT) == EVENT_JOB:
             job = Job.from_dict(event[ATTR_DATA] | {"child_jobs": []})
             previous_jobs = self.data or {}
             updated_jobs = {**previous_jobs, job.uuid: job}
@@ -1662,19 +1645,11 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.dev_reg = dev_reg
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
-        self._dispatcher_disconnect = async_dispatcher_connect(
-            hass, EVENT_SUPERVISOR_EVENT, self._supervisor_event
-        )
 
-    @callback
-    def _supervisor_event(self, event: dict[str, Any]) -> None:
-        """Refresh coordinator data when Supervisor restarts after an update."""
-        if (
-            event.get(ATTR_WS_EVENT) == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
-        ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+    async def async_refresh_after_supervisor_restart(self) -> None:
+        """Refresh Supervisor data without reloading available updates."""
+        async with self._debounced_refresh.async_lock():
+            await super()._async_refresh(log_failures=True)
 
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:
@@ -1832,9 +1807,3 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         await super()._async_refresh(
             log_failures, raise_on_auth_failed, scheduled, raise_on_entry_error
         )
-
-    @override
-    async def async_shutdown(self) -> None:
-        """Shut down and clean up when config entry unloaded."""
-        await super().async_shutdown()
-        self._dispatcher_disconnect()
