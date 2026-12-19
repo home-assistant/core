@@ -134,10 +134,12 @@ def _async_migrate_unique_id(
         assert entity_entry is not None
     if entity_entry.config_entry_id not in (None, entry.entry_id):
         return
+    new_unique_id = f"{server_id}_{device_id}"
+    # A downgrade and upgrade can leave a media player with each unique ID
+    if entity_registry.async_get_entity_id(MEDIA_PLAYER_DOMAIN, DOMAIN, new_unique_id):
+        return
     entity_registry.async_update_entity(
-        entity_id,
-        config_entry_id=entry.entry_id,
-        new_unique_id=f"{server_id}_{device_id}",
+        entity_id, config_entry_id=entry.entry_id, new_unique_id=new_unique_id
     )
 
 
