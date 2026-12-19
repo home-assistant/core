@@ -2,11 +2,11 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from aiohttp import ClientConnectorError, ServerDisconnectedError
+from aiohttp import ClientConnectorError, ClientError, ServerDisconnectedError
 from pyoverkiz.client import OverkizClient
 from pyoverkiz.enums import EventName, ExecutionState, Protocol
 from pyoverkiz.exceptions import (
@@ -44,6 +44,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.decorator import Registry
 
 from .const import (
@@ -57,6 +58,9 @@ from .const import (
 
 if TYPE_CHECKING:
     from . import OverkizDataConfigEntry
+
+# The cloud sometimes rejects valid credentials; retry for this long before reauth
+AUTH_RETRY_WINDOW = timedelta(minutes=15)
 
 # Events are a discriminated union; each handler narrows to its own subtype.
 EVENT_HANDLERS: Registry[
@@ -111,6 +115,10 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.areas = self._places_to_area(places) if places else None
         self._default_update_interval = UPDATE_INTERVAL
         self.reload_requested = False
+        self._auth_failed_since: datetime | None = None
+        # Set once a rejected login works again, until the devices are fetched.
+        self._resync_pending = False
+        self._refreshed_once = False
 
         self.is_stateless = all(
             device.identifier.protocol in (Protocol.RTS, Protocol.INTERNAL)
@@ -122,13 +130,37 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     @override
     async def _async_update_data(self) -> dict[str, Device]:
         """Fetch Overkiz data via event listener."""
+        if self._resync_pending:
+            try:
+                return await self._async_resync()
+            except (BadCredentialsError, NotAuthenticatedError) as exception:
+                return await self._async_retry_or_reauth(exception)
+            except OAuth2TokenRequestReauthError as exception:
+                raise ConfigEntryAuthFailed("Invalid authentication.") from exception
+            except TooManyRequestsError as exception:
+                raise UpdateFailed(
+                    "Too many requests, try again later.",
+                    retry_after=max(
+                        RATE_LIMIT_RETRY_AFTER, self._default_update_interval
+                    ).total_seconds(),
+                ) from exception
+            except (
+                MaintenanceError,
+                ServiceUnavailableError,
+                SomfyServiceError,
+                TimeoutError,
+                ClientError,
+            ) as exception:
+                raise UpdateFailed(
+                    "Failed to refresh the devices, retrying.",
+                    retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
+                ) from exception
+
         try:
             events = await self.client.fetch_events()
-        except (
-            BadCredentialsError,
-            NotAuthenticatedError,
-            OAuth2TokenRequestReauthError,
-        ) as exception:
+        except (BadCredentialsError, NotAuthenticatedError) as exception:
+            return await self._async_retry_or_reauth(exception)
+        except OAuth2TokenRequestReauthError as exception:
             raise ConfigEntryAuthFailed("Invalid authentication.") from exception
         except OAuth2TokenRequestError as exception:
             raise UpdateFailed("Failed to refresh OAuth2 token.") from exception
@@ -170,6 +202,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             except TooManyRequestsError as exception:
                 raise UpdateFailed("Too many requests, try again later.") from exception
 
+            self._auth_failed_since = None
+            self._refreshed_once = True
             return self.devices
 
         self.reload_requested = False
@@ -182,11 +216,102 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
+        self._auth_failed_since = None
+        self._refreshed_once = True
+
         # Restore the default update interval if no executions are pending
         if not self.executions:
             self.update_interval = self._default_update_interval
 
         return self.devices
+
+    async def _async_retry_or_reauth(self, exception: Exception) -> dict[str, Device]:
+        """Retry a rejected login for a while before asking for new credentials.
+
+        The cloud sometimes answers "bad credentials" for valid ones, so log in
+        again and only start the reauth flow when it keeps failing.
+        """
+        # Setup and its retries build a new coordinator each time, so only retry
+        # once a refresh has worked, otherwise the window would never elapse.
+        if not self._refreshed_once:
+            raise ConfigEntryAuthFailed("Invalid authentication.") from exception
+
+        now = dt_util.utcnow()
+        if self._auth_failed_since is None:
+            self._auth_failed_since = now
+        if now - self._auth_failed_since >= AUTH_RETRY_WINDOW:
+            raise ConfigEntryAuthFailed("Invalid authentication.") from exception
+
+        # Retry on its own schedule: an all-assumed-state hub polls hourly, which
+        # would leave the entities unavailable and overrun the window.
+        retry_after = RATE_LIMIT_RETRY_AFTER
+        try:
+            await self.client.login()
+            self._resync_pending = True
+            return await self._async_resync()
+        except OAuth2TokenRequestReauthError as err:
+            raise ConfigEntryAuthFailed("Invalid authentication.") from err
+        except TooManyRequestsError:
+            LOGGER.debug("Login rate limited, retrying", exc_info=True)
+            retry_after = max(RATE_LIMIT_RETRY_AFTER, self._default_update_interval)
+        except (
+            BadCredentialsError,
+            NotAuthenticatedError,
+            MaintenanceError,
+            ServiceUnavailableError,
+            SomfyServiceError,
+            TimeoutError,
+            ClientError,
+        ):
+            LOGGER.debug("Login still failing, retrying", exc_info=True)
+        raise UpdateFailed(
+            "Invalid authentication, retrying.",
+            retry_after=retry_after.total_seconds(),
+        ) from exception
+
+    async def _async_resync(self) -> dict[str, Device]:
+        """Catch up on the events missed while the login was rejected."""
+        # Executions started while the devices are fetched are still tracked.
+        missed_executions = set(self.executions)
+        devices = await self._get_devices()
+
+        reload = bool(devices.keys() - self.setup_device_urls)
+        returned_bases = {url.split("#", maxsplit=1)[0] for url in devices}
+        for device_url in self.devices.keys() - devices.keys():
+            if device_url.split("#", maxsplit=1)[0] in returned_bases:
+                # Only a subdevice is gone: its physical device stays, so keep
+                # the entry for its entities until the reload sets them up again.
+                devices[device_url] = self.devices[device_url]
+                reload = True
+            else:
+                self.async_remove_device(device_url)
+        if reload:
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+
+        self.devices = devices
+        for exec_id in missed_executions:
+            self.executions.pop(exec_id, None)
+        if not self.executions:
+            self.update_interval = self._default_update_interval
+
+        self._resync_pending = False
+        self._auth_failed_since = None
+        self._refreshed_once = True
+        return self.devices
+
+    @callback
+    def async_remove_device(self, device_url: str) -> None:
+        """Remove a device the hub no longer has, with its registry entry."""
+        self.setup_device_urls.discard(device_url)
+        base_device_url = device_url.split("#", maxsplit=1)[0]
+        registry = dr.async_get(self.hass)
+
+        if registered_device := registry.async_get_device_by_identifier(
+            (DOMAIN, base_device_url), self.config_entry.entry_id
+        ):
+            registry.async_remove_device(registered_device.id)
+
+        self.devices.pop(device_url, None)
 
     async def _get_devices(self) -> dict[str, Device]:
         """Fetch devices."""
@@ -312,17 +437,7 @@ async def on_device_removed(
     coordinator: OverkizDataUpdateCoordinator, event: DeviceRemovedEvent
 ) -> None:
     """Handle device removed event."""
-    coordinator.setup_device_urls.discard(event.device_url)
-    base_device_url = event.device_url.split("#")[0]
-    registry = dr.async_get(coordinator.hass)
-
-    if registered_device := registry.async_get_device_by_identifier(
-        (DOMAIN, base_device_url), coordinator.config_entry.entry_id
-    ):
-        registry.async_remove_device(registered_device.id)
-
-    if event.device_url in coordinator.devices:
-        del coordinator.devices[event.device_url]
+    coordinator.async_remove_device(event.device_url)
 
 
 @EVENT_HANDLERS.register(EventName.EXECUTION_REGISTERED)

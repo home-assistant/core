@@ -2,12 +2,13 @@
 
 from datetime import timedelta
 import logging
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientConnectorError, ServerDisconnectedError
 from freezegun.api import FrozenDateTimeFactory
 from pyoverkiz.enums import ExecutionState, OverkizState, Server
 from pyoverkiz.exceptions import (
+    BadCredentialsError,
     InvalidEventListenerIdError,
     MaintenanceError,
     ServiceUnavailableError,
@@ -32,9 +33,11 @@ from homeassistant.components.overkiz.const import (
     UPDATE_INTERVAL_EXECUTION,
     UPDATE_INTERVAL_SAUTER_SMART_CONTROL,
 )
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.overkiz.coordinator import AUTH_RETRY_WINDOW
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import OAuth2TokenRequestReauthError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import DEFAULT_SETUP_FIXTURE
@@ -160,6 +163,396 @@ async def test_transient_error_is_retried(
     await hass.async_block_till_done()
 
     assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == initial_state.state
+
+
+async def test_rejected_credentials_are_retried_before_reauth(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Rejected credentials are retried every minute, then the entities recover."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    initial_state = hass.states.get(TEMPERATURE_SENSOR.entity_id)
+    mock_client.login.reset_mock()
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = BadCredentialsError("Bad credentials")
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == STATE_UNAVAILABLE
+    assert mock_client.login.await_count == 1
+    assert not hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.login.side_effect = None
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == initial_state.state
+    assert not hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+
+async def test_rejected_credentials_at_setup_start_reauth_immediately(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Credentials rejected during setup are not retried."""
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+
+    entry = await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+
+@pytest.mark.parametrize(
+    "login_error",
+    [
+        TooManyRequestsError("Too many requests"),
+        MaintenanceError("Maintenance"),
+        ServiceUnavailableError("Service unavailable"),
+        SomfyServiceError("Somfy service error"),
+    ],
+)
+async def test_failed_relogin_keeps_the_retry_delay(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    login_error: Exception,
+) -> None:
+    """A relogin failing on the cloud side does not bring back the normal rate."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = login_error
+    mock_client.fetch_events.reset_mock()
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 1
+
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 1
+
+    freezer.tick(RATE_LIMIT_RETRY_AFTER - UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 2
+
+
+async def test_successful_relogin_refreshes_devices_and_executions(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """After a relogin, missed events don't leave executions pending forever."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+    assert hass.states.get(SHUTTER.entity_id).state == CoverState.OPENING
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # The relogin worked: the devices are fetched again and the execution whose
+    # end was missed is dropped, so polling is back to the default interval.
+    assert mock_client.get_devices.await_count == 1
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.fetch_events.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 0
+
+    freezer.tick(UPDATE_INTERVAL - UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.fetch_events.await_count == 1
+
+
+async def test_failed_device_refresh_after_relogin_is_retried(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The devices are fetched again before resuming events after a relogin."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = ServiceUnavailableError("Unavailable")
+    mock_client.get_devices.reset_mock()
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.get_devices.await_count == 1
+
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.get_devices.side_effect = mock_client._async_get_devices
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.get_devices.await_count == 2
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+
+
+async def test_device_removed_during_auth_outage(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A device removed while the login was rejected is removed on relogin."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
+    base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
+    remaining = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url.split("#", maxsplit=1)[0] != base_device_url
+    ]
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = None
+    mock_client.get_devices.return_value = remaining
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device_id) is None
+    assert entity_registry.async_get(TEMPERATURE_SENSOR.entity_id) is None
+
+
+async def test_subdevice_removed_during_auth_outage_reloads(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """A missing subdevice keeps the shared physical device and reloads."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
+    base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
+    siblings = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url.split("#", maxsplit=1)[0] == base_device_url
+        and device.device_url != TEMPERATURE_SENSOR.device_url
+    ]
+    assert siblings
+    remaining = [
+        device
+        for device in mock_client.setup.devices
+        if device.device_url != TEMPERATURE_SENSOR.device_url
+    ]
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = None
+    mock_client.get_devices.return_value = remaining
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert device_registry.async_get(device_id) is not None
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id) is not None
+    mock_reload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("error", "reauth"),
+    [
+        (BadCredentialsError("Bad credentials"), False),
+        (TooManyRequestsError("Too many requests"), False),
+        (TimeoutError, False),
+        (OAuth2TokenRequestReauthError(request_info=MagicMock(), domain=DOMAIN), True),
+    ],
+)
+async def test_pending_device_refresh_errors(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+    reauth: bool,
+) -> None:
+    """A pending device refresh that fails again retries or starts reauth."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = ServiceUnavailableError("Unavailable")
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_client.get_devices.side_effect = error
+    mock_client.get_devices.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.get_devices.await_count >= 1
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id).state == STATE_UNAVAILABLE
+    assert (
+        bool(
+            hass.config_entries.flow.async_progress_by_handler(
+                DOMAIN, match_context={"source": SOURCE_REAUTH}
+            )
+        )
+        is reauth
+    )
+
+
+async def test_execution_started_during_resync_is_kept(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Only the executions from before the relogin are dropped."""
+    await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+
+    async def open_garage_while_fetching(refresh: bool = False) -> list:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: GARAGE.entity_id},
+            blocking=True,
+        )
+        return mock_client.setup.devices
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = open_garage_while_fetching
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+    assert hass.states.get(GARAGE.entity_id).state == CoverState.OPENING
+
+
+async def test_relogin_reauth_error_starts_reauth(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A permanent token failure during the relogin starts reauth at once."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = OAuth2TokenRequestReauthError(
+        request_info=MagicMock(), domain=DOMAIN
+    )
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+
+async def test_rejected_credentials_retry_independently_of_slow_polling(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A hub polled hourly still retries rejected credentials every minute."""
+    await setup_overkiz_integration(fixture=RTS_SHUTTER.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = BadCredentialsError("Bad credentials")
+    freezer.tick(UPDATE_INTERVAL_ALL_ASSUMED_STATE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_client.login.side_effect = None
+    mock_client.fetch_events.side_effect = None
+    mock_client.fetch_events.return_value = []
+    mock_client.fetch_events.reset_mock()
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.fetch_events.await_count == 1
+
+
+async def test_persistently_rejected_credentials_start_reauth(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Reauth only starts once the credentials were rejected for the whole window."""
+    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.login.side_effect = BadCredentialsError("Bad credentials")
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for _ in range(int(AUTH_RETRY_WINDOW / RATE_LIMIT_RETRY_AFTER) - 1):
+        freezer.tick(RATE_LIMIT_RETRY_AFTER)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert not hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
+
+    freezer.tick(RATE_LIMIT_RETRY_AFTER)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress_by_handler(
+        DOMAIN, match_context={"source": SOURCE_REAUTH}
+    )
 
 
 async def test_rate_limit_delays_next_refresh(
