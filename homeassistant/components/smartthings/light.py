@@ -19,7 +19,6 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
     LightServiceArgument,
-    brightness_supported,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -179,7 +178,9 @@ class SmartThingsLight(SmartThingsEntity, LightEntity, RestoreEntity):
             await asyncio.gather(*tasks)
 
         # Switch/brightness/transition
-        if LightServiceArgument.BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs and self.supports_capability(
+            Capability.SWITCH_LEVEL
+        ):
             await self.async_set_level(
                 kwargs[LightServiceArgument.BRIGHTNESS],
                 kwargs.get(LightServiceArgument.TRANSITION, 0),
@@ -194,7 +195,9 @@ class SmartThingsLight(SmartThingsEntity, LightEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         # Switch/transition
-        if LightServiceArgument.TRANSITION in kwargs:
+        if LightServiceArgument.TRANSITION in kwargs and self.supports_capability(
+            Capability.SWITCH_LEVEL
+        ):
             await self.async_set_level(0, int(kwargs[LightServiceArgument.TRANSITION]))
         else:
             await self.execute_device_command(
@@ -206,7 +209,7 @@ class SmartThingsLight(SmartThingsEntity, LightEntity, RestoreEntity):
     def _update_attr(self) -> None:
         """Update entity attributes when the device status has changed."""
         # Brightness and transition
-        if brightness_supported(self._attr_supported_color_modes):
+        if self.supports_capability(Capability.SWITCH_LEVEL):
             if (
                 brightness := self.get_attribute_value(
                     Capability.SWITCH_LEVEL, Attribute.LEVEL
