@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_PORT, LOGGER, UPDATE_INTERVAL
+from .const import DEFAULT_PORT, DOMAIN, LOGGER, UPDATE_INTERVAL
 
 type FullyKioskConfigEntry = ConfigEntry[FullyKioskDataUpdateCoordinator]
 
@@ -54,4 +54,6 @@ class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 result[0]["settings"] = result[1]
                 return cast(dict[str, Any], result[0])
         except FullyKioskError as error:
-            raise UpdateFailed(error) from error
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="update_failed"
+            ) from error
