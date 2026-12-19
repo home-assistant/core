@@ -599,6 +599,8 @@ class EsphomeEntity(EsphomeBaseEntity, Generic[_InfoT, _StateT]):  # noqa: UP046
         This method can be overridden in child classes to know
         when the static info changes.
         """
+        # Features can depend on the API version, which changes on reconnect
+        self._on_entry_data_changed()
         device_info = self._entry_data.device_info
         if TYPE_CHECKING:
             static_info = cast(_InfoT, static_info)
