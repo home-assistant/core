@@ -252,6 +252,7 @@ async def test_device_fetch_error(
 
 async def test_cleanup_device_registry_keeps_device_with_foreign_identifier(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test cleanup keeps a device that also carries another integration's identifier."""
@@ -260,7 +261,6 @@ async def test_cleanup_device_registry_keeps_device_with_foreign_identifier(
     # ("Can't link device to unknown config entry").
     mock_config_entry.add_to_hass(hass)
 
-    device_registry = dr.async_get(hass)
     kept_device = device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
         identifiers={(DOMAIN, "test_device"), ("device_linker", "dryer")},
