@@ -112,6 +112,17 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
             raise UpdateFailed(f"Error during Tado setup: {err}") from err
 
+        # Some accounts return zones without a "type" key (e.g. Tado X
+        # thermostats connected through a Bridge X). Assume such zones are
+        # heating zones so setup does not fail with KeyError; the per-zone
+        # capabilities still determine the actual climate behavior.
+        for zone in self.zones:
+            if "type" not in zone:
+                _LOGGER.debug(
+                    "Zone %s has no type, assuming heating zone", zone.get("id")
+                )
+                zone["type"] = TYPE_HEATING
+
         tado_home = tado_home_call["homes"][0]
         # /me usually has no generation, but Tado X homes return rooms
         # (roomId) instead of zones.

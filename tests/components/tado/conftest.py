@@ -1,6 +1,7 @@
 """Fixtures for Tado tests."""
 
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -69,10 +70,17 @@ def zone_states_overrides() -> dict[str, str]:
 
 
 @pytest.fixture
+def zones_overrides() -> list[dict[str, Any]] | None:
+    """Return zones to use instead of the ones in zones.json."""
+    return None
+
+
+@pytest.fixture
 async def init_integration(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     zone_states_overrides: dict[str, str],
+    zones_overrides: list[dict[str, Any]] | None,
 ):
     """Set up the tado integration in Home Assistant."""
 
@@ -186,9 +194,14 @@ async def init_integration(
             "https://my.tado.com/api/v2/homes/1/zones/1/control",
             text=await async_load_fixture(hass, "zone_control.json", DOMAIN),
         )
+        zones_mock_kwargs: dict[str, Any] = (
+            {"json": zones_overrides}
+            if zones_overrides is not None
+            else {"text": await async_load_fixture(hass, zones_fixture, DOMAIN)}
+        )
         m.get(
             "https://my.tado.com/api/v2/homes/1/zones",
-            text=await async_load_fixture(hass, zones_fixture, DOMAIN),
+            **zones_mock_kwargs,
         )
         m.get(
             "https://my.tado.com/api/v2/homes/1/zoneStates",
