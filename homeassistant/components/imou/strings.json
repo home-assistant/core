@@ -77,6 +77,11 @@
         "name": "Light"
       }
     },
+    "number": {
+      "count_down_switch": {
+        "name": "Countdown timer"
+      }
+    },
     "select": {
       "collection_point": {
         "name": "Go to collection point",
@@ -212,6 +217,9 @@
     },
     "set_bulb_light_failed": {
       "message": "Imou rejected the light change"
+    },
+    "set_text_value_failed": {
+      "message": "Imou rejected the new value"
     },
     "siren_operation_failed": {
       "message": "Imou rejected the siren change"
