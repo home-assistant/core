@@ -38,6 +38,20 @@
         }
       },
       "title": "{integration_name} in progress binary sensors are deprecated"
+    },
+    "debug_recordings_left_over": {
+      "fix_flow": {
+        "abort": {
+          "delete_failed": "The debug recordings could not be deleted. Check the log for details and delete them manually."
+        },
+        "step": {
+          "confirm": {
+            "description": "Assist saved {count} debug recordings ({size} MB) in directories that are no longer used as `debug_recording_dir`: `{path}`.\n\nSelect **Submit** to delete them.",
+            "title": "[%key:component::assist_pipeline::issues::debug_recordings_left_over::title%]"
+          }
+        }
+      },
+      "title": "Voice debug recordings were left behind"
     }
   }
 }
