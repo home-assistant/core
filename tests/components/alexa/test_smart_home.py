@@ -28,7 +28,7 @@ from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.vacuum import VacuumEntityFeature
 from homeassistant.components.valve import ValveEntityFeature, ValveService
 from homeassistant.components.water_heater import WaterHeaterCapabilityAttribute
-from homeassistant.const import STATE_UNKNOWN, TargetKey, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, STATE_UNKNOWN, TargetKey, UnitOfTemperature
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.helpers import entity_registry as er, entityfilter
@@ -2693,6 +2693,53 @@ async def test_temp_sensor(hass: HomeAssistant) -> None:
     properties.assert_equal(
         "Alexa.TemperatureSensor", "temperature", {"value": 42.0, "scale": "FAHRENHEIT"}
     )
+
+
+async def test_humidity_sensor(hass: HomeAssistant) -> None:
+    """Test humidity sensor discovery."""
+    device = (
+        "sensor.test_humidity",
+        "59",
+        {
+            "friendly_name": "Test Humidity Sensor",
+            "unit_of_measurement": PERCENTAGE,
+            "device_class": "humidity",
+        },
+    )
+    appliance = await discovery_test(device, hass)
+
+    assert appliance["endpointId"] == "sensor#test_humidity"
+    assert appliance["displayCategories"][0] == "HUMIDITY_SENSOR"
+    assert appliance["friendlyName"] == "Test Humidity Sensor"
+
+    capabilities = assert_endpoint_capabilities(
+        appliance, "Alexa.HumiditySensor", "Alexa.EndpointHealth", "Alexa"
+    )
+
+    humidity_sensor_capability = get_capability(capabilities, "Alexa.HumiditySensor")
+    assert humidity_sensor_capability is not None
+    properties = humidity_sensor_capability["properties"]
+    assert properties["retrievable"] is True
+    assert {"name": "relativeHumidity"} in properties["supported"]
+
+    properties = await reported_properties(hass, "sensor#test_humidity")
+    properties.assert_equal("Alexa.HumiditySensor", "relativeHumidity", 59.0)
+
+
+async def test_battery_percentage_sensor_not_exposed_as_humidity(
+    hass: HomeAssistant,
+) -> None:
+    """Test percentage sensors that are not humidity are not discovered."""
+    device = (
+        "sensor.test_battery",
+        "80",
+        {
+            "friendly_name": "Test Battery Sensor",
+            "unit_of_measurement": PERCENTAGE,
+            "device_class": "battery",
+        },
+    )
+    await discovery_test(device, hass, expected_endpoints=0)
 
 
 async def test_contact_sensor(hass: HomeAssistant) -> None:
@@ -5694,6 +5741,17 @@ async def test_vacuum_discovery_without_power_controller(
     assert_endpoint_capabilities(appliance, "Alexa.EndpointHealth", "Alexa")
 
 
+@pytest.fixture
+def mock_supports_hls() -> Generator[None]:
+    """Let a camera state without a camera entity play HLS."""
+    with patch(
+        "homeassistant.components.alexa.entities.CameraCapabilities._supports_hls",
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_discovery(hass: HomeAssistant, mock_stream: None) -> None:
     """Test camera discovery."""
     device = (
@@ -5752,6 +5810,7 @@ async def test_camera_discovery_without_stream(hass: HomeAssistant) -> None:
         ("https://correctschemaandport.org", 3),
     ],
 )
+@pytest.mark.usefixtures("mock_supports_hls")
 async def test_camera_hass_urls(
     hass: HomeAssistant, mock_stream: None, url: str, result: int
 ) -> None:
@@ -5945,6 +6004,13 @@ RTC_SESSION_CAPABILITY = {
             ("Alexa.RTCSessionController",),
             RTC_SESSION_CAPABILITY,
             id="webrtc_only",
+        ),
+        pytest.param(
+            {camera.StreamType.WEB_RTC},
+            "https://example.nabu.casa",
+            ("Alexa.RTCSessionController",),
+            RTC_SESSION_CAPABILITY,
+            id="webrtc_only_https",
         ),
         pytest.param(
             {camera.StreamType.HLS, camera.StreamType.WEB_RTC},

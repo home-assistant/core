@@ -10,7 +10,6 @@ from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_BOOST,
@@ -771,7 +770,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
         NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
         {
             TargetKey.ENTITY_ID: climate_entity_livingroom,
-            ATTR_PRESET_MODE: PRESET_AWAY,
+            NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             NetatmoServiceArgument.END_DATETIME: (
                 dt_util.now() + timedelta(days=10)
             ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -802,7 +801,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_BOOST,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_BOOST,
                 NetatmoServiceArgument.END_DATETIME: (
                     dt_util.now() + timedelta(days=10)
                 ).strftime("%Y-%m-%d %H:%M:%S"),
@@ -818,7 +817,7 @@ async def test_service_preset_mode_with_end_time_thermostats(
             NetatmoService.SET_PRESET_MODE_WITH_END_DATETIME,
             {
                 TargetKey.ENTITY_ID: climate_entity_livingroom,
-                ATTR_PRESET_MODE: PRESET_AWAY,
+                NetatmoServiceArgument.PRESET_MODE: PRESET_AWAY,
             },
             blocking=True,
         )

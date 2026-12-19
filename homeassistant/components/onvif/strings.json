@@ -68,6 +68,17 @@
     }
   },
   "entity": {
+    "event": {
+      "onvif_event": {
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "triggered": "Triggered"
+            }
+          }
+        }
+      }
+    },
     "switch": {
       "autofocus": {
         "name": "Autofocus"
