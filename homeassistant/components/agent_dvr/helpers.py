@@ -1,7 +1,7 @@
 """Helpers for Agent DVR component."""
 
 
-def generate_url(host, port) -> str:
+def generate_url(host: str, port: int) -> str:
     """Create a URL from the host and port."""
     server_origin = host
     if "://" not in host:
