@@ -195,10 +195,7 @@ async def test_orphaned_config_entry_confirm_step(
 
     flow_id = data["flow_id"]
     assert data["step_id"] == "init"
-    assert data["description_placeholders"] == {
-        "entry_id": entry.entry_id,
-        "domain": "test_issued",
-    }
+    assert data["description_placeholders"] == {"domain": "test_issued"}
 
     data = await process_repair_fix_flow(http_client, flow_id)
 
@@ -294,10 +291,7 @@ async def test_orphaned_config_entry_ignore_step(
 
     flow_id = data["flow_id"]
     assert data["step_id"] == "init"
-    assert data["description_placeholders"] == {
-        "entry_id": entry.entry_id,
-        "domain": "test_issued",
-    }
+    assert data["description_placeholders"] == {"domain": "test_issued"}
 
     data = await process_repair_fix_flow(http_client, flow_id)
 
