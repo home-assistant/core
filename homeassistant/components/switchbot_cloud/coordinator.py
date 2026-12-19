@@ -33,6 +33,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     config_entry: SwitchbotCloudConfigEntry
     _api: SwitchBotAPI
     _device_id: str
+    _discard_stale_poll: bool
     _manageable_by_webhook: bool
     _webhooks_connected: bool = False
     _last_brightness: str | None = None
@@ -55,6 +56,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         )
         self._api = api
         self._device_id = device.device_id
+        self._discard_stale_poll = device.device_type == "Motion Sensor"
         self._should_poll = not isinstance(device, Remote)
         self._manageable_by_webhook = manageable_by_webhook
 
@@ -132,7 +134,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 translation_domain=DOMAIN,
                 translation_key="update_connection_error",
             ) from err
-        if self.data is not current:
+        if self._discard_stale_poll and self.data is not current:
             return self.data
         self._update_last_brightness(status)
         _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
