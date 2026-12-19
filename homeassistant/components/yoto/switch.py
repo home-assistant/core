@@ -6,13 +6,17 @@ from typing import Any, override
 
 from yoto_api import Capabilities, PlayerConfig, YotoPlayer, caps_for
 
-from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SwitchEntity,
+    SwitchEntityDescription,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import YotoConfigEntry, YotoDataUpdateCoordinator
-from .entity import YotoConfigEntity
+from .entity import YotoAlarmEntity, YotoConfigEntity, async_setup_alarm_entities
 
 PARALLEL_UPDATES = 1
 
@@ -92,6 +96,9 @@ async def async_setup_entry(
 
     entry.async_on_unload(coordinator.async_add_listener(_add_players))
     _add_players()
+    async_setup_alarm_entities(
+        hass, entry, async_add_entities, SWITCH_DOMAIN, "enabled", YotoAlarmSwitch
+    )
 
 
 class YotoSwitch(YotoConfigEntity, SwitchEntity):
@@ -125,3 +132,35 @@ class YotoSwitch(YotoConfigEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the setting."""
         await self._async_set_config(**self.entity_description.write_fn(False))
+
+
+class YotoAlarmSwitch(YotoAlarmEntity, SwitchEntity):
+    """Switch enabling or disabling one Yoto alarm."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "alarm"
+
+    def __init__(
+        self,
+        coordinator: YotoDataUpdateCoordinator,
+        player: YotoPlayer,
+        index: int,
+    ) -> None:
+        """Initialize the switch."""
+        super().__init__(coordinator, player, index, "enabled")
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the alarm is enabled."""
+        return self.alarm.enabled
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the alarm."""
+        await self._async_update_alarm(enabled=True)
+
+    @override
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the alarm."""
+        await self._async_update_alarm(enabled=False)
