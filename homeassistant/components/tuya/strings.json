@@ -286,7 +286,9 @@
             "state": {
               "click": "Clicked",
               "double_click": "Double-clicked",
-              "press": "Long-pressed"
+              "long_press": "Long-pressed",
+              "press": "Long-pressed",
+              "single_click": "Clicked"
             }
           }
         }

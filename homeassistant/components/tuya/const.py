@@ -987,6 +987,7 @@ class DPCode(StrEnum):
     SUPPLY_FREQUENCY = "supply_frequency"
     SWING = "swing"  # Swing mode
     SWITCH = "switch"  # Switch
+    SWITCH1_VALUE = "switch1_value"
     SWITCH_1 = "switch_1"  # Switch 1
     SWITCH_2 = "switch_2"  # Switch 2
     SWITCH_3 = "switch_3"  # Switch 3
