@@ -1,7 +1,7 @@
 """SwitchBot via API integration."""
 
 from asyncio import Lock, gather
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
 from logging import getLogger
@@ -448,18 +448,6 @@ async def async_remove_entry(
         )
 
 
-def _is_motion_detected(data: Mapping[str, object] | None) -> bool:
-    """Return whether a Motion Sensor payload reports detected motion."""
-    return bool(
-        data
-        and (
-            data.get("moveDetected") is True
-            or data.get("detectionState") == "DETECTED"
-            or data.get("detected") is True
-        )
-    )
-
-
 def _create_handle_webhook(
     coordinators_by_id: dict[str, SwitchBotCoordinator],
 ) -> Callable[[HomeAssistant, str, web.Request], Awaitable[None]]:
@@ -510,20 +498,19 @@ def _create_handle_webhook(
             context = (coordinator.data or {}) | context
         if context["deviceType"] == "WoPresence":
             # The Motion Sensor webhook may carry a stale brightness value.
-            # Refresh the status from the API when the motion state changes,
-            # so the ambient light entity reflects the current reading.
-            if _is_motion_detected(coordinator.data) != _is_motion_detected(context):
-                try:
-                    await coordinator.async_fetch_status()
-                except (
-                    SwitchBotAuthenticationError,
-                    SwitchBotConnectionError,
-                    SwitchBotDeviceOfflineError,
-                    TimeoutError,
-                ) as err:
-                    _LOGGER.debug(
-                        "Could not refresh Motion Sensor status after webhook: %s", err
-                    )
+            # Refresh the status from the API so the ambient light entity
+            # reflects the current reading.
+            try:
+                await coordinator.async_fetch_status()
+            except (
+                SwitchBotAuthenticationError,
+                SwitchBotConnectionError,
+                SwitchBotDeviceOfflineError,
+                TimeoutError,
+            ) as err:
+                _LOGGER.debug(
+                    "Could not refresh Motion Sensor status after webhook: %s", err
+                )
             if coordinator.last_brightness is not None:
                 context = context | {"brightness": coordinator.last_brightness}
         coordinator.async_set_updated_data(context)

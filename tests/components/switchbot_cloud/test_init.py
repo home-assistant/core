@@ -324,6 +324,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     mock_get_status.side_effect = [
         {"brightness": "dim", "moveDetected": False, "deviceId": "motion-sensor-1"},
         {"brightness": "dim", "moveDetected": True, "deviceId": "motion-sensor-1"},
+        {"brightness": "dim", "moveDetected": True, "deviceId": "motion-sensor-1"},
         {"brightness": "dim", "moveDetected": False, "deviceId": "motion-sensor-1"},
         {"brightness": "bright", "moveDetected": True, "deviceId": "motion-sensor-1"},
     ]
@@ -365,7 +366,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert hass.states.get(light_entity_id).state == "off"
     assert mock_get_status.call_count == 2
 
-    # Repeated DETECTED webhook does not fetch status again and keeps the
+    # Repeated DETECTED webhook refreshes status again and keeps the
     # brightness reported by the status API.
     await client.post(
         f"/api/webhook/{webhook_id}",
@@ -385,7 +386,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     await hass.async_block_till_done()
 
     assert hass.states.get(light_entity_id).state == "off"
-    assert mock_get_status.call_count == 2
+    assert mock_get_status.call_count == 3
 
     # On motion cleared, the status is refreshed again.
     await client.post(
@@ -407,7 +408,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
 
     assert hass.states.get(motion_entity_id).state == "off"
     assert hass.states.get(light_entity_id).state == "off"
-    assert mock_get_status.call_count == 3
+    assert mock_get_status.call_count == 4
 
     # A bright status is reflected when motion is detected again.
     await client.post(
@@ -429,7 +430,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
 
     assert hass.states.get(motion_entity_id).state == "on"
     assert hass.states.get(light_entity_id).state == "on"
-    assert mock_get_status.call_count == 4
+    assert mock_get_status.call_count == 5
 
 
 async def test_polling_is_only_disabled_after_webhook_delivery(
