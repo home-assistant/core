@@ -46,6 +46,9 @@ class DwdWeatherWarningsConfigFlow(ConfigFlow, domain=DOMAIN):
 
                 if not errors:
                     # Set the unique ID for this config entry.
+                    self._async_abort_entries_match(
+                        {CONF_REGION_IDENTIFIER: identifier}
+                    )
                     await self.async_set_unique_id(str(api.warncell_id))
                     self._abort_if_unique_id_configured()
 

@@ -146,19 +146,19 @@ async def test_create_entry_gps(
     assert result["result"].unique_id == registry_entry.id
 
 
-async def test_config_flow_already_configured(
+async def test_config_flow_already_configured_by_unique_id(
     hass: HomeAssistant, mock_dwdwfsapi: MagicMock
 ) -> None:
-    """Test aborting if the warncell ID / name is already configured."""
+    """Test aborting if the canonical warncell ID is already configured."""
     mock_dwdwfsapi.warncell_id = 807111000
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data=DEMO_CONFIG_ENTRY_REGION.copy(),
+        data={CONF_REGION_IDENTIFIER: "different identifier"},
         unique_id=str(mock_dwdwfsapi.warncell_id),
+        version=2,
     )
     entry.add_to_hass(hass)
 
-    # Start configuration of duplicate entry.
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
@@ -168,6 +168,37 @@ async def test_config_flow_already_configured(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], user_input=DEMO_CONFIG_ENTRY_REGION
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_config_flow_already_configured_by_raw_identifier(
+    hass: HomeAssistant, mock_dwdwfsapi: MagicMock
+) -> None:
+    """Test aborting unmigrated entries by their raw region identifier."""
+    identifier = "Stadt Koblenz"
+    mock_dwdwfsapi.warncell_id = 807111000
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_REGION_IDENTIFIER: identifier},
+        unique_id=identifier,
+        version=1,
+    )
+    entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        user_input={CONF_REGION_IDENTIFIER: identifier},
     )
 
     await hass.async_block_till_done()
