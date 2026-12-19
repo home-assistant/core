@@ -36,7 +36,7 @@ class SteamImage(StrEnum):
 class SteamImageEntityDescription(ImageEntityDescription):
     """Steam image description."""
 
-    image_url_fn: Callable[[PlayerData, dict[str, str]], str | None]
+    image_url_fn: Callable[[PlayerData, SteamDataUpdateCoordinator], str | None]
     available_fn: Callable[[PlayerData], bool] = lambda x: x.gameid is not None
 
 
@@ -51,23 +51,25 @@ IMAGE_DESCRIPTIONS: tuple[SteamImageEntityDescription, ...] = (
     SteamImageEntityDescription(
         key=SteamImage.MAIN_CAPSULE,
         translation_key=SteamImage.MAIN_CAPSULE,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/capsule_616x353.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "main_capsule", "capsule_616x353.jpg")
+            if x.gameid
+            else None
         ),
     ),
     SteamImageEntityDescription(
         key=SteamImage.HEADER_CAPSULE,
         translation_key=SteamImage.HEADER_CAPSULE,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/header.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "header", "header.jpg") if x.gameid else None
         ),
     ),
     SteamImageEntityDescription(
         key=SteamImage.APP_ICON,
         translation_key=SteamImage.APP_ICON,
-        image_url_fn=lambda x, icons: (
+        image_url_fn=lambda x, c: (
             f"{STEAM_ICON_URL}{x.gameid}/{i}.jpg"
-            if x.gameid and (i := icons.get(x.gameid))
+            if x.gameid and (i := c.game_icons.get(x.gameid))
             else None
         ),
         entity_registry_enabled_default=False,
@@ -75,28 +77,35 @@ IMAGE_DESCRIPTIONS: tuple[SteamImageEntityDescription, ...] = (
     SteamImageEntityDescription(
         key=SteamImage.SMALL_CAPSULE,
         translation_key=SteamImage.SMALL_CAPSULE,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/capsule_231x87.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "small_capsule", "capsule_231x87.jpg")
+            if x.gameid
+            else None
         ),
         entity_registry_enabled_default=False,
     ),
     SteamImageEntityDescription(
         key=SteamImage.LIBRARY_CAPSULE,
         translation_key=SteamImage.LIBRARY_CAPSULE,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/library_600x900_2x.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "library_capsule_2x", "library_600x900_2x.jpg")
+            if x.gameid
+            else None
         ),
     ),
     SteamImageEntityDescription(
         key=SteamImage.LIBRARY_HERO,
         translation_key=SteamImage.LIBRARY_HERO,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/library_hero.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "library_hero", "library_hero.jpg")
+            if x.gameid
+            else None
         ),
     ),
     SteamImageEntityDescription(
         key=SteamImage.LIBRARY_LOGO,
         translation_key=SteamImage.LIBRARY_LOGO,
+        # The store has no field for the logo
         image_url_fn=lambda x, _: (
             f"{STEAM_API_URL}{x.gameid}/logo.png" if x.gameid else None
         ),
@@ -104,15 +113,19 @@ IMAGE_DESCRIPTIONS: tuple[SteamImageEntityDescription, ...] = (
     SteamImageEntityDescription(
         key=SteamImage.PAGE_BACKGROUND,
         translation_key=SteamImage.PAGE_BACKGROUND,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/page_bg_generated_v6b.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "page_background", "page_bg_generated_v6b.jpg")
+            if x.gameid
+            else None
         ),
     ),
     SteamImageEntityDescription(
         key=SteamImage.VERTICAL_CAPSULE,
         translation_key=SteamImage.VERTICAL_CAPSULE,
-        image_url_fn=lambda x, _: (
-            f"{STEAM_API_URL}{x.gameid}/hero_capsule.jpg" if x.gameid else None
+        image_url_fn=lambda x, c: (
+            c.game_asset_url(x.gameid, "hero_capsule", "hero_capsule.jpg")
+            if x.gameid
+            else None
         ),
     ),
 )
@@ -162,7 +175,7 @@ class SteamImageEntity(SteamEntity, ImageEntity):
         ImageEntity.__init__(self, hass)
 
         self._attr_image_url = self.entity_description.image_url_fn(
-            self.coordinator.data[self._steamid], self.coordinator.game_icons
+            self.coordinator.data[self._steamid], self.coordinator
         )
         self._attr_image_last_updated = dt_util.utcnow()
 
@@ -172,7 +185,7 @@ class SteamImageEntity(SteamEntity, ImageEntity):
         """Handle updated data from the coordinator."""
 
         url = self.entity_description.image_url_fn(
-            self.coordinator.data[self._steamid], self.coordinator.game_icons
+            self.coordinator.data[self._steamid], self.coordinator
         )
 
         if url != self._attr_image_url:
