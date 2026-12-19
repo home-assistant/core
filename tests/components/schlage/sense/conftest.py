@@ -1,4 +1,4 @@
-"""Fixtures for Schlage Sense Bluetooth."""
+"""Fixtures for Schlage Sense."""
 
 from collections.abc import Generator
 from typing import Any
@@ -22,7 +22,7 @@ def mock_bluetooth(enable_bluetooth: None) -> None:
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
-    """Return a configured Sense."""
+    """Return a Sense entry."""
     return MockConfigEntry(
         domain=DOMAIN,
         title="Schlage Sense EEFF",
@@ -33,7 +33,7 @@ def mock_config_entry() -> MockConfigEntry:
 
 @pytest.fixture
 def mock_lock() -> Generator[AsyncMock]:
-    """Mock the external library and adapter."""
+    """Mock the Sense client and connection."""
     with (
         patch(
             "homeassistant.components.schlage.coordinator.bluetooth.async_ble_device_from_address"
@@ -58,7 +58,7 @@ def mock_lock() -> Generator[AsyncMock]:
 
 @pytest.fixture
 def mock_commission() -> Generator[AsyncMock]:
-    """Simulate the library storing its owner record before returning."""
+    """Mock successful commissioning."""
 
     async def commission(
         connect: MagicMock, save: AsyncMock, record: dict | None, code: str | None
@@ -80,7 +80,7 @@ async def setup_lock(
     mock_lock: AsyncMock,
     hass_storage: dict[str, Any],
 ) -> None:
-    """Set up an existing pairing."""
+    """Set up a paired lock."""
     hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
         "version": 1,
         "data": {"stage": "ready"},

@@ -22,7 +22,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import (
-    CONNECTION_ERRORS,
     LockData,
     SchlageCombinedConfigEntry,
     SchlageDataUpdateCoordinator,
@@ -287,13 +286,13 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
 
 
 class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
-    """Represent the physical deadbolt."""
+    """Represent a Schlage Sense."""
 
     _attr_has_entity_name = True
     _attr_name = None
 
     def __init__(self, coordinator: SenseCoordinator) -> None:
-        """Identify the lock independently of the proxy."""
+        """Identify the lock by Bluetooth address."""
         super().__init__(coordinator)
         self._attr_unique_id = coordinator.address
         self._attr_device_info = dr.DeviceInfo(
@@ -307,35 +306,25 @@ class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
     @property
     @override
     def is_locked(self) -> bool | None:
-        """Return the last confirmed bolt position."""
-        locked: bool | None = self.coordinator.data.locked
-        return locked
+        return self.coordinator.data.locked
 
     @property
     @override
     def is_jammed(self) -> bool:
-        """Return whether the lock reports a jam."""
-        jammed: bool = self.coordinator.data.jammed
-        return jammed
+        return self.coordinator.data.jammed
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
-        """Extend the bolt."""
         await self.coordinator.async_set_locked(True)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
-        """Retract the bolt."""
         await self.coordinator.async_set_locked(False)
 
     async def get_codes(self) -> ServiceResponse:
-        """Report occupied entries without disclosing the keypad PINs."""
-        try:
-            users = await self.coordinator.async_keypad_users()
-        except CONNECTION_ERRORS:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="sense_codes_failed"
-            ) from None
+        """Return masked keypad entries."""
+        async with self.coordinator.keypad() as lock:
+            users = await lock.keypad_users()
         return {
             user.uid: {
                 "name": user.name,
@@ -356,7 +345,7 @@ class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
         start_datetime: datetime | None = None,
         end_datetime: datetime | None = None,
     ) -> None:
-        """Add an unrestricted four-digit code and confirm the write."""
+        """Add a permanent PIN."""
         if (
             start_datetime is not None
             or end_datetime is not None
@@ -368,22 +357,20 @@ class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
             raise ServiceValidationError(
                 translation_domain=DOMAIN, translation_key="sense_invalid_code"
             )
-        try:
-            await self.coordinator.async_add_user(name, code)
-        except CONNECTION_ERRORS:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="sense_codes_failed"
-            ) from None
+        async with self.coordinator.keypad() as lock:
+            await lock.change("add", name, code)
 
     async def delete_code(self, name: str) -> None:
-        """Recheck the identity of a named entry before revoking access."""
-        try:
-            users = await self.coordinator.async_keypad_users()
-            for user in users:
-                if user.name == name:
-                    await self.coordinator.async_remove_user(user)
-                    return
-        except CONNECTION_ERRORS:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="sense_codes_failed"
-            ) from None
+        """Delete a PIN by name."""
+        async with self.coordinator.keypad() as lock:
+            matches = [
+                user
+                for user in await lock.keypad_users()
+                if user.name.strip().casefold() == name.strip().casefold()
+            ]
+            if len(matches) > 1:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="sense_codes_failed"
+                )
+            if matches:
+                await lock.revoke_user(matches[0])

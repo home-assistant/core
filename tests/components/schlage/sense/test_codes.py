@@ -1,4 +1,4 @@
-"""Test local Schlage keypad management through platform actions."""
+"""Test Sense keypad actions."""
 
 from unittest.mock import AsyncMock
 
@@ -16,7 +16,7 @@ NAME = "Guest"
 
 
 async def test_codes(hass: HomeAssistant, mock_lock: AsyncMock) -> None:
-    """Mask PINs and revoke by identity, including after a repeated delete."""
+    """Test PIN masking and repeated deletion."""
     user = KeypadUser("abc", NAME, False, False)
     mock_lock.keypad_users.side_effect = [[user], [user], []]
     await hass.services.async_call(
@@ -40,9 +40,22 @@ async def test_codes(hass: HomeAssistant, mock_lock: AsyncMock) -> None:
     }
     for _ in range(2):
         await hass.services.async_call(
-            DOMAIN, "delete_code", {**TARGET, "name": NAME}, blocking=True
+            DOMAIN, "delete_code", {**TARGET, "name": "guest"}, blocking=True
         )
     mock_lock.revoke_user.assert_awaited_once_with(user)
+
+
+async def test_ambiguous_name(hass: HomeAssistant, mock_lock: AsyncMock) -> None:
+    """Test ambiguous name rejection."""
+    mock_lock.keypad_users.return_value = [
+        KeypadUser("a", "Guest", False, False),
+        KeypadUser("b", "guest", False, False),
+    ]
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "delete_code", {**TARGET, "name": NAME}, blocking=True
+        )
+    mock_lock.revoke_user.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -56,7 +69,7 @@ async def test_codes(hass: HomeAssistant, mock_lock: AsyncMock) -> None:
 async def test_invalid(
     hass: HomeAssistant, mock_lock: AsyncMock, fields: dict[str, str]
 ) -> None:
-    """Never turn a temporary request into permanent access."""
+    """Test invalid keypad input."""
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
@@ -78,7 +91,7 @@ async def test_invalid(
 async def test_offline(
     hass: HomeAssistant, mock_lock: AsyncMock, action: str, fields: dict[str, str]
 ) -> None:
-    """Failed reads must not look like empty slots."""
+    """Test keypad timeouts."""
     mock_lock.keypad_users.side_effect = TimeoutError
     mock_lock.change.side_effect = TimeoutError
     with pytest.raises(HomeAssistantError, match="Could not verify keypad"):

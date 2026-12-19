@@ -59,7 +59,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_pair(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Request a programming code only when there is no saved pairing."""
+        """Pair or resume a saved pairing."""
         address = self._address
         store = owner_store(self.hass, address)
         record = await store.async_load()
@@ -87,6 +87,8 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             await commission(partial(connect, self.hass, address), save, record, code)
         except Declined as err:
+            if record is None and await store.async_load() == {"stage": "pairing"}:
+                await store.async_remove()
             if err.code == 145 and record is None:
                 return self.async_abort(reason="already_paired")
             return self.async_abort(reason="declined")

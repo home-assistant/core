@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-import logging
 from typing import Any, override
 
 from bleak import BleakClient
@@ -13,7 +12,7 @@ from bleak_retry_connector import BleakError, establish_connection
 from pyschlage import Lock, Schlage
 from pyschlage.exceptions import Error as SchlageError, NotAuthorizedError
 from pyschlage.log import LockLog
-from schlage_ble.lock import KeypadUser, Lock as SenseClient, State
+from schlage_ble.lock import Lock as SenseClient, State
 from schlage_ble.recovery import owner
 from schlage_ble.session import Session
 from schlage_ble.transport import Link, ProtocolError
@@ -136,13 +135,12 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
                 new_lock_callback(new_locks)
 
 
-_LOGGER = logging.getLogger(__name__)
 CONNECTION_ERRORS = (BleakError, OSError, ProtocolError, ValueError, KeyError)
 
 
 @asynccontextmanager
 async def connect(hass: HomeAssistant, address: str) -> AsyncIterator[Link]:
-    """Resolve the adapter for each session so a proxy can be replaced."""
+    """Connect through the current Bluetooth adapter."""
     device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
     if device is None:
         raise ConnectionError
@@ -154,7 +152,7 @@ async def connect(hass: HomeAssistant, address: str) -> AsyncIterator[Link]:
 
 
 def owner_store(hass: HomeAssistant, address: str) -> Store[dict[str, Any]]:
-    """Keep the pairing across an interrupted flow or removal and re-add."""
+    """Store pairing data independently of the config entry."""
     key = f"{DOMAIN}.{address.replace(':', '').lower()}.owner"
     return Store(hass, 1, key, private=True, atomic_writes=True)
 
@@ -165,7 +163,7 @@ type SchlageCombinedConfigEntry = ConfigEntry[
 
 
 class SenseCoordinator(DataUpdateCoordinator[State]):
-    """Serialize commands and polls for a single Bluetooth peripheral."""
+    """Serialize Sense commands and polls."""
 
     config_entry: SchlageCombinedConfigEntry
 
@@ -173,7 +171,7 @@ class SenseCoordinator(DataUpdateCoordinator[State]):
         """Initialize the coordinator."""
         super().__init__(
             hass,
-            _LOGGER,
+            LOGGER,
             name=DOMAIN,
             config_entry=entry,
             update_interval=timedelta(minutes=2),
@@ -204,7 +202,7 @@ class SenseCoordinator(DataUpdateCoordinator[State]):
             ) from err
 
     async def async_set_locked(self, locked: bool) -> None:
-        """Publish only a position confirmed by the lock."""
+        """Set and verify the bolt position."""
         try:
             async with self._lock() as lock:
                 state = await lock.set_locked(locked)
@@ -215,18 +213,13 @@ class SenseCoordinator(DataUpdateCoordinator[State]):
             ) from None
         self.async_set_updated_data(state)
 
-    async def async_keypad_users(self) -> list[KeypadUser]:
-        """List named entries without exposing PINs."""
-        async with self._lock() as lock:
-            users: list[KeypadUser] = await lock.keypad_users()
-            return users
-
-    async def async_add_user(self, name: str, pin: str) -> None:
-        """Add an unrestricted user and verify the change."""
-        async with self._lock() as lock:
-            await lock.change("add", name, pin)
-
-    async def async_remove_user(self, user: KeypadUser) -> None:
-        """Revoke the selected entry and verify the change."""
-        async with self._lock() as lock:
-            await lock.revoke_user(user)
+    @asynccontextmanager
+    async def keypad(self) -> AsyncIterator[SenseClient]:
+        """Open a keypad session."""
+        try:
+            async with self._lock() as lock:
+                yield lock
+        except CONNECTION_ERRORS:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="sense_codes_failed"
+            ) from None

@@ -1,4 +1,4 @@
-"""Test pairing and owner recovery."""
+"""Test Sense pairing."""
 
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -16,19 +16,23 @@ from homeassistant.data_entry_flow import FlowResultType
 from .conftest import ADDRESS
 
 
-async def test_pair(
-    hass: HomeAssistant, mock_commission: AsyncMock, mock_lock: AsyncMock
-) -> None:
-    """Reject invalid input and keep the programming code out of the entry."""
+async def _start_sense(
+    hass: HomeAssistant, address: str = ADDRESS
+) -> config_entries.ConfigFlowResult:
     flow = hass.config_entries.flow
     result = await flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    assert result["step_id"] == "sense"
-    result = await flow.async_configure(result["flow_id"], {CONF_ADDRESS: "bad"})
+    result = await flow.async_configure(result["flow_id"], {"next_step_id": "sense"})
+    return await flow.async_configure(result["flow_id"], {CONF_ADDRESS: address})
+
+
+async def test_pair(
+    hass: HomeAssistant, mock_commission: AsyncMock, mock_lock: AsyncMock
+) -> None:
+    """Test pairing and input validation."""
+    flow = hass.config_entries.flow
+    result = await _start_sense(hass, "bad")
     assert result["errors"] == {CONF_ADDRESS: "invalid_address"}
     result = await flow.async_configure(
         result["flow_id"], {CONF_ADDRESS: ADDRESS.lower()}
@@ -49,18 +53,9 @@ async def test_pair(
 async def test_duplicate(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry, mock_commission: AsyncMock
 ) -> None:
-    """Check identity before any pairing attempt."""
+    """Test duplicate address rejection."""
     mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ADDRESS: ADDRESS}
-    )
+    result = await _start_sense(hass)
     assert result["reason"] == "already_configured"
     mock_commission.assert_not_called()
 
@@ -76,23 +71,26 @@ async def test_duplicate(
 async def test_pair_failure(
     hass: HomeAssistant, mock_commission: AsyncMock, error: Exception, reason: str
 ) -> None:
-    """Do not retry a failed owner operation."""
-    mock_commission.side_effect = error
+    """Test retries after pairing failures."""
+
+    async def fail(
+        connect: AsyncMock, save: AsyncMock, record: dict | None, code: str
+    ) -> None:
+        await save({"stage": "pairing"})
+        raise error
+
+    mock_commission.side_effect = fail
     flow = hass.config_entries.flow
-    result = await flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ADDRESS: ADDRESS}
-    )
+    result = await _start_sense(hass)
     result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
     mock_commission.assert_awaited_once()
+    retry = await _start_sense(hass)
+    if isinstance(error, Declined):
+        assert retry["step_id"] == "pair"
+    else:
+        assert retry["reason"] == "uncertain"
 
 
 @pytest.mark.parametrize("stage", ["pairing", "claiming"])
@@ -102,21 +100,12 @@ async def test_interrupted(
     mock_commission: AsyncMock,
     stage: str,
 ) -> None:
-    """Never replay a commissioning operation with an uncertain outcome."""
+    """Test interrupted commissioning."""
     hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
         "version": 1,
         "data": {"stage": stage},
     }
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ADDRESS: ADDRESS}
-    )
+    result = await _start_sense(hass)
     assert result["reason"] == "uncertain"
     mock_commission.assert_not_called()
 
@@ -129,21 +118,12 @@ async def test_resume(
     mock_lock: AsyncMock,
     stage: str,
 ) -> None:
-    """Authenticate with saved credentials instead of asking for the code."""
+    """Test setup with a saved pairing."""
     hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
         "version": 1,
         "data": {"stage": stage},
     }
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ADDRESS: ADDRESS}
-    )
+    result = await _start_sense(hass)
     await hass.async_block_till_done()
     assert result["type"] == FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == ADDRESS
@@ -151,18 +131,9 @@ async def test_resume(
 
 
 async def test_storage_failure(hass: HomeAssistant, mock_commission: AsyncMock) -> None:
-    """Do not accept an owner record that cannot be read back."""
+    """Test failed pairing storage."""
     flow = hass.config_entries.flow
-    result = await flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_USER},
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sense"}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_ADDRESS: ADDRESS}
-    )
+    result = await _start_sense(hass)
     with patch("homeassistant.helpers.storage.Store.async_save", return_value=None):
         result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
     assert result["reason"] == "cannot_connect"

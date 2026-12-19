@@ -1,4 +1,4 @@
-"""Test the lock through Home Assistant services."""
+"""Test Sense lock actions."""
 
 from typing import Any
 from unittest.mock import AsyncMock
@@ -26,7 +26,7 @@ ENTITY = "lock.schlage_sense_eeff"
 async def test_control(
     hass: HomeAssistant, mock_lock: AsyncMock, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Confirm commands and unload."""
+    """Test bolt control and unload."""
     assert hass.states.get(ENTITY).state == "locked"
     mock_lock.set_locked.return_value = State(False, False, None)
     await hass.services.async_call(
@@ -45,7 +45,7 @@ async def test_control(
 
 @pytest.mark.usefixtures("setup_lock")
 async def test_timeout(hass: HomeAssistant, mock_lock: AsyncMock) -> None:
-    """A lost reply never confirms a command."""
+    """Test an unlock timeout."""
     mock_lock.set_locked.side_effect = TimeoutError()
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
@@ -60,7 +60,7 @@ async def test_unknown(
     mock_config_entry: MockConfigEntry,
     hass_storage: dict[str, Any],
 ) -> None:
-    """A newly paired Sense can report an unknown bolt position."""
+    """Test an unknown bolt position."""
     hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
         "version": 1,
         "data": {"stage": "ready"},
@@ -79,7 +79,7 @@ async def test_unavailable(
     hass_storage: dict[str, Any],
     stage: str,
 ) -> None:
-    """A missing Bluetooth device or incomplete claim cannot provide a position."""
+    """Test setup without a usable pairing or connection."""
     hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
         "version": 1,
         "data": {"stage": stage},
