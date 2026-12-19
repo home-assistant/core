@@ -53,6 +53,10 @@ from .migration import (
     async_remove_duplicate_entries,
     async_remove_legacy_files,
 )
+from .moved import (
+    async_track_moved_integration_entries,
+    async_update_moved_integration_issues,
+)
 from .profiles import async_withdraw_profile_suggestions
 from .utils.backup import restore_interrupted_backups
 from .utils.file_system import async_exists
@@ -203,6 +207,10 @@ async def async_setup_entry(
     _raise_when_disabled(marketplace)
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
+    await async_update_moved_integration_issues(hass, config_entry.entry_id)
+    config_entry.async_on_unload(
+        async_track_moved_integration_entries(hass, config_entry.entry_id)
+    )
 
     marketplace.set_stage(MarketplaceStage.WAITING)
     LOGGER.info(

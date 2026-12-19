@@ -17,6 +17,7 @@
       "entry_disabled": "The entry is disabled. Enable it and try again.",
       "entry_not_migrated": "The entry has not been migrated to the current version of the integration. It has not been set up yet, or its migration failed or is waiting to be retried. Try again once the entry is set up.",
       "missing_credentials": "[%key:common::config_flow::abort::oauth2_missing_credentials%]",
+      "moved_to_marketplace": "This integration moved to the Marketplace. Install {repository} from the Marketplace to add it.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
       "no_url_available": "[%key:common::config_flow::abort::oauth2_no_url_available%]",
       "oauth_error": "[%key:common::config_flow::abort::oauth2_error%]",
