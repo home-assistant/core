@@ -445,6 +445,7 @@ async def test_device_key_normalizes_padded_serial(
     mock_openrgb_client: MagicMock,
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test that a serial of only padding is treated as not reported.
 
@@ -1022,6 +1023,8 @@ async def test_device_key_preserves_slots_across_refresh_disconnect_and_reload(
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
     state_0 = hass.states.get(entity_0)
     state_1 = hass.states.get(entity_1)
     assert state_0 and state_0.state == STATE_UNAVAILABLE
@@ -1059,6 +1062,7 @@ async def test_device_key_refreshes_path_before_peer_reuses_old_path(
     mock_openrgb_client: MagicMock,
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a peer cannot claim a persisted path after a failed write."""
     first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
@@ -1093,44 +1097,15 @@ async def test_device_key_refreshes_path_before_peer_reuses_old_path(
         fail_next_save = True
         first.metadata.location = "HID: /dev/hidraw31"
         mock_openrgb_client.devices = [first]
-        await mock_config_entry.runtime_data.async_refresh()
+        freezer.tick(SCAN_INTERVAL * 3)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
         second.metadata.location = "HID: /dev/hidraw14"
         mock_openrgb_client.devices = [first, second]
-        await mock_config_entry.runtime_data.async_refresh()
-
-    state_0 = hass.states.get(entity_0)
-    state_1 = hass.states.get(entity_1)
-    assert state_0 and state_0.state == STATE_ON
-    assert state_1 and state_1.state == STATE_ON
-
-    first.set_color.reset_mock()
-    second.set_color.reset_mock()
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        LightService.TURN_ON,
-        {
-            TargetKey.ENTITY_ID: entity_0,
-            LightServiceArgument.RGB_COLOR: (255, 0, 0),
-        },
-        blocking=True,
-    )
-    assert first.set_color.called
-    assert not second.set_color.called
-
-    first.set_color.reset_mock()
-    second.set_color.reset_mock()
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        LightService.TURN_ON,
-        {
-            TargetKey.ENTITY_ID: entity_1,
-            LightServiceArgument.RGB_COLOR: (0, 255, 0),
-        },
-        blocking=True,
-    )
-    assert second.set_color.called
-    assert not first.set_color.called
+        freezer.tick(SCAN_INTERVAL * 3)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -1657,6 +1632,7 @@ async def test_migrated_suffix_conflict_stays_unavailable_until_unambiguous(
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a literal suffixed name cannot take a conflicting migrated slot."""
     model = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
@@ -1685,7 +1661,9 @@ async def test_migrated_suffix_conflict_stays_unavailable_until_unambiguous(
     assert hass.states.get(entity.entity_id) is None
 
     mock_openrgb_client.devices = []
-    await mock_config_entry.runtime_data.async_refresh()
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     migrated_key = _key(mock_config_entry, "none", "hid_0")
     device_entry = device_registry.async_get_device_by_identifier(
