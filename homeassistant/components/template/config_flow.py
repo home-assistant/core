@@ -225,6 +225,9 @@ _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
 _UPDATE_INSTALL_SECTION = "install_options"
 _UPDATE_RELEASE_SECTION = "release_options"
+_WATER_HEATER_AWAY_MODE_SECTION = "away_mode_options"
+_WATER_HEATER_ON_OFF_SECTION = "on_off_actions"
+_WATER_HEATER_TEMPERATURE_SECTION = "temperature_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -563,50 +566,64 @@ def generate_schema(
             probatio.Required(CONF_OPERATION_LIST): selector.TemplateSelector(),
             probatio.Optional(CONF_OPERATION_MODE): selector.TemplateSelector(),
             probatio.Required(SET_OPERATION_MODE_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_CURRENT_TEMPERATURE
-            ): selector.TemplateSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_TARGET_TEMPERATURE
-            ): selector.TemplateSelector(),
-            probatio.Optional(
-                SET_WATER_HEATER_TEMPERATURE_ACTION
-            ): selector.ActionSelector(),
-            probatio.Inclusive(
-                CONF_TURN_ON, "on_off_actions"
-            ): selector.ActionSelector(),
-            probatio.Inclusive(
-                CONF_TURN_OFF, "on_off_actions"
-            ): selector.ActionSelector(),
-            probatio.Optional(CONF_TEMPERATURE_UNIT): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[cls.value for cls in UnitOfTemperature],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    sort=True,
-                ),
+            probatio.Optional(_WATER_HEATER_ON_OFF_SECTION): _section(
+                {
+                    probatio.Inclusive(
+                        CONF_TURN_ON, "on_off_actions"
+                    ): selector.ActionSelector(),
+                    probatio.Inclusive(
+                        CONF_TURN_OFF, "on_off_actions"
+                    ): selector.ActionSelector(),
+                }
             ),
-        }
-        additional_options |= {
-            probatio.Optional(CONF_AWAY_MODE): selector.TemplateSelector(),
-            probatio.Optional(TURN_AWAY_MODE_ON_ACTION): selector.ActionSelector(),
-            probatio.Optional(TURN_AWAY_MODE_OFF_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_WATER_HEATER_MIN_TEMPERATURE
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=DEGREE,
-                    step=0.1,
-                )
+            probatio.Optional(_WATER_HEATER_TEMPERATURE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_WATER_HEATER_CURRENT_TEMPERATURE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_TARGET_TEMPERATURE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        SET_WATER_HEATER_TEMPERATURE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_TEMPERATURE_UNIT): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[cls.value for cls in UnitOfTemperature],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            sort=True,
+                        ),
+                    ),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_MIN_TEMPERATURE
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            mode=selector.NumberSelectorMode.BOX,
+                            unit_of_measurement=DEGREE,
+                            step=0.1,
+                        )
+                    ),
+                    probatio.Optional(
+                        CONF_WATER_HEATER_MAX_TEMPERATURE
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            mode=selector.NumberSelectorMode.BOX,
+                            unit_of_measurement=DEGREE,
+                            step=0.1,
+                        )
+                    ),
+                }
             ),
-            probatio.Optional(
-                CONF_WATER_HEATER_MAX_TEMPERATURE
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=DEGREE,
-                    step=0.1,
-                )
+            probatio.Optional(_WATER_HEATER_AWAY_MODE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_AWAY_MODE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        TURN_AWAY_MODE_ON_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        TURN_AWAY_MODE_OFF_ACTION
+                    ): selector.ActionSelector(),
+                }
             ),
         }
 
