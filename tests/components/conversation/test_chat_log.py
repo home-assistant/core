@@ -299,8 +299,7 @@ async def test_llm_data_static_without_api(
                 mock_conversation_input.as_llm_context("test"),
                 user_llm_hass_api=None,
                 user_llm_prompt=(
-                    "You are a test assistant. "
-                    "Time: {{ now().strftime('%H:%M:%S') }}"
+                    "You are a test assistant. Time: {{ now().strftime('%H:%M:%S') }}"
                 ),
             )
             # No date/time is appended for agents without an LLM API.
