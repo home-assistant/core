@@ -113,6 +113,9 @@ def _slot_match_priority(
         return 1
     if slot["name"] is not None and _names_match(slot, device.name):
         return 2 if same_path else 3
+    if same_path:
+        # A controller renamed in place, e.g. by an OpenRGB update
+        return 4
     return None
 
 
@@ -393,7 +396,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     slots[slot_index] = {**slot, "conflict": True}
                     self._slots_dirty = True
 
-            slot_matches: list[tuple[int, int, int, int]] = []
+            slot_names = {slot["name"] for slot in slots.values()}
+            slot_matches: list[tuple[int, int, bool, int, int]] = []
             for slot_index, slot in sorted(slots.items()):
                 if slot.get("conflict"):
                     continue
@@ -402,9 +406,13 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         priority := _slot_match_priority(
                             slot, raw_location, device, channels[item_idx]
                         )
-                    ) is None:
+                    ) is None or (priority == 4 and device.name in slot_names):
                         continue
 
+                    # Prefer the saved channel when a composite controller moved
+                    channel_mismatch = (
+                        slot.get("channel", channels[item_idx]) != channels[item_idx]
+                    )
                     # v2 kept the last controller among those sharing a legacy key
                     selection_order = (
                         -item_idx
@@ -414,11 +422,17 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         else item_idx
                     )
                     slot_matches.append(
-                        (priority, slot_index, selection_order, item_idx)
+                        (
+                            priority,
+                            slot_index,
+                            channel_mismatch,
+                            selection_order,
+                            item_idx,
+                        )
                     )
 
             # Exact names across the group take precedence over migration suffixes.
-            for _, slot_index, _, item_idx in sorted(slot_matches):
+            for _, slot_index, _, _, item_idx in sorted(slot_matches):
                 if slot_index in active_slots or item_idx in matched_items:
                     continue
                 raw_location, device = items[item_idx]
