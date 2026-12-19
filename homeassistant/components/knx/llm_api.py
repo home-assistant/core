@@ -363,6 +363,17 @@ def _last_values_func() -> _ToolFunc:
     return _call
 
 
+def _exposes_by_address(knx: KNXModule) -> dict[str, list[dict[str, Any]]]:
+    """The entities exposed to each group address, UI and YAML."""
+    exposes: dict[str, list[dict[str, Any]]] = {}
+    for entity_id, group_addresses in sorted(knx.get_expose_groups().items()):
+        for group_address in group_addresses:
+            exposes.setdefault(_normalized_address(group_address["ga"]), []).append(
+                {CONF_ENTITY_ID: entity_id, "ui": group_address["ui"]}
+            )
+    return exposes
+
+
 def _group_address_func(
     lib_func: Callable, *, positional: tuple[str, ...] = ()
 ) -> _ToolFunc:
@@ -373,6 +384,7 @@ def _group_address_func(
         result = asdict(await project_func(knx, args))
         entity_registry = er.async_get(knx.hass)
         usage = knx.get_group_address_entities()
+        exposes = _exposes_by_address(knx)
         group_addresses = (
             result["group_addresses"]
             if "group_addresses" in result
@@ -387,6 +399,12 @@ def _group_address_func(
                         user["platform"], DOMAIN, user["unique_id"]
                     )
                 )
+            )
+            group_address["exposed_entity_ids"] = sorted(
+                {
+                    expose[CONF_ENTITY_ID]
+                    for expose in exposes.get(group_address["address"], ())
+                }
             )
         return result
 
@@ -668,7 +686,7 @@ def _normalized_address(address: str) -> str:
 
 
 async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> Any:
-    """Group addresses with the entities using them, UI and YAML."""
+    """Group addresses with the entities using and exposed to them, UI and YAML."""
     entity_registry = er.async_get(knx.hass)
     used = {
         address: sorted(
@@ -687,8 +705,9 @@ async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> 
         )
         for address, users in knx.get_group_address_entities().items()
     }
+    exposes = _exposes_by_address(knx)
     addresses = (
-        set(used)
+        {*used, *exposes}
         if args["group_addresses"] is None
         else {_normalized_address(ga) for ga in args["group_addresses"]}
     )
@@ -699,6 +718,7 @@ async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> 
             if (info := knx.project.group_addresses.get(address))
             else None,
             "entities": used.get(address, []),
+            "exposes": exposes.get(address, []),
         }
         for address in sorted(addresses, key=_address_order)
     ]
@@ -920,8 +940,9 @@ def _tool_specs() -> list[_ToolSpec]:
             "list_group_addresses",
             "List group addresses",
             "List project group addresses. Text matches address/name/description. "
-            "`entity_ids` are the Home Assistant entities using an address; it is "
-            "empty for an address no entity uses yet.",
+            "`entity_ids` are the KNX entities using an address; it is empty for "
+            "an address no entity uses yet. `exposed_entity_ids` are the Home "
+            "Assistant entities whose state is exposed to it.",
             _schema_from_dataclass(xknxproject_mcp.GroupAddressFilter),
             _group_address_func(xknxproject_mcp.list_group_addresses),
             _READ_ONLY,
@@ -930,7 +951,8 @@ def _tool_specs() -> list[_ToolSpec]:
             "describe_group_address",
             "Describe a group address",
             "Resolve one group address to its communication objects and devices, "
-            "and to the Home Assistant entities using it (`entity_ids`).",
+            "to the KNX entities using it (`entity_ids`) and to the Home "
+            "Assistant entities exposed to it (`exposed_entity_ids`).",
             probatio.Schema(
                 {
                     probatio.Required(
@@ -1223,18 +1245,20 @@ def _tool_specs() -> list[_ToolSpec]:
         _ToolSpec(
             "list_group_address_usage",
             "List group address usage",
-            "Group addresses with the Home Assistant entities using them, "
-            "entities configured in YAML included. Tells which entity a "
+            "Group addresses with the KNX entities using them (`entities`) and "
+            "the Home Assistant entities whose state is exposed to them "
+            "(`exposes`), YAML configuration included. Tells which entity a "
             "telegram to or from an address belongs to, and whether an address "
-            "is covered by an entity already.",
+            "is covered by an entity already. Exposes of time and date are not "
+            "included.",
             probatio.Schema(
                 {
                     probatio.Optional(
                         "group_addresses",
                         description=(
                             'Only these group addresses, e.g. ["1/2/3"]; one '
-                            "no entity uses is returned without entities. By "
-                            "default every address in use."
+                            "nothing uses is returned without entities and "
+                            "exposes. By default every address in use."
                         ),
                         default=None,
                     ): probatio.Any(None, [str]),

@@ -12,7 +12,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .coordinator import SystemMonitorCoordinator
-from .util import get_all_disk_mounts
+from .util import get_all_disk_mounts, split_legacy_disk_resource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,9 +48,7 @@ async def async_setup_entry(
     legacy_resources: set[str] = set(entry.options.get("resources", []))
     for resource in legacy_resources:
         if resource.startswith("disk_"):
-            split_index = resource.rfind("_")
-            _type = resource[:split_index]
-            argument = resource[split_index + 1 :]
+            _type, argument = split_legacy_disk_resource(resource)
             _LOGGER.debug("Loading legacy %s with argument %s", _type, argument)
             disk_arguments.append(argument)
 
