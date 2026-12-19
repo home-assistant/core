@@ -91,7 +91,11 @@ async def async_migrate_entry(
                 hass.config_entries.async_update_entry(
                     entry,
                     unique_id=unique_id,
-                    title=api.warncell_name,
+                    title=(
+                        api.warncell_name
+                        if entry.title == region_identifier
+                        else entry.title
+                    ),
                     version=2,
                 )
             else:

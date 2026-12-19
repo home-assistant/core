@@ -60,10 +60,26 @@ def _warning(level: int, end_time: datetime) -> dict[str, object]:
 
 
 @pytest.mark.parametrize(
-    "old_unique_id",
+    ("old_unique_id", "entry_title", "expected_title"),
     [
-        pytest.param("Stadt Koblenz", id="region_name"),
-        pytest.param("807111000", id="numeric_id"),
+        pytest.param(
+            "Stadt Koblenz",
+            "807111000",
+            "Test region",
+            id="region_name",
+        ),
+        pytest.param(
+            "807111000",
+            "807111000",
+            "Test region",
+            id="numeric_id",
+        ),
+        pytest.param(
+            "Stadt Koblenz",
+            "Custom region",
+            "Custom region",
+            id="custom_title",
+        ),
     ],
 )
 async def test_migrate_region_identifier_entry(
@@ -72,12 +88,15 @@ async def test_migrate_region_identifier_entry(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     old_unique_id: str,
+    entry_title: str,
+    expected_title: str,
 ) -> None:
     """Test migrating a region identifier entry to the warncell ID."""
     mock_identifier_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_identifier_entry,
         unique_id=old_unique_id,
+        title=entry_title,
         version=1,
     )
 
@@ -114,7 +133,7 @@ async def test_migrate_region_identifier_entry(
 
     assert mock_identifier_entry.version == 2
     assert mock_identifier_entry.unique_id == "807111000"
-    assert mock_identifier_entry.title == "Test region"
+    assert mock_identifier_entry.title == expected_title
     migrated_device = device_registry.async_get(device.id)
     assert migrated_device is not None
     assert migrated_device.identifiers == {(DOMAIN, "807111000")}
