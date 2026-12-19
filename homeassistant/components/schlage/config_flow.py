@@ -13,6 +13,7 @@ from schlage_ble.session import Declined
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import (
+    SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigFlow,
     ConfigFlowResult,
@@ -137,6 +138,8 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_reset()
             return self.async_abort(reason="cannot_connect")
         self._paired = True
+        if self.source == SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(self._get_reauth_entry())
         if self.source == SOURCE_RECONFIGURE:
             return self.async_update_reload_and_abort(self._get_reconfigure_entry())
         return self.async_create_entry(
@@ -212,7 +215,11 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
-        """Handle reauth upon an API authentication error."""
+        """Recover a rejected pairing or account login."""
+        if CONF_ADDRESS in entry_data:
+            self._address = entry_data[CONF_ADDRESS]
+            await self.async_set_unique_id(self._address)
+            return await self.async_step_reset()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(

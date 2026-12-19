@@ -22,11 +22,7 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import (
-    ConfigEntryAuthFailed,
-    ConfigEntryError,
-    HomeAssistantError,
-)
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -180,8 +176,8 @@ type SchlageCombinedConfigEntry = ConfigEntry[
 ]
 
 
-def _invalid_pairing() -> ConfigEntryError:
-    return ConfigEntryError(
+def _invalid_pairing() -> ConfigEntryAuthFailed:
+    return ConfigEntryAuthFailed(
         translation_domain=DOMAIN, translation_key="invalid_pairing"
     )
 
