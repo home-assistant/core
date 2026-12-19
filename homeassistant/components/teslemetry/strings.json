@@ -1828,7 +1828,7 @@
       "description": "Activates the valet mode of a vehicle.",
       "fields": {
         "device_id": {
-          "description": "Vehicle to limit.",
+          "description": "[%key:component::teslemetry::services::speed_limit::fields::device_id::description%]",
           "name": "[%key:component::teslemetry::common::vehicle%]"
         },
         "enable": {

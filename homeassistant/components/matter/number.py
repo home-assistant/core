@@ -29,7 +29,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import MATTER_MAX_MIREDS
+from .const import MATTER_MAX_MIREDS, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -952,6 +952,120 @@ DISCOVERY_SCHEMAS = [
             custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight,
         ),
         vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMinBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_min",
+            native_min_value=10,
+            native_max_value=100,
+            max_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(10, min(100, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMaxBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_max",
+            native_min_value=10,
+            native_max_value=100,
+            min_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(10, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaProxIdleBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_idle",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.ProxIdleBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOnSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_on_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OnSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOffSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_off_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OffSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSwitchAutoOffTime",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="auto_off_time",
+            native_min_value=1,
+            native_max_value=86400,
+            native_step=1,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            device_class=NumberDeviceClass.DURATION,
+            mode=NumberMode.BOX,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffTimeSecond,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
     ),
     MatterDiscoverySchema(
         platform=Platform.NUMBER,
