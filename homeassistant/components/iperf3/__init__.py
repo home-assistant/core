@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 import logging
 import threading
 import traceback
@@ -110,9 +111,35 @@ async def async_run_exclusively[_T](
     hass: HomeAssistant, target: Callable[..., _T], *args: Any
 ) -> _T:
     """Run an iperf3 test function in the executor while no other test runs."""
+    lock = _async_get_test_lock(hass)
     # Waiting happens in the event loop, so queued tests don't hold threads
-    async with _async_get_test_lock(hass):
-        return await hass.async_add_executor_job(_run_exclusively, target, *args)
+    await lock.acquire()
+    return await _async_run_and_release(hass, lock, target, *args)
+
+
+async def _async_run_and_release[_T](
+    hass: HomeAssistant, lock: asyncio.Lock, target: Callable[..., _T], *args: Any
+) -> _T:
+    """Run an iperf3 test function in the executor and release the lock after it."""
+    try:
+        job = hass.async_add_executor_job(_run_exclusively, target, *args)
+    except BaseException:
+        lock.release()
+        raise
+    # A cancelled caller can't stop a test in libiperf, so the lock stays held
+    # until the job is done
+    job.add_done_callback(partial(_async_release_after_job, lock))
+    # Unlike awaiting the job, waiting for it doesn't cancel it with the caller
+    await asyncio.wait((job,))
+    return job.result()
+
+
+@callback
+def _async_release_after_job(lock: asyncio.Lock, job: asyncio.Future[Any]) -> None:
+    """Let the next test start, and retrieve an error no cancelled caller will."""
+    lock.release()
+    if not job.cancelled():
+        job.exception()
 
 
 def _run_exclusively[_T](target: Callable[..., _T], *args: Any) -> _T:
@@ -260,14 +287,15 @@ class Iperf3Data:
     async def _async_run_update(self) -> None:
         """Run the tests once no other host's test is running."""
         task = asyncio.current_task()
-        async with _async_get_test_lock(self._hass):
-            # Results of this update may predate later calls, which queue another
-            self._queued_update = None
-            self._running_update = task
-            try:
-                await self._hass.async_add_executor_job(_run_exclusively, self._update)
-            finally:
-                self._async_update_done(task)
+        lock = _async_get_test_lock(self._hass)
+        await lock.acquire()
+        # Results of this update may predate later calls, which queue another
+        self._queued_update = None
+        self._running_update = task
+        try:
+            await _async_run_and_release(self._hass, lock, self._update)
+        finally:
+            self._async_update_done(task)
 
     @callback
     def _async_update_done(self, task: asyncio.Future[None] | None) -> None:

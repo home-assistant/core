@@ -3,6 +3,9 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
+import gc
+import logging
+import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -158,7 +161,7 @@ async def test_import_error(
 
 
 async def test_scheduled_tests_do_not_overlap(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_client: MagicMock
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_client: AsyncMock
 ) -> None:
     """Test that the tests of several hosts run one after another.
 
@@ -308,7 +311,7 @@ async def test_client_freed_before_next_test_after_error(
 
 
 async def test_cancelled_speedtest_holds_lock_until_test_ends(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that cancelling a speedtest caller doesn't cancel its update.
 
@@ -348,7 +351,7 @@ async def test_cancelled_speedtest_holds_lock_until_test_ends(
 
 
 async def test_shutdown_holds_lock_until_test_ends(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that stopping Home Assistant doesn't let another test start.
 
@@ -384,7 +387,7 @@ async def test_shutdown_holds_lock_until_test_ends(
 
 
 async def test_update_after_failing_to_schedule_test(
-    hass: HomeAssistant, mock_client: MagicMock
+    hass: HomeAssistant, mock_client: AsyncMock
 ) -> None:
     """Test that a host can update again after its test failed to be scheduled."""
     await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
@@ -406,7 +409,7 @@ async def test_update_after_failing_to_schedule_test(
 
 
 async def test_known_error_logged(
-    hass: HomeAssistant, mock_client: MagicMock, caplog: pytest.LogCaptureFixture
+    hass: HomeAssistant, mock_client: AsyncMock, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Test that a connection error is logged without a traceback."""
     await setup_iperf3(hass, [HOST_1], manual=True)
@@ -423,7 +426,7 @@ async def test_known_error_logged(
 async def test_scheduled_update_skipped_while_previous_update_runs(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    mock_client: MagicMock,
+    mock_client: AsyncMock,
     blocking_run: BlockingRun,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -474,7 +477,7 @@ async def test_scheduled_update_skipped_while_previous_update_runs(
 
 
 async def test_speedtest_during_update_tests_again(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that a speedtest during a host's update tests that host again after it.
 
@@ -503,7 +506,7 @@ async def test_speedtest_during_update_tests_again(
 
 
 async def test_speedtest_without_host_tests_every_host(
-    hass: HomeAssistant, mock_client: MagicMock
+    hass: HomeAssistant, mock_client: AsyncMock
 ) -> None:
     """Test that a speedtest without a host tests every host, one at a time."""
     run = mock_client.run.side_effect = BlockingRun(hold=0.1)
@@ -523,7 +526,7 @@ async def test_speedtest_without_host_tests_every_host(
 
 
 async def test_cancelled_speedtest_without_host_tests_every_host(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that cancelling a speedtest without a host still tests every host.
 
@@ -555,7 +558,7 @@ async def test_cancelled_speedtest_without_host_tests_every_host(
 
 
 async def test_unload_holds_lock_until_test_ends(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that unloading a host whose test runs doesn't let another test start.
 
@@ -564,30 +567,66 @@ async def test_unload_holds_lock_until_test_ends(
     """
     entry_1, _ = await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
 
-    first = _speedtest(hass, HOST_1)
-    await blocking_run.async_wait_started(hass)
-    # Queued behind the running test, so unloading cancels it before it starts.
-    again = _speedtest(hass, HOST_1)
-    await hass.async_add_executor_job(time.sleep, 0.2)
-    assert await hass.config_entries.async_unload(entry_1.entry_id)
-    # The callers return once their updates are cancelled, without an error.
-    await first
-    await again
+    with patch.object(
+        hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+    ) as add_executor_job:
+        first = _speedtest(hass, HOST_1)
+        await blocking_run.async_wait_started(hass)
+        # Queued behind the running test, so unloading cancels it before it starts.
+        again = _speedtest(hass, HOST_1)
+        await hass.async_add_executor_job(time.sleep, 0.2)
+        assert await hass.config_entries.async_unload(entry_1.entry_id)
+        # The callers return once their updates are cancelled, without an error.
+        await first
+        await again
 
-    second = _speedtest(hass, HOST_2)
-    await hass.async_add_executor_job(time.sleep, 0.2)
-    assert mock_client.run.call_count == 1
+        second = _speedtest(hass, HOST_2)
+        await hass.async_add_executor_job(time.sleep, 0.2)
+        assert mock_client.run.call_count == 1
+        # The other host waits in the event loop, not in an executor thread.
+        assert _iperf3_jobs(add_executor_job) == [HOST_1]
 
-    blocking_run.release.set()
-    await second
+        blocking_run.release.set()
+        await second
 
     assert blocking_run.max_running == 1
     # Download and upload of both hosts, and none of the cancelled update.
     assert mock_client.run.call_count == 4
 
 
+async def test_unload_during_failing_test_logs_nothing(
+    hass: HomeAssistant, mock_client: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that a test failing after its entry unloaded isn't logged as unhandled.
+
+    Nothing awaits the result anymore once the update is cancelled.
+    """
+    started = threading.Event()
+    release = threading.Event()
+
+    def fail_after_release() -> None:
+        started.set()
+        release.wait(5)
+        raise KeyError("end")
+
+    mock_client.run.side_effect = fail_after_release
+    (entry,) = await setup_iperf3(hass, [HOST_1], manual=True)
+
+    speedtest = _speedtest(hass, HOST_1)
+    assert await hass.async_add_executor_job(started.wait, 5)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await speedtest
+
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # An unretrieved error is only logged once the job is collected.
+    gc.collect()
+
+    assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+
+
 async def test_config_flow_waits_for_running_test(
-    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
 ) -> None:
     """Test that the config flow's connection test waits for a host's test."""
     await setup_iperf3(hass, [HOST_1], manual=True)
@@ -613,6 +652,46 @@ async def test_config_flow_waits_for_running_test(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert blocking_run.max_running == 1
     # Download and upload of the host, then the connection test.
+    assert mock_client.run.call_count == 3
+
+
+async def test_cancelled_config_flow_holds_lock_until_test_ends(
+    hass: HomeAssistant, mock_client: AsyncMock, blocking_run: BlockingRun
+) -> None:
+    """Test that cancelling a config flow mid-test doesn't let another test start.
+
+    The connection test keeps running inside libiperf, so the next test has to
+    keep waiting in the event loop, not in an executor thread.
+    """
+    await setup_iperf3(hass, [HOST_1], manual=True)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    configure = hass.async_create_task(
+        hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST_2, CONF_PORT: DEFAULT_PORT}
+        )
+    )
+    await blocking_run.async_wait_started(hass)
+    configure.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await configure
+
+    with patch.object(
+        hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+    ) as add_executor_job:
+        speedtest = _speedtest(hass, HOST_1)
+        await hass.async_add_executor_job(time.sleep, 0.2)
+        assert mock_client.run.call_count == 1
+        assert _iperf3_jobs(add_executor_job) == []
+
+        blocking_run.release.set()
+        await speedtest
+
+    assert _iperf3_jobs(add_executor_job) == [HOST_1]
+    assert blocking_run.max_running == 1
+    # The connection test, then download and upload of the host.
     assert mock_client.run.call_count == 3
 
 

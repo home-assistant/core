@@ -1,7 +1,7 @@
 """Common fixtures for the Iperf3 tests."""
 
 from collections.abc import AsyncGenerator, Generator
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from iperf3 import TestResult
 import pytest
@@ -63,18 +63,15 @@ async def mock_iperf3_client(hass: HomeAssistant) -> AsyncGenerator[AsyncMock]:
 
 
 @pytest.fixture
-def mock_client() -> Generator[MagicMock]:
-    """Mock the iperf3 client of the hosts and of the config flow."""
-    with (
-        patch("homeassistant.components.iperf3.iperf3.Client") as client_cls,
-        patch("homeassistant.components.iperf3.config_flow.Client", new=client_cls),
-    ):
-        client_cls.return_value.run.return_value = make_result()
-        yield client_cls.return_value
+def mock_client(iperf3: AsyncMock) -> AsyncMock:
+    """Return the iperf3 client mock, with the same result for every test."""
+    iperf3.run.side_effect = None
+    iperf3.run.return_value = make_result()
+    return iperf3
 
 
 @pytest.fixture
-def blocking_run(mock_client: MagicMock) -> Generator[BlockingRun]:
+def blocking_run(mock_client: AsyncMock) -> Generator[BlockingRun]:
     """Make every iperf3 test block until released, also when a test fails."""
     run = mock_client.run.side_effect = BlockingRun()
     yield run
