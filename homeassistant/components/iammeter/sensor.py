@@ -1,13 +1,10 @@
 """Support for iammeter via local API."""
 
-from asyncio import timeout
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
 import logging
 from typing import Any, override
 
-from iammeter.client import IamMeter
 import probatio
 
 from homeassistant.components.sensor import (
@@ -17,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -30,35 +28,35 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import PlatformNotReady
 from homeassistant.helpers import (
     config_validation as cv,
-    debounce,
     entity_registry as er,
+    issue_registry as ir,
     update_coordinator,
 )
 from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DEVICE_3080, DOMAIN
+from . import IammeterConfigEntry
+from .const import DEFAULT_NAME, DEFAULT_PORT, DEVICE_3080, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_PORT = 80
-DEFAULT_DEVICE_NAME = "IamMeter"
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
         probatio.Required(CONF_HOST): cv.string,
-        probatio.Optional(CONF_NAME, default=DEFAULT_DEVICE_NAME): cv.string,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
         probatio.Optional(CONF_PORT, default=DEFAULT_PORT): probatio.Port(),
     }
 )
-
-SCAN_INTERVAL = timedelta(seconds=30)
-PLATFORM_TIMEOUT = 8
 
 
 def _migrate_to_new_unique_id(
@@ -112,37 +110,40 @@ async def async_setup_platform(
     async_add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Platform setup."""
-    config_host = config[CONF_HOST]
-    config_port = config[CONF_PORT]
-    config_name = config[CONF_NAME]
-    try:
-        api = await hass.async_add_executor_job(
-            IamMeter, config_host, config_port, config_name
-        )
-    except TimeoutError as err:
-        _LOGGER.error("Device is not ready")
-        raise PlatformNotReady from err
-
-    async def async_update_data() -> dict[str, Any]:
-        try:
-            async with timeout(PLATFORM_TIMEOUT):
-                return await hass.async_add_executor_job(api.client.get_data)  # type: ignore[no-any-return]
-        except TimeoutError as err:
-            raise UpdateFailed from err
-
-    coordinator = DataUpdateCoordinator(
-        hass,
-        _LOGGER,
-        config_entry=None,
-        name=config_name,
-        update_method=async_update_data,
-        update_interval=SCAN_INTERVAL,
-        request_refresh_debouncer=debounce.Debouncer(
-            hass, _LOGGER, cooldown=0.3, immediate=True
-        ),
+    """Import a YAML sensor platform and retry if the meter is offline."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=dict(config)
     )
-    await coordinator.async_refresh()
+    translation_key = "deprecated_yaml"
+    if result["type"] is FlowResultType.ABORT:
+        if result["reason"] == "yaml_address_mismatch":
+            translation_key = "yaml_address_mismatch"
+        elif result["reason"] != "already_configured":
+            raise PlatformNotReady(
+                "Unable to import IAMMETER; check the meter connection"
+            )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"deprecated_yaml_{config[CONF_HOST]}:{config[CONF_PORT]}",
+        breaks_in_ha_version="2027.7.0",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=translation_key,
+        translation_placeholders={
+            "host": config[CONF_HOST],
+            "port": str(config[CONF_PORT]),
+        },
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: IammeterConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up the sensors for a meter."""
+    coordinator = entry.runtime_data
     model = coordinator.data["Model"]
     serial_number = coordinator.data["sn"]
     _migrate_to_new_unique_id(hass, model, serial_number)
