@@ -42,14 +42,26 @@ from . import setup_integration
 from .const import PLAYER_ENTITY_ID
 
 
+@pytest.mark.usefixtures("mock_nintendo_client")
+@pytest.mark.parametrize(
+    ("data", "sent"),
+    [
+        pytest.param({NintendoParentalServiceArgument.BONUS_TIME: 15}, 15, id="15"),
+        pytest.param({NintendoParentalServiceArgument.BONUS_TIME: 60}, 60, id="60"),
+        pytest.param(
+            {NintendoParentalServiceArgument.UNLIMITED: True}, -1, id="unlimited"
+        ),
+    ],
+)
 async def test_add_bonus_time(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
-    mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
+    data: dict[str, Any],
+    sent: int,
 ) -> None:
-    """Test add bonus time service."""
+    """Test add bonus time service, up to an hour or unlimited for the day."""
     await setup_integration(hass, mock_config_entry)
     device_entry = device_registry.async_get_device_by_identifier(
         (DOMAIN, "testdevid"), mock_config_entry.entry_id
@@ -58,13 +70,10 @@ async def test_add_bonus_time(
     await hass.services.async_call(
         DOMAIN,
         NintendoParentalService.ADD_BONUS_TIME,
-        {
-            CommonServiceArgument.DEVICE_ID: device_entry.id,
-            NintendoParentalServiceArgument.BONUS_TIME: 15,
-        },
+        {CommonServiceArgument.DEVICE_ID: device_entry.id, **data},
         blocking=True,
     )
-    assert len(mock_nintendo_device.add_extra_time.mock_calls) == 1
+    mock_nintendo_device.add_extra_time.assert_awaited_once_with(sent)
 
 
 @pytest.mark.usefixtures("mock_nintendo_client")
@@ -617,37 +626,7 @@ async def test_cancel_bonus_time_failure(
     assert err.value.translation_key == "cancel_bonus_time_failed"
 
 
-@pytest.mark.parametrize(
-    ("data", "sent"),
-    [
-        ({NintendoParentalServiceArgument.BONUS_TIME: 60}, 60),
-        ({NintendoParentalServiceArgument.UNLIMITED: True}, -1),
-    ],
-)
-async def test_add_bonus_time_hour_and_unlimited(
-    hass: HomeAssistant,
-    device_registry: dr.DeviceRegistry,
-    mock_config_entry: MockConfigEntry,
-    mock_nintendo_client: AsyncMock,
-    mock_nintendo_device: AsyncMock,
-    data: dict,
-    sent: int,
-) -> None:
-    """Test an hour, and unlimited play for the rest of the day."""
-    await setup_integration(hass, mock_config_entry)
-    device_entry = device_registry.async_get_device_by_identifier(
-        (DOMAIN, "testdevid"), mock_config_entry.entry_id
-    )
-    assert device_entry
-    await hass.services.async_call(
-        DOMAIN,
-        NintendoParentalService.ADD_BONUS_TIME,
-        {CommonServiceArgument.DEVICE_ID: device_entry.id, **data},
-        blocking=True,
-    )
-    mock_nintendo_device.add_extra_time.assert_awaited_once_with(sent)
-
-
+@pytest.mark.usefixtures("mock_nintendo_client")
 @pytest.mark.parametrize(
     "data",
     [
@@ -664,9 +643,8 @@ async def test_add_bonus_time_invalid(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
-    mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
-    data: dict,
+    data: dict[str, Any],
 ) -> None:
     """Test missing, out of range, or both bonus time and unlimited are refused."""
     await setup_integration(hass, mock_config_entry)
@@ -684,11 +662,11 @@ async def test_add_bonus_time_invalid(
     mock_nintendo_device.add_extra_time.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("mock_nintendo_client")
 async def test_add_bonus_time_unlimited_false_needs_minutes(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
-    mock_nintendo_client: AsyncMock,
     mock_nintendo_device: AsyncMock,
 ) -> None:
     """Test unlimited set to false without minutes asks for the minutes."""
