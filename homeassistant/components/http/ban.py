@@ -5,9 +5,13 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import suppress
 from datetime import datetime
+from enum import Enum
+import html
 from http import HTTPStatus
 from ipaddress import IPv4Address, IPv6Address, ip_address
+from json.decoder import JSONDecodeError
 import logging
+import re
 from socket import gethostbyaddr
 from typing import Any, Concatenate, Final
 
@@ -90,14 +94,23 @@ async def ban_middleware(
     try:
         return await handler(request)
     except HTTPUnauthorized:
-        await process_wrong_login(request)
+        await process_wrong_login(request, AccessMethod.HTTP)
         raise
 
 
-def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
+class AccessMethod(Enum):
+    """The method of authenticated access."""
+
+    LOGIN = "login"
+    HTTP = "http"
+    WEBSOCKET = "websocket"
+
+
+def _log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
     func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+    access_method: AccessMethod,
 ) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
-    """Decorate function to handle invalid auth or failed login attempts."""
+    """Wrap a view to process failed attempts with the given access method."""
 
     async def handle_req(
         view: _HassViewT, request: Request, *args: _P.args, **kwargs: _P.kwargs
@@ -105,13 +118,47 @@ def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
         """Try to log failed login attempts if response status >= BAD_REQUEST."""
         resp = await func(view, request, *args, **kwargs)
         if resp.status >= HTTPStatus.BAD_REQUEST:
-            await process_wrong_login(request)
+            await process_wrong_login(request, access_method)
         return resp
 
     return handle_req
 
 
-async def process_wrong_login(request: Request) -> None:
+def log_invalid_auth[_HassViewT: HomeAssistantView, **_P](
+    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
+    """Decorate function to handle invalid auth on HTTP requests."""
+    return _log_invalid_auth(func, AccessMethod.HTTP)
+
+
+def log_invalid_login[_HassViewT: HomeAssistantView, **_P](
+    func: Callable[Concatenate[_HassViewT, Request, _P], Awaitable[Response]],
+) -> Callable[Concatenate[_HassViewT, Request, _P], Coroutine[Any, Any, Response]]:
+    """Decorate function to handle failed login flow attempts."""
+    return _log_invalid_auth(func, AccessMethod.LOGIN)
+
+
+def auth_error_message(
+    username: str | None,
+    remote_host: str,
+    remote_addr: IPv4Address | IPv6Address,
+    access_method: AccessMethod,
+    invalid_mfa_code: bool = False,
+) -> str:
+    """Generate an authentication error message for the purpose of logging."""
+    source = f"from {remote_host} ({remote_addr})."
+    if access_method is not AccessMethod.LOGIN:
+        return f"Failed API access attempt {source}"
+    if username is not None:
+        return f"Failed login attempt (with username: '{username}') {source}"
+    if invalid_mfa_code:
+        return f"Failed login attempt (incorrect MFA code) {source}"
+    return f"Failed login attempt {source}"
+
+
+async def process_wrong_login(
+    request: Request, access_method: AccessMethod, invalid_mfa_code: bool = False
+) -> None:
     """Process a wrong login attempt.
 
     Increase failed login attempts counter for remote IP address.
@@ -132,16 +179,42 @@ async def process_wrong_login(request: Request) -> None:
                 gethostbyaddr, request.remote
             )
 
-    base_msg = (
-        "Login attempt or request with invalid authentication from"
-        f" {remote_host} ({remote_addr})."
+    raw_username: str | None = None
+
+    base_notif_msg = auth_error_message(
+        None, remote_host, remote_addr, access_method, invalid_mfa_code
     )
+
+    if access_method is AccessMethod.LOGIN:
+        with suppress(JSONDecodeError):
+            form_data = await request.json()
+            if isinstance(form_data, dict) and isinstance(
+                form_data.get("username"), str
+            ):
+                raw_username = form_data["username"]
+                username = re.sub(r"[^a-z ]", "", raw_username)
+                base_notif_msg = auth_error_message(
+                    username, remote_host, remote_addr, access_method, invalid_mfa_code
+                )
+
+    notification_msg = f"{base_notif_msg} See the log for details."
 
     # The user-agent is unsanitized input so we only include it in the log
     user_agent = request.headers.get("user-agent")
-    log_msg = f"{base_msg} Requested URL: '{request.rel_url}'. ({user_agent})"
+    if isinstance(raw_username, str):
+        base_log_msg = auth_error_message(
+            html.escape(repr(raw_username)[1:-1]),
+            remote_host,
+            remote_addr,
+            access_method,
+            invalid_mfa_code,
+        )
+    else:
+        base_log_msg = auth_error_message(
+            None, remote_host, remote_addr, access_method, invalid_mfa_code
+        )
 
-    notification_msg = f"{base_msg} See the log for details."
+    log_msg = f"{base_log_msg} Requested URL: '{request.rel_url}'. Access method: '{access_method}'. ({user_agent})"
 
     _LOGGER.warning(log_msg)
 
