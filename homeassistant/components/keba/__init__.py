@@ -41,7 +41,6 @@ from .const import (
     DEFAULT_FS_TIMEOUT,
     DEFAULT_RFID,
     DOMAIN,
-    INTEGRATION_TITLE,
     KebaServiceArgument,
 )
 from .services import async_setup_services
@@ -49,6 +48,8 @@ from .services import async_setup_services
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.LOCK, Platform.SENSOR)
+
+INTEGRATION_TITLE = "Keba Charging Station"
 
 POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4

@@ -3,7 +3,6 @@
 from enum import StrEnum
 
 DOMAIN = "keba"
-INTEGRATION_TITLE = "Keba Charging Station"
 
 CONF_RFID = "rfid"
 CONF_FS = "failsafe"
