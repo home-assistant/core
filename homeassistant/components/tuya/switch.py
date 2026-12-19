@@ -31,7 +31,7 @@ from homeassistant.helpers.issue_registry import (
 from .const import DOMAIN, TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
 from .entity import TuyaEntity, TuyaEntityDescription, get_child_device_info
-from .util import has_multiple_switch_channels
+from .util import has_multiple_switch_channels, supports_thermostat_setting
 
 
 def _channel_switches(
@@ -863,6 +863,11 @@ SWITCHES: dict[str, tuple[TuyaSwitchEntityDescription, ...]] = {
     ),
     DeviceCategory.WK: (
         TuyaSwitchEntityDescription(
+            key=DPCode.ECO,
+            translation_key="eco_mode",
+            entity_category=EntityCategory.CONFIG,
+        ),
+        TuyaSwitchEntityDescription(
             key=DPCode.CHILD_LOCK,
             translation_key="child_lock",
             entity_category=EntityCategory.CONFIG,
@@ -1008,7 +1013,8 @@ async def async_setup_entry(
                         ),
                     )
                     for description in descriptions
-                    if (definition := get_default_definition(device, description.key))
+                    if supports_thermostat_setting(device, description.key)
+                    and (definition := get_default_definition(device, description.key))
                     and _check_deprecation(hass, device, description, entity_registry)
                 )
 
