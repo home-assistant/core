@@ -1,56 +1,70 @@
 """Support for LaCrosse sensor components."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
-import logging
 from typing import Any, override
 
 import probatio
 import pylacrosse
-from serial import SerialException
 
 from homeassistant.components.sensor import (
     ENTITY_ID_FORMAT,
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
+from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
     CONF_DEVICE,
     CONF_ID,
     CONF_NAME,
     CONF_SENSORS,
     CONF_TYPE,
-    EVENT_HOMEASSISTANT_STOP,
     PERCENTAGE,
     UnitOfTemperature,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.dispatcher import async_dispatcher_connect, dispatcher_send
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import async_generate_entity_id
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import (
+    AddConfigEntryEntitiesCallback,
+    AddEntitiesCallback,
+)
 from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
-_LOGGER = logging.getLogger(__name__)
-
-CONF_BAUD = "baud"
-CONF_DATARATE = "datarate"
-CONF_EXPIRE_AFTER = "expire_after"
-CONF_FREQUENCY = "frequency"
-CONF_JEELINK_LED = "led"
-CONF_TOGGLE_INTERVAL = "toggle_interval"
-CONF_TOGGLE_MASK = "toggle_mask"
-
-DEFAULT_DEVICE = "/dev/ttyUSB0"
-DEFAULT_BAUD = 57600
-DEFAULT_EXPIRE_AFTER = 300
+from . import LaCrosseConfigEntry
+from .const import (
+    CONF_BAUD,
+    CONF_DATARATE,
+    CONF_EXPIRE_AFTER,
+    CONF_FREQUENCY,
+    CONF_JEELINK_LED,
+    CONF_LEGACY_CONFIGURED_TYPES,
+    CONF_LEGACY_ENTITY_KEYS,
+    CONF_TOGGLE_INTERVAL,
+    CONF_TOGGLE_MASK,
+    DEFAULT_BAUD,
+    DEFAULT_DEVICE,
+    DOMAIN,
+    SIGNAL_READING,
+    sensor_device_key,
+    sensor_entity_key,
+)
 
 TYPES = ["battery", "humidity", "temperature"]
-
-SIGNAL_READING = "lacrosse_reading_{}_{}"
 
 SENSOR_SCHEMA = probatio.Schema(
     {
@@ -66,7 +80,7 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
         probatio.Required(CONF_SENSORS): cv.schema_with_slug_keys(SENSOR_SCHEMA),
         probatio.Optional(CONF_BAUD, default=DEFAULT_BAUD): cv.positive_int,
         probatio.Optional(CONF_DATARATE): cv.positive_int,
-        probatio.Optional(CONF_DEVICE, default=DEFAULT_DEVICE): cv.string,
+        probatio.Optional(CONF_DEVICE): cv.string,
         probatio.Optional(CONF_FREQUENCY): cv.positive_int,
         probatio.Optional(CONF_JEELINK_LED): cv.boolean,
         probatio.Optional(CONF_TOGGLE_INTERVAL): cv.positive_int,
@@ -75,66 +89,106 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
 )
 
 
-def setup_platform(
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: LaCrosseConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up LaCrosse sensors from a config entry."""
+    legacy_entities: list[LaCrosseSensor] = []
+    new_entities: list[LaCrosseSensor] = []
+    for sensor_key, sensor_config in entry.data[CONF_SENSORS].items():
+        legacy_entity_keys = sensor_config.get(CONF_LEGACY_ENTITY_KEYS, {})
+        legacy_configured_types = sensor_config.get(CONF_LEGACY_CONFIGURED_TYPES)
+        for description, sensor_class in SENSOR_DESCRIPTIONS:
+            enabled_default = (
+                legacy_configured_types is None
+                or description.key in legacy_configured_types
+            )
+            if entity_keys := legacy_entity_keys.get(description.key):
+                for entity_key in entity_keys:
+                    sensor = sensor_class(
+                        entry.entry_id,
+                        sensor_key,
+                        sensor_config,
+                        entity_key,
+                        description,
+                        enabled_default,
+                        expire_after=None,
+                    )
+                    sensor.entity_id = async_generate_entity_id(
+                        ENTITY_ID_FORMAT, entity_key, current_ids=()
+                    )
+                    legacy_entities.append(sensor)
+            else:
+                entity_key = sensor_entity_key(sensor_key, description.key)
+                sensor = sensor_class(
+                    entry.entry_id,
+                    sensor_key,
+                    sensor_config,
+                    entity_key,
+                    description,
+                    enabled_default,
+                    expire_after=None,
+                )
+                if legacy_configured_types is not None:
+                    sensor.entity_id = async_generate_entity_id(
+                        ENTITY_ID_FORMAT, f"{DOMAIN}_{entity_key}", current_ids=()
+                    )
+                new_entities.append(sensor)
+
+    async_add_entities(legacy_entities + new_entities)
+
+
+async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
     add_entities: AddEntitiesCallback,
     discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
-    """Set up the LaCrosse sensors."""
-    usb_device: str = config[CONF_DEVICE]
-    baud: int = config[CONF_BAUD]
-    expire_after: int | None = config.get(CONF_EXPIRE_AFTER)
+    """Set up the LaCrosse sensors through the legacy YAML import flow."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
+    )
+    if result["type"] is FlowResultType.ABORT:
+        if result["reason"] == "already_in_progress":
+            return
+        if result["reason"] != "already_configured":
+            device = config.get(CONF_DEVICE, DEFAULT_DEVICE)
+            async_create_issue(
+                hass,
+                DOMAIN,
+                f"deprecated_yaml_import_issue_cannot_connect_{device}",
+                breaks_in_ha_version="2027.7.0",
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=IssueSeverity.WARNING,
+                translation_key="deprecated_yaml_import_issue_cannot_connect",
+                translation_placeholders={
+                    "device": device,
+                    "integration_title": "LaCrosse",
+                },
+            )
+            return
 
-    _LOGGER.debug("%s %s", usb_device, baud)
+    async_create_issue(
+        hass,
+        HOMEASSISTANT_DOMAIN,
+        f"deprecated_yaml_{DOMAIN}",
+        breaks_in_ha_version="2027.7.0",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=IssueSeverity.WARNING,
+        translation_key="deprecated_yaml",
+        translation_placeholders={"domain": DOMAIN, "integration_title": "LaCrosse"},
+    )
 
-    try:
-        lacrosse = pylacrosse.LaCrosse(usb_device, baud)
-        lacrosse.open()
-    except SerialException as exc:
-        _LOGGER.warning("Unable to open serial port: %s", exc)
-        return
 
-    hass.bus.listen_once(EVENT_HOMEASSISTANT_STOP, lambda event: lacrosse.close())
-
-    if CONF_JEELINK_LED in config:
-        lacrosse.led_mode_state(config.get(CONF_JEELINK_LED))
-    if CONF_FREQUENCY in config:
-        lacrosse.set_frequency(config.get(CONF_FREQUENCY))
-    if CONF_DATARATE in config:
-        lacrosse.set_datarate(config.get(CONF_DATARATE))
-    if CONF_TOGGLE_INTERVAL in config:
-        lacrosse.set_toggle_interval(config.get(CONF_TOGGLE_INTERVAL))
-    if CONF_TOGGLE_MASK in config:
-        lacrosse.set_toggle_mask(config.get(CONF_TOGGLE_MASK))
-
-    # pylacrosse's register_callback stores callbacks in a dict shared by all
-    # receivers; register_all stores the callback on this receiver only.
-    def _dispatch_reading(
-        lacrosse_sensor: pylacrosse.LaCrosseSensor, user_data: None
-    ) -> None:
-        dispatcher_send(
-            hass,
-            SIGNAL_READING.format(usb_device, lacrosse_sensor.sensorid),
-            lacrosse_sensor,
-        )
-
-    lacrosse.register_all(_dispatch_reading)
-    lacrosse.start_scan()
-
-    sensors: list[LaCrosseSensor] = []
-    for device, device_config in config[CONF_SENSORS].items():
-        _LOGGER.debug("%s %s", device, device_config)
-
-        typ: str = device_config[CONF_TYPE]
-        sensor_class = TYPE_CLASSES[typ]
-        name: str = device_config.get(CONF_NAME, device)
-
-        sensors.append(
-            sensor_class(hass, usb_device, device, name, expire_after, device_config)
-        )
-
-    add_entities(sensors)
+def sensor_device_name(config: Mapping[str, Any]) -> str:
+    """Return the configured or default sensor device name."""
+    if isinstance(name := config.get(CONF_NAME), str) and name.strip():
+        return name
+    return f"LaCrosse sensor {config[CONF_ID]}"
 
 
 class LaCrosseSensor(SensorEntity):
@@ -144,33 +198,49 @@ class LaCrosseSensor(SensorEntity):
     _humidity: int | None = None
     _low_battery: bool | None = None
     _new_battery: bool | None = None
+    _attr_has_entity_name = True
 
     def __init__(
         self,
-        hass: HomeAssistant,
-        usb_device: str,
+        receiver_entry_id: str,
+        sensor_key: str,
+        sensor_config: Mapping[str, Any],
         device_id: str,
-        name: str,
+        description: SensorEntityDescription,
+        enabled_default: bool,
         expire_after: int | None,
-        config: ConfigType,
     ) -> None:
         """Initialize the sensor."""
-        self.hass = hass
-        self.entity_id = async_generate_entity_id(
-            ENTITY_ID_FORMAT, device_id, hass=hass
-        )
-        self._config = config
+        self.entity_description = description
+        self._attr_entity_registry_enabled_default = enabled_default
         self._expire_after = expire_after
         self._expiration_trigger: CALLBACK_TYPE | None = None
-        self._attr_name = name
-        self._signal = SIGNAL_READING.format(usb_device, int(config[CONF_ID]))
+        self._attr_unique_id = f"{receiver_entry_id}_{device_id}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, sensor_device_key(receiver_entry_id, sensor_key))},
+            manufacturer="LaCrosse",
+            model=f"Sensor ID {sensor_config[CONF_ID]}",
+            name=sensor_device_name(sensor_config),
+        )
+
+        self._signal = SIGNAL_READING.format(
+            receiver_entry_id, int(sensor_config[CONF_ID])
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
-        """Subscribe to readings of this sensor ID from its receiver."""
+        """Subscribe to readings from this receiver."""
         self.async_on_remove(
             async_dispatcher_connect(self.hass, self._signal, self._callback_lacrosse)
         )
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel the expiration trigger when removed from Home Assistant."""
+        if self._expiration_trigger:
+            self._expiration_trigger()
+            self._expiration_trigger = None
+        await super().async_will_remove_from_hass()
 
     @property
     @override
@@ -212,10 +282,6 @@ class LaCrosseSensor(SensorEntity):
 class LaCrosseTemperature(LaCrosseSensor):
     """Implementation of a Lacrosse temperature sensor."""
 
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-
     @property
     @override
     def native_value(self) -> float | None:
@@ -225,10 +291,6 @@ class LaCrosseTemperature(LaCrosseSensor):
 
 class LaCrosseHumidity(LaCrosseSensor):
     """Implementation of a Lacrosse humidity sensor."""
-
-    _attr_native_unit_of_measurement = PERCENTAGE
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_device_class = SensorDeviceClass.HUMIDITY
 
     @property
     @override
@@ -250,19 +312,30 @@ class LaCrosseBattery(LaCrosseSensor):
             return "low"
         return "ok"
 
-    @property
-    @override
-    def icon(self) -> str:
-        """Icon to use in the frontend."""
-        if self._low_battery is None:
-            return "mdi:battery-unknown"
-        if self._low_battery is True:
-            return "mdi:battery-alert"
-        return "mdi:battery"
 
-
-TYPE_CLASSES: dict[str, type[LaCrosseSensor]] = {
-    "temperature": LaCrosseTemperature,
-    "humidity": LaCrosseHumidity,
-    "battery": LaCrosseBattery,
-}
+SENSOR_DESCRIPTIONS: tuple[
+    tuple[SensorEntityDescription, type[LaCrosseSensor]], ...
+] = (
+    (
+        SensorEntityDescription(key="battery", translation_key="battery"),
+        LaCrosseBattery,
+    ),
+    (
+        SensorEntityDescription(
+            key="humidity",
+            device_class=SensorDeviceClass.HUMIDITY,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PERCENTAGE,
+        ),
+        LaCrosseHumidity,
+    ),
+    (
+        SensorEntityDescription(
+            key="temperature",
+            device_class=SensorDeviceClass.TEMPERATURE,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        ),
+        LaCrosseTemperature,
+    ),
+)
