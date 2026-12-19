@@ -44,10 +44,7 @@
         'cache_control': dict({
           'type': 'ephemeral',
         }),
-        'text': '''
-          You are a Home Assistant expert and help users with their tasks.
-          Current time is 04:00:00. Today's date is 2026-01-01.
-        ''',
+        'text': 'You are a Home Assistant expert and help users with their tasks.',
         'type': 'text',
       }),
     ]),
