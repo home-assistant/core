@@ -13,6 +13,7 @@ from boschshcpy import (
     CameraFrontLightService,
     CameraLightService,
     CameraNotificationService,
+    CommunicationQualityService,
     HeatingCircuitService,
     PowerSwitchService,
     PrivacyModeService,
@@ -27,10 +28,12 @@ from boschshcpy import (
     SHCInformation,
     SHCIntrusionSystem,
     SHCLightControl,
+    SHCLightSwitch,
     SHCLightSwitchBSM,
     SHCMicromoduleBlinds,
     SHCMicromoduleDimmer,
     SHCMicromoduleRelay,
+    SHCMicromoduleShutterControl,
     SHCMotionDetector,
     SHCMotionDetector2,
     SHCOutdoorSiren,
@@ -100,6 +103,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_HOSTNAME: "hostname",
         },
         unique_id="test-mac",
+        version=2,
     )
 
 
@@ -321,6 +325,7 @@ def shutter_control_device(
     device_model: str = "BBL",
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -335,6 +340,29 @@ def shutter_control_device(
     device.status = "AVAILABLE"
     device.level = level
     device.operation_state = operation_state
+    device.calibrated = calibrated
+    return device
+
+
+def micromodule_shutter_control_device(
+    device_id: str = "hdm:ZigBee:micromoduleshutter1",
+    name: str = "Micromodule shutter",
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
+) -> SHCMicromoduleShutterControl:
+    """Build a minimal device double for the micromodule_shutter_controls bucket."""
+    device = create_autospec(SHCMicromoduleShutterControl, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_SHUTTER"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.communicationquality = communication_quality
     return device
 
 
@@ -344,6 +372,10 @@ def micromodule_blinds_device(
     level: float = 1.0,
     current_angle: float = 0.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -359,6 +391,8 @@ def micromodule_blinds_device(
     device.level = level
     device.current_angle = current_angle
     device.operation_state = operation_state
+    device.calibrated = calibrated
+    device.communicationquality = communication_quality
     return device
 
 
@@ -410,6 +444,9 @@ def smart_plug_compact_device(
     state_after_power_outage: PowerSwitchConfigurationService.StateAfterPowerOutage
     | None = None,
     led_brightness: int | None = None,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
 ) -> SHCSmartPlugCompact:
     """Build a minimal device double for the smart_plugs_compact bucket."""
     device = create_autospec(SHCSmartPlugCompact, instance=True, spec_set=True)
@@ -433,6 +470,7 @@ def smart_plug_compact_device(
     device.led_brightness_max = 100
     device.led_brightness_step = 1
     device.state_after_power_outage = state_after_power_outage
+    device.communicationquality = communication_quality
     return device
 
 
@@ -742,6 +780,32 @@ def light_control_device(
     return device
 
 
+def light_attached_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1#2",
+    name: str = "Light channel",
+    serial: str = "serial-lightcontrol1",
+    child_lock: bool = False,
+) -> SHCLightSwitch:
+    """Build a minimal device double for the micromodule_light_attached bucket.
+
+    Channels of one Light Control II module share the module serial; the
+    channel number is the ``#<n>`` suffix of the device ID.
+    """
+    device = create_autospec(SHCLightSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = serial
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_ATTACHED"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.child_lock = child_lock
+    device.device_service_ids = {"ChildProtection"}
+    return device
+
+
 def light_switch_bsm_device(
     device_id: str = "hdm:ZigBee:lightswitch1",
     name: str = "Light switch",
@@ -821,6 +885,9 @@ def shutter_contact2_device(
     bypass: BypassService.State = BypassService.State.BYPASS_INACTIVE,
     bypass_infinite: bool = False,
     bypass_timeout: int = 5,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
 ) -> SHCShutterContact2:
     """Build a minimal device double for the shutter_contacts2 bucket."""
     device = create_autospec(SHCShutterContact2, instance=True, spec_set=True)
@@ -836,6 +903,7 @@ def shutter_contact2_device(
     device.bypass = bypass
     device.bypass_infinite = bypass_infinite
     device.bypass_timeout = bypass_timeout
+    device.communicationquality = communication_quality
     return device
 
 
@@ -850,6 +918,9 @@ def shutter_contact2_plus_device(
     ),
     sensitivity: VibrationSensorService.SensitivityState = (
         VibrationSensorService.SensitivityState.MEDIUM
+    ),
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
     ),
 ) -> SHCShutterContact2Plus:
     """Build a minimal device double for a vibration-capable Door/Window Contact II Plus."""
@@ -868,6 +939,7 @@ def shutter_contact2_plus_device(
     device.vibrationsensor = vibrationsensor
     device.enabled = vibration_enabled
     device.sensitivity = sensitivity
+    device.communicationquality = communication_quality
     return device
 
 

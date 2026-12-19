@@ -480,7 +480,11 @@ def test_no_suggestion() -> None:
 
 
 def test_repeated_function_names() -> None:
-    """Test names used by several functions are prefixed with their room name."""
+    """Test names used by several functions are prefixed with their space name.
+
+    Functions in different suggested areas keep their name - the area tells
+    them apart.
+    """
     socket = ("4/0/1", "SwitchOnOff")
     project = {
         **TEST_PROJECT,
@@ -498,6 +502,48 @@ def test_repeated_function_names() -> None:
                         {
                             "P-5": _space("P-5", "Kitchen", {}),
                             "P-6": _space("P-6", "Bath", {}),
+                            "P-10": _space(
+                                "P-10",
+                                "Hall",
+                                {
+                                    "P-11": _space("P-11", "East", {})
+                                    | {"type": "Segment"},
+                                    "P-12": _space("P-12", "West", {})
+                                    | {"type": "Segment"},
+                                    "P-13": _space("P-13", "Board", {})
+                                    | {"type": "DistributionBoard"},
+                                    # named alike within the room
+                                    "P-16": _space(
+                                        "P-16",
+                                        "North",
+                                        {
+                                            "P-17": _space("P-17", "Window", {})
+                                            | {"type": "Segment"}
+                                        },
+                                    )
+                                    | {"type": "Segment"},
+                                    "P-18": _space(
+                                        "P-18",
+                                        "South",
+                                        {
+                                            "P-19": _space("P-19", "Window", {})
+                                            | {"type": "Segment"}
+                                        },
+                                    )
+                                    | {"type": "Segment"},
+                                },
+                            )
+                            | {"type": "Room"},
+                            # makes the segment "East" of "Hall" ambiguous
+                            "P-14": _space(
+                                "P-14",
+                                "Office",
+                                {
+                                    "P-15": _space("P-15", "East", {})
+                                    | {"type": "Segment"}
+                                },
+                            )
+                            | {"type": "Room"},
                         },
                     ),
                 },
@@ -510,6 +556,20 @@ def test_repeated_function_names() -> None:
             # outside of any known space: nothing to prefix
             "F-4": _function("Socket", "FT-10", "P-9", socket),
             "F-5": _function("Mirror", "FT-10", "P-6", socket),
+            # directly on a floor: no area tells them apart
+            "F-6": _function("Socket", "FT-10", "P-2", socket),
+            "F-7": _function("Socket", "FT-10", "P-4", socket),
+            # segments of one room share its area: their names tell them apart
+            "F-8": _function("Light", "FT-10", "P-11", socket),
+            "F-9": _function("Light", "FT-10", "P-12", socket),
+            # without an area, a name used in an area is repeated too
+            "F-10": _function("Mirror", "FT-10", "P-4", socket),
+            # the room itself: its name is the area name already
+            "F-11": _function("Light", "FT-10", "P-10", socket),
+            # a distribution board in the room has no area
+            "F-12": _function("Light", "FT-10", "P-13", socket),
+            "F-13": _function("Blind", "FT-10", "P-17", socket),
+            "F-14": _function("Blind", "FT-10", "P-19", socket),
         },
     }
     suggestions = {
@@ -519,11 +579,22 @@ def test_repeated_function_names() -> None:
         function_id: (suggestion["group_name"], suggestion["suggested_name"])
         for function_id, suggestion in suggestions.items()
     } == {
-        "F-1": ("Ground floor / Kitchen", "Ground floor / Kitchen Socket"),
-        "F-2": ("First floor / Kitchen", "First floor / Kitchen Socket"),
-        "F-3": ("Bath", "Bath Socket"),
+        "F-1": ("Ground floor / Kitchen", "Socket"),
+        "F-2": ("First floor / Kitchen", "Socket"),
+        "F-3": ("Bath", "Socket"),
         "F-4": ("", "Socket"),
         "F-5": ("Bath", "Mirror"),
+        "F-6": ("Ground floor", "Ground floor Socket"),
+        "F-7": ("First floor", "First floor Socket"),
+        # the prefix is the segment's own name, not its unique name
+        "F-8": ("Hall / East", "East Light"),
+        "F-9": ("West", "West Light"),
+        "F-10": ("First floor", "First floor Mirror"),
+        "F-11": ("Hall", "Light"),
+        "F-12": ("Board", "Board Light"),
+        # their own names don't tell them apart: their unique names do
+        "F-13": ("North / Window", "North / Window Blind"),
+        "F-14": ("South / Window", "South / Window Blind"),
     }
 
 
@@ -572,6 +643,7 @@ async def test_ws_get_entity_suggestions(
         "name": "Kitchen",
         "floor": None,
         "area_id": None,
+        "floor_id": None,
     }
     assert ceiling["secondary_info"] == "FT-6"
     assert ceiling["platform_options"] == ["light"]
