@@ -559,8 +559,8 @@
       "description": "Retrieves keypad settings, firmware and hardware versions, and aggregate credential counts from a Keypad Vision device.",
       "fields": {
         "device_id": {
-          "description": "The device ID of the Keypad Vision device",
-          "name": "Device ID"
+          "description": "[%key:component::switchbot::services::add_password::fields::device_id::description%]",
+          "name": "[%key:component::switchbot::services::add_password::fields::device_id::name%]"
         }
       },
       "name": "Get keypad information"

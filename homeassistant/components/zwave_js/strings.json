@@ -838,24 +838,24 @@
       "description": "Calls a Command Class API on a node. Some Command Classes can't be fully controlled via the `set_value` action and require direct calls to the Command Class API.",
       "fields": {
         "area_id": {
-          "description": "The area(s) to target for this action. If an area is specified, all Z-Wave devices and entities in that area will be targeted for this action.",
-          "name": "Area ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::area_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::area_id::name%]"
         },
         "command_class": {
           "description": "The ID of the command class that you want to issue a command to.",
           "name": "[%key:component::zwave_js::services::set_value::fields::command_class::name%]"
         },
         "device_id": {
-          "description": "The device(s) to target for this action.",
-          "name": "Device ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::device_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::device_id::name%]"
         },
         "endpoint": {
           "description": "The endpoint to call the API on. If an endpoint is specified, that endpoint will be targeted for all nodes associated with the target areas, devices, and/or entities. If an endpoint is not specified, the root endpoint (0) will be targeted for nodes associated with target areas and devices, and the endpoint for the primary value of each entity will be targeted.",
           "name": "[%key:component::zwave_js::services::set_config_parameter::fields::endpoint::name%]"
         },
         "entity_id": {
-          "description": "The entity ID(s) to target for this action.",
-          "name": "Entity ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::entity_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::entity_id::name%]"
         },
         "method_name": {
           "description": "The name of the API method to call. Refer to the Z-Wave Command Class API documentation ({api_docs_url}) for available methods.",
@@ -1114,20 +1114,20 @@
           "name": "Active"
         },
         "credential_data": {
-          "description": "The credential data (e.g. PIN digits or password string).",
-          "name": "Credential data"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_data::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_data::name%]"
         },
         "credential_rule": {
           "description": "Credential rule for the user (single, dual, or triple).",
           "name": "Credential rule"
         },
         "credential_slot": {
-          "description": "Credential slot index. If not specified, the first available slot is used.",
-          "name": "Credential slot"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_slot::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_slot::name%]"
         },
         "credential_type": {
-          "description": "The type of credential (pin_code or password).",
-          "name": "Credential type"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_type::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_type::name%]"
         },
         "user_id": {
           "description": "User slot index. If not specified, the first available slot is used.",
