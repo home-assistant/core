@@ -86,7 +86,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         if not self._should_poll:
             return None
         async with timeout(10):
-            return await self._api.get_status(self._device_id)
+            status: Status = await self._api.get_status(self._device_id)
+            return status
 
     async def async_refresh_motion_brightness(self, context: dict[str, Any]) -> None:
         """Refresh Motion Sensor brightness and apply it if context is current."""
