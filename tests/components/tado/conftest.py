@@ -290,4 +290,4 @@ async def init_integration(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
-        yield
+        yield m

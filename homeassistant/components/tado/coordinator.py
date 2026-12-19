@@ -196,11 +196,11 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
 
-        # Each refresh cycle costs 9 + len(zones) calls
+        # Each refresh cycle costs 8 + len(zones) calls
         # Also take 10% of the remaining calls as buffer
         self._current_interval = max(
             min_interval,
-            (self._time_until_reset * (9 + len(self.zones))) / (remaining_calls * 0.9),
+            (self._time_until_reset * (8 + len(self.zones))) / (remaining_calls * 0.9),
         )
 
         self._next_update = reset_time + timedelta(seconds=self._current_interval)
@@ -215,15 +215,13 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_devices(self) -> dict[str, dict]:
         """Update the device data from Tado."""
 
-        try:
-            devices = await self.hass.async_add_executor_job(self._tado.get_devices)
-        except RequestException as err:
-            raise UpdateFailed(f"Error updating Tado devices: {err}") from err
-
-        if not devices:
+        # The devices were already fetched with the rest of the home's data.
+        if not self.devices:
             raise UpdateFailed(f"No linked devices found for home ID {self.home_id}")
 
-        return await self.hass.async_add_executor_job(self._update_device_info, devices)
+        return await self.hass.async_add_executor_job(
+            self._update_device_info, self.devices
+        )
 
     def _update_device_info(self, devices: list[dict[str, Any]]) -> dict[str, dict]:
         """Update the device data from Tado."""
