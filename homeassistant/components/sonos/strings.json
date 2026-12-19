@@ -188,7 +188,7 @@
   },
   "services": {
     "clear_sleep_timer": {
-      "description": "Clears the sleep timer on a Sonos speaker.",
+      "description": "Clears the sleep timer on a speaker.",
       "name": "Clear sleep timer"
     },
     "get_queue": {
@@ -226,10 +226,10 @@
       "name": "Restore"
     },
     "set_sleep_timer": {
-      "description": "Sets a sleep timer that gradually fades out a Sonos speaker.",
+      "description": "Sets a sleep timer that gradually fades out a speaker.",
       "fields": {
         "sleep_time": {
-          "description": "Number of seconds to set the timer.",
+          "description": "Sleep timer duration in seconds.",
           "name": "Sleep time"
         }
       },
