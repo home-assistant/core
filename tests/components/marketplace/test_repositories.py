@@ -477,6 +477,19 @@ async def test_should_try_releases(
     assert repository.should_try_releases is expected
 
 
+async def test_should_try_releases_with_content_in_root(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a card with content_in_root never takes its files from a release."""
+    repository = PluginRepository(marketplace, "test/test")
+    repository.ref = "dummy"
+    repository.data.default_branch = "main"
+    repository.data.releases = True
+    repository.repository_manifest.content_in_root = True
+
+    assert repository.should_try_releases is False
+
+
 def test_gather_files_to_download(mock_repository: Repository) -> None:
     """Test gathering the files of a plain repository."""
     mock_repository.content.path.remote = ""
@@ -576,6 +589,32 @@ def test_gather_plugin_files_from_release(
     files = [file.name for file in mock_repository_plugin.gather_files_to_download()]
 
     assert files == ["test.js", "test.png"]
+
+
+def test_gather_plugin_files_from_root_with_content_in_root_and_release(
+    mock_repository_plugin: Repository,
+) -> None:
+    """Test a card with content_in_root takes the root files, not the release."""
+    mock_repository_plugin.repository_manifest.content_in_root = True
+    mock_repository_plugin.data.releases = True
+    mock_repository_plugin.tree = _tree(
+        ("test.js", False),
+        ("dep.js", False),
+        ("dist/test.js", False),
+    )
+    mock_repository_plugin.update_filenames()
+    mock_repository_plugin.releases.objects = [
+        GitHubReleaseModel(
+            {
+                "tag_name": "3",
+                "assets": [{"name": "test.js"}, {"name": "test.png"}],
+            }
+        )
+    ]
+
+    files = [file.path for file in mock_repository_plugin.gather_files_to_download()]
+
+    assert files == ["test.js", "dep.js"]
 
 
 def test_gather_zip_release(mock_repository_plugin: Repository) -> None:
