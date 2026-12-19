@@ -13,6 +13,16 @@
         "default": "mdi:thermometer-lines"
       }
     },
+    "select": {
+      "smart_home_mode": {
+        "default": "mdi:home-switch",
+        "state": {
+          "away": "mdi:home-export-outline",
+          "home": "mdi:home",
+          "vacation": "mdi:palm-tree"
+        }
+      }
+    },
     "sensor": {
       "airflow": {
         "default": "mdi:weather-windy"
@@ -44,16 +54,6 @@
         "default": "mdi:water-alert-outline",
         "state": {
           "on": "mdi:water-alert"
-        }
-      }
-    },
-    "select": {
-      "smart_home_mode": {
-        "default": "mdi:home-switch",
-        "state": {
-          "away": "mdi:home-export-outline",
-          "vacation": "mdi:palm-tree",
-          "home": "mdi:home"
         }
       }
     }
