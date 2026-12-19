@@ -563,7 +563,7 @@ class RainMachineZone(RainMachineActivitySwitch):
         if entry:
             if (running := entry.get("running")) is not None:
                 status = RunStates.RUNNING if running else RunStates.QUEUED
-        elif has_stopped_entry and status == RunStates.QUEUED:
+        elif has_stopped_entry:
             status = RunStates.NOT_RUNNING
 
         self._attr_is_on = status != RunStates.NOT_RUNNING

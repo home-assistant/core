@@ -97,6 +97,9 @@ async def test_watering_queue(
 
 @pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
+    "zone_state", [pytest.param(1, id="running"), pytest.param(2, id="queued")]
+)
+@pytest.mark.parametrize(
     ("program_queue", "program_zone_state"),
     [
         pytest.param([], STATE_OFF, id="manual_only"),
@@ -111,12 +114,13 @@ async def test_cancel_queued_zone(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     controller: AsyncMock,
+    zone_state: int,
     program_queue: list[dict[str, int | bool]],
     program_zone_state: str,
 ) -> None:
-    """A cancelled manual run overrides a stale queued zone state."""
+    """A cancelled manual run overrides a stale zone state."""
     zones = controller.zones.all.return_value
-    controller.zones.all.return_value = {**zones, 1: {**zones[1], "state": 2}}
+    controller.zones.all.return_value = {**zones, 1: {**zones[1], "state": zone_state}}
     manual = {
         "zid": 1,
         "running": False,
