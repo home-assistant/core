@@ -121,6 +121,9 @@ from .sendspin import async_sendspin_on_connect
 
 DEVICE_CONFLICT_ISSUE_FORMAT = "device_conflict-{}"
 UNPACK_UINT32_BE = struct.Struct(">I").unpack_from
+UDP_AUDIO_BREAKS_IN_HA_VERSION = "2027.7.0"
+# Devices with a speaker advertise API audio from 2024.4.0, all others from 2024.6.0
+API_AUDIO_ESPHOME_VERSION = "2024.6.0"
 
 
 @callback
@@ -253,6 +256,51 @@ def _async_check_using_api_password(
         translation_key="api_password_deprecated",
         translation_placeholders={
             "name": device_info.name,
+        },
+        config_entry_id=entry.entry_id,
+    )
+
+
+@callback
+def _async_check_udp_audio(
+    hass: HomeAssistant,
+    entry: ESPHomeConfigEntry,
+    device_info: EsphomeDeviceInfo,
+    voice_assistant_flags: int,
+) -> None:
+    """Create or delete the udp_audio_deprecated issue."""
+    issue = f"udp_audio_deprecated-{device_info.mac_address}"
+    if (
+        not voice_assistant_flags
+        or voice_assistant_flags & VoiceAssistantFeature.API_AUDIO
+    ):
+        async_delete_issue(hass, DOMAIN, issue)
+        return
+    name = device_info.friendly_name or device_info.name
+    existing = ir.async_get(hass).async_get_issue(DOMAIN, issue)
+    # Issues are restored inactive after a restart, so this warns once per run
+    if existing is None or not existing.active:
+        _LOGGER.warning(
+            "%s runs ESPHome firmware older than %s, which does not stream voice "
+            "assistant audio over the ESPHome API. Receiving it over UDP is "
+            "deprecated and stops working in Home Assistant %s; update the "
+            "firmware of the device",
+            name,
+            API_AUDIO_ESPHOME_VERSION,
+            UDP_AUDIO_BREAKS_IN_HA_VERSION,
+        )
+    async_create_issue(
+        hass,
+        DOMAIN,
+        issue,
+        is_fixable=False,
+        severity=IssueSeverity.WARNING,
+        breaks_in_ha_version=UDP_AUDIO_BREAKS_IN_HA_VERSION,
+        learn_more_url="https://esphome.io/components/voice_assistant/",
+        translation_key="udp_audio_deprecated",
+        translation_placeholders={
+            "name": name,
+            "version": API_AUDIO_ESPHOME_VERSION,
         },
         config_entry_id=entry.entry_id,
     )
@@ -896,6 +944,7 @@ class ESPHomeManager:
         entry_data.async_save_to_store()
         _async_check_firmware_version(hass, entry, device_info, api_version)
         _async_check_using_api_password(hass, entry, device_info, bool(self.password))
+        _async_check_udp_audio(hass, entry, device_info, voice_assistant_flags)
 
     def _async_zwave_proxy_request(self, request: ZWaveProxyRequest) -> None:
         """Handle a request to create a zwave_js config flow."""
