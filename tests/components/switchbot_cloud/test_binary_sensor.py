@@ -2,15 +2,20 @@
 
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_load_json_array_fixture, snapshot_platform
+from pytest_homeassistant.common import (
+    async_fire_time_changed,
+    async_load_json_array_fixture,
+    snapshot_platform,
+)
 from switchbot_api import Device
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switchbot_cloud.binary_sensor import (
     BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES,
 )
-from homeassistant.components.switchbot_cloud.const import DOMAIN
+from homeassistant.components.switchbot_cloud.const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -77,6 +82,50 @@ async def test_motion_sensor_light_off_when_dim(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get("binary_sensor.test_device_name_1_motion").state == "off"
     assert hass.states.get("binary_sensor.test_device_name_1_light").state == "off"
+
+
+async def test_binary_sensor_unknown_when_poll_returns_empty(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a poll returning no data clears binary sensor states."""
+    mock_list_devices.return_value = [
+        Device(
+            version="V1.7",
+            deviceId="contact-sensor-id",
+            deviceName="contact-sensor-name",
+            deviceType="Contact Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.side_effect = [
+        {
+            "moveDetected": True,
+            "brightness": "bright",
+            "openState": "closed",
+            "deviceId": "contact-sensor-id",
+        },
+        {},
+    ]
+
+    with patch(
+        "homeassistant.components.switchbot_cloud.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        entry = await configure_integration(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("binary_sensor.contact_sensor_name_motion").state == "on"
+
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        hass.states.get("binary_sensor.contact_sensor_name_motion").state == "unknown"
+    )
 
 
 @pytest.mark.parametrize(

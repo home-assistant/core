@@ -214,6 +214,7 @@ class SwitchBotCloudBinarySensor(SwitchBotCloudEntity, BinarySensorEntity):
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
         if not self.coordinator.data:
+            self._attr_is_on = None
             return
 
         if self.entity_description.value_fn:
