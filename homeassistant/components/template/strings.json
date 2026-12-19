@@ -20,7 +20,9 @@
       "level_action_required": "Actions on set level are required when a brightness level is set.",
       "set_fan_speed_required": "A set fan speed action is required when fan speeds are set.",
       "source_list_required": "A source list is required when a source or the select source actions are set.",
+      "state_class_invalid": "The state class is not valid for the selected device class.",
       "temperature_action_required": "Actions on set color temperature are required when a color temperature is set.",
+      "unit_of_measurement_invalid": "The unit of measurement is not valid for the selected device class.",
       "volume_up_and_down_required": "Volume up and volume down actions must be set together."
     },
     "step": {
@@ -893,7 +895,9 @@
       "level_action_required": "[%key:component::template::config::error::level_action_required%]",
       "set_fan_speed_required": "[%key:component::template::config::error::set_fan_speed_required%]",
       "source_list_required": "[%key:component::template::config::error::source_list_required%]",
+      "state_class_invalid": "[%key:component::template::config::error::state_class_invalid%]",
       "temperature_action_required": "[%key:component::template::config::error::temperature_action_required%]",
+      "unit_of_measurement_invalid": "[%key:component::template::config::error::unit_of_measurement_invalid%]",
       "volume_up_and_down_required": "[%key:component::template::config::error::volume_up_and_down_required%]"
     },
     "step": {
