@@ -56,7 +56,7 @@ async def test_setup_retries_without_home_info(
     await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    home.update_info_and_price_info.assert_not_awaited()
+    home.update_prices.assert_not_awaited()
     assert not er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
 
 
