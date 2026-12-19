@@ -115,6 +115,7 @@ __all__ = [
     "ZoneService",
     "ZoneStorageCollection",
     "async_active_zone",
+    "async_add_imported_zone",
     "async_get_enclosing_zones",
     "async_in_zones",
     "async_is_improved_presence_detection_enabled",
@@ -500,6 +501,17 @@ def _home_conf(hass: HomeAssistant) -> dict:
         CONF_ICON: ICON_HOME,
         CONF_PASSIVE: False,
     }
+
+
+async def async_add_imported_zone(
+    hass: HomeAssistant,
+    entity_id: str,
+    config: ConfigType,
+) -> None:
+    """Add a non-editable zone imported by another integration."""
+    zone = Zone.from_yaml(config)
+    zone.entity_id = entity_id
+    await hass.data[DATA_ZONE].component.async_add_entities([zone])
 
 
 async def async_setup_entry(
