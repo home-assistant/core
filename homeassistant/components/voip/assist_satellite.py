@@ -114,6 +114,8 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         VoIPEntity.__init__(self, voip_device)
         AssistSatelliteEntity.__init__(self)
         RtpDatagramProtocol.__init__(self)
+        if voip_device.incoming_only:
+            self._attr_supported_features = AssistSatelliteEntityFeature(0)
 
         _LOGGER.debug("Assist satellite with device: %s", voip_device)
 
@@ -166,6 +168,8 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
         """Run when entity about to be added to hass."""
         await super().async_added_to_hass()
         self.voip_device.protocol = self
+        if self.voip_device.incoming_only:
+            return
 
         assert self.device_entry is not None
         self.async_on_remove(
@@ -240,6 +244,12 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
                 translation_key="non_tts_announcement",
             )
 
+        if self.voip_device.incoming_only:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="incoming_only",
+            )
+
         self._call_end_future = asyncio.Future()
         self._run_pipeline_after_announce = run_pipeline_after
 
@@ -261,11 +271,11 @@ class VoipAssistSatellite(VoIPEntity, AssistSatelliteEntity, RtpDatagramProtocol
 
         try:
             # VoIP ID is SIP header - This represents what is set as the To header
-            destination_endpoint = SipEndpoint(self.voip_device.voip_id)
+            destination_endpoint = SipEndpoint(self.voip_device.caller_id)
         except ValueError:
             # VoIP ID is IP address
             destination_endpoint = get_sip_endpoint(
-                host=self.voip_device.voip_id, port=SIP_PORT
+                host=self.voip_device.caller_id, port=SIP_PORT
             )
 
         # Reset state so we can time out if needed

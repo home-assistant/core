@@ -11,12 +11,14 @@ import wave
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
-from voip_utils import CallInfo
+from voip_utils import CallInfo, RegistrationInfo
+from voip_utils.sip import SipEndpoint
 
 from homeassistant.components import (
     assist_pipeline,
     assist_satellite,
     conversation,
+    intent,
     voip,
 )
 
@@ -30,7 +32,7 @@ from homeassistant.components.voip.voip import PreRecordMessageProtocol, make_pr
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from tests.components.tts.common import MockResultStream
 
@@ -77,6 +79,208 @@ async def test_is_valid_call(
     # Allow calls
     hass.states.async_set(allowed_call_entity_id, STATE_ON)
     assert protocol.is_valid_call(call_info)
+
+
+async def test_reload_waits_for_registration_save(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    voip_devices: VoIPDevices,
+) -> None:
+    """Reload restores a registration even when its first save is still pending."""
+    store = voip_devices.device_store
+    save = store.async_update_device
+    account = SipEndpoint("<sip:phone@home-assistant>")
+    registration = RegistrationInfo(account, None, {}, ("192.168.1.210", 5060), 3600)
+    unloading = asyncio.Event()
+    config_entry.async_on_unload(unloading.set)
+
+    async def save_during_unload(
+        voip_id: str, contact: str | None, peer_host: str | None, incoming_only: bool
+    ) -> None:
+        await unloading.wait()
+        await save(voip_id, contact, peer_host, incoming_only)
+
+    with patch.object(store, "async_update_device", side_effect=save_during_unload):
+        voip_devices.async_get_or_create(registration)
+        await hass.config_entries.async_reload(config_entry.entry_id)
+    restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
+    assert restored.incoming_only
+
+
+async def test_registered_phone_outbound_contact(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    voip_devices: VoIPDevices,
+    call_info: CallInfo,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Registration alone cannot supply an outbound destination, even after reload."""
+    account = SipEndpoint("<sip:phone@home-assistant>")
+    registration = RegistrationInfo(
+        caller_endpoint=account,
+        contact_endpoint=SipEndpoint("<sip:phone@registrar>"),
+        headers={},
+        peer_address=("192.168.1.210", 5060),
+        expires=3600,
+    )
+    voip_devices.async_get_or_create(registration)
+    await hass.async_block_till_done()
+    call_info.caller_endpoint = account
+    call_info.peer_address = registration.peer_address
+    call_info.contact_endpoint = SipEndpoint("<sip:phone@192.168.1.210:5064>")
+    assert not HassVoipDatagramProtocol(hass, voip_devices).is_valid_call(call_info)
+    switch = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{account.uri}-allow_call"
+    )
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True
+    )
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    devices = config_entry.runtime_data.domain_data.devices
+    protocol = HassVoipDatagramProtocol(hass, devices)
+    assert protocol.is_valid_registration(registration)
+    device = devices.devices[account.uri]
+    satellite = device.protocol
+    assert isinstance(satellite, VoipAssistSatellite)
+    announcement = assist_satellite.AssistSatelliteAnnouncement(
+        message="Hello",
+        media_id=_MEDIA_ID,
+        original_media_id=_MEDIA_ID,
+        tts_token=None,
+        media_id_source="tts",
+    )
+    assert protocol.is_valid_call(call_info)
+    assert device.contact is None
+    assert not satellite.supported_features
+    assert not intent.async_device_supports_timers(hass, device.device_id)
+    for action in (satellite.async_announce, satellite.async_start_conversation):
+        with pytest.raises(HomeAssistantError) as err:
+            await action(announcement)
+        assert err.value.translation_key == "incoming_only"
+    config_entry.runtime_data.domain_data.protocol.outgoing_call.assert_not_called()
+    await hass.async_block_till_done()
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    restored = config_entry.runtime_data.domain_data.devices.devices[account.uri]
+    assert restored.contact is None
+    assert restored.incoming_only
+
+
+async def test_register_then_call(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    voip_devices: VoIPDevices,
+) -> None:
+    """Discover a phone by REGISTER and accept its INVITE after approval."""
+    protocol = HassVoipDatagramProtocol(hass, voip_devices)
+    transport = Mock()
+    transport.get_extra_info.return_value = ("192.168.1.10", 5060)
+    protocol.connection_made(transport)
+    peer = ("192.168.1.210", 5062)
+    account = "sip:phone@home-assistant"
+    contact = "sip:phone@192.168.1.210:5062"
+
+    def send(
+        method: str,
+        seq: int,
+        to: str,
+        contact_uri: str,
+        body: str = "",
+        *,
+        extra_header: str = "Expires: 3600",
+        source: tuple[str, int] = peer,
+    ) -> bytes:
+        request = "\r\n".join(
+            [
+                f"{method} sip:192.168.1.10 SIP/2.0",
+                f"Via: SIP/2.0/UDP {peer[0]}:{peer[1]};branch=z9hG4bK{seq}",
+                f"From: <{account}>;tag=phone",
+                f"To: <{to}>",
+                f"Contact: <{contact_uri}>",
+                f"Call-ID: {method}@phone",
+                f"CSeq: {seq} {method}",
+                extra_header,
+                f"Content-Length: {len(body)}",
+                "",
+                body,
+            ]
+        )
+        transport.sendto.reset_mock()
+        protocol.datagram_received(request.encode(), source)
+        transport.sendto.assert_called_once()
+        response, address = transport.sendto.call_args.args
+        assert address == source
+        return response.split(b"\r\n", 1)[0]
+
+    assert send("REGISTER", 1, account, contact) == b"SIP/2.0 403 Forbidden"
+    await hass.async_block_till_done()
+    device = voip_devices.devices[account]
+    assert device.contact is None
+    entry = device_registry.async_get(device.device_id)
+    assert entry is not None
+    assert entry.name == peer[0]
+    assert entry.configuration_url == f"http://{peer[0]}"
+    assert device_registry.async_get(device.device_id) is entry
+    switch_id = entity_registry.async_get_entity_id(
+        "switch", voip.DOMAIN, f"{account}-allow_call"
+    )
+    assert switch_id is not None
+    assert hass.states.is_state(switch_id, STATE_OFF)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    )
+    assert send("REGISTER", 3, account, contact) == b"SIP/2.0 200 OK"
+    assert (
+        send("REGISTER", 2, account, contact, source=("192.168.1.211", 5062))
+        == b"SIP/2.0 403 Forbidden"
+    )
+    other_device = voip_devices.devices[f"via/192.168.1.211/{account}"]
+    assert other_device.device_id != device.device_id
+
+    assert device.contact is None
+
+    call_contact = "sip:phone@192.168.1.210:5064"
+    offer = (
+        "v=0\r\no=phone 1 1 IN IP4 192.168.1.210\r\ns=-\r\n"
+        "c=IN IP4 192.168.1.210\r\nt=0 0\r\n"
+        "m=audio 5004 RTP/AVP 123\r\na=rtpmap:123 opus/48000/2\r\n"
+    )
+    # Exercise call authorization and the SIP answer without opening media sockets.
+    with (
+        patch.object(
+            protocol, "_allocate_rtp_sockets", return_value=(Mock(), Mock())
+        ) as allocate,
+        patch.object(protocol, "_create_rtp_server") as start_media,
+    ):
+        allocate.return_value[0].getsockname.return_value = ("", 5006)
+        assert (
+            send(
+                "INVITE",
+                1,
+                "sip:192.168.1.10",
+                call_contact,
+                offer,
+                extra_header="Content-Type: application/sdp",
+            )
+            == b"SIP/2.0 200 OK"
+        )
+        await hass.async_block_till_done()
+    assert start_media.await_args.args[0] is protocol.valid_protocol_factory
+    assert list(voip_devices) == [device, other_device]
+    assert (
+        device_registry.async_get(device.device_id).configuration_url
+        == f"http://{peer[0]}"
+    )
+    assert device.contact is None
+    assert send("REGISTER", 4, account, contact) == b"SIP/2.0 200 OK"
+    assert device.contact is None
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": switch_id}, blocking=True
+    )
+    assert send("REGISTER", 5, account, contact) == b"SIP/2.0 403 Forbidden"
+    assert device.contact is None
+    await hass.async_block_till_done()
 
 
 async def test_calls_not_allowed(
@@ -972,8 +1176,20 @@ async def test_announce(
     voip_devices: VoIPDevices,
     voip_device: VoIPDevice,
     satellite: VoipAssistSatellite,
+    call_info: CallInfo,
 ) -> None:
-    """Test announcement."""
+    """A phone that already has a call route keeps using it after registration."""
+    saved_contact = SipEndpoint("<sip:phone@192.168.1.210:5064>")
+    call_info.contact_endpoint = saved_contact
+    assert voip_devices.async_get_or_create(call_info) is voip_device
+    registration = RegistrationInfo(
+        call_info.caller_endpoint,
+        SipEndpoint("<sip:phone@registrar>"),
+        {},
+        (call_info.caller_endpoint.host, 5060),
+        3600,
+    )
+    assert voip_devices.async_get_or_create(registration) is voip_device
     assert (
         satellite.supported_features
         & assist_satellite.AssistSatelliteEntityFeature.ANNOUNCE
@@ -1016,6 +1232,7 @@ async def test_announce(
         await asyncio.sleep(0)
         satellite.connection_made(Mock())
         mock_protocol.outgoing_call.assert_called_once()
+        assert mock_protocol.outgoing_call.call_args.kwargs["contact"] == saved_contact
 
         # Trigger announcement
         satellite.on_chunk(bytes(_ONE_SECOND))
