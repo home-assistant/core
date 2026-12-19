@@ -185,7 +185,8 @@ def execute(qry: Query) -> list[Row]:
     This method also retries a few times in the case of stale connections.
     """
     debug = _LOGGER.isEnabledFor(logging.DEBUG)
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             if debug:
                 timer_start = time.perf_counter()
@@ -202,15 +203,13 @@ def execute(qry: Query) -> list[Row]:
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
 
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(qry.session)
             time.sleep(QUERY_RETRY_WAIT)
         else:
             return result
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def execute_stmt_lambda_element(
@@ -226,7 +225,8 @@ def execute_stmt_lambda_element(
     avoids promoting large result sets into the oldest garbage collector
     generation. Errors raised while consuming the rows are not retried.
     """
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             if orm_rows:
                 executed = session.execute(stmt)
@@ -237,13 +237,11 @@ def execute_stmt_lambda_element(
             return executed.all()
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(session)
             time.sleep(QUERY_RETRY_WAIT)
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def execute_stmt_lambda_element_streamed[_T](
@@ -281,18 +279,17 @@ def execute_select(
     Unlike execute_stmt_lambda_element, the statement is not analyzed on every
     call, which matters for lookups that run on every write.
     """
-    for tryno in range(RETRIES):
+    tryno = 0
+    while True:
         try:
             return session.connection().execute(stmt, params).all()
         except SQLAlchemyError as err:
             _LOGGER.error("Error executing query: %s", err)
-            if tryno == RETRIES - 1:
+            tryno += 1
+            if tryno == RETRIES:
                 raise
             _rollback_read_only_session(session)
             time.sleep(QUERY_RETRY_WAIT)
-
-    # Unreachable
-    raise RuntimeError  # pragma: no cover
 
 
 def get_engine_db_url(db_url: str) -> URL:

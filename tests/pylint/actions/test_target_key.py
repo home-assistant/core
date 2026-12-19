@@ -2,7 +2,7 @@
 
 import astroid
 from pylint.testutils import MessageTest, UnittestLinter
-from pylint_home_assistant.checkers.actions.target_key import TargetKeyChecker
+from pylint_homeassistant.checkers.actions.target_key import TargetKeyChecker
 import pytest
 
 from tests.pylint import assert_adds_messages, assert_no_messages, walk_checker

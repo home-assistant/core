@@ -9,12 +9,14 @@ from intesis_gw_modbus import GatewayModel, GatewayProbe, async_probe_gateway
 from modbus_connection import ModbusError
 import probatio
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     BooleanSelector,
     NumberSelector,
@@ -256,6 +258,13 @@ class IntesisModbusConfigFlow(ConfigFlow, domain=DOMAIN):
                     # The port is still held, so the probe could only fail
                     raise AbortFlow("unload_failed")
                 errors, probe = await self._async_validate(user_input)
+                if (
+                    probe is not None
+                    and probe.model is not None
+                    and probe.model.name != entry.data[CONF_MODEL]
+                ):
+                    # The entry's devices and entities belong to its model
+                    errors, probe = {"base": "wrong_model"}, None
             except asyncio.CancelledError:
                 # The request is gone and cannot wait: the way back runs alone
                 if unload is not None:
@@ -304,7 +313,7 @@ class IntesisModbusConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[CONF_UNIT_ID],
             ) as unit:
                 probe = await async_probe_gateway(unit)
-        except HomeAssistantError:
+        except ModbusDeviceInUseError:
             return {"base": "device_in_use"}, None
         except ModbusError:
             return {"base": "cannot_connect"}, None

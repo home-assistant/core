@@ -945,9 +945,7 @@ async def _async_snapshot_payload(hass: HomeAssistant) -> dict:  # noqa: C901
                 "entity_category": entity_entry.entity_category,
                 "has_entity_name": entity_entry.has_entity_name,
                 "original_device_class": entity_entry.original_device_class,
-                # LIMITATION: `unit_of_measurement` can be overridden by users;
-                # we should replace it with the original value in the future.
-                "unit_of_measurement": entity_entry.unit_of_measurement,
+                "unit_of_measurement": entity_entry.original_unit_of_measurement,
             }
 
             if (device_id_ := entity_entry.device_id) is not None:

@@ -1,0 +1,30 @@
+# serializer version: 1
+# name: test_diagnostics
+  dict({
+    'data': dict({
+      '11240': dict({
+        'P': dict({
+          'data': 980.1,
+          'name': 'Luftdruck',
+          'unit': 'hPa',
+        }),
+        'RF': dict({
+          'data': 81.0,
+          'name': 'Relative Feuchte',
+          'unit': '%',
+        }),
+        'TL': dict({
+          'data': 4.2,
+          'name': 'Lufttemperatur',
+          'unit': '°C',
+        }),
+      }),
+      'Name': 'Graz/Flughafen',
+      'last_update': '2026-12-16T10:00:00+00:00',
+    }),
+    'entry_data': dict({
+      'station_id': '11240',
+    }),
+    'last_update_success': True,
+  })
+# ---

@@ -25,6 +25,7 @@ REFRESH_TOKEN = "refresh-token"
 USER_LOCALE = "en-US"
 
 LIST_ID = "list-1"
+ENTITY_ID = "todo.anylist_groceries"
 ITEM_ID = "item-1"
 COMPLETED_ITEM_ID = "item-2"
 
