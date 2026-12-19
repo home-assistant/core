@@ -4179,10 +4179,12 @@ async def test_refresh_without_the_fallback_tree_keeps_the_download_count(
     assert repository.ref == "0.0.1"
 
 
+@pytest.mark.parametrize("during", ["get_releases", "fallback_tree"])
 async def test_fallback_keeps_a_newer_catalog_download_count(
     marketplace: MarketplaceManager,
+    during: str,
 ) -> None:
-    """Test a catalog count written while the fallback tree is fetched stays."""
+    """Test a catalog count written during a refresh that falls back stays."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.installed = True
     repository.data.file_name = "main.zip"
@@ -4197,10 +4199,7 @@ async def test_fallback_keeps_a_newer_catalog_download_count(
     )
     not_found.__cause__ = GitHubNotFoundException("Not Found")
 
-    async def removed_tree() -> list[GitHubGitTreeEntryModel]:
-        raise not_found
-
-    async def fallback_tree() -> list[GitHubGitTreeEntryModel]:
+    def take_over() -> None:
         marketplace._async_take_over_catalog_entry(
             repository.data.id,
             {
@@ -4210,6 +4209,28 @@ async def test_fallback_keeps_a_newer_catalog_download_count(
                 "downloads": 9000,
             },
         )
+
+    take_over_at = {"get_releases": take_over, "fallback_tree": lambda: None}
+    take_over_on_fallback = {"get_releases": lambda: None, "fallback_tree": take_over}
+
+    async def releases(**kwargs: Any) -> list[GitHubReleaseModel]:
+        take_over_at[during]()
+        # The removed version still lists its count, the refresh takes it first
+        return [
+            GitHubReleaseModel(
+                {
+                    "tag_name": tag,
+                    "assets": [{"name": "main.zip", "download_count": count}],
+                }
+            )
+            for tag, count in (("1.0.0", 2000), ("0.0.1", 7))
+        ]
+
+    async def removed_tree() -> list[GitHubGitTreeEntryModel]:
+        raise not_found
+
+    async def fallback_tree() -> list[GitHubGitTreeEntryModel]:
+        take_over_on_fallback[during]()
         return _tree(("README.md", False))
 
     async def tree(ref: str) -> list[GitHubGitTreeEntryModel]:
@@ -4217,19 +4238,48 @@ async def test_fallback_keeps_a_newer_catalog_download_count(
 
     with (
         patch.object(repository, "_async_update_repository_object", return_value=True),
-        patch.object(
-            repository,
-            "get_releases",
-            return_value=[
-                GitHubReleaseModel(
-                    {
-                        "tag_name": "1.0.0",
-                        "assets": [{"name": "main.zip", "download_count": 2000}],
-                    }
-                )
-            ],
-        ),
+        patch.object(repository, "get_releases", side_effect=releases),
         patch.object(repository, "get_tree", side_effect=tree),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is True
+
+    assert repository.ref == "1.0.0"
+    assert repository.data.downloads == 9000
+
+
+async def test_refresh_keeps_a_newer_catalog_download_count(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a catalog count written during the releases request stays."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.data.file_name = "main.zip"
+    repository.data.releases = True
+    repository.data.downloads = 42
+
+    async def releases(**kwargs: Any) -> list[GitHubReleaseModel]:
+        marketplace._async_take_over_catalog_entry(
+            repository.data.id,
+            {
+                "full_name": REPOSITORY_INTEGRATION,
+                "last_fetched": 2000,
+                "last_version": "1.0.0",
+                "downloads": 9000,
+            },
+        )
+        return [
+            GitHubReleaseModel(
+                {
+                    "tag_name": "1.0.0",
+                    "assets": [{"name": "main.zip", "download_count": 2000}],
+                }
+            )
+        ]
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(repository, "get_releases", side_effect=releases),
+        patch.object(repository, "get_tree", return_value=_tree(("README.md", False))),
     ):
         assert await repository.common_update_data(ignore_issues=True) is True
 
@@ -4367,25 +4417,26 @@ async def test_update_of_an_unchanged_repository_is_not_an_update(
     readme.assert_not_called()
 
 
-async def test_update_counts_its_readme_write(
+async def test_update_clears_the_readme_cache(
     marketplace: MarketplaceManager,
 ) -> None:
-    """Test a refresh that reads the README counts the write."""
+    """Test a refresh leaves the README to the page and counts the write."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.installed = True
     repository.repository_object = None
     repository.tree = []
+    repository.additional_info = "The README of the old version"
     writes = repository.readme_writes
 
     with (
         patch.object(repository, "common_update_data", return_value=True),
-        patch.object(
-            repository, "async_get_readme_contents", return_value="The README"
-        ),
+        patch.object(repository, "async_get_readme_contents") as readme,
     ):
         assert await repository.common_update() is True
 
-    assert repository.additional_info == "The README"
+    # Read by the page, outside the filesystem lock the refresh runs in
+    readme.assert_not_called()
+    assert repository.additional_info == ""
     assert repository.readme_writes == writes + 1
 
 

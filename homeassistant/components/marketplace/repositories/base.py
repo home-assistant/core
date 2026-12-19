@@ -811,7 +811,8 @@ class Repository:
                     manifest, self.data.full_name
                 )
 
-        self.additional_info = await self.async_get_readme_contents()
+        # The page reads the README of the new version, outside the filesystem lock
+        self.additional_info = ""
         self.readme_writes += 1
 
         self.data.last_fetched = dt_util.utcnow()
@@ -1728,6 +1729,9 @@ class Repository:
                 # The next refresh asks for the tree again, not a 304
                 self.data.etag_repository = None
                 self.releases.objects, self.ref = known_releases, known_ref
+        # A count the catalog wrote meanwhile is newer than the release's
+        if "downloads" in self.catalog_values:
+            self.data.downloads = self.catalog_values["downloads"]
         return fetched
 
     async def _async_update_repository_object(
@@ -1874,9 +1878,7 @@ class Repository:
                     self.ref,
                 )
                 await self._async_fetch_tree()
-                # A newer catalog count written meanwhile stays
-                if "downloads" not in self.catalog_values:
-                    self._update_download_count()
+                self._update_download_count()
         except GitHubAnonymousRateLimitError:
             raise
         except MarketplaceError as exception:

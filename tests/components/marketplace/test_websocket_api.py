@@ -1202,12 +1202,12 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
 
 
 @pytest.mark.parametrize(
-    ("replace_readme", "kept"),
+    ("replace_readme", "updated_info"),
     [
-        # An install ends, the next visit reads the README of the new version
-        pytest.param("_clear_readme_cache", "", id="install"),
-        # A refresh finishes and caches the README of the new version
-        pytest.param("common_update", "The README of the new version", id="refresh"),
+        # An install ends, the next visit refreshes and reads the new README
+        pytest.param("_clear_readme_cache", False, id="install"),
+        # A refresh finishes, the next visit reads the new README
+        pytest.param("common_update", True, id="refresh"),
     ],
 )
 async def test_repository_info_drops_a_readme_made_stale(
@@ -1215,9 +1215,9 @@ async def test_repository_info_drops_a_readme_made_stale(
     marketplace: MarketplaceManager,
     hass_ws_client: WebSocketGenerator,
     replace_readme: str,
-    kept: str,
+    updated_info: bool,
 ) -> None:
-    """Test a README read while the cached one was replaced is not kept."""
+    """Test a README read while the cached one was replaced is shown, not kept."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.updated_info = False
     repository.additional_info = ""
@@ -1226,7 +1226,7 @@ async def test_repository_info_drops_a_readme_made_stale(
         repository._clear_readme_cache()
 
     def refresh_finishes() -> None:
-        repository.additional_info = "The README of the new version"
+        repository.additional_info = ""
         repository.readme_writes += 1
 
     replace = {"_clear_readme_cache": install_ends, "common_update": refresh_finishes}[
@@ -1251,10 +1251,76 @@ async def test_repository_info_drops_a_readme_made_stale(
                 "repository_id": REPOSITORY_INTEGRATION_ID,
             }
         )
-        assert (await client.receive_json())["success"]
+        response = await client.receive_json()
 
-    assert repository.updated_info is False
-    assert repository.additional_info == kept
+    assert response["success"]
+    assert response["result"]["additional_info"] == "The README of the old version"
+    assert repository.updated_info is updated_info
+    assert repository.additional_info == ""
+
+
+async def test_repository_info_reads_a_failed_readme_again(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a README that failed to download is read again on the next visit."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = False
+    repository.additional_info = ""
+    message = {
+        "type": "marketplace/repository/info",
+        "repository_id": REPOSITORY_INTEGRATION_ID,
+    }
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository"),
+        patch.object(
+            repository, "async_get_readme_contents", side_effect=["", "The README"]
+        ),
+        patch.object(repository, "async_get_translated_readme", return_value=""),
+    ):
+        shown = []
+        for _ in range(2):
+            await client.send_json_auto_id(message)
+            response = await client.receive_json()
+            assert response["success"]
+            shown.append(response["result"]["additional_info"])
+
+    assert shown == ["", "The README"]
+    assert repository.additional_info == "The README"
+
+
+async def test_repository_info_reads_the_readme_a_refresh_cleared(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a page refreshed before reads the README a later refresh cleared."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = True
+    repository.additional_info = ""
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(
+            repository, "async_get_readme_contents", return_value="The README"
+        ),
+        patch.object(repository, "async_get_translated_readme", return_value=""),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"]["additional_info"] == "The README"
+    update.assert_not_called()
 
 
 async def test_repository_info_reads_the_readme_of_an_incomplete_refresh(

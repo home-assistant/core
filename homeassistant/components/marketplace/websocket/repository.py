@@ -96,7 +96,8 @@ async def marketplace_repository_info(
         send_repository_not_found(connection, msg["id"], repository_id)
         return
 
-    if not repository.updated_info:
+    readme = repository.additional_info
+    if not repository.updated_info or not readme:
         async with repository.info_lock:
             # Another visit may have refreshed it while this one waited
             if not repository.updated_info:
@@ -112,16 +113,17 @@ async def marketplace_repository_info(
                     refreshed = False
                 except MarketplaceError as exception:
                     repository.logger.error("%s %s", repository.string, exception)
+                repository.updated_info = refreshed
+            readme = repository.additional_info
+            if not readme:
                 # Read outside the filesystem lock, so an install or refresh
-                # can replace the cached README meanwhile. Keep it only if
-                # none did, the next visit reads the current one otherwise.
+                # can clear the cached README meanwhile. Show it, but cache it
+                # only if none did, the next visit reads the current one then.
+                # An empty one, missing or failed to download, is read again.
                 writes = repository.readme_writes
-                readme = repository.additional_info or (
-                    await repository.async_get_readme_contents()
-                )
+                readme = await repository.async_get_readme_contents()
                 if repository.readme_writes == writes:
                     repository.additional_info = readme
-                    repository.updated_info = refreshed
 
     if repository.data.new:
         repository.data.new = False
@@ -132,7 +134,7 @@ async def marketplace_repository_info(
         await repository.async_get_translated_readme(
             msg.get("language", hass.config.language)
         )
-        or repository.additional_info
+        or readme
     )
 
     connection.send_message(

@@ -34,7 +34,6 @@
     'https://api.github.com/repos/hacs-test-org/integration-basic/git/trees/1.0.0?recursive=true': 1,
     'https://api.github.com/repos/hacs-test-org/integration-basic/releases': 1,
     'https://github.com/hacs-test-org/integration-basic/archive/refs/tags/1.0.0.zip': 1,
-    'https://raw.githubusercontent.com/hacs-test-org/integration-basic/1.0.0/README.md': 1,
   })
 # ---
 # name: test_install_custom_repository[hacs-test-org/plugin-basic-None][api_usage]
@@ -44,7 +43,6 @@
     'https://api.github.com/repos/hacs-test-org/plugin-basic/contents/hacs.json?ref=1.0.0': 1,
     'https://api.github.com/repos/hacs-test-org/plugin-basic/git/trees/1.0.0?recursive=true': 1,
     'https://api.github.com/repos/hacs-test-org/plugin-basic/releases': 1,
-    'https://raw.githubusercontent.com/hacs-test-org/plugin-basic/1.0.0/README.md': 1,
     'https://raw.githubusercontent.com/hacs-test-org/plugin-basic/1.0.0/plugin-basic.js': 1,
   })
 # ---
@@ -55,7 +53,6 @@
     'https://api.github.com/repos/hacs-test-org/template-basic/contents/hacs.json?ref=1.0.0': 1,
     'https://api.github.com/repos/hacs-test-org/template-basic/git/trees/1.0.0?recursive=true': 1,
     'https://api.github.com/repos/hacs-test-org/template-basic/releases': 1,
-    'https://raw.githubusercontent.com/hacs-test-org/template-basic/1.0.0/README.md': 1,
     'https://raw.githubusercontent.com/hacs-test-org/template-basic/1.0.0/example.jinja': 1,
   })
 # ---
@@ -66,7 +63,6 @@
     'https://api.github.com/repos/hacs-test-org/theme-basic/contents/hacs.json?ref=1.0.0': 1,
     'https://api.github.com/repos/hacs-test-org/theme-basic/git/trees/1.0.0?recursive=true': 1,
     'https://api.github.com/repos/hacs-test-org/theme-basic/releases': 1,
-    'https://raw.githubusercontent.com/hacs-test-org/theme-basic/1.0.0/README.md': 1,
     'https://raw.githubusercontent.com/hacs-test-org/theme-basic/1.0.0/themes/example.yaml': 1,
   })
 # ---
