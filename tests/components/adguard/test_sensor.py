@@ -1,5 +1,6 @@
 """Tests for the AdGuard Home sensor entities."""
 
+from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
@@ -19,11 +20,14 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.adguard.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 STATISTICS_INTERVAL = timedelta(minutes=5)
+STATE_INTERVAL = timedelta(seconds=10)
+PROTECTION_RESUMES = "sensor.adguard_home_protection_resumes"
 
 
 @pytest.fixture
@@ -118,3 +122,87 @@ async def test_sensors_authentication_failed(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == init_integration.entry_id
+
+
+def _set_protection(
+    mock_adguard: AsyncMock, *, enabled: bool, resumes_in: timedelta | None = None
+) -> None:
+    """Report the protection state of AdGuard Home."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value,
+        protection_enabled=enabled,
+        protection_resumes_in=resumes_in,
+    )
+
+
+async def _poll_state(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Let the state coordinator poll AdGuard Home once."""
+    freezer.tick(STATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_protection_resumes(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the sensor tells when paused protection resumes."""
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+    _set_protection(mock_adguard, enabled=False, resumes_in=timedelta(minutes=10))
+    await _poll_state(hass, freezer)
+
+    resumes_at = dt_util.utcnow() + timedelta(minutes=10)
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == resumes_at.isoformat(timespec="seconds")
+
+    # The next poll measures the rest of the pause with some latency: the
+    # moment the pause ends stays the same.
+    _set_protection(
+        mock_adguard,
+        enabled=False,
+        resumes_in=timedelta(minutes=10) - STATE_INTERVAL + timedelta(seconds=1),
+    )
+    await _poll_state(hass, freezer)
+
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == resumes_at.isoformat(timespec="seconds")
+
+    # A new pause moves it.
+    _set_protection(mock_adguard, enabled=False, resumes_in=timedelta(hours=1))
+    await _poll_state(hass, freezer)
+
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == (dt_util.utcnow() + timedelta(hours=1)).isoformat(
+        timespec="seconds"
+    )
+
+    # Protection is back on.
+    _set_protection(mock_adguard, enabled=True)
+    await _poll_state(hass, freezer)
+
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_protection_resumes_turned_off(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test protection turned off without a duration has no moment to resume."""
+    _set_protection(mock_adguard, enabled=False)
+    await _poll_state(hass, freezer)
+
+    state = hass.states.get(PROTECTION_RESUMES)
+    assert state
+    assert state.state == STATE_UNKNOWN
