@@ -1,0 +1,19 @@
+turn_on:
+  fields:
+    device_id:
+      required: false
+      selector:
+        device:
+          filter:
+            - integration: panasonic_viera
+          multiple: true
+    entity_id:
+      required: false
+      selector:
+        entity:
+          filter:
+            - integration: panasonic_viera
+              domain:
+                - media_player
+                - remote
+          multiple: true

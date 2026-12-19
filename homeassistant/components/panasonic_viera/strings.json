@@ -25,5 +25,21 @@
         "title": "Set up your TV"
       }
     }
+  },
+  "triggers": {
+    "turn_on": {
+      "description": "Triggers when Home Assistant is asked to turn on one or more Panasonic Viera TVs, with the media player or remote turn on action. The automation turns the TV on instead of the power key, for example with a Wake-on-LAN packet when the TV does not answer on the network in standby. It does not trigger when the TV is turned on with its remote control; use the media player turned on trigger for that.",
+      "fields": {
+        "device_id": {
+          "description": "The TVs to listen to. At least one device or entity is required.",
+          "name": "Devices"
+        },
+        "entity_id": {
+          "description": "The TV media players or remotes to listen to. At least one device or entity is required.",
+          "name": "Entities"
+        }
+      },
+      "name": "TV turn on requested"
+    }
   }
 }
