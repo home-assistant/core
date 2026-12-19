@@ -35,7 +35,7 @@ from .const import (
     NETATMO_CREATE_CLIMATE,
     NetatmoServiceArgument,
 )
-from .coordinator import HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoRoom
+from .coordinator import ACCOUNT, HOME, SIGNAL_NAME, NetatmoConfigEntry, NetatmoRoom
 from .entity import NetatmoRoomEntity
 from .helper import device_type_to_str
 
@@ -134,6 +134,7 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_translation_key = "thermostat"
     _attr_name = None
+    _attr_preset_mode: str | None = None
     _away: bool | None = None
     _connected: bool | None = None
 
@@ -231,10 +232,12 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
             elif self._attr_preset_mode == PRESET_AWAY:
                 self._attr_native_target_temperature = self._away_temperature
             elif self._attr_preset_mode in [PRESET_SCHEDULE, PRESET_HOME]:
-                self.async_update_callback()
-                self.data_handler.async_force_update(self._signal_name)
+                # The cached home mode is stale until the refresh below.
+                self.async_update_callback(home[EVENT_TYPE_THERM_MODE])
+                self._async_refresh_home_therm_mode()
                 return
             self.async_write_ha_state()
+            self._async_refresh_home_therm_mode()
             return
 
         for room in home.get("rooms", []):
@@ -328,11 +331,25 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
         elif preset_mode in (PRESET_BOOST, STATE_NETATMO_MAX):
             await self.device.async_therm_set(PRESET_MAP_NETATMO[preset_mode])
         elif preset_mode in THERM_MODES:
-            await self.device.home.async_set_thermmode(PRESET_MAP_NETATMO[preset_mode])
+            await self._async_set_home_therm_mode(PRESET_MAP_NETATMO[preset_mode])
         else:
             _LOGGER.error("Preset mode '%s' not available", preset_mode)
 
         self.async_write_ha_state()
+
+    async def _async_set_home_therm_mode(
+        self, mode: str, end_time: int | None = None
+    ) -> None:
+        """Set the home mode and refresh it from Netatmo."""
+        if await self.home.async_set_thermmode(mode, end_time=end_time):
+            self._async_refresh_home_therm_mode()
+
+    @callback
+    def _async_refresh_home_therm_mode(self) -> None:
+        """Fetch the home mode, which only the topology reports, then the rooms."""
+        self.data_handler.async_force_update(self._signal_name)
+        # Forced last so the topology is fetched before the room status.
+        self.data_handler.async_force_update(ACCOUNT)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -369,8 +386,8 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
 
     @callback
     @override
-    def async_update_callback(self) -> None:
-        """Update the entity's state."""
+    def async_update_callback(self, home_therm_mode: str | None = None) -> None:
+        """Update the entity's state, optionally with a home mode just reported."""
         if not self.device.reachable:
             if self._connected:
                 self._connected = False
@@ -382,12 +399,37 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
         self._away_temperature = self.home.get_away_temp()
         self._hg_temperature = self.home.get_hg_temp()
         self._attr_native_current_temperature = self.device.therm_measured_temperature
+        previous_preset = self._attr_preset_mode
+        previous_temperature = self._attr_native_target_temperature
         # Homes in cooling mode report cooling_setpoint_* instead of therm_setpoint_*
         self._attr_native_target_temperature = self.device.setpoint_temperature
 
-        self._attr_preset_mode = NETATMO_MAP_PRESET.get(
-            self.device.setpoint_mode, PRESET_SCHEDULE
-        )
+        setpoint_mode = self.device.setpoint_mode
+
+        # A room in "home" mode follows the home mode (schedule, away or frost
+        # guard), which the API only reports on the home.
+        if (
+            setpoint_mode == STATE_NETATMO_HOME
+            or setpoint_mode not in NETATMO_MAP_PRESET
+        ):
+            # A room with only a cooling setpoint follows the home cooling mode.
+            home_mode = (
+                self.home.cooling_mode
+                if self.device.cooling_setpoint_mode
+                and not self.device.therm_setpoint_mode
+                else self.home.therm_mode
+            )
+            setpoint_mode = home_therm_mode or home_mode or STATE_NETATMO_SCHEDULE
+
+        self._attr_preset_mode = NETATMO_MAP_PRESET.get(setpoint_mode, PRESET_SCHEDULE)
+        # Netatmo doesn't report when a timed mode ends, but the room setpoint
+        # changes when it does, so the cached home mode may have expired.
+        if (
+            self._attr_preset_mode in (PRESET_AWAY, PRESET_FROST_GUARD)
+            and self._attr_preset_mode == previous_preset
+            and previous_temperature not in (None, self._attr_native_target_temperature)
+        ):
+            self._async_refresh_home_therm_mode()
         self._attr_hvac_mode = HVAC_MAP_NETATMO[self._attr_preset_mode]
         self._away = self._attr_hvac_mode == HVAC_MAP_NETATMO[STATE_NETATMO_AWAY]
 
@@ -446,8 +488,8 @@ class NetatmoThermostat(NetatmoRoomEntity, ClimateEntity):
         end_datetime = kwargs[NetatmoServiceArgument.END_DATETIME]
         end_timestamp = int(dt_util.as_timestamp(end_datetime))
 
-        await self.home.async_set_thermmode(
-            mode=PRESET_MAP_NETATMO[preset_mode], end_time=end_timestamp
+        await self._async_set_home_therm_mode(
+            PRESET_MAP_NETATMO[preset_mode], end_time=end_timestamp
         )
         _LOGGER.debug(
             "Setting %s preset to %s with end datetime %s",
