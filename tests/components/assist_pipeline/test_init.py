@@ -877,7 +877,7 @@ async def test_pipeline_from_audio_stream_vad_only_when_used(
             "homeassistant.components.assist_pipeline.audio_enhancer.MicroVad"
         ) as mock_micro_vad,
     ):
-        mock_micro_vad.return_value.Process10ms.return_value = 0.0
+        mock_micro_vad.return_value.process_10ms.return_value = 0.0
         await assist_pipeline.async_pipeline_from_audio_stream(
             hass,
             context=Context(),
@@ -895,7 +895,7 @@ async def test_pipeline_from_audio_stream_vad_only_when_used(
         )
 
     assert len(mock_stt_provider_entity.received) == 2
-    assert mock_micro_vad.return_value.Process10ms.call_count == (
+    assert mock_micro_vad.return_value.process_10ms.call_count == (
         2 if requires_external_vad else 0
     )
 
