@@ -1129,6 +1129,56 @@ def async_add_implementation_provider(
     )
 
 
+_OAUTH_CALLBACK_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Return to Home Assistant</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Roboto, Noto, system-ui, sans-serif;
+      line-height: 1.5;
+    }
+    body {
+      margin: 0;
+      padding: clamp(1rem, 5vw, 3.125rem) 1rem 1rem;
+      background: light-dark(#fafafa, #111111);
+      color: light-dark(#141414, #e1e1e1);
+    }
+    main {
+      box-sizing: border-box;
+      max-width: 37.5rem;
+      margin-inline: auto;
+      padding: 1.5rem 1rem 1rem;
+      background: light-dark(#fff, #1c1c1c);
+      border: 1px solid light-dark(rgb(0 0 0 / 12%), rgb(225 225 225 / 12%));
+      border-block-start: 0.5rem solid #03a9f4;
+      border-radius: 0.75rem;
+    }
+    h1 {
+      margin: 0 0 1rem;
+      font-size: 1.5rem;
+      font-weight: 400;
+      line-height: 1.2;
+    }
+    p {
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Return to Home Assistant</h1>
+    <p>You can close this page and continue setup in Home Assistant.</p>
+  </main>
+  <script>window.close()</script>
+</body>
+</html>
+"""
+
+
 class OAuth2AuthorizeCallbackView(http.HomeAssistantView):
     """OAuth2 Authorization Callback View."""
 
@@ -1167,10 +1217,7 @@ class OAuth2AuthorizeCallbackView(http.HomeAssistantView):
             flow_id=state["flow_id"], user_input=user_input
         )
         _LOGGER.debug("Resumed OAuth configuration flow")
-        return web.Response(
-            headers={"content-type": "text/html"},
-            text="<script>window.close()</script>",
-        )
+        return web.Response(text=_OAUTH_CALLBACK_HTML, content_type="text/html")
 
 
 class OAuth2Session:
