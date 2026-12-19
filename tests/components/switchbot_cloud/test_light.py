@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, call, patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.typing import ClientSessionGenerator
 from switchbot_api import Device, SwitchBotAPI
 from switchbot_api.common import Commands
 from switchbot_api.exceptions import (
@@ -38,8 +39,15 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, TargetKey
+from homeassistant.const import (
+    CONF_WEBHOOK_ID,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNKNOWN,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.core_config import async_process_ha_core_config
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
@@ -60,6 +68,12 @@ RGBICWW_CEILING_STATUS = {
     "colorLightBrightness": 60,
     "colorLightRGB": "255:70:5",
 }
+RGBICWW_CEILING_ON_STATUS = {
+    **RGBICWW_CEILING_STATUS,
+    "mainLightPower": "on",
+    "colorLightPower": "on",
+}
+
 
 NEON_LIGHTS = [
     ("RGBIC Neon Rope Light", RGBICNeonRopeLightCommands),
@@ -436,36 +450,37 @@ async def test_light_rejects_unknown_effect(
 
 
 @pytest.mark.parametrize(
-    ("status", "main_state", "color_state"),
+    ("status", "expected_main", "expected_color"),
     [
-        (None, STATE_UNKNOWN, STATE_UNKNOWN),
-        (RGBICWW_CEILING_STATUS, STATE_OFF, STATE_OFF),
-        (
+        pytest.param(
+            None,
+            (STATE_UNKNOWN, None, None),
+            (STATE_UNKNOWN, None, None),
+            id="unknown",
+        ),
+        pytest.param(
+            RGBICWW_CEILING_STATUS,
+            (STATE_OFF, None, None),
+            (STATE_OFF, None, None),
+            id="both-off",
+        ),
+        pytest.param(
             {**RGBICWW_CEILING_STATUS, "power": "partial", "mainLightPower": "on"},
-            STATE_ON,
-            STATE_OFF,
+            (STATE_ON, 102, 3000),
+            (STATE_OFF, None, None),
+            id="main-only",
         ),
-        (
+        pytest.param(
             {**RGBICWW_CEILING_STATUS, "power": "partial", "colorLightPower": "on"},
-            STATE_OFF,
-            STATE_ON,
+            (STATE_OFF, None, None),
+            (STATE_ON, 153, (255, 70, 5)),
+            id="color-only",
         ),
-        (
-            {**RGBICWW_CEILING_STATUS, "mainLightPower": "on", "colorLightPower": "on"},
-            STATE_ON,
-            STATE_ON,
-        ),
-        (
-            {
-                "powerState": "ON",
-                "brightness": 40,
-                "colorTemperature": 3000,
-                "colorLightPowerState": "ON",
-                "colorLightBrightness": 60,
-                "colorLightColor": "255:70:5",
-            },
-            STATE_ON,
-            STATE_ON,
+        pytest.param(
+            RGBICWW_CEILING_ON_STATUS,
+            (STATE_ON, 102, 3000),
+            (STATE_ON, 153, (255, 70, 5)),
+            id="both-on",
         ),
     ],
 )
@@ -475,18 +490,13 @@ async def test_rgbicww_ceiling_light_status(
     mock_list_devices: AsyncMock,
     mock_get_status: AsyncMock,
     status: dict[str, str | int] | None,
-    main_state: str,
-    color_state: str,
+    expected_main: tuple[str, int | None, int | None],
+    expected_color: tuple[str, int | None, tuple[int, int, int] | None],
 ) -> None:
     """Test both light entities and their independent state."""
     mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
-    webhook_status = status is not None and "powerState" in status
-    mock_get_status.return_value = RGBICWW_CEILING_STATUS if webhook_status else status
+    mock_get_status.return_value = status
     entry = await configure_integration(hass)
-    if webhook_status:
-        _, coordinator = entry.runtime_data.devices.lights[0]
-        coordinator.async_set_updated_data(status)
-        await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.LOADED
     assert set(hass.states.async_entity_ids(LIGHT_DOMAIN)) == {
@@ -508,8 +518,16 @@ async def test_rgbicww_ceiling_light_status(
     color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
     assert main is not None
     assert color is not None
-    assert main.state == main_state
-    assert color.state == color_state
+    assert (
+        main.state,
+        main.attributes.get(LightEntityStateAttribute.BRIGHTNESS),
+        main.attributes.get(LightEntityStateAttribute.COLOR_TEMP_KELVIN),
+    ) == expected_main
+    assert (
+        color.state,
+        color.attributes.get(LightEntityStateAttribute.BRIGHTNESS),
+        color.attributes.get(LightEntityStateAttribute.RGB_COLOR),
+    ) == expected_color
     assert main.attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
         ColorMode.COLOR_TEMP
     ]
@@ -519,80 +537,204 @@ async def test_rgbicww_ceiling_light_status(
     assert LightEntityCapabilityAttribute.EFFECT_LIST not in main.attributes
     assert len(color.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]) == 27
     assert EFFECT_OFF in color.attributes[LightEntityCapabilityAttribute.EFFECT_LIST]
-    if main_state == STATE_ON:
-        assert main.attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
-        assert main.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3000
-    if color_state == STATE_ON:
-        assert color.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
-        assert color.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 70, 5)
+
+
+@pytest.mark.usefixtures("mock_delete_webhook", "mock_setup_webhook")
+async def test_rgbicww_ceiling_light_webhook(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test updating both light entities via a SwitchBot webhook."""
+    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
+    mock_get_webook_configuration.return_value = {"urls": []}
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = {**RGBICWW_CEILING_STATUS, "deviceId": DEVICE_ID}
+    entry = await configure_integration(hass)
+
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_OFF
+    assert hass.states.get(COLOR_LIGHT_ENTITY_ID).state == STATE_OFF
+
+    client = await hass_client_no_auth()
+    response = await client.post(
+        f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "deviceMac": DEVICE_ID,
+                "deviceType": "RGBICWW Ceiling Light",
+                "powerState": "ON",
+                "brightness": 40,
+                "colorTemperature": 3000,
+                "colorLightPowerState": "ON",
+                "colorLightBrightness": 60,
+                "colorLightColor": "255:70:5",
+            },
+        },
+    )
+    assert response.status == 200
+    await hass.async_block_till_done()
+
+    main = hass.states.get(MAIN_LIGHT_ENTITY_ID)
+    color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
+    assert main.state == STATE_ON
+    assert main.attributes[LightEntityStateAttribute.BRIGHTNESS] == 102
+    assert main.attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 3000
+    assert color.state == STATE_ON
+    assert color.attributes[LightEntityStateAttribute.BRIGHTNESS] == 153
+    assert color.attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 70, 5)
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "initial_on", "service", "args", "commands"),
+    ("entity_id", "power_key", "command"),
+    [
+        (
+            MAIN_LIGHT_ENTITY_ID,
+            "mainLightPower",
+            RGBICWWCeilingLightCommands.TURN_ON_MAIN_LIGHT,
+        ),
+        (
+            COLOR_LIGHT_ENTITY_ID,
+            "colorLightPower",
+            RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT,
+        ),
+    ],
+)
+async def test_rgbicww_ceiling_light_turn_on(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    entity_id: str,
+    power_key: str,
+    command: Commands,
+) -> None:
+    """Test turning on either light while the other light is on."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = {**RGBICWW_CEILING_ON_STATUS, power_key: "off"}
+    await configure_integration(hass)
+
+    mock_get_status.reset_mock()
+    mock_get_status.return_value = RGBICWW_CEILING_ON_STATUS
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", "default")
+    mock_get_status.assert_awaited_once_with(DEVICE_ID)
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_ON
+    assert hass.states.get(COLOR_LIGHT_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "other_entity_id", "power_key", "command"),
+    [
+        (
+            MAIN_LIGHT_ENTITY_ID,
+            COLOR_LIGHT_ENTITY_ID,
+            "mainLightPower",
+            RGBICWWCeilingLightCommands.TURN_OFF_MAIN_LIGHT,
+        ),
+        (
+            COLOR_LIGHT_ENTITY_ID,
+            MAIN_LIGHT_ENTITY_ID,
+            "colorLightPower",
+            RGBICWWCeilingLightCommands.TURN_OFF_COLOR_LIGHT,
+        ),
+    ],
+)
+async def test_rgbicww_ceiling_light_turn_off(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    entity_id: str,
+    other_entity_id: str,
+    power_key: str,
+    command: Commands,
+) -> None:
+    """Test turning off either light while the other stays on."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = RGBICWW_CEILING_ON_STATUS
+    await configure_integration(hass)
+
+    mock_get_status.reset_mock()
+    mock_get_status.return_value = {**RGBICWW_CEILING_ON_STATUS, power_key: "off"}
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_OFF,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", "default")
+    mock_get_status.assert_awaited_once_with(DEVICE_ID)
+    assert hass.states.get(entity_id).state == STATE_OFF
+    assert hass.states.get(other_entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "command"),
+    [
+        (MAIN_LIGHT_ENTITY_ID, RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_BRIGHTNESS),
+        (COLOR_LIGHT_ENTITY_ID, RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_BRIGHTNESS),
+    ],
+)
+@pytest.mark.parametrize(("brightness", "parameter"), [(99, "38"), (1, "1")])
+async def test_rgbicww_ceiling_light_set_brightness(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    entity_id: str,
+    command: Commands,
+    brightness: int,
+    parameter: str,
+) -> None:
+    """Test setting brightness independently for either light."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = RGBICWW_CEILING_ON_STATUS
+    await configure_integration(hass)
+
+    mock_get_status.reset_mock()
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: entity_id,
+                LightServiceArgument.BRIGHTNESS: brightness,
+            },
+            blocking=True,
+        )
+
+    mock_send_command.assert_awaited_once_with(DEVICE_ID, command, "command", parameter)
+    mock_get_status.assert_awaited_once_with(DEVICE_ID)
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_ON
+    assert hass.states.get(COLOR_LIGHT_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "power_key", "args", "commands"),
     [
         pytest.param(
             MAIN_LIGHT_ENTITY_ID,
-            False,
-            LightService.TURN_ON,
-            {},
-            ((RGBICWWCeilingLightCommands.TURN_ON_MAIN_LIGHT, "default"),),
-            id="main-on",
-        ),
-        pytest.param(
-            MAIN_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_OFF,
-            {},
-            ((RGBICWWCeilingLightCommands.TURN_OFF_MAIN_LIGHT, "default"),),
-            id="main-off",
-        ),
-        pytest.param(
-            MAIN_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_ON,
-            {LightServiceArgument.BRIGHTNESS: 99},
-            ((RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_BRIGHTNESS, "38"),),
-            id="main-brightness",
-        ),
-        pytest.param(
-            MAIN_LIGHT_ENTITY_ID,
-            False,
-            LightService.TURN_ON,
+            "mainLightPower",
             {LightServiceArgument.COLOR_TEMP_KELVIN: 3000},
             (
                 (RGBICWWCeilingLightCommands.TURN_ON_MAIN_LIGHT, "default"),
                 (RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_COLOR_TEMP, "3000"),
             ),
-            id="main-temperature",
+            id="color-temperature",
         ),
         pytest.param(
             COLOR_LIGHT_ENTITY_ID,
-            False,
-            LightService.TURN_ON,
-            {},
-            ((RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT, "default"),),
-            id="color-on",
-        ),
-        pytest.param(
-            COLOR_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_OFF,
-            {},
-            ((RGBICWWCeilingLightCommands.TURN_OFF_COLOR_LIGHT, "default"),),
-            id="color-off",
-        ),
-        pytest.param(
-            COLOR_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_ON,
-            {LightServiceArgument.BRIGHTNESS: 99},
-            ((RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_BRIGHTNESS, "38"),),
-            id="color-brightness",
-        ),
-        pytest.param(
-            COLOR_LIGHT_ENTITY_ID,
-            False,
-            LightService.TURN_ON,
+            "colorLightPower",
             {LightServiceArgument.RGB_COLOR: (255, 70, 5)},
             (
                 (RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT, "default"),
@@ -600,66 +742,28 @@ async def test_rgbicww_ceiling_light_status(
             ),
             id="rgb",
         ),
-        pytest.param(
-            COLOR_LIGHT_ENTITY_ID,
-            False,
-            LightService.TURN_ON,
-            {LightServiceArgument.EFFECT: "romance"},
-            (
-                (RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT, "default"),
-                (RGBICWWCeilingLightCommands.SET_LIGHT_EFFECT, {"effectId": 0}),
-            ),
-            id="effect",
-        ),
-        pytest.param(
-            MAIN_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_ON,
-            {LightServiceArgument.BRIGHTNESS: 1},
-            ((RGBICWWCeilingLightCommands.SET_MAIN_LIGHT_BRIGHTNESS, "1"),),
-            id="minimum-main-brightness",
-        ),
-        pytest.param(
-            COLOR_LIGHT_ENTITY_ID,
-            True,
-            LightService.TURN_ON,
-            {LightServiceArgument.BRIGHTNESS: 1},
-            ((RGBICWWCeilingLightCommands.SET_COLOR_LIGHT_BRIGHTNESS, "1"),),
-            id="minimum-color-brightness",
-        ),
     ],
 )
-async def test_rgbicww_ceiling_light_commands(
+async def test_rgbicww_ceiling_light_set_color(
     hass: HomeAssistant,
     mock_list_devices: AsyncMock,
     mock_get_status: AsyncMock,
     entity_id: str,
-    initial_on: bool,
-    service: LightService,
-    args: dict[str, int | str | tuple[int, int, int]],
-    commands: tuple[tuple[Commands, str | dict[str, int]], ...],
+    power_key: str,
+    args: dict[str, int | tuple[int, int, int]],
+    commands: tuple[tuple[Commands, str], ...],
 ) -> None:
-    """Test commands for one light while the other light stays on."""
+    """Test setting color temperature or RGB with the other light on."""
     mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
-    power_key = (
-        "mainLightPower" if entity_id == MAIN_LIGHT_ENTITY_ID else "colorLightPower"
-    )
-    other_entity_id = (
-        COLOR_LIGHT_ENTITY_ID
-        if entity_id == MAIN_LIGHT_ENTITY_ID
-        else MAIN_LIGHT_ENTITY_ID
-    )
-    status = {**RGBICWW_CEILING_STATUS, "mainLightPower": "on", "colorLightPower": "on"}
-    mock_get_status.return_value = {**status, power_key: "on" if initial_on else "off"}
+    mock_get_status.return_value = {**RGBICWW_CEILING_ON_STATUS, power_key: "off"}
     await configure_integration(hass)
 
-    expected_on = service == LightService.TURN_ON
     mock_get_status.reset_mock()
-    mock_get_status.return_value = {**status, power_key: "on" if expected_on else "off"}
+    mock_get_status.return_value = RGBICWW_CEILING_ON_STATUS
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
             LIGHT_DOMAIN,
-            service,
+            LightService.TURN_ON,
             {TargetKey.ENTITY_ID: entity_id, **args},
             blocking=True,
         )
@@ -669,36 +773,73 @@ async def test_rgbicww_ceiling_light_commands(
         for command, parameter in commands
     ]
     mock_get_status.assert_awaited_once_with(DEVICE_ID)
-    assert hass.states.get(entity_id).state == (STATE_ON if expected_on else STATE_OFF)
-    assert hass.states.get(other_entity_id).state == STATE_ON
-    if LightServiceArgument.EFFECT in args:
-        color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
-        assert color.attributes[LightEntityStateAttribute.EFFECT] == "romance"
-        assert (
-            color.attributes[LightEntityStateAttribute.COLOR_MODE]
-            == ColorMode.BRIGHTNESS
-        )
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_ON
+    assert hass.states.get(COLOR_LIGHT_ENTITY_ID).state == STATE_ON
 
 
 @pytest.mark.parametrize(
-    ("effect", "rgb"),
-    [("romance", "255:70:5"), ("valentine_day", "255:70:5"), ("romance", None)],
+    ("effect", "effect_id"), [("romance", 0), ("valentine_day", 9)]
 )
+async def test_rgbicww_ceiling_light_set_effect(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    effect: str,
+    effect_id: int,
+) -> None:
+    """Test setting a color light effect while the main light is on."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = {**RGBICWW_CEILING_STATUS, "mainLightPower": "on"}
+    await configure_integration(hass)
+
+    mock_get_status.reset_mock()
+    mock_get_status.return_value = RGBICWW_CEILING_ON_STATUS
+    with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                LightServiceArgument.EFFECT: effect,
+            },
+            blocking=True,
+        )
+
+    assert mock_send_command.await_args_list == [
+        call(
+            DEVICE_ID,
+            RGBICWWCeilingLightCommands.TURN_ON_COLOR_LIGHT,
+            "command",
+            "default",
+        ),
+        call(
+            DEVICE_ID,
+            RGBICWWCeilingLightCommands.SET_LIGHT_EFFECT,
+            "command",
+            {"effectId": effect_id},
+        ),
+    ]
+    mock_get_status.assert_awaited_once_with(DEVICE_ID)
+    color = hass.states.get(COLOR_LIGHT_ENTITY_ID)
+    assert color.state == STATE_ON
+    assert color.attributes[LightEntityStateAttribute.EFFECT] == effect
+    assert (
+        color.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.BRIGHTNESS
+    )
+    assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("effect", ["romance", "valentine_day"])
 async def test_rgbicww_ceiling_light_cancel_effect(
     hass: HomeAssistant,
     mock_list_devices: AsyncMock,
     mock_get_status: AsyncMock,
     freezer: FrozenDateTimeFactory,
     effect: str,
-    rgb: str | None,
 ) -> None:
     """Test returning the color light to static RGB without changing the main light."""
     mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
-    mock_get_status.return_value = {
-        **RGBICWW_CEILING_STATUS,
-        "colorLightPower": "on",
-        "colorLightRGB": rgb,
-    }
+    mock_get_status.return_value = {**RGBICWW_CEILING_STATUS, "colorLightPower": "on"}
     await configure_integration(hass)
 
     with patch.object(SwitchBotAPI, "send_command"):
@@ -717,24 +858,6 @@ async def test_rgbicww_ceiling_light_cancel_effect(
         ]
         == effect
     )
-
-    if rgb is None:
-        with (
-            patch.object(SwitchBotAPI, "send_command") as mock_send_command,
-            pytest.raises(ServiceValidationError) as exc,
-        ):
-            await hass.services.async_call(
-                LIGHT_DOMAIN,
-                LightService.TURN_ON,
-                {
-                    TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
-                    LightServiceArgument.EFFECT: EFFECT_OFF,
-                },
-                blocking=True,
-            )
-        assert exc.value.translation_key == "missing_static_color"
-        mock_send_command.assert_not_called()
-        return
 
     with patch.object(SwitchBotAPI, "send_command") as mock_send_command:
         await hass.services.async_call(
@@ -762,6 +885,49 @@ async def test_rgbicww_ceiling_light_cancel_effect(
     assert color.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
     assert color.attributes[LightEntityStateAttribute.COLOR_MODE] == ColorMode.RGB
     assert hass.states.get(MAIN_LIGHT_ENTITY_ID).state == STATE_OFF
+
+
+async def test_rgbicww_ceiling_light_cancel_effect_without_color(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+) -> None:
+    """Test that canceling an active effect requires a static color."""
+    mock_list_devices.return_value = [_light_device("RGBICWW Ceiling Light")]
+    mock_get_status.return_value = {
+        **RGBICWW_CEILING_STATUS,
+        "colorLightPower": "on",
+        "colorLightRGB": None,
+    }
+    await configure_integration(hass)
+
+    with patch.object(SwitchBotAPI, "send_command"):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                LightServiceArgument.EFFECT: "romance",
+            },
+            blocking=True,
+        )
+
+    with (
+        patch.object(SwitchBotAPI, "send_command") as mock_send_command,
+        pytest.raises(ServiceValidationError) as exc_info,
+    ):
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: COLOR_LIGHT_ENTITY_ID,
+                LightServiceArgument.EFFECT: EFFECT_OFF,
+            },
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "missing_static_color"
+    mock_send_command.assert_not_called()
 
 
 @pytest.mark.parametrize(

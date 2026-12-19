@@ -5,11 +5,6 @@ from typing import Any, ClassVar, override
 
 from switchbot_api import Device, Remote, SwitchBotAPI
 from switchbot_api.common import Commands
-from switchbot_api.exceptions import (
-    SwitchBotConnectionError,
-    SwitchBotDeviceOfflineError,
-    SwitchBotError,
-)
 from switchbot_api.light import (
     CANDLE_WARMER_LAMP,
     CEILING_LIGHT,
@@ -49,7 +44,7 @@ from homeassistant.components.light import (
     LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SwitchbotCloudConfigEntry
@@ -476,39 +471,7 @@ class SwitchBotCloudRGBICWWCeilingColorLight(SwitchBotCloudRGBICWWCeilingLight):
     ) -> None:
         """Initialize the color light with its own entity identifier."""
         super().__init__(api, device, coordinator)
-        self._device_id = device.device_id
         self._attr_unique_id = f"{device.device_id}-color"
-
-    @override
-    async def send_api_command(
-        self,
-        command: Commands,
-        command_type: str = "command",
-        parameters: dict | str | int = "default",
-    ) -> None:
-        """Send commands using the physical device ID."""
-
-        try:
-            await self._api.send_command(
-                self._device_id, command, command_type, parameters
-            )
-        except SwitchBotDeviceOfflineError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="device_offline",
-            ) from err
-        except SwitchBotConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="connection_error",
-                translation_placeholders={"error": str(err)},
-            ) from err
-        except SwitchBotError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="command_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
 
     @override
     def _set_attributes(self) -> None:
