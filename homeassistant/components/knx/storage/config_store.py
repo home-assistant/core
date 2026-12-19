@@ -16,8 +16,7 @@ from typing import (
     override,
 )
 
-from probatio import Invalid, Key
-from xknxproject.models import Space
+from probatio import Key
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM, Platform
@@ -40,12 +39,11 @@ from . import migration
 from .const import CONF_DATA, CONF_ENTITY
 from .entity_store_schema import KnxEntityData
 from .entity_store_validation import (
+    EntityRegistryOptions,
     EntityStoreValidationException,
-    validate_config_store_data,
+    async_validate_registry_options,
     validate_entity_data,
 )
-from .entity_suggestions import async_get_project_locations
-from .entity_suggestions.areas import async_suggested_areas, space_names
 from .entity_suggestions.const import SuggestedArea
 from .expose_controller import (
     ExposeConfig,
@@ -84,14 +82,6 @@ class KNXConfigStoreModel(TypedDict):
     entities: KNXEntityStoreModel
     expose: KNXExposeStoreModel
     time_server: KNXTimeServerStoreModel
-
-
-class EntityRegistryOptions(TypedDict, total=False):
-    """Applied once to the registry entry of a new entity, not kept in the store."""
-
-    area_id: str
-    # identifier of a space of the project; its area is created if missing
-    area_from_space: str
 
 
 @callback
@@ -328,64 +318,6 @@ class KNXConfigStore:
             )
         return validated
 
-    async def validate_registry_options(
-        self, options: EntityRegistryOptions, data: KnxEntityData[Any]
-    ) -> str | SuggestedArea | None:
-        """Return the area id, or the suggested area to get or create, for a new entity.
-
-        Raise EntityStoreValidationException if the options can't be applied.
-        """
-        locations: dict[str, Space] = {}
-        if "area_from_space" in options:
-            locations = await async_get_project_locations(
-                self.hass.data[KNX_MODULE_KEY]
-            )
-        return validate_config_store_data(
-            partial(self._registry_area, data, locations), dict(options)
-        )
-
-    def _registry_area(
-        self,
-        data: KnxEntityData[Any],
-        locations: dict[str, Space],
-        options: dict[str, Any],
-    ) -> str | SuggestedArea | None:
-        """Return the area of the registry options or raise probatio.Invalid."""
-        area: str | SuggestedArea | None = None
-        if (area_id := options.get("area_id")) is not None:
-            if ar.async_get(self.hass).async_get_area(area_id) is None:
-                raise Invalid(
-                    f"Area {area_id} not found",
-                    path=["registry", "area_id"],
-                    translation_key="area_not_found",
-                    placeholders={"area_id": area_id},
-                )
-            area = area_id
-        elif (space_id := options.get("area_from_space")) is not None:
-            if (
-                area := async_suggested_areas(self.hass, locations).get(space_id)
-            ) is None:
-                found = space_id in space_names(locations)
-                raise Invalid(
-                    f"Space {space_id} has no area"
-                    if found
-                    else f"Space {space_id} not found",
-                    path=["registry", "area_from_space"],
-                    translation_key="space_without_area"
-                    if found
-                    else "space_not_found",
-                    placeholders={"space_id": space_id},
-                )
-        entity = data.entity
-        if area is not None and entity.device_info is not None and not entity.name:
-            # the entity registry refuses an own area for the main entity of a device
-            raise Invalid(
-                "An entity without a name of its own takes the area of its device",
-                path=["registry"],
-                translation_key="area_of_device_entity",
-            )
-        return area
-
     async def create_entity(
         self,
         platform: Platform,
@@ -397,7 +329,9 @@ class KNXConfigStore:
         Raise EntityStoreValidationException before anything is created if the
         registry options can't be applied.
         """
-        area = await self.validate_registry_options(registry_options or {}, data)
+        area, device_class = await async_validate_registry_options(
+            self.hass, platform, registry_options, data
+        )
         platform_controller = self._platform_controllers[platform]
         unique_id = f"knx_es_{ulid_now()}"
         await platform_controller.create_entity(unique_id, data)
@@ -409,7 +343,12 @@ class KNXConfigStore:
 
         entity_registry = er.async_get(self.hass)
         entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
-        if entity_id is not None and area is not None:
+        if entity_id is None:
+            return None
+        updates: dict[str, Any] = {}
+        if device_class is not None:
+            updates["device_class"] = device_class
+        if area is not None:
             area_id = (
                 area
                 if isinstance(area, str)
@@ -417,12 +356,16 @@ class KNXConfigStore:
             )
             # an area deleted meanwhile is left out, as deleting it clears it anyway
             if ar.async_get(self.hass).async_get_area(area_id):
-                entry = entity_registry.async_update_entity(entity_id, area_id=area_id)
-                # the id was generated without the area, which may be part of it
-                entity_id = entity_registry.async_update_entity(
-                    entity_id,
-                    new_entity_id=entity_registry.async_regenerate_entity_id(entry),
-                ).entity_id
+                updates["area_id"] = area_id
+        if not updates:
+            return entity_id
+        entry = entity_registry.async_update_entity(entity_id, **updates)
+        if "area_id" in updates:
+            # the id was generated without the area, which may be part of it
+            entity_id = entity_registry.async_update_entity(
+                entity_id,
+                new_entity_id=entity_registry.async_regenerate_entity_id(entry),
+            ).entity_id
         return entity_id
 
     @callback

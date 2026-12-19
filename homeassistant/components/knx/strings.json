@@ -579,6 +579,18 @@
               "title": "State updater"
             },
             "title": "KNX configuration"
+          },
+          "registry": {
+            "area": {
+              "description": "Area the entity is assigned to.",
+              "label": "Area"
+            },
+            "description": "Applied once when the entity is created. Change them later in the entity settings.",
+            "device_class": {
+              "description": "Defines how the entity is shown in Home Assistant. Leave empty for the default.",
+              "label": "Show as"
+            },
+            "title": "Initial entity settings"
           }
         },
         "binary_sensor": {
@@ -1506,6 +1518,7 @@
       "does_not_match_pattern": "Does not match the expected pattern.",
       "entity_category_not_supported": "Entity category {entity_category} is not supported by the {platform} platform. Valid options are: {options}.",
       "enum_dpt_required": "An enum data point type is required.",
+      "exclusive_group": "Only one of these options can be set.",
       "expected_boolean": "Expected a boolean.",
       "expected_mapping": "Expected a mapping.",
       "expected_sequence": "Expected a list.",
