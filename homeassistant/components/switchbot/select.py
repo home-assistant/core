@@ -5,7 +5,7 @@ import logging
 from typing import override
 
 import switchbot
-from switchbot import NightLightState
+from switchbot import MeterProWeatherIcon, NightLightState
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
@@ -22,6 +22,7 @@ SCAN_INTERVAL = timedelta(days=7)
 TIME_FORMAT_12H = "12h"
 TIME_FORMAT_24H = "24h"
 TIME_FORMAT_OPTIONS = [TIME_FORMAT_12H, TIME_FORMAT_24H]
+WEATHER_ICON_OPTIONS = [icon.name.lower() for icon in MeterProWeatherIcon]
 
 
 async def async_setup_entry(
@@ -33,7 +34,14 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
 
     if isinstance(coordinator.device, switchbot.SwitchbotMeterProCO2):
-        async_add_entities([SwitchBotMeterProCO2TimeFormatSelect(coordinator)])
+        async_add_entities(
+            [
+                SwitchBotMeterProCO2TimeFormatSelect(coordinator),
+                SwitchBotMeterProWeatherIconSelect(coordinator),
+            ]
+        )
+    elif isinstance(coordinator.device, switchbot.SwitchbotMeterPro):
+        async_add_entities([SwitchBotMeterProWeatherIconSelect(coordinator)])
     elif isinstance(coordinator.device, switchbot.SwitchbotStandingFan):
         async_add_entities([SwitchBotStandingFanNightLightSelect(coordinator)])
 
@@ -70,6 +78,35 @@ class SwitchBotMeterProCO2TimeFormatSelect(
         self._attr_current_option = (
             TIME_FORMAT_12H if device_time["12h_mode"] else TIME_FORMAT_24H
         )
+
+
+class SwitchBotMeterProWeatherIconSelect(SwitchbotConnectionPolledEntity, SelectEntity):
+    """Select entity to set weather forecast icon on Meter Pro [CO2]."""
+
+    _device: switchbot.SwitchbotMeterPro
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "weather_icon"
+    _attr_options = WEATHER_ICON_OPTIONS
+
+    def __init__(self, coordinator: SwitchbotDataUpdateCoordinator) -> None:
+        """Initialize the select entity."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.base_unique_id}_weather_icon"
+
+    @exception_handler
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the weather icon."""
+        _LOGGER.debug("Setting weather icon to %s for %s", option, self._address)
+        await self._device.set_weather(icon=MeterProWeatherIcon[option.upper()])
+        self._attr_current_option = option
+        self.async_write_ha_state()
+
+    @override
+    async def _async_read_value(self) -> None:
+        """Fetch the weather icon from the device."""
+        icon = (await self._device.get_weather())["icon"]
+        self._attr_current_option = icon.name.lower()
 
 
 NIGHT_LIGHT_OFF = "off"

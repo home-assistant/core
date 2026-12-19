@@ -1,8 +1,12 @@
 """Define fixtures available for all tests."""
 
+from collections.abc import Generator
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.bluetooth import generate_ble_device
+from switchbot import MeterProWeatherIcon
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.switchbot.const import (
@@ -23,6 +27,16 @@ from . import WOSENSORTH_SERVICE_INFO
 @pytest.fixture(autouse=True)
 def mock_bluetooth(enable_bluetooth: None) -> None:
     """Auto mock bluetooth."""
+
+
+@pytest.fixture(autouse=True)
+def mock_get_weather() -> Generator[None]:
+    """Auto mock the Meter Pro weather icon read to keep it off the device."""
+    with patch(
+        "switchbot.SwitchbotMeterPro.get_weather",
+        AsyncMock(return_value={"icon": MeterProWeatherIcon.NONE}),
+    ):
+        yield
 
 
 @pytest.fixture
