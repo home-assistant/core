@@ -16,7 +16,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, ca
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
 from .const import ACTION_DELETE
-from .view import EditIdBasedConfigView
+from .view import DATA_EDIT_CONFIG_VIEWS, EditIdBasedConfigView
 
 # The platform schema wraps anything without a platform key in a platform
 # config, so it also accepts a platform config and a list of scenes.
@@ -35,7 +35,9 @@ def async_setup(hass: HomeAssistant) -> bool:
     async def hook(action: str, config_key: str) -> None:
         """post_write_hook for Config View that reloads scenes."""
         if action != ACTION_DELETE:
-            await hass.services.async_call(SCENE_DOMAIN, SceneService.RELOAD)
+            await hass.services.async_call(
+                SCENE_DOMAIN, SceneService.RELOAD, blocking=True
+            )
             return
 
         ent_reg = er.async_get(hass)
@@ -49,16 +51,16 @@ def async_setup(hass: HomeAssistant) -> bool:
 
         ent_reg.async_remove(entity_id)
 
-    hass.http.register_view(
-        EditSceneConfigView(
-            SCENE_DOMAIN,
-            "config",
-            SCENE_CONFIG_PATH,
-            cv.string,
-            data_schema=SCENE_SCHEMA,
-            post_write_hook=hook,
-        )
+    view = EditSceneConfigView(
+        SCENE_DOMAIN,
+        "config",
+        SCENE_CONFIG_PATH,
+        cv.string,
+        data_schema=SCENE_SCHEMA,
+        post_write_hook=hook,
     )
+    hass.http.register_view(view)
+    hass.data.setdefault(DATA_EDIT_CONFIG_VIEWS, {})[SCENE_DOMAIN] = view
     return True
 
 

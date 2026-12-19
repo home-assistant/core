@@ -15,10 +15,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.validation_errors import validation_errors_as_dicts
 from homeassistant.util.file import write_utf8_file_atomic
+from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.yaml import dump, load_yaml
 from homeassistant.util.yaml.loader import JSON_TYPE
 
 from .const import ACTION_CREATE_UPDATE, ACTION_DELETE
+
+# The views which other integrations can edit configs with, by component
+DATA_EDIT_CONFIG_VIEWS: HassKey[dict[str, BaseEditConfigView[Any]]] = HassKey(
+    "config_edit_config_views"
+)
 
 
 class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]])](
@@ -90,10 +96,7 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
     @require_admin
     async def get(self, request: web.Request, config_key: str) -> web.Response:
         """Fetch device specific config."""
-        hass = request.app[KEY_HASS]
-        async with self.mutation_lock:
-            current = await self.read_config(hass)
-            value = self._get_value(hass, current, config_key)
+        value = await self.async_get_config(request.app[KEY_HASS], config_key)
 
         if value is None:
             return self.json_message("Resource not found", HTTPStatus.NOT_FOUND)
@@ -116,26 +119,14 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
         hass = request.app[KEY_HASS]
 
         try:
-            # We just validate, we don't store that data because
-            # we don't want to store the defaults.
-            if self.data_validator:
-                await self.data_validator(hass, config_key, data)
-            else:
-                # We either have a data_schema or a data_validator, ignore mypy
-                self.data_schema(data)  # type: ignore[misc]
+            await self._async_validate(hass, config_key, data)
         except (probatio.Invalid, HomeAssistantError) as err:
             result: dict[str, Any] = {"message": f"Message malformed: {err}"}
             if self.structured_errors:
                 result["errors"] = validation_errors_as_dicts(err)
             return self.json(result, HTTPStatus.BAD_REQUEST)
 
-        path = hass.config.path(self.path)
-
-        async with self.mutation_lock:
-            current = await self.read_config(hass)
-            self._write_value(hass, current, config_key, data)
-
-            await hass.async_add_executor_job(_write, path, current)
+        await self._async_write(hass, config_key, data)
 
         if self.post_write_hook is not None:
             hass.async_create_task(
@@ -148,21 +139,89 @@ class BaseEditConfigView[_DataT: (dict[str, dict[str, Any]], list[dict[str, Any]
     async def delete(self, request: web.Request, config_key: str) -> web.Response:
         """Remove an entry."""
         hass = request.app[KEY_HASS]
+        if await self._async_delete(hass, config_key) is None:
+            return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
+
+        if self.post_write_hook is not None:
+            hass.async_create_task(self.post_write_hook(ACTION_DELETE, config_key))
+
+        return self.json({"result": "ok"})
+
+    async def async_get_config(
+        self, hass: HomeAssistant, config_key: str
+    ) -> dict[str, Any] | None:
+        """Return the stored config of config_key, None if it is not stored."""
+        async with self.mutation_lock:
+            current = await self.read_config(hass)
+            return self._get_value(hass, current, config_key)
+
+    async def async_save_config(
+        self, hass: HomeAssistant, config_key: str, data: dict[str, Any]
+    ) -> None:
+        """Validate and store a config, and wait for the post write hook.
+
+        Raises probatio.Invalid or HomeAssistantError if the key or the config
+        is not valid.
+        """
+        self.key_schema(config_key)
+        await self._async_validate(hass, config_key, data)
+        await self._async_write(hass, config_key, data)
+        if self.post_write_hook is not None:
+            await self.post_write_hook(ACTION_CREATE_UPDATE, config_key)
+
+    async def async_delete_config(
+        self, hass: HomeAssistant, config_key: str
+    ) -> dict[str, Any] | None:
+        """Delete a stored config, and wait for the post write hook.
+
+        Returns the deleted config, None if it was not stored.
+        """
+        if (value := await self._async_delete(hass, config_key)) is None:
+            return None
+        if self.post_write_hook is not None:
+            await self.post_write_hook(ACTION_DELETE, config_key)
+        return value
+
+    async def _async_validate(
+        self, hass: HomeAssistant, config_key: str, data: dict[str, Any]
+    ) -> None:
+        """Validate a config."""
+        # We just validate, we don't store that data because
+        # we don't want to store the defaults.
+        if self.data_validator:
+            await self.data_validator(hass, config_key, data)
+        else:
+            # We either have a data_schema or a data_validator, ignore mypy
+            self.data_schema(data)  # type: ignore[misc]
+
+    async def _async_write(
+        self, hass: HomeAssistant, config_key: str, data: dict[str, Any]
+    ) -> None:
+        """Store a config."""
+        path = hass.config.path(self.path)
+
+        async with self.mutation_lock:
+            current = await self.read_config(hass)
+            self._write_value(hass, current, config_key, data)
+
+            await hass.async_add_executor_job(_write, path, current)
+
+    async def _async_delete(
+        self, hass: HomeAssistant, config_key: str
+    ) -> dict[str, Any] | None:
+        """Delete a stored config and return it, None if it was not stored."""
         async with self.mutation_lock:
             current = await self.read_config(hass)
             value = self._get_value(hass, current, config_key)
             path = hass.config.path(self.path)
 
             if value is None:
-                return self.json_message("Resource not found", HTTPStatus.BAD_REQUEST)
+                return None
 
             self._delete_value(hass, current, config_key)
             await hass.async_add_executor_job(_write, path, current)
 
-        if self.post_write_hook is not None:
-            hass.async_create_task(self.post_write_hook(ACTION_DELETE, config_key))
-
-        return self.json({"result": "ok"})
+        return value
 
     async def read_config(self, hass: HomeAssistant) -> _DataT:
         """Read the config."""
