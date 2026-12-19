@@ -29,6 +29,9 @@
       "current_layer": {
         "default": "mdi:layers"
       },
+      "current_stage": {
+        "default": "mdi:list-status"
+      },
       "hotend": {
         "default": "mdi:printer-3d-nozzle-outline",
         "state": {

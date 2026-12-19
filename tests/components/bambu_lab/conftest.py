@@ -17,6 +17,7 @@ from aiobambulab import (
     PrinterInfo,
     PrinterModel,
     PrinterState,
+    PrintStage,
     PrintState,
     SpeedProfile,
     TrayState,
@@ -96,6 +97,7 @@ def mock_bambu_lab_client(mock_bambu_lab_client_class: MagicMock) -> MagicMock:
     )
     client.state = PrinterState(
         print_state=PrintState.PRINTING,
+        stage=PrintStage.PRINTING,
         job_name="Benchy",
         progress=42,
         remaining_minutes=73,
