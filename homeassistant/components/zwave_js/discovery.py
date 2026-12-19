@@ -25,6 +25,7 @@ from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
     LOGGER,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
@@ -123,10 +124,6 @@ class ZWaveDiscoverySchema:
     entity_category: EntityCategory | None = None
 
 
-SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
-)
-
 COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
     property={CURRENT_COLOR_PROPERTY},
@@ -137,15 +134,6 @@ COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
 # https://github.com/zwave-js/node-zwave-js/blob/master/packages/config/config/
 DISCOVERY_SCHEMAS = [
     # ====== START OF DEVICE SPECIFIC MAPPING SCHEMAS =======
-    # Vision Security ZL7432 In Wall Dual Relay Switch
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        manufacturer_id={0x0109},
-        product_id={0x1711, 0x1717},
-        product_type={0x2017},
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        assumed_state=True,
-    ),
     # ZWA-2, discover LED control as configuration, default disabled
     ## Production firmware (1.0) -> Color Switch CC
     ZWaveDiscoverySchema(

@@ -35,9 +35,8 @@ from zwave_js_server.version import VersionInfo, get_server_version
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
+    CONF_DEVICE_ID,
+    CONF_ENTITY_ID,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -53,6 +52,7 @@ from .const import (
     ATTR_ENDPOINT,
     ATTR_PROPERTY,
     ATTR_PROPERTY_KEY,
+    CONF_CONFIG_ENTRY_ID,
     DOMAIN,
     LIB_LOGGER,
     LOGGER,
@@ -884,11 +884,11 @@ def async_bypass_dynamic_config_validation(
     """Return whether a referenced zwave_js config entry is not loaded or ready."""
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
-    devices = config.get(ATTR_DEVICE_ID, [])
-    entities = config.get(ATTR_ENTITY_ID, [])
+    devices = config.get(CONF_DEVICE_ID, [])
+    entities = config.get(CONF_ENTITY_ID, [])
     for entry in hass.config_entries.async_entries(DOMAIN):
         if not (
-            entry.entry_id == config.get(ATTR_CONFIG_ENTRY_ID)
+            entry.entry_id == config.get(CONF_CONFIG_ENTRY_ID)
             or any(
                 device.id in devices
                 for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
