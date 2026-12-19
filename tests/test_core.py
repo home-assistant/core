@@ -2134,6 +2134,30 @@ async def test_serviceregistry_async_service_raise_exception(
     await hass.async_block_till_done()
 
 
+async def test_serviceregistry_background_error_logs_no_service_data(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test the logged error of a non-blocking call leaves out the service data."""
+
+    async def service_handler(_: ServiceCall) -> None:
+        """Service handler coroutine."""
+        raise HomeAssistantError("Cannot reach the device")
+
+    hass.services.async_register("test_domain", "test_service", service_handler)
+
+    context = ha.Context()
+    await hass.services.async_call(
+        "test_domain", "test_service", {"code": "1234"}, context=context
+    )
+    await hass.async_block_till_done()
+
+    (record,) = [record for record in caplog.records if record.exc_info]
+    assert record.getMessage() == (
+        f"Error executing service: test_domain.test_service (c:{context.id})"
+    )
+    assert str(record.exc_info[1]) == "Cannot reach the device"
+
+
 async def test_serviceregistry_callback_service_raise_exception(
     hass: HomeAssistant,
 ) -> None:

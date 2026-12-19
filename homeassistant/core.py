@@ -3090,7 +3090,13 @@ class ServiceRegistry:
         except asyncio.CancelledError:
             _LOGGER.debug("Service was cancelled: %s", service_call)
         except Exception:
-            _LOGGER.exception("Error executing service: %s", service_call)
+            # The service data can hold a code or a URL with a password
+            _LOGGER.exception(
+                "Error executing service: %s.%s (c:%s)",
+                service_call.domain,
+                service_call.service,
+                service_call.context.id,
+            )
 
     async def _execute_service(
         self, handler: Service, service_call: ServiceCall
