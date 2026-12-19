@@ -1,5 +1,6 @@
 """Base entity for the Vacuum platform."""
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
@@ -19,6 +20,7 @@ from .const import (
     VacuumEntityFeature,
     VacuumEntityStateAttribute,
 )
+from .room_settings import RoomSettings, RoomSettingValue
 
 
 class StateVacuumEntityDescription(EntityDescription, frozen_or_thawed=True):
@@ -149,6 +151,32 @@ class StateVacuumEntity(
         """Get the segments that can be cleaned.
 
         Returns a list of segments containing their ids and names.
+        """
+        raise NotImplementedError
+
+    @cached_property
+    def room_settings_lock(self) -> asyncio.Lock:
+        """Serialize room settings writes for this vacuum."""
+        return asyncio.Lock()
+
+    async def async_get_room_settings(self) -> dict[str, RoomSettings]:
+        """Return saved settings indexed by segment ID.
+
+        Change a profile's revision whenever its editable state changes.
+        """
+        return {}
+
+    async def async_set_room_settings(
+        self,
+        segment_id: str,
+        area_id: str,
+        revision: str,
+        settings: dict[str, RoomSettingValue],
+    ) -> RoomSettings:
+        """Save settings for the next clean and return the confirmed profile.
+
+        The integration must confirm the segment, mapping and revision before
+        committing a write and raise HomeAssistantError on failure.
         """
         raise NotImplementedError
 
