@@ -247,22 +247,9 @@ async def test_two_gateways(
         for gateway_id, host in ((GATEWAY_ID, "1.1.1.1"), ("185649", "2.2.2.2"))
     }
 
-    async def set_up(gateway_id: str, reload: bool = False) -> None:
-        mock_controller["gateway_id"].return_value = gateway_id
-        entry = entries[gateway_id]
-        if reload:
-            await hass.config_entries.async_reload(entry.entry_id)
-        else:
-            entry.add_to_hass(hass)
-            await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert entry.state is ConfigEntryState.LOADED
-
-    for reload in (False, True):
-        for gateway_id in entries:
-            await set_up(gateway_id, reload)
-
+    def assert_apart() -> None:
         for gateway_id, entry in entries.items():
+            assert entry.state is ConfigEntryState.LOADED
             entities = er.async_entries_for_config_entry(
                 entity_registry, entry.entry_id
             )
@@ -270,3 +257,16 @@ async def test_two_gateways(
             devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
             assert [d.identifiers for d in devices] == [{(DOMAIN, f"{gateway_id}-12")}]
         assert len(hass.states.async_entity_ids("switch")) == 2
+
+    for gateway_id, entry in entries.items():
+        mock_controller["gateway_id"].return_value = gateway_id
+        entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert_apart()
+
+    for gateway_id, entry in entries.items():
+        mock_controller["gateway_id"].return_value = gateway_id
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert_apart()
