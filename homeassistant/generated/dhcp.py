@@ -1572,6 +1572,26 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "F0A731*",
     },
     {
+        "domain": "tplink",
+        "hostname": "hs*",
+        "macaddress": "8C902D*",
+    },
+    {
+        "domain": "tplink",
+        "hostname": "hs*",
+        "macaddress": "BC071D*",
+    },
+    {
+        "domain": "tplink",
+        "hostname": "ks*",
+        "macaddress": "BC071D*",
+    },
+    {
+        "domain": "tplink",
+        "hostname": "ks*",
+        "macaddress": "E0D362*",
+    },
+    {
         "domain": "trmnl",
         "hostname": "trmnl-*",
     },

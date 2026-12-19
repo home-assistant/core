@@ -301,6 +301,22 @@
     {
       "hostname": "kh1*",
       "macaddress": "F0A731*"
+    },
+    {
+      "hostname": "hs*",
+      "macaddress": "8C902D*"
+    },
+    {
+      "hostname": "hs*",
+      "macaddress": "BC071D*"
+    },
+    {
+      "hostname": "ks*",
+      "macaddress": "BC071D*"
+    },
+    {
+      "hostname": "ks*",
+      "macaddress": "E0D362*"
     }
   ],
   "documentation": "https://www.home-assistant.io/integrations/tplink",
