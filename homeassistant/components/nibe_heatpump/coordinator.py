@@ -139,7 +139,7 @@ class CoilCoordinator(ContextCoordinator[dict[int, CoilData], int]):
             return float(value)  # type: ignore[arg-type]
         return None
 
-    async def async_write_coil(self, coil: Coil, value: float | str) -> None:
+    async def async_write_coil(self, coil: Coil, value: float | str | date) -> None:
         """Write coil and update state."""
         data = CoilData(coil, value)
         try:

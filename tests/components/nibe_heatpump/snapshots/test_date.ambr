@@ -1,0 +1,53 @@
+# serializer version: 1
+# name: test_update[Model.F1255-48044-date.holiday_start_date_48044-value0]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'F1255 Holiday - Start Date',
+    }),
+    'context': <ANY>,
+    'entity_id': 'date.holiday_start_date_48044',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2025-06-28',
+  })
+# ---
+# name: test_update[Model.F1255-48045-date.holiday_end_date_48045-value1]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'F1255 Holiday - End Date',
+    }),
+    'context': <ANY>,
+    'entity_id': 'date.holiday_end_date_48045',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2025-07-12',
+  })
+# ---
+# name: test_update[Model.F750-48044-date.holiday_start_date_48044-value2]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'F750 Holiday - Start Date',
+    }),
+    'context': <ANY>,
+    'entity_id': 'date.holiday_start_date_48044',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2007-01-01',
+  })
+# ---
+# name: test_update[Model.F750-48045-date.holiday_end_date_48045-None]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'F750 Holiday - End Date',
+    }),
+    'context': <ANY>,
+    'entity_id': 'date.holiday_end_date_48045',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'unavailable',
+  })
+# ---
