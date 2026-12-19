@@ -110,6 +110,7 @@ def create_mock_config_entry(
     data: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
     domain: str = mikrotik.const.DOMAIN,
+    pref_disable_polling: bool = False,
 ) -> MockConfigEntry:
     """Create a Mikrotik test config entry with optional overrides."""
     return MockConfigEntry(
@@ -118,6 +119,7 @@ def create_mock_config_entry(
         options=options or {},
         version=1,
         minor_version=1,
+        pref_disable_polling=pref_disable_polling,
     )
 
 
@@ -132,7 +134,9 @@ async def setup_mikrotik_entry(
     if "arp_ping" in kwargs:
         options["arp_ping"] = True
 
-    config_entry = create_mock_config_entry(options=options)
+    config_entry = create_mock_config_entry(
+        options=options, pref_disable_polling=kwargs.get("pref_disable_polling", False)
+    )
 
     command_responses = _build_command_responses(
         support_capsman=kwargs.get("support_capsman", False),

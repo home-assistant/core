@@ -1,8 +1,11 @@
 """The Mikrotik router class."""
 
+from asyncio import CancelledError, Future, Task, shield
+from collections.abc import Coroutine
 from contextlib import suppress
 from datetime import timedelta
 import ssl
+from threading import RLock
 from typing import Any, override
 
 import librouteros
@@ -67,6 +70,7 @@ class MikrotikData:
         self.hass = hass
         self.config_entry = config_entry
         self.api: librouteros.Api | None = api
+        self._api_lock = RLock()
         self._host: str = self.config_entry.data[CONF_HOST]
         self.all_devices: dict[str, dict[str, Any]] = {}
         self.devices: dict[str, Device] = {}
@@ -336,22 +340,29 @@ class MikrotikData:
         params: dict[str, Any] | None = None,
         suppress_errors: bool = False,
         during_setup: bool = False,
+        *,
+        retry_on_disconnect: bool = True,
     ) -> list[dict[str, Any]]:
         """Retrieve data from Mikrotik API."""
         LOGGER.debug("Running command %s", cmd)
-        with mikrotik_config_entry_errors(
-            suppress_errors=suppress_errors, during_setup=during_setup
+        with (
+            self._api_lock,
+            mikrotik_config_entry_errors(
+                suppress_errors=suppress_errors, during_setup=during_setup
+            ),
         ):
             if self.api is not None:
                 try:
                     return list(self.api(cmd, **(params or {})))
                 except CONNECTION_ERRORS as err:
+                    self.disconnect()
+                    if not retry_on_disconnect:
+                        raise
                     LOGGER.debug(
                         "Mikrotik %s - connection dropped (%s), reconnecting",
                         self._host,
                         err,
                     )
-                    self.disconnect()
             self.api = get_api(dict(self.config_entry.data))
             try:
                 return list(self.api(cmd, **(params or {})))
@@ -366,11 +377,12 @@ class MikrotikData:
         would be read as the reply to the next command, so the connection is
         never reused after one.
         """
-        if self.api is None:
-            return
-        with suppress(*CONNECTION_ERRORS):
-            self.api.close()
-        self.api = None
+        with self._api_lock:
+            if self.api is None:
+                return
+            with suppress(*CONNECTION_ERRORS):
+                self.api.close()
+            self.api = None
 
 
 class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
@@ -386,6 +398,8 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     ) -> None:
         """Initialize the Mikrotik Client."""
         self._mk_data = mk_data
+        self._refresh_worker: Future[None] | None = None
+        self._install_tasks: set[Task[None]] = set()
         # MACs which have a device tracker entity
         self.tracked_macs: set[str] = set()
         super().__init__(
@@ -462,7 +476,41 @@ class MikrotikDataUpdateCoordinator(DataUpdateCoordinator[None]):
     @override
     async def _async_update_data(self) -> None:
         """Update Mikrotik devices information."""
-        await self.hass.async_add_executor_job(self._mk_data.update_devices)
+        worker = self.hass.async_add_executor_job(self._mk_data.update_devices)
+        self._refresh_worker = worker
+        await shield(worker)
+
+    async def async_run_install(self, install: Coroutine[Any, Any, None]) -> None:
+        """Keep an installation alive until its device operations finish."""
+        task = self.hass.async_create_background_task(install, "MikroTik install")
+        self._install_tasks.add(task)
+        try:
+            await shield(task)
+        except CancelledError:
+            # Repeated cancellation must not release the platform semaphore
+            # while the device-side installation is still running.
+            while not task.done():
+                with suppress(CancelledError, Exception):
+                    await shield(task)
+            if not task.cancelled():
+                task.exception()
+            raise
+        finally:
+            self._install_tasks.discard(task)
+
+    async def async_drain_installs(self) -> None:
+        """Wait for active installations before shutting down the coordinator."""
+        for task in tuple(self._install_tasks):
+            with suppress(Exception):
+                await shield(task)
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop scheduling refreshes and drain outstanding API work."""
+        await super().async_shutdown()
+        if self._refresh_worker is not None:
+            with suppress(Exception):
+                await shield(self._refresh_worker)
 
 
 def get_api(entry: dict[str, Any]) -> librouteros.Api:
