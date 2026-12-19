@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import timedelta
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Network, ip_address, ip_network
 from pathlib import Path
 import time
 from typing import Any
@@ -27,12 +27,13 @@ from homeassistant.auth import (
     EVENT_USER_UPDATED,
     DuplicateCredentialsError,
     InvalidAuthError,
+    TooManyRequestsError,
     auth_store,
     const as auth_const,
     models as auth_models,
 )
 from homeassistant.auth.const import GROUP_ID_ADMIN, MFA_SESSION_EXPIRATION
-from homeassistant.auth.models import Credentials
+from homeassistant.auth.models import AuthFlowContext, Credentials
 from homeassistant.core import CoreState, HassJob, HassJobType, HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
@@ -1244,6 +1245,82 @@ async def test_login_trusted_networks_skips_auth_module(
     assert step["result"].id == "mock-id"
 
 
+@patch("homeassistant.auth.MAX_LOGIN_FLOWS_PER_SOURCE", 1)
+async def test_login_flow_limit_unknown_provider(mock_hass: HomeAssistant) -> None:
+    """Test a request for an unknown provider doesn't evict a login flow."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass, [{"type": "insecure_example", "users": []}], []
+    )
+    step = await manager.login_flow.async_init(("insecure_example", None))
+
+    with pytest.raises(data_entry_flow.UnknownHandler):
+        await manager.login_flow.async_init(("unknown", None))
+    assert [flow["flow_id"] for flow in manager.login_flow.async_progress()] == [
+        step["flow_id"]
+    ]
+
+
+@patch("homeassistant.auth.MAX_LOGIN_FLOWS", 3)
+@patch("homeassistant.auth.MAX_LOGIN_FLOWS_PER_SOURCE", 2)
+async def test_login_flow_limit_per_source(mock_hass: HomeAssistant) -> None:
+    """Test a flood from one source can't push out or lock out other logins."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass, [{"type": "insecure_example", "users": []}], []
+    )
+
+    async def async_init_flow(address: str) -> str:
+        step = await manager.login_flow.async_init(
+            ("insecure_example", None),
+            context=AuthFlowContext(ip_address=ip_address(address)),
+        )
+        return step["flow_id"]
+
+    other = await async_init_flow("192.168.1.2")
+    flood = [await async_init_flow("192.168.1.1") for _ in range(6)]
+
+    # The flooding source only ever evicts its own oldest flow.
+    assert [flow["flow_id"] for flow in manager.login_flow.async_progress()] == [
+        other,
+        *flood[-2:],
+    ]
+
+    # At the total limit a new source is refused instead of pushing out others.
+    with pytest.raises(TooManyRequestsError):
+        await async_init_flow("192.168.1.3")
+    assert [flow["flow_id"] for flow in manager.login_flow.async_progress()] == [
+        other,
+        *flood[-2:],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("context", "source"),
+    [
+        pytest.param(
+            AuthFlowContext(ip_address=ip_address("192.168.1.1")),
+            ip_address("192.168.1.1"),
+            id="ipv4",
+        ),
+        pytest.param(
+            AuthFlowContext(ip_address=ip_address("::ffff:192.168.1.1")),
+            ip_address("192.168.1.1"),
+            id="ipv4-mapped",
+        ),
+        pytest.param(
+            AuthFlowContext(ip_address=ip_address("2001:db8:1:2:aaaa::1")),
+            ip_network("2001:db8:1:2::/64"),
+            id="ipv6-network",
+        ),
+        pytest.param(AuthFlowContext(), None, id="no-address"),
+    ],
+)
+def test_login_flow_source(
+    context: AuthFlowContext, source: IPv4Address | IPv6Network | None
+) -> None:
+    """Test login flows count toward their address, IPv6 by its /64 network."""
+    assert auth._async_login_flow_source(context) == source
+
+
 async def test_login_with_multi_auth_module(mock_hass) -> None:
     """Test login as existing user with multiple auth modules."""
     manager = await auth.auth_manager_from_config(
@@ -1317,7 +1394,9 @@ async def test_login_with_multi_auth_module(mock_hass) -> None:
     assert step["result"].id == "mock-id"
 
 
-async def test_auth_module_expired_session(mock_hass) -> None:
+async def test_auth_module_expired_session(
+    mock_hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
     """Test login as existing user."""
     manager = await auth.auth_manager_from_config(
         mock_hass,
@@ -1367,13 +1446,13 @@ async def test_auth_module_expired_session(mock_hass) -> None:
     assert step["type"] is data_entry_flow.FlowResultType.FORM
     assert step["step_id"] == "mfa"
 
-    with freeze_time(dt_util.utcnow() + MFA_SESSION_EXPIRATION):
-        step = await manager.login_flow.async_configure(
-            step["flow_id"], {"pin": "test-pin"}
-        )
-        # login flow abort due session timeout
-        assert step["type"] is data_entry_flow.FlowResultType.ABORT
-        assert step["reason"] == "login_expired"
+    freezer.tick(MFA_SESSION_EXPIRATION + timedelta(seconds=1))
+    step = await manager.login_flow.async_configure(
+        step["flow_id"], {"pin": "test-pin"}
+    )
+    # login flow abort due session timeout
+    assert step["type"] is data_entry_flow.FlowResultType.ABORT
+    assert step["reason"] == "login_expired"
 
 
 async def test_enable_mfa_for_user(
