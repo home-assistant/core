@@ -6,9 +6,9 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.energy import DOMAIN, data, sensor, validate
+from homeassistant.components.energy.const import LEGACY_SOURCE_TYPES
 from homeassistant.components.energy.resources import (
     ENERGY_RESOURCES,
-    SOURCE_TYPE_TO_RESOURCE,
     EnergyResource,
     UnitClassSpec,
 )
@@ -49,28 +49,12 @@ WOOD = EnergyResource(
 
 
 def test_registry() -> None:
-    """Test the keys of the resources match the v1 preferences."""
+    """Test the source types of the resources match the v1 preferences."""
     assert {
-        source_type: resource.key
-        for source_type, resource in SOURCE_TYPE_TO_RESOURCE.items()
-    } == {
-        "grid": "electricity",
-        "solar": "electricity",
-        "battery": "electricity",
-        "home": "electricity",
-        "gas": "gas",
-        "water": "water",
-        "heat": "heat",
-    }
-    assert [
-        (resource.device_consumption_key, resource.fixed_cost_type)
-        for resource in ENERGY_RESOURCES.values()
-    ] == [
-        ("device_consumption", "grid"),
-        ("device_consumption_gas", "gas"),
-        ("device_consumption_water", "water"),
-        ("device_consumption_heat", "heat"),
-    ]
+        (key, source_type)
+        for key, resource in ENERGY_RESOURCES.items()
+        for source_type in resource.source_schemas()
+    } == set(LEGACY_SOURCE_TYPES.values())
 
 
 def test_custom_resource_units() -> None:
@@ -110,9 +94,10 @@ async def test_cost_sensor_converts_mass_price(
         "minor_version": data.STORAGE_MINOR_VERSION,
         "data": {
             **data.EnergyManager.default_preferences(),
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "pellets",
+                    "resource": "pellets",
+                    "type": "meter",
                     "stat_energy_from": "sensor.pellets",
                     "stat_cost": None,
                     "entity_energy_price": "sensor.pellets_price",
@@ -123,7 +108,7 @@ async def test_cost_sensor_converts_mass_price(
     }
 
     with (
-        patch.dict(SOURCE_TYPE_TO_RESOURCE, {"pellets": PELLETS}),
+        patch.dict(ENERGY_RESOURCES, {"pellets": PELLETS}),
         patch.object(
             sensor,
             "SOURCE_ADAPTERS",
@@ -207,7 +192,8 @@ async def test_validate_custom_resource_price_unit_mismatch(
     PELLETS.validate_source(
         ctx,
         {
-            "type": "pellets",
+            "resource": "pellets",
+            "type": "meter",
             "stat_energy_from": "sensor.pellets",
             "stat_cost": None,
             "entity_energy_price": "sensor.pellets_price",
@@ -311,14 +297,15 @@ async def test_rate_sensor_combines_flow_rates(
         "minor_version": data.STORAGE_MINOR_VERSION,
         "data": {
             **data.EnergyManager.default_preferences(),
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water",
                     "stat_cost": None,
                     "entity_energy_price": None,
                     "number_energy_price": None,
-                    "power_config": {
+                    "rate_config": {
                         "stat_rate_from": "sensor.flow_in",
                         "stat_rate_to": "sensor.flow_out",
                     },
@@ -377,14 +364,15 @@ async def test_rate_sensor_inverts_flow_rate(
         "minor_version": data.STORAGE_MINOR_VERSION,
         "data": {
             **data.EnergyManager.default_preferences(),
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "water",
+                    "resource": "water",
+                    "type": "meter",
                     "stat_energy_from": "sensor.water",
                     "stat_cost": None,
                     "entity_energy_price": None,
                     "number_energy_price": None,
-                    "power_config": {"stat_rate_inverted": "sensor.flow"},
+                    "rate_config": {"stat_rate_inverted": "sensor.flow"},
                 }
             ],
         },
@@ -407,19 +395,33 @@ async def test_rate_sensor_inverts_flow_rate(
 
 
 @pytest.mark.usefixtures("recorder_mock")
-async def test_unknown_source_type_skipped(
+async def test_unknown_resource_skipped(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
-    """Test an unrecognized stored source type does not break setup or validation."""
+    """Test an unknown stored resource does not break setup or validation."""
     hass_storage[data.STORAGE_KEY] = {
         "version": data.STORAGE_VERSION,
         "minor_version": data.STORAGE_MINOR_VERSION,
         "data": {
             **data.EnergyManager.default_preferences(),
-            "energy_sources": [
+            "sources": [
                 {
-                    "type": "unknown_future_resource",
+                    "resource": "unknown_future_resource",
+                    "type": "meter",
                     "stat_energy_from": "sensor.future",
+                    "rate_config": {"stat_rate_inverted": "sensor.future_rate"},
+                },
+                {
+                    "resource": "water",
+                    "type": "meter",
+                    "stat_energy_from": "sensor.water",
+                    "rate_config": {"stat_rate_inverted": "sensor.water_flow"},
+                },
+            ],
+            "devices": [
+                {
+                    "resource": "unknown_future_resource",
+                    "stat_consumption": "sensor.future_device",
                 }
             ],
         },
@@ -428,5 +430,9 @@ async def test_unknown_source_type_skipped(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    validation = await validate.async_validate(hass)
-    assert validation.as_dict()["energy_sources"] == [[]]
+    # The sources after the unknown one still get their sensors
+    assert hass.states.get("sensor.water_flow_inverted") is not None
+
+    validation = (await validate.async_validate(hass)).as_dict()
+    assert validation["sources"][0] == []
+    assert validation["devices"] == [[]]
