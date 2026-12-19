@@ -50,6 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.LOCK, Platform.SENSOR)
 
 INTEGRATION_TITLE = "Keba Charging Station"
+IMPORT_ERROR_REASONS = ("cannot_connect", "unknown")
 
 POLLING_INTERVAL = 5  # in seconds
 MAX_FAST_POLLING_COUNT = 4
@@ -177,6 +178,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: KebaConfigEntry) -> None
         _LOGGER.warning("Could not set failsafe mode %s", ex)
 
     entry.runtime_data = keba
+
+    # A failed YAML import is over once a charging station is set up, from the
+    # UI for example. Its issue would otherwise stay until the next restart.
+    for reason in IMPORT_ERROR_REASONS:
+        ir.async_delete_issue(hass, DOMAIN, f"deprecated_yaml_import_issue_{reason}")
 
     # Polling starts before the entities are set up: a lock that is used in the
     # meantime switches to fast polling, which needs the polling task.
