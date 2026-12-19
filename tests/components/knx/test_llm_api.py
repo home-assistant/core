@@ -19,7 +19,12 @@ from pytest_homeassistant.common import MockUser
 from xknx.dpt import DPTArray, DPTTime
 
 from homeassistant.components.knx import llm_api
-from homeassistant.components.knx.const import DOMAIN, KNX_ADDRESS, KNX_MODULE_KEY
+from homeassistant.components.knx.const import (
+    CONF_KNX_EXPOSE,
+    DOMAIN,
+    KNX_ADDRESS,
+    KNX_MODULE_KEY,
+)
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.schema import SwitchSchema
 from homeassistant.components.knx.storage.entity_suggestions.base import (
@@ -31,7 +36,13 @@ from homeassistant.components.knx.storage.entity_suggestions.const import (
     ProviderSuggestion,
     SuggestedGroupAddress,
 )
-from homeassistant.const import CONF_NAME, STATE_ON
+from homeassistant.const import (
+    CONF_ATTRIBUTE,
+    CONF_ENTITY_ID,
+    CONF_NAME,
+    CONF_TYPE,
+    STATE_ON,
+)
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import (
@@ -1683,6 +1694,7 @@ async def test_list_group_address_usage(
                     "disabled": False,
                 },
             ],
+            "exposes": [],
         },
         {
             "address": "1/2/10",
@@ -1695,6 +1707,7 @@ async def test_list_group_address_usage(
                     "disabled": True,
                 }
             ],
+            "exposes": [],
         },
     ]
 
@@ -1718,6 +1731,7 @@ async def test_list_group_address_usage(
                     "disabled": True,
                 }
             ],
+            "exposes": [],
         }
     ]
 
@@ -1728,7 +1742,7 @@ async def test_list_group_address_usage(
         {"group_addresses": ["9/7/9"]},
     )
     assert result["group_addresses"] == [
-        {"address": "9/7/9", "name": None, "entities": []}
+        {"address": "9/7/9", "name": None, "entities": [], "exposes": []}
     ]
 
 
@@ -1785,6 +1799,82 @@ async def test_project_group_addresses_name_their_entities(
     )
     assert result["group_addresses"] == []
     assert result["total_count"] == 0
+
+
+async def test_group_address_usage_includes_exposes(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
+    current_project_data: dict[str, Any],
+) -> None:
+    """Entities exposed to a group address are named, UI and YAML exposes alike."""
+    hass_storage[KNX_PROJECT_STORAGE_KEY] = {"version": 1, "data": current_project_data}
+    await knx.setup_integration(
+        {
+            CONF_KNX_EXPOSE: [
+                {
+                    CONF_TYPE: "percent",
+                    KNX_ADDRESS: "1/0/0",
+                    CONF_ENTITY_ID: "cover.test",
+                    CONF_ATTRIBUTE: "current_tilt_position",
+                },
+                {
+                    CONF_TYPE: "temperature",
+                    KNX_ADDRESS: "1/0/0",
+                    CONF_ENTITY_ID: "sensor.yaml_only",
+                },
+            ]
+        },
+        config_store_fixture="config_store_expose.json",
+    )
+    await _create_switch(hass, hass_admin_user, "A", "2/2/2")
+
+    result = await _call_api(hass, hass_admin_user, "list_group_address_usage", {})
+    assert [
+        (ga["address"], ga["name"], ga["entities"], ga["exposes"])
+        for ga in result["group_addresses"]
+    ] == [
+        (
+            "1/0/0",
+            "Test",
+            [],
+            [
+                {"entity_id": "cover.test", "ui": False},
+                {"entity_id": "sensor.yaml_only", "ui": False},
+            ],
+        ),
+        ("1/1/1", None, [], [{"entity_id": "cover.test", "ui": True}]),
+        (
+            "2/2/2",
+            None,
+            [
+                {
+                    "entity_id": "switch.a",
+                    "platform": "switch",
+                    "ui": True,
+                    "disabled": False,
+                }
+            ],
+            [{"entity_id": "cover.test", "ui": True}],
+        ),
+    ]
+
+    result = await _call_api(
+        hass, hass_admin_user, "list_group_addresses", {"text": "1/0/0"}
+    )
+    assert [
+        (ga["address"], ga["entity_ids"], ga["exposed_entity_ids"])
+        for ga in result["group_addresses"]
+    ] == [("1/0/0", [], ["cover.test", "sensor.yaml_only"])]
+
+    result = await _call_api(
+        hass, hass_admin_user, "describe_group_address", {"address": "1/0/0"}
+    )
+    assert result["group_address"]["exposed_entity_ids"] == [
+        "cover.test",
+        "sensor.yaml_only",
+    ]
 
 
 def _addressed_channel_project() -> dict[str, Any]:

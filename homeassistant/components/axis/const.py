@@ -24,5 +24,6 @@ PLATFORMS = [
     Platform.CAMERA,
     Platform.EVENT,
     Platform.LIGHT,
+    Platform.SENSOR,
     Platform.SWITCH,
 ]
