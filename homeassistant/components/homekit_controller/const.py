@@ -90,6 +90,7 @@ CHARACTERISTIC_PLATFORMS = {
     CharacteristicsTypes.VENDOR_KOOGEEK_REALTIME_ENERGY_2: "sensor",
     CharacteristicsTypes.VENDOR_VOCOLINC_HUMIDIFIER_SPRAY_LEVEL: "number",
     CharacteristicsTypes.VENDOR_VOCOLINC_OUTLET_ENERGY: "sensor",
+    CharacteristicsTypes.VENDOR_ECOBEE_AUX_HEAT_ACTIVE: "binary_sensor",
     CharacteristicsTypes.VENDOR_ECOBEE_CLEAR_HOLD: "button",
     CharacteristicsTypes.VENDOR_ECOBEE_FAN_WRITE_SPEED: "number",
     CharacteristicsTypes.VENDOR_ECOBEE_SET_HOLD_SCHEDULE: "number",
