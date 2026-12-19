@@ -1,5 +1,7 @@
 """Validate integration icon translation files."""
 
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 from hassfest.model import Config, Integration, IntegrationType
@@ -301,6 +303,119 @@ def validate_integration_connectivity_icons(
         integration.add_error("icons", f"Icon for unknown connectivity `{key}`")
 
 
+# States every entity can have, which strings don't list.
+PSEUDO_STATES = {"unavailable", "unknown"}
+# Platforms whose entity states are not limited to the entity component states.
+FREE_STATE_PLATFORMS = {"sensor"}
+
+
+def _load_strings(path: Path) -> dict[str, Any]:
+    """Load a strings file, invalid files are reported by other plugins."""
+    try:
+        strings = orjson.loads(path.read_text())
+    except OSError, ValueError:
+        return {}
+    return strings if isinstance(strings, dict) else {}
+
+
+@cache
+def _entity_component_strings(path: Path) -> dict[str, Any]:
+    """Return the `entity_component._` strings of an entity platform."""
+    return _load_strings(path).get("entity_component", {}).get("_", {})
+
+
+def _known_states(*strings: dict[str, Any]) -> set[str]:
+    """Return the states the strings translate."""
+    return {state for entry in strings for state in entry.get("state", {})}
+
+
+def _validate_state_icons(
+    integration: Integration,
+    name: str,
+    icon: dict[str, Any],
+    strings: dict[str, Any],
+    fallback: dict[str, Any],
+) -> None:
+    """Validate state and state attribute icons against the strings."""
+    if states := _known_states(strings, fallback):
+        for state in sorted(set(icon.get("state", {})) - states - PSEUDO_STATES):
+            integration.add_error(
+                "icons", f"Icon for unknown state `{state}` of `{name}`"
+            )
+
+    attribute_strings = strings.get("state_attributes", {})
+    fallback_attribute_strings = fallback.get("state_attributes", {})
+    for attribute, attribute_icon in icon.get("state_attributes", {}).items():
+        if (
+            attribute not in attribute_strings
+            and attribute not in fallback_attribute_strings
+        ):
+            integration.add_error(
+                "icons", f"Icon for unknown state attribute `{attribute}` of `{name}`"
+            )
+            continue
+        if not attribute_strings.get(attribute, {}).get("state"):
+            continue
+        states = _known_states(
+            attribute_strings[attribute], fallback_attribute_strings.get(attribute, {})
+        )
+        for state in sorted(
+            set(attribute_icon.get("state", {})) - states - PSEUDO_STATES
+        ):
+            integration.add_error(
+                "icons",
+                f"Icon for unknown state `{state}` of attribute `{attribute}`"
+                f" of `{name}`",
+            )
+
+
+def validate_entity_component_icons(
+    integration: Integration, icons: dict[str, Any], strings: dict[str, Any]
+) -> None:
+    """Validate entity component icons have strings."""
+    component_strings = strings.get("entity_component", {})
+    default_strings = component_strings.get("_", {})
+    for key, icon in icons.get("entity_component", {}).items():
+        if key == "_":
+            _validate_state_icons(
+                integration, "entity_component._", icon, default_strings, {}
+            )
+            continue
+        if key not in component_strings:
+            integration.add_error("icons", f"Icon for unknown entity component `{key}`")
+            continue
+        _validate_state_icons(
+            integration,
+            f"entity_component.{key}",
+            icon,
+            component_strings[key],
+            default_strings,
+        )
+
+
+def validate_entity_icons(
+    integration: Integration, icons: dict[str, Any], strings: dict[str, Any]
+) -> None:
+    """Validate the states of entity icons against the strings."""
+    entity_strings = strings.get("entity", {})
+    for platform, platform_icons in icons.get("entity", {}).items():
+        component_strings = (
+            {}
+            if platform in FREE_STATE_PLATFORMS
+            else _entity_component_strings(
+                integration.path.parent / platform / "strings.json"
+            )
+        )
+        for key, icon in platform_icons.items():
+            _validate_state_icons(
+                integration,
+                f"entity.{platform}.{key}",
+                icon,
+                entity_strings.get(platform, {}).get(key, {}),
+                component_strings,
+            )
+
+
 def validate_icon_file(config: Config, integration: Integration) -> None:
     """Validate icon file for integration."""
     icons_file = integration.path / "icons.json"
@@ -341,6 +456,11 @@ def validate_icon_file(config: Config, integration: Integration) -> None:
     if integration.domain == "homeassistant":
         validate_integration_category_icons(integration, icons)
         validate_integration_connectivity_icons(integration, icons)
+
+    if integration.core:
+        strings = _load_strings(integration.path / "strings.json")
+        validate_entity_component_icons(integration, icons, strings)
+        validate_entity_icons(integration, icons, strings)
 
 
 def validate(integrations: dict[str, Integration], config: Config) -> None:
