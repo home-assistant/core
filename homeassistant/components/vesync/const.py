@@ -1,6 +1,11 @@
 """Constants for VeSync Component."""
 
 DOMAIN = "vesync"
+CONF_SESSION_TOKEN = "session_token"
+CONF_ACCOUNT_ID = "account_id"
+CONF_COUNTRY_CODE = "country_code"
+CONF_CURRENT_REGION = "current_region"
+CONF_OTP_CODE = "otp_code"
 # Signal for new devices of one config entry, formatted with its entry ID
 VS_DISCOVERY = "vesync_discovery_{}"
 
