@@ -37,7 +37,7 @@
         "data_description": {
           "code": "The six-digit code on the lock label or in the user guide."
         },
-        "description": "Only continue with an unpaired lock. Keep the door open. Press the outside Schlage button, enter the six-digit programming code and press 0. Enter the same code here."
+        "description": "Keep the door open. Enter the programming code here first. On the lock, press the outside Schlage button, enter the same code, then press 0 when the orange light flashes. Submit this form as soon as the light turns solid orange."
       },
       "reauth_confirm": {
         "data": {
