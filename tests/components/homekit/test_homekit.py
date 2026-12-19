@@ -62,6 +62,7 @@ from homeassistant.const import (
     STATE_ON,
     CommonServiceArgument,
     EntityCategory,
+    EntityStateAttribute,
     UnitOfDensity,
     UnitOfRatio,
     UnitOfTemperature,

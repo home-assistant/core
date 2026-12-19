@@ -32,6 +32,7 @@ from homeassistant.components.climate import (
     PRESET_HOME,
     PRESET_NONE,
     PRESET_SLEEP,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.generic_thermostat.const import DOMAIN
