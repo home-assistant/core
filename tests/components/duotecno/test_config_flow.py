@@ -156,4 +156,5 @@ async def test_uses_shared_session(hass: HomeAssistant) -> None:
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == GATEWAY_ID
     mock_controller.assert_called_once_with(session=async_get_clientsession(hass))
