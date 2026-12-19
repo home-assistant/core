@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 from tuya_sharing import CustomerDevice, Manager
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -125,6 +125,39 @@ async def test_bitmap(
     assert hass.states.get("binary_sensor.dehumidifier_tank_full").state == tankfull
     assert hass.states.get("binary_sensor.dehumidifier_defrost").state == defrost
     assert hass.states.get("binary_sensor.dehumidifier_wet").state == wet
+
+
+@pytest.mark.parametrize("mock_device_code", ["zndb_t88mk4nfhu7ejp4k"])
+async def test_meter_channel_overpower(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+) -> None:
+    """Test independent channel and total overpower alarms on the same bitmap."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    first = "binary_sensor.multi_circuit_energy_meter_channel_1_overpower"
+    last = "binary_sensor.multi_circuit_energy_meter_channel_16_overpower"
+    total = "binary_sensor.multi_circuit_energy_meter_total_overpower"
+
+    await notification_helper.async_send_device_update(mock_device, {"fault": 1 << 4})
+    assert hass.states.is_state(first, STATE_ON)
+    assert hass.states.is_state(last, STATE_OFF)
+    assert hass.states.is_state(total, STATE_OFF)
+
+    await notification_helper.async_send_device_update(
+        mock_device, {"fault": (1 << 19) | (1 << 4) | 1}
+    )
+    assert hass.states.is_state(first, STATE_ON)
+    assert hass.states.is_state(last, STATE_ON)
+    assert hass.states.is_state(total, STATE_ON)
+
+    await notification_helper.async_send_device_update(mock_device, {"fault": 0})
+    assert hass.states.is_state(first, STATE_OFF)
+    assert hass.states.is_state(last, STATE_OFF)
+    assert hass.states.is_state(total, STATE_OFF)
 
 
 @pytest.mark.parametrize(
