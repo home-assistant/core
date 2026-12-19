@@ -22,12 +22,12 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
     FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferences,
     EnergyPreferencesUpdate,
     FixedCostType,
+    ThermalSystemError,
     async_get_manager,
 )
 from .validate import async_validate
@@ -329,28 +329,33 @@ class UpdatePreferencesTool(Tool):
         """Update the energy preferences."""
         args = self.parameters(tool_input.tool_args)
         manager = await async_get_manager(hass)
-        current = manager.data or EnergyManager.default_preferences()
+        source_type_replacements = {
+            source_type: args[key]
+            for source_type, key in _SOURCE_KEYS.items()
+            if key in args
+        }
 
-        update: dict[str, Any] = {key: args[key] for key in _DEVICE_KEYS if key in args}
-        if any(key in args for key in _SOURCE_KEYS.values()):
-            lists = {**_format_preferences(current), **args}
-            sources = [
-                {"type": source_type, **item}
-                for source_type, key in _SOURCE_KEYS.items()
-                for item in lists[key]
-            ]
-            try:
-                update["energy_sources"] = ENERGY_SOURCE_SCHEMA(sources)
-            except probatio.Invalid as err:
-                return ToolResult(data={"error": str(err)}, error=True)
-        if "fixed_costs" in args:
-            fixed_costs = _with_ids(current.get("fixed_costs", []), args["fixed_costs"])
-            try:
+        @callback
+        def build_update(current: EnergyPreferences) -> EnergyPreferencesUpdate:
+            """Build an update using the latest preferences."""
+            update: dict[str, Any] = {
+                key: args[key] for key in _DEVICE_KEYS if key in args
+            }
+            if "fixed_costs" in args:
+                fixed_costs = _with_ids(
+                    current.get("fixed_costs", []), args["fixed_costs"]
+                )
                 update["fixed_costs"] = FIXED_COSTS_SCHEMA(fixed_costs)
-            except probatio.Invalid as err:
-                return ToolResult(data={"error": str(err)}, error=True)
+            return cast(EnergyPreferencesUpdate, update)
 
-        await manager.async_update(cast(EnergyPreferencesUpdate, update))
+        try:
+            await manager.async_update(
+                build_update, source_type_replacements=source_type_replacements
+            )
+        except probatio.Invalid as err:
+            return ToolResult(data={"error": str(err)}, error=True)
+        except ThermalSystemError as err:
+            return ToolResult(data={"error": str(err), "code": err.code}, error=True)
         # Validation reads the preferences before its first await, so these are
         # the preferences it checks, even if another update follows.
         preferences = manager.data

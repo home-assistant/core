@@ -403,6 +403,19 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
         async with self.hass.data[STORAGE_SEMAPHORE]:
             return await self._async_load_data()
 
+    async def _async_move_corrupt(self, postfix: str) -> str:
+        """Quarantine a file after a JSON decode error."""
+        return await self._io.async_move_corrupt(postfix)
+
+    def _valid_envelope(self, data: json_util.JsonValueType) -> bool:
+        """Check the envelope before comparing its versions.
+
+        Returning False makes the load return None without migrating or changing
+        the file. A subclass that rejects a file is responsible for handling it
+        before allowing a save to replace it.
+        """
+        return True
+
     async def _async_load_data(self):
         """Load the data."""
         # When load_empty is set, skip loading storage files and use empty
@@ -434,7 +447,7 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
                     # allow startup to continue so they can restore from a backup.
                     isotime = dt_util.utcnow().isoformat()
                     corrupt_postfix = f".corrupt.{isotime}"
-                    corrupt_path = await self._io.async_move_corrupt(corrupt_postfix)
+                    corrupt_path = await self._async_move_corrupt(corrupt_postfix)
                     storage_key = self.key
                     _LOGGER.error(
                         "Unrecoverable error decoding storage %s at %s; "
@@ -476,6 +489,9 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
 
             if data == {}:
                 return None
+
+        if not self._valid_envelope(data):
+            return None
 
         # Add minor_version if not set
         if "minor_version" not in data:
@@ -532,6 +548,31 @@ class Store[_T: Mapping[str, Any] | Sequence[Any]]:
             return
 
         await self._async_handle_write_data(save_data)
+
+    async def async_save_immediately(self, data: _T) -> None:
+        """Write data before returning, even during the STOP phase.
+
+        Callers must drain the write during shutdown and serialize their updates.
+        A failed write leaves any scheduled save in place.
+        """
+        # Only supersede a save queued before this request.
+        pending = self._data
+        async with self._write_lock:
+            if self._read_only:
+                raise WriteError(f"Storage {self.key} is read-only")
+            self._io.async_invalidate_cache()
+            await self._async_write_data(
+                {
+                    "version": self.version,
+                    "minor_version": self.minor_version,
+                    "key": self.key,
+                    "data": data,
+                }
+            )
+            if self._data is pending:
+                self._data = None
+                self._async_cleanup_delay_listener()
+                self._async_cleanup_final_write_listener()
 
     @callback
     def async_delay_save(
