@@ -1,5 +1,6 @@
 """Services for the Iperf3 integration."""
 
+import asyncio
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -38,12 +39,18 @@ async def _update(call: ServiceCall) -> None:
     called_host = call.data.get(Iperf3ServiceArgument.HOST)
     entries: list[Iperf3ConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
 
-    def update() -> None:
-        for entry in entries:
-            if called_host is None or called_host == entry.data[CONF_HOST]:
-                entry.runtime_data.update()
-
-    await hass.async_add_executor_job(update)
+    updates = [
+        entry.runtime_data.async_queue_update()
+        for entry in entries
+        if called_host is None or called_host == entry.data[CONF_HOST]
+    ]
+    # Queued before waiting, and a cancelled caller must not cancel a test
+    # that is running in libiperf
+    results = await asyncio.shield(asyncio.gather(*updates, return_exceptions=True))
+    # An update is cancelled when its entry unloads, which doesn't fail the call
+    for result in results:
+        if isinstance(result, Exception):
+            raise result
 
 
 @callback

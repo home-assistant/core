@@ -3,7 +3,7 @@
 import logging
 from typing import TYPE_CHECKING, Any, override
 
-from iperf3 import Client
+from iperf3 import Client, TestResult
 import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
@@ -25,7 +25,7 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from . import Iperf3ConfigEntry
+from . import Iperf3ConfigEntry, async_run_exclusively, clear_frames
 from .const import (
     CONF_DURATION,
     DEFAULT_DURATION,
@@ -84,17 +84,22 @@ OPTIONS_SCHEMA = probatio.Schema(
 ERR_SERVER_BUSY = "the server is busy running a test. try again later"
 
 
-def validate_input(data: dict[str, Any]) -> dict[str, str]:
-    """Validate the user input allows us to connect."""
+def _run_connection_test(data: dict[str, Any]) -> TestResult | None:
+    """Run a short test with a new client."""
     client = Client()
     client.server_hostname = data[CONF_HOST]
     client.port = data[CONF_PORT]
     client.duration = 1  # Use the minimum duration for the connection test.
     client.protocol = DEFAULT_PROTOCOL
+    return client.run()
 
+
+def validate_input(data: dict[str, Any]) -> dict[str, str]:
+    """Validate the user input allows us to connect."""
     try:
-        result = client.run()
-    except Exception:
+        result = _run_connection_test(data)
+    except Exception as err:
+        clear_frames(err)
         _LOGGER.exception("Unexpected exception")
         return {"base": "unknown"}
 
@@ -120,7 +125,7 @@ class Iperf3ConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             self._async_abort_entries_match(user_input)
-            errors = await self.hass.async_add_executor_job(validate_input, user_input)
+            errors = await async_run_exclusively(self.hass, validate_input, user_input)
             if not errors:
                 return self.async_create_entry(
                     title=user_input[CONF_HOST], data=user_input
@@ -148,7 +153,7 @@ class Iperf3ConfigFlow(ConfigFlow, domain=DOMAIN):
         }
         self._async_abort_entries_match(data)
 
-        errors = await self.hass.async_add_executor_job(validate_input, data)
+        errors = await async_run_exclusively(self.hass, validate_input, data)
 
         if not errors or errors["base"] == "server_busy":
             return self.async_create_entry(
