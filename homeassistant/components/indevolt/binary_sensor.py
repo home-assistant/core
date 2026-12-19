@@ -1,7 +1,7 @@
 """Binary sensor platform for Indevolt integration."""
 
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, override
 
 from indevolt_api import IndevoltBattery, IndevoltGrid, IndevoltSystem
 
@@ -14,8 +14,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import IndevoltConfigEntry
-from .coordinator import IndevoltCoordinator
+from .coordinator import IndevoltConfigEntry, IndevoltCoordinator
 from .entity import IndevoltEntity
 
 PARALLEL_UPDATES = 0
@@ -50,6 +49,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.MAIN_HEATING_STATE,
         generation=(2,),
+        on_value=1,
+        off_value=0,
         translation_key="main_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -57,6 +58,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.PACK_1_HEATING_STATE,
         generation=(2,),
+        on_value=1,
+        off_value=0,
         translation_key="battery_pack_1_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -64,6 +67,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.PACK_2_HEATING_STATE,
         generation=(2,),
+        on_value=1,
+        off_value=0,
         translation_key="battery_pack_2_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -71,6 +76,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.PACK_3_HEATING_STATE,
         generation=(2,),
+        on_value=1,
+        off_value=0,
         translation_key="battery_pack_3_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -78,6 +85,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.PACK_4_HEATING_STATE,
         generation=(2,),
+        on_value=1,
+        off_value=0,
         translation_key="battery_pack_4_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -85,6 +94,8 @@ BINARY_SENSORS: Final = (
     IndevoltBinarySensorEntityDescription(
         key=IndevoltBattery.PACK_5_HEATING_STATE,
         generation=(2,),
+        on_value=1001,
+        off_value=1000,
         translation_key="battery_pack_5_electric_heating_state",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -139,6 +150,7 @@ class IndevoltBinarySensorEntity(IndevoltEntity, BinarySensorEntity):
         self._attr_unique_id = f"{self.serial_number}_{description.key}"
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return on/active state of the binary sensor."""
         raw_value = self.coordinator.data.get(self.entity_description.key)

@@ -2,9 +2,10 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import timedelta, tzinfo
+from functools import partial
 import logging
-from typing import TypeVar
+from typing import override
 
 from google_weather_api import (
     CurrentConditionsResponse,
@@ -19,24 +20,20 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     TimestampDataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-T = TypeVar(
-    "T",
-    bound=(
-        CurrentConditionsResponse
-        | DailyForecastResponse
-        | HourlyForecastResponse
-        | None
-    ),
-)
+# The API returns at most 24 hourly records per request, so asking for more than
+# that costs an extra request per update. Keep it to a single page.
+HOURLY_FORECAST_HOURS = 24
 
 
 @dataclass
@@ -56,10 +53,29 @@ class GoogleWeatherRuntimeData:
     subentries_runtime_data: dict[str, GoogleWeatherSubEntryRuntimeData]
 
 
+type _GoogleWeatherDataType = (
+    CurrentConditionsResponse | DailyForecastResponse | HourlyForecastResponse | None
+)
 type GoogleWeatherConfigEntry = ConfigEntry[GoogleWeatherRuntimeData]
 
 
-class GoogleWeatherBaseCoordinator(TimestampDataUpdateCoordinator[T]):
+def create_api(
+    hass: HomeAssistant, api_key: str, referrer: str | None
+) -> GoogleWeatherApi:
+    """Create a Google Weather API client."""
+    return GoogleWeatherApi(
+        session=async_get_clientsession(hass),
+        api_key=api_key,
+        referrer=referrer,
+        language_code=hass.config.language,
+        # The entities report native values in metric units.
+        units_system="METRIC",
+    )
+
+
+class GoogleWeatherBaseCoordinator[T: _GoogleWeatherDataType](
+    TimestampDataUpdateCoordinator[T]
+):
     """Base class for Google Weather coordinators."""
 
     config_entry: GoogleWeatherConfigEntry
@@ -82,9 +98,9 @@ class GoogleWeatherBaseCoordinator(TimestampDataUpdateCoordinator[T]):
             update_interval=update_interval,
         )
         self.subentry = subentry
-        self._data_type_name = data_type_name
         self._api_method = api_method
 
+    @override
     async def _async_update_data(self) -> T:
         """Fetch data from API and handle errors."""
         try:
@@ -101,12 +117,6 @@ class GoogleWeatherBaseCoordinator(TimestampDataUpdateCoordinator[T]):
                 },
             ) from err
         except GoogleWeatherApiError as err:
-            _LOGGER.error(
-                "Error fetching %s for %s: %s",
-                self._data_type_name,
-                self.subentry.title,
-                err,
-            )
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_error",
@@ -144,6 +154,8 @@ class GoogleWeatherDailyForecastCoordinator(
 ):
     """Handle fetching daily weather forecast."""
 
+    time_zone: tzinfo | None = None
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -160,6 +172,13 @@ class GoogleWeatherDailyForecastCoordinator(
             timedelta(hours=1),
             api.async_get_daily_forecast,
         )
+
+    @override
+    async def _async_update_data(self) -> DailyForecastResponse:
+        """Fetch daily forecast and resolve its time zone."""
+        data = await super()._async_update_data()
+        self.time_zone = await dt_util.async_get_time_zone(data.time_zone.id)
+        return data
 
 
 class GoogleWeatherHourlyForecastCoordinator(
@@ -181,5 +200,5 @@ class GoogleWeatherHourlyForecastCoordinator(
             subentry,
             "hourly weather forecast",
             timedelta(hours=1),
-            api.async_get_hourly_forecast,
+            partial(api.async_get_hourly_forecast, hours=HOURLY_FORECAST_HOURS),
         )

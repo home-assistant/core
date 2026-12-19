@@ -3,7 +3,7 @@
 import asyncio
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 from aiohttp import ClientConnectorError
 from pygti.exceptions import GTIError
@@ -132,7 +132,9 @@ async def async_setup_entry(
     )
 
 
-class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
+class HvvDepartureBinarySensor(
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, Any]]], BinarySensorEntity
+):
     """HVVDepartureBinarySensor class."""
 
     _attr_attribution = ATTRIBUTION
@@ -147,7 +149,6 @@ class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
     ) -> None:
         """Initialize."""
         super().__init__(coordinator)
-        self.coordinator = coordinator
         self.idx = idx
 
         self._attr_name = coordinator.data[idx]["name"]
@@ -167,11 +168,13 @@ class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
         )
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return entity state."""
         return bool(self.coordinator.data[self.idx]["state"])
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return (
@@ -180,6 +183,7 @@ class HvvDepartureBinarySensor(CoordinatorEntity, BinarySensorEntity):
         )
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return the state attributes."""
         if not (

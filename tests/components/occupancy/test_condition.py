@@ -3,22 +3,23 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_ENTITY_ID, STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
+    TargetSupport,
     assert_condition_behavior_all,
     assert_condition_behavior_any,
-    assert_condition_gated_by_labs_flag,
     assert_condition_options_supported,
+    assert_conditions_target_support,
     create_target_condition,
     parametrize_condition_states_all,
     parametrize_condition_states_any,
     parametrize_target_entities,
     target_entities,
 )
+
+from homeassistant.components.occupancy.condition import CONDITIONS
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -27,21 +28,12 @@ async def target_binary_sensors(hass: HomeAssistant) -> dict[str, list[str]]:
     return await target_entities(hass, "binary_sensor")
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "occupancy.is_detected",
-        "occupancy.is_not_detected",
-    ],
-)
-async def test_occupancy_conditions_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, condition: str
-) -> None:
-    """Test the occupancy conditions are gated by the labs flag."""
-    await assert_condition_gated_by_labs_flag(hass, caplog, condition)
+_CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "is_detected": TargetSupport.STANDARD,
+    "is_not_detected": TargetSupport.STANDARD,
+}
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -66,7 +58,11 @@ async def test_occupancy_condition_options_validation(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+def test_condition_target_support() -> None:
+    """Certify the condition registry matches its declared target support."""
+    assert_conditions_target_support(CONDITIONS, _CONDITION_TARGET_SUPPORT)
+
+
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -78,13 +74,13 @@ async def test_occupancy_condition_options_validation(
             condition="occupancy.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
         *parametrize_condition_states_any(
             condition="occupancy.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
     ],
 )
@@ -111,7 +107,6 @@ async def test_occupancy_binary_sensor_condition_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -123,13 +118,13 @@ async def test_occupancy_binary_sensor_condition_behavior_any(
             condition="occupancy.is_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
         *parametrize_condition_states_all(
             condition="occupancy.is_not_detected",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "occupancy"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "occupancy"},
         ),
     ],
 )
@@ -159,7 +154,6 @@ async def test_occupancy_binary_sensor_condition_behavior_all(
 # --- Device class exclusion test ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     (
         "condition_key",
@@ -193,17 +187,17 @@ async def test_occupancy_condition_excludes_non_occupancy_device_class(
     hass.states.async_set(
         entity_id_occupancy,
         state_matching,
-        {ATTR_DEVICE_CLASS: "occupancy"},
+        {EntityStateAttribute.DEVICE_CLASS: "occupancy"},
     )
     hass.states.async_set(
-        entity_id_motion, state_matching, {ATTR_DEVICE_CLASS: "motion"}
+        entity_id_motion, state_matching, {EntityStateAttribute.DEVICE_CLASS: "motion"}
     )
     await hass.async_block_till_done()
 
     condition_any = await create_target_condition(
         hass,
         condition=condition_key,
-        target={CONF_ENTITY_ID: [entity_id_occupancy, entity_id_motion]},
+        target={TargetKey.ENTITY_ID: [entity_id_occupancy, entity_id_motion]},
         behavior="any",
     )
 
@@ -214,7 +208,7 @@ async def test_occupancy_condition_excludes_non_occupancy_device_class(
     hass.states.async_set(
         entity_id_occupancy,
         state_non_matching,
-        {ATTR_DEVICE_CLASS: "occupancy"},
+        {EntityStateAttribute.DEVICE_CLASS: "occupancy"},
     )
     await hass.async_block_till_done()
 

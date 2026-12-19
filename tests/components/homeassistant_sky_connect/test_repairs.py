@@ -3,6 +3,12 @@
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, MockModule, mock_integration
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.hassio import (
     DOMAIN as HASSIO_DOMAIN,
@@ -21,14 +27,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-
-from tests.common import MockConfigEntry, MockModule, mock_integration
-from tests.components.repairs import (
-    async_process_repairs_platforms,
-    process_repair_fix_flow,
-    start_repair_fix_flow,
-)
-from tests.typing import ClientSessionGenerator
 
 DEVICE = (
     "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0"
@@ -87,7 +85,7 @@ async def test_multi_pan_migration_repair_flow(
 
     with (
         patch(
-            "homeassistant.components.homeassistant_sky_connect.os.path.exists",
+            "homeassistant.components.homeassistant_sky_connect.async_is_serial_port_present",
             return_value=True,
         ),
         patch(
@@ -114,7 +112,6 @@ async def test_multi_pan_migration_repair_flow(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-        await async_process_repairs_platforms(hass)
         client = await hass_client()
 
         issue_id = f"{ISSUE_MULTI_PAN_MIGRATION}_{config_entry.entry_id}"

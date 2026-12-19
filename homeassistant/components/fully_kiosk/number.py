@@ -1,15 +1,16 @@
 """Fully Kiosk Browser number entity."""
 
 from contextlib import suppress
+from typing import override
 
 from homeassistant.components.number import NumberEntity, NumberEntityDescription
 from homeassistant.const import EntityCategory, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import FullyKioskConfigEntry
-from .coordinator import FullyKioskDataUpdateCoordinator
+from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 ENTITY_TYPES: tuple[NumberEntityDescription, ...] = (
     NumberEntityDescription(
@@ -78,6 +79,7 @@ class FullyNumberEntity(FullyKioskEntity, NumberEntity):
         self._attr_unique_id = f"{coordinator.data['deviceID']}-{description.key}"
 
     @property
+    @override
     def native_value(self) -> int | None:
         """Return the state of the number entity."""
         if (
@@ -90,6 +92,8 @@ class FullyNumberEntity(FullyKioskEntity, NumberEntity):
 
         return None
 
+    @override
+    @fully_kiosk_exception_handler
     async def async_set_native_value(self, value: float) -> None:
         """Set the value of the entity."""
         await self.coordinator.fully.setConfigurationString(

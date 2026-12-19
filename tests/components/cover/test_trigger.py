@@ -3,22 +3,27 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverDeviceClass, CoverState
-from homeassistant.const import ATTR_DEVICE_CLASS
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
+    TargetSupport,
     TriggerStateDescription,
     assert_trigger_behavior_all,
     assert_trigger_behavior_each,
     assert_trigger_behavior_first,
-    assert_trigger_gated_by_labs_flag,
     assert_trigger_options_supported,
+    assert_triggers_target_support,
     parametrize_target_entities,
     parametrize_trigger_states,
     target_entities,
 )
+
+from homeassistant.components.cover import (
+    CoverDeviceClass,
+    CoverEntityStateAttribute,
+    CoverState,
+)
+from homeassistant.components.cover.trigger import TRIGGERS
+from homeassistant.const import EntityStateAttribute
+from homeassistant.core import HomeAssistant
 
 DEVICE_CLASS_TRIGGERS = [
     (CoverDeviceClass.AWNING, "cover.awning_opened", "cover.awning_closed"),
@@ -35,29 +40,20 @@ async def target_covers(hass: HomeAssistant) -> dict[str, list[str]]:
     return await target_entities(hass, "cover")
 
 
-@pytest.mark.parametrize(
-    "trigger_key",
-    [
-        "cover.awning_closed",
-        "cover.awning_opened",
-        "cover.blind_closed",
-        "cover.blind_opened",
-        "cover.curtain_closed",
-        "cover.curtain_opened",
-        "cover.shade_closed",
-        "cover.shade_opened",
-        "cover.shutter_closed",
-        "cover.shutter_opened",
-    ],
-)
-async def test_cover_triggers_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, trigger_key: str
-) -> None:
-    """Test the cover triggers are gated by the labs flag."""
-    await assert_trigger_gated_by_labs_flag(hass, caplog, trigger_key)
+_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "awning_opened": TargetSupport.STANDARD,
+    "awning_closed": TargetSupport.STANDARD,
+    "blind_opened": TargetSupport.STANDARD,
+    "blind_closed": TargetSupport.STANDARD,
+    "curtain_opened": TargetSupport.STANDARD,
+    "curtain_closed": TargetSupport.STANDARD,
+    "shade_opened": TargetSupport.STANDARD,
+    "shade_closed": TargetSupport.STANDARD,
+    "shutter_opened": TargetSupport.STANDARD,
+    "shutter_closed": TargetSupport.STANDARD,
+}
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -90,7 +86,11 @@ async def test_cover_trigger_options_validation(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+def test_trigger_target_support() -> None:
+    """Certify the trigger registry matches its declared target support."""
+    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
+
+
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -104,36 +104,40 @@ async def test_cover_trigger_options_validation(
             *parametrize_trigger_states(
                 trigger=opened_key,
                 target_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 other_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
             *parametrize_trigger_states(
                 trigger=closed_key,
                 target_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 other_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
         )
@@ -162,7 +166,6 @@ async def test_cover_trigger_behavior_each(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -176,36 +179,40 @@ async def test_cover_trigger_behavior_each(
             *parametrize_trigger_states(
                 trigger=opened_key,
                 target_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 other_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
             *parametrize_trigger_states(
                 trigger=closed_key,
                 target_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 other_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
         )
@@ -234,7 +241,6 @@ async def test_cover_trigger_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -248,36 +254,40 @@ async def test_cover_trigger_behavior_first(
             *parametrize_trigger_states(
                 trigger=opened_key,
                 target_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 other_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
             *parametrize_trigger_states(
                 trigger=closed_key,
                 target_states=[
-                    (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                    (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
                 ],
                 other_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                    (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                    (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                    (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
                 ],
                 extra_invalid_states=[
-                    (CoverState.OPEN, {ATTR_IS_CLOSED: None}),
+                    (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: None}),
                     (CoverState.OPEN, {}),
                 ],
-                required_filter_attributes={ATTR_DEVICE_CLASS: device_class},
+                required_filter_attributes={
+                    EntityStateAttribute.DEVICE_CLASS: device_class
+                },
                 trigger_from_none=False,
             ),
         )

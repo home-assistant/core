@@ -4,14 +4,14 @@ import logging
 from unittest.mock import mock_open, patch
 
 import pytest
+from pytest_homeassistant.common import patch_yaml_files
 
-from homeassistant.components.python_script import DOMAIN, FOLDER, execute
-from homeassistant.core import HomeAssistant
+from homeassistant.components.python_script.const import DOMAIN, FOLDER
+from homeassistant.components.python_script.helpers import execute
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.service import async_get_all_descriptions
 from homeassistant.setup import async_setup_component
-
-from tests.common import patch_yaml_files
 
 
 async def test_setup(hass: HomeAssistant) -> None:
@@ -25,10 +25,11 @@ async def test_setup(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
-        res = await async_setup_component(hass, "python_script", {})
+        res = await async_setup_component(hass, DOMAIN, {})
 
     assert res
     assert hass.services.has_service("python_script", "hello")
@@ -36,11 +37,11 @@ async def test_setup(hass: HomeAssistant) -> None:
 
     with (
         patch(
-            "homeassistant.components.python_script.open",
+            "homeassistant.components.python_script.helpers.open",
             mock_open(read_data="fake source"),
             create=True,
         ),
-        patch("homeassistant.components.python_script.execute") as mock_ex,
+        patch("homeassistant.components.python_script.helpers.execute") as mock_ex,
     ):
         await hass.services.async_call(DOMAIN, "hello", {"some": "data"}, blocking=True)
 
@@ -60,7 +61,7 @@ async def test_setup_fails_on_no_dir(
     with patch(
         "homeassistant.components.python_script.os.path.isdir", return_value=False
     ):
-        res = await async_setup_component(hass, "python_script", {})
+        res = await async_setup_component(hass, DOMAIN, {})
 
     assert not res
     assert "Folder python_scripts not found in configuration folder" in caplog.text
@@ -155,6 +156,59 @@ raise Exception('boom')
 
     assert type(task.exception()) is HomeAssistantError
     assert "Error executing script (Exception): boom" in str(task.exception())
+
+
+async def test_execute_service_translated_error_with_response(
+    hass: HomeAssistant,
+) -> None:
+    """Test a service's translated error keeps its message."""
+    source = """
+hass.services.call("test_do_not", "exist", {}, blocking=True)
+    """
+
+    task = hass.async_add_executor_job(execute, hass, "test.py", source, {}, True)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert type(task.exception()) is HomeAssistantError
+    assert str(task.exception()) == (
+        "Error executing script (ServiceNotFound): Action test_do_not.exist not found"
+    )
+
+
+async def test_execute_service_translated_error_chain(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test a service's chained translated errors keep their messages in the log."""
+
+    async def raise_chained_translated_errors(call: ServiceCall) -> None:
+        cause = HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_no_space",
+            translation_placeholders={"path": "/config/cause"},
+        )
+        raise HomeAssistantError(
+            translation_domain="homeassistant",
+            translation_key="os_write_error",
+            translation_placeholders={"path": "/config/error"},
+        ) from cause
+
+    hass.services.async_register(
+        "test_domain", "test_service", raise_chained_translated_errors
+    )
+    source = """
+hass.services.call("test_domain", "test_service", {}, blocking=True)
+    """
+
+    hass.async_add_executor_job(execute, hass, "test.py", source, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Error executing script" in caplog.text
+    assert (
+        "HomeAssistantError: Cannot write /config/cause: no space left on the device"
+        in caplog.text
+    )
+    assert "HomeAssistantError: Cannot write /config/error" in caplog.text
+    assert "str() failed" not in caplog.text
 
 
 async def test_accessing_async_methods(
@@ -368,10 +422,11 @@ async def test_reload(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
-        res = await async_setup_component(hass, "python_script", {})
+        res = await async_setup_component(hass, DOMAIN, {})
 
     assert res
     assert hass.services.has_service("python_script", "hello")
@@ -387,7 +442,8 @@ async def test_reload(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
         await hass.services.async_call(DOMAIN, "reload", {}, blocking=True)
@@ -396,6 +452,49 @@ async def test_reload(hass: HomeAssistant) -> None:
     assert hass.services.has_service("python_script", "hello2")
     assert hass.services.has_service("python_script", "world_beer")
     assert hass.services.has_service("python_script", "reload")
+
+
+@pytest.mark.parametrize("filename", ["reload.py", "RELOAD.py"])
+async def test_reload_name_is_reserved(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, filename: str
+) -> None:
+    """Test a script named reload does not replace the reload action."""
+    scripts = [
+        "/some/config/dir/python_scripts/hello.py",
+        f"/some/config/dir/python_scripts/{filename}",
+    ]
+    with (
+        patch(
+            "homeassistant.components.python_script.os.path.isdir", return_value=True
+        ),
+        patch(
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+
+    assert "name is reserved" in caplog.text
+    assert hass.services.has_service("python_script", "hello")
+
+    scripts = [
+        "/some/config/dir/python_scripts/hello2.py",
+        f"/some/config/dir/python_scripts/{filename}",
+    ]
+    with (
+        patch(
+            "homeassistant.components.python_script.os.path.isdir", return_value=True
+        ),
+        patch(
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
+        ),
+    ):
+        await hass.services.async_call(DOMAIN, "reload", {}, blocking=True)
+
+    # The built-in reload action ran, so the scripts were discovered again
+    assert not hass.services.has_service("python_script", "hello")
+    assert hass.services.has_service("python_script", "hello2")
 
 
 async def test_service_descriptions(hass: HomeAssistant) -> None:
@@ -424,7 +523,8 @@ async def test_service_descriptions(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts1
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts1,
         ),
         patch(
             "homeassistant.components.python_script.os.path.exists", return_value=True
@@ -478,7 +578,8 @@ async def test_service_descriptions(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts2
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts2,
         ),
         patch(
             "homeassistant.components.python_script.os.path.exists", return_value=True
@@ -513,7 +614,7 @@ time.sleep(2)
 time.sleep(5)
 """
 
-    with patch("homeassistant.components.python_script.time.sleep"):
+    with patch("homeassistant.components.python_script.helpers.time.sleep"):
         hass.async_add_executor_job(execute, hass, "test.py", source, {})
         await hass.async_block_till_done(wait_background_tasks=True)
 
@@ -534,17 +635,18 @@ async def test_execute_with_output(
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
-        await async_setup_component(hass, "python_script", {})
+        await async_setup_component(hass, DOMAIN, {})
 
     source = """
 output = {"result": f"hello {data.get('name', 'World')}"}
     """
 
     with patch(
-        "homeassistant.components.python_script.open",
+        "homeassistant.components.python_script.helpers.open",
         mock_open(read_data=source),
         create=True,
     ):
@@ -578,17 +680,18 @@ async def test_execute_no_output(
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
-        await async_setup_component(hass, "python_script", {})
+        await async_setup_component(hass, DOMAIN, {})
 
     source = """
 no_output = {"result": f"hello {data.get('name', 'World')}"}
     """
 
     with patch(
-        "homeassistant.components.python_script.open",
+        "homeassistant.components.python_script.helpers.open",
         mock_open(read_data=source),
         create=True,
     ):
@@ -617,10 +720,11 @@ async def test_execute_wrong_output_type(hass: HomeAssistant) -> None:
             "homeassistant.components.python_script.os.path.isdir", return_value=True
         ),
         patch(
-            "homeassistant.components.python_script.glob.iglob", return_value=scripts
+            "homeassistant.components.python_script.services.glob.iglob",
+            return_value=scripts,
         ),
     ):
-        await async_setup_component(hass, "python_script", {})
+        await async_setup_component(hass, DOMAIN, {})
 
     source = """
 output = f"hello {data.get('name', 'World')}"
@@ -628,7 +732,7 @@ output = f"hello {data.get('name', 'World')}"
 
     with (
         patch(
-            "homeassistant.components.python_script.open",
+            "homeassistant.components.python_script.helpers.open",
             mock_open(read_data=source),
             create=True,
         ),

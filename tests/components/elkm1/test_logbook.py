@@ -1,5 +1,7 @@
 """The tests for elkm1 logbook."""
 
+from pytest_homeassistant.common import MockConfigEntry
+
 from homeassistant.components.elkm1.const import (
     ATTR_KEY,
     ATTR_KEY_NAME,
@@ -14,13 +16,12 @@ from homeassistant.setup import async_setup_component
 
 from . import _patch_discovery, _patch_elk
 
-from tests.common import MockConfigEntry
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_elkm1_keypad_event(hass: HomeAssistant) -> None:
     """Test humanifying elkm1 keypad presses."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     assert await async_setup_component(hass, "logbook", {})
     config_entry = MockConfigEntry(
         domain=DOMAIN,

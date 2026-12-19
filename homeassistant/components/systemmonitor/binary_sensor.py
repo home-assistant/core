@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 import logging
 import sys
-from typing import Literal
+from typing import Literal, override
 
 from homeassistant.components.binary_sensor import (
     DOMAIN as BINARY_SENSOR_DOMAIN,
@@ -15,6 +15,7 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -126,7 +127,19 @@ async def async_setup_entry(
             "",
         )
         for sensor_description in BINARY_SENSOR_TYPES
+        if not coordinator.battery_missing
     )
+
+    if coordinator.battery_missing:
+        entity_registry = er.async_get(hass)
+        for sensor_description in BINARY_SENSOR_TYPES:
+            if (
+                entity_id := entity_registry.async_get_entity_id(
+                    BINARY_SENSOR_DOMAIN, DOMAIN, slugify(f"{sensor_description.key}_")
+                )
+            ) and entity_registry.entities[entity_id].disabled:
+                entity_registry.async_remove(entity_id)
+
     async_add_entities(entities)
 
 
@@ -159,21 +172,24 @@ class SystemMonitorSensor(
         )
         self.argument = argument
 
+    @override
     async def async_added_to_hass(self) -> None:
         """When added to hass."""
         self.coordinator.update_subscribers[
             self.entity_description.add_to_update(self)
-        ].add(self.entity_id)
+        ].add(self._attr_unique_id)
         return await super().async_added_to_hass()
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """When removed from hass."""
         self.coordinator.update_subscribers[
             self.entity_description.add_to_update(self)
-        ].remove(self.entity_id)
+        ].remove(self._attr_unique_id)
         return await super().async_will_remove_from_hass()
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.value_fn(self)

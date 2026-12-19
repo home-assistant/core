@@ -3,23 +3,24 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.cover import ATTR_IS_CLOSED, CoverState
-from homeassistant.const import ATTR_DEVICE_CLASS, CONF_ENTITY_ID, STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
+    TargetSupport,
     assert_condition_behavior_all,
     assert_condition_behavior_any,
-    assert_condition_gated_by_labs_flag,
     assert_condition_options_supported,
+    assert_conditions_target_support,
     create_target_condition,
     parametrize_condition_states_all,
     parametrize_condition_states_any,
     parametrize_target_entities,
     target_entities,
 )
+
+from homeassistant.components.cover import CoverEntityStateAttribute, CoverState
+from homeassistant.components.garage_door.condition import CONDITIONS
+from homeassistant.const import STATE_OFF, STATE_ON, EntityStateAttribute, TargetKey
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -34,21 +35,12 @@ async def target_covers(hass: HomeAssistant) -> dict[str, list[str]]:
     return await target_entities(hass, "cover")
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "garage_door.is_closed",
-        "garage_door.is_open",
-    ],
-)
-async def test_garage_door_conditions_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, condition: str
-) -> None:
-    """Test the garage_door conditions are gated by the labs flag."""
-    await assert_condition_gated_by_labs_flag(hass, caplog, condition)
+_CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "is_closed": TargetSupport.STANDARD,
+    "is_open": TargetSupport.STANDARD,
+}
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -73,10 +65,14 @@ async def test_garage_door_condition_options_validation(
     )
 
 
+def test_condition_target_support() -> None:
+    """Certify the condition registry matches its declared target support."""
+    assert_conditions_target_support(CONDITIONS, _CONDITION_TARGET_SUPPORT)
+
+
 # --- binary_sensor tests ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -88,13 +84,17 @@ async def test_garage_door_condition_options_validation(
             condition="garage_door.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage_door"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "garage_door"
+            },
         ),
         *parametrize_condition_states_any(
             condition="garage_door.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage_door"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "garage_door"
+            },
         ),
     ],
 )
@@ -121,7 +121,6 @@ async def test_garage_door_binary_sensor_condition_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -133,13 +132,17 @@ async def test_garage_door_binary_sensor_condition_behavior_any(
             condition="garage_door.is_open",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage_door"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "garage_door"
+            },
         ),
         *parametrize_condition_states_all(
             condition="garage_door.is_closed",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage_door"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "garage_door"
+            },
         ),
     ],
 )
@@ -169,7 +172,6 @@ async def test_garage_door_binary_sensor_condition_behavior_all(
 # --- cover tests ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -180,28 +182,28 @@ async def test_garage_door_binary_sensor_condition_behavior_all(
         *parametrize_condition_states_any(
             condition="garage_door.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "garage"},
         ),
         *parametrize_condition_states_any(
             condition="garage_door.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "garage"},
         ),
     ],
 )
@@ -228,7 +230,6 @@ async def test_garage_door_cover_condition_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("cover"),
@@ -239,28 +240,28 @@ async def test_garage_door_cover_condition_behavior_any(
         *parametrize_condition_states_all(
             condition="garage_door.is_open",
             target_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
             other_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "garage"},
         ),
         *parametrize_condition_states_all(
             condition="garage_door.is_closed",
             target_states=[
-                (CoverState.CLOSED, {ATTR_IS_CLOSED: True}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: True}),
+                (CoverState.CLOSED, {CoverEntityStateAttribute.IS_CLOSED: True}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: True}),
             ],
             other_states=[
-                (CoverState.OPEN, {ATTR_IS_CLOSED: False}),
-                (CoverState.OPENING, {ATTR_IS_CLOSED: False}),
-                (CoverState.CLOSING, {ATTR_IS_CLOSED: False}),
+                (CoverState.OPEN, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.OPENING, {CoverEntityStateAttribute.IS_CLOSED: False}),
+                (CoverState.CLOSING, {CoverEntityStateAttribute.IS_CLOSED: False}),
             ],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "garage"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "garage"},
         ),
     ],
 )
@@ -290,7 +291,6 @@ async def test_garage_door_cover_condition_behavior_all(
 # --- Cross-domain device class exclusion test ---
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     (
         "condition_key",
@@ -349,27 +349,35 @@ async def test_garage_door_condition_excludes_non_garage_door_device_class(
     hass.states.async_set(
         entity_id_garage_door,
         binary_sensor_matching,
-        {ATTR_DEVICE_CLASS: "garage_door"},
+        {EntityStateAttribute.DEVICE_CLASS: "garage_door"},
     )
     hass.states.async_set(
-        entity_id_window, binary_sensor_matching, {ATTR_DEVICE_CLASS: "window"}
+        entity_id_window,
+        binary_sensor_matching,
+        {EntityStateAttribute.DEVICE_CLASS: "window"},
     )
     hass.states.async_set(
         entity_id_cover_garage,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "garage", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "garage",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     hass.states.async_set(
         entity_id_cover_door,
         cover_matching,
-        {ATTR_DEVICE_CLASS: "door", ATTR_IS_CLOSED: cover_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "door",
+            CoverEntityStateAttribute.IS_CLOSED: cover_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 
     condition_any = await create_target_condition(
         hass,
         condition=condition_key,
-        target={CONF_ENTITY_ID: all_entities},
+        target={TargetKey.ENTITY_ID: all_entities},
         behavior="any",
     )
 
@@ -380,12 +388,15 @@ async def test_garage_door_condition_excludes_non_garage_door_device_class(
     hass.states.async_set(
         entity_id_garage_door,
         binary_sensor_non_matching,
-        {ATTR_DEVICE_CLASS: "garage_door"},
+        {EntityStateAttribute.DEVICE_CLASS: "garage_door"},
     )
     hass.states.async_set(
         entity_id_cover_garage,
         cover_non_matching,
-        {ATTR_DEVICE_CLASS: "garage", ATTR_IS_CLOSED: cover_non_matching_is_closed},
+        {
+            EntityStateAttribute.DEVICE_CLASS: "garage",
+            CoverEntityStateAttribute.IS_CLOSED: cover_non_matching_is_closed,
+        },
     )
     await hass.async_block_till_done()
 

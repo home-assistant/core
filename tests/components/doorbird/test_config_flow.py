@@ -1,11 +1,13 @@
 """Test the DoorBird config flow."""
 
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 from doorbirdpy import DoorBird
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, get_schema_suggested_value
 
 from homeassistant import config_entries
 from homeassistant.components.doorbird.const import (
@@ -14,6 +16,7 @@ from homeassistant.components.doorbird.const import (
     DEFAULT_MOTION_EVENT,
     DOMAIN,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -25,8 +28,7 @@ from . import (
     mock_not_found_exception,
     mock_unauthorized_exception,
 )
-
-from tests.common import MockConfigEntry
+from .conftest import DoorbirdMockerType, patch_doorbird_api_entry_points
 
 
 async def test_user_form(hass: HomeAssistant, doorbird_api: DoorBird) -> None:
@@ -44,7 +46,7 @@ async def test_user_form(hass: HomeAssistant, doorbird_api: DoorBird) -> None:
         ) as mock_setup,
         patch(
             "homeassistant.components.doorbird.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result2 = await hass.config_entries.flow.async_configure(
@@ -64,6 +66,7 @@ async def test_user_form(hass: HomeAssistant, doorbird_api: DoorBird) -> None:
     assert result2["options"] == {
         CONF_EVENTS: [DEFAULT_DOORBELL_EVENT, DEFAULT_MOTION_EVENT]
     }
+    assert result2["result"].unique_id == "1234ABCD"
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -143,6 +146,59 @@ async def test_form_zeroconf_ipv4_address(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert config_entry.data[CONF_HOST] == "4.4.4.4"
+
+
+@pytest.mark.parametrize(
+    ("info_side_effect", "initial_state"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(OSError, ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
+async def test_form_zeroconf_new_ip_address_reloads_entry(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+    info_side_effect: type[Exception] | None,
+    initial_state: ConfigEntryState,
+) -> None:
+    """Test a discovered ip address change reloads the entry once."""
+    doorbird_entry = await doorbird_mocker(
+        info={**doorbird_info, "PRIMARY_MAC_ADDR": "1CCAE3AAAAAA"},
+        info_side_effect=info_side_effect,
+    )
+    entry = doorbird_entry.entry
+    api = doorbird_entry.api
+    assert entry.state is initial_state
+
+    api.info.side_effect = None
+    with (
+        patch_doorbird_api_entry_points(api),
+        patch(
+            "homeassistant.components.doorbird.DoorBird", return_value=api
+        ) as mock_setup_doorbird,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_ZEROCONF},
+            data=ZeroconfServiceInfo(
+                ip_address=ip_address("4.4.4.4"),
+                ip_addresses=[ip_address("4.4.4.4")],
+                hostname="mock_hostname",
+                name="Doorstation - abc123._axis-video._tcp.local.",
+                port=None,
+                properties={"macaddress": "1CCAE3AAAAAA"},
+                type="mock_type",
+            ),
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "4.4.4.4"
+    assert entry.state is ConfigEntryState.LOADED
+    mock_setup_doorbird.assert_called_once()
+    assert mock_setup_doorbird.call_args.args[0] == "4.4.4.4"
 
 
 async def test_form_zeroconf_ignored_entry(
@@ -299,7 +355,7 @@ async def test_form_zeroconf_correct_oui(
         ) as mock_setup,
         patch(
             "homeassistant.components.doorbird.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result2 = await hass.config_entries.flow.async_configure(
@@ -315,6 +371,7 @@ async def test_form_zeroconf_correct_oui(
         "password": "password",
         "username": "friend",
     }
+    assert result2["result"].unique_id == "1234ABCD"
     assert len(mock_setup.mock_calls) == 1
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -358,6 +415,7 @@ async def test_form_zeroconf_correct_oui_wrong_device(
     assert result["reason"] == "not_doorbird_device"
 
 
+@pytest.mark.usefixtures("doorbird_api")
 async def test_form_user_cannot_connect(hass: HomeAssistant) -> None:
     """Test we handle cannot connect error."""
     result = await hass.config_entries.flow.async_init(
@@ -377,7 +435,22 @@ async def test_form_user_cannot_connect(hass: HomeAssistant) -> None:
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "cannot_connect"}
 
+    with (
+        patch("homeassistant.components.doorbird.async_setup", return_value=True),
+        patch(
+            "homeassistant.components.doorbird.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result3 = await hass.config_entries.flow.async_configure(
+            result2["flow_id"], VALID_CONFIG
+        )
+        await hass.async_block_till_done()
 
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("doorbird_api")
 async def test_form_user_invalid_auth(hass: HomeAssistant) -> None:
     """Test we handle cannot invalid auth error."""
     result = await hass.config_entries.flow.async_init(
@@ -397,6 +470,20 @@ async def test_form_user_invalid_auth(hass: HomeAssistant) -> None:
 
     assert result2["type"] is FlowResultType.FORM
     assert result2["errors"] == {"base": "invalid_auth"}
+
+    with (
+        patch("homeassistant.components.doorbird.async_setup", return_value=True),
+        patch(
+            "homeassistant.components.doorbird.async_setup_entry",
+            return_value=None,
+        ),
+    ):
+        result3 = await hass.config_entries.flow.async_configure(
+            result2["flow_id"], VALID_CONFIG
+        )
+        await hass.async_block_till_done()
+
+    assert result3["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_form_user_doorbird_not_found(
@@ -427,7 +514,7 @@ async def test_form_user_doorbird_not_found(
         ) as mock_setup,
         patch(
             "homeassistant.components.doorbird.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result3 = await hass.config_entries.flow.async_configure(
@@ -473,7 +560,7 @@ async def test_form_user_doorbird_unknown_exception(
         ) as mock_setup,
         patch(
             "homeassistant.components.doorbird.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result3 = await hass.config_entries.flow.async_configure(
@@ -493,7 +580,19 @@ async def test_form_user_doorbird_unknown_exception(
     assert len(mock_setup_entry.mock_calls) == 1
 
 
-async def test_options_flow(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize(
+    ("user_input", "expected_events"),
+    [
+        pytest.param(
+            "eventa,   eventc,    eventq", ["eventa", "eventc", "eventq"], id="events"
+        ),
+        pytest.param("", [], id="cleared"),
+        pytest.param("eventa, ,eventc,", ["eventa", "eventc"], id="empty_entries"),
+    ],
+)
+async def test_options_flow(
+    hass: HomeAssistant, user_input: str, expected_events: list[str]
+) -> None:
     """Test config flow options."""
 
     config_entry = MockConfigEntry(
@@ -505,7 +604,7 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     config_entry.add_to_hass(hass)
 
     with patch(
-        "homeassistant.components.doorbird.async_setup_entry", return_value=True
+        "homeassistant.components.doorbird.async_setup_entry", return_value=None
     ):
         result = await hass.config_entries.options.async_init(config_entry.entry_id)
 
@@ -513,11 +612,11 @@ async def test_options_flow(hass: HomeAssistant) -> None:
         assert result["step_id"] == "init"
 
         result = await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input={CONF_EVENTS: "eventa,   eventc,    eventq"}
+            result["flow_id"], user_input={CONF_EVENTS: user_input}
         )
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert config_entry.options == {CONF_EVENTS: ["eventa", "eventc", "eventq"]}
+        assert config_entry.options == {CONF_EVENTS: expected_events}
 
 
 async def test_reauth(hass: HomeAssistant) -> None:
@@ -566,7 +665,7 @@ async def test_reauth(hass: HomeAssistant) -> None:
         ) as mock_setup,
         patch(
             "homeassistant.components.doorbird.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ) as mock_setup_entry,
     ):
         result2 = await hass.config_entries.flow.async_configure(
@@ -582,3 +681,127 @@ async def test_reauth(hass: HomeAssistant) -> None:
     assert result2["reason"] == "reauth_successful"
     assert len(mock_setup_entry.mock_calls) == 1
     assert len(mock_setup.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("info_side_effect", "initial_state"),
+    [
+        pytest.param(None, ConfigEntryState.LOADED, id="loaded"),
+        pytest.param(OSError, ConfigEntryState.SETUP_RETRY, id="setup_retry"),
+    ],
+)
+async def test_reconfigure(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+    info_side_effect: type[Exception] | None,
+    initial_state: ConfigEntryState,
+) -> None:
+    """Test reconfiguring the host reloads the entry once."""
+    doorbird_entry = await doorbird_mocker(
+        info={**doorbird_info, "PRIMARY_MAC_ADDR": "1CCAE3AAAAAA"},
+        info_side_effect=info_side_effect,
+    )
+    entry = doorbird_entry.entry
+    api = doorbird_entry.api
+    assert entry.state is initial_state
+
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert (
+        get_schema_suggested_value(result["data_schema"].schema, CONF_HOST) == "1.2.3.4"
+    )
+
+    api.info.side_effect = None
+    with (
+        patch_doorbird_api_entry_points(api),
+        patch(
+            "homeassistant.components.doorbird.config_flow.DoorBird", return_value=api
+        ) as mock_flow_doorbird,
+        patch(
+            "homeassistant.components.doorbird.DoorBird", return_value=api
+        ) as mock_setup_doorbird,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "4.4.4.4"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_flow_doorbird.call_args.args == ("4.4.4.4", "friend", "password")
+    assert entry.data == {**VALID_CONFIG, CONF_HOST: "4.4.4.4"}
+    assert entry.state is ConfigEntryState.LOADED
+    mock_setup_doorbird.assert_called_once()
+    assert mock_setup_doorbird.call_args.args[0] == "4.4.4.4"
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(OSError, "cannot_connect", id="cannot_connect"),
+        pytest.param(mock_unauthorized_exception(), "invalid_auth", id="invalid_auth"),
+        pytest.param(ValueError, "unknown", id="unknown"),
+    ],
+)
+async def test_reconfigure_errors(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+    side_effect: Exception | type[Exception],
+    error: str,
+) -> None:
+    """Test the reconfigure flow shows errors and can recover from them."""
+    doorbird_entry = await doorbird_mocker(
+        info={**doorbird_info, "PRIMARY_MAC_ADDR": "1CCAE3AAAAAA"}
+    )
+    entry = doorbird_entry.entry
+    api = doorbird_entry.api
+    result = await entry.start_reconfigure_flow(hass)
+
+    with patch_doorbird_api_entry_points(api):
+        api.info.side_effect = side_effect
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "4.4.4.4"}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": error}
+        assert (
+            get_schema_suggested_value(result["data_schema"].schema, CONF_HOST)
+            == "4.4.4.4"
+        )
+        assert entry.data == VALID_CONFIG
+
+        api.info.side_effect = None
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "4.4.4.4"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == "4.4.4.4"
+
+
+async def test_reconfigure_wrong_device(
+    hass: HomeAssistant,
+    doorbird_mocker: DoorbirdMockerType,
+    doorbird_info: dict[str, Any],
+) -> None:
+    """Test the reconfigure flow aborts when the host is another DoorBird."""
+    doorbird_entry = await doorbird_mocker(
+        info={**doorbird_info, "PRIMARY_MAC_ADDR": "1CCAE3BBBBBB"}
+    )
+    entry = doorbird_entry.entry
+    result = await entry.start_reconfigure_flow(hass)
+
+    with patch_doorbird_api_entry_points(doorbird_entry.api):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "4.4.4.4"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_device"
+    assert entry.data == VALID_CONFIG

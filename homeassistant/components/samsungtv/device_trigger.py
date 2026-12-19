@@ -1,6 +1,6 @@
 """Provides device automations for control of Samsung TV."""
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.device_automation import (
     DEVICE_TRIGGER_BASE_SCHEMA,
@@ -26,7 +26,7 @@ from .triggers.turn_on import (
 TRIGGER_TYPES = {TURN_ON_PLATFORM_TYPE}
 TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
     {
-        vol.Required(CONF_TYPE): vol.In(TRIGGER_TYPES),
+        probatio.Required(CONF_TYPE): probatio.In(TRIGGER_TYPES),
     }
 )
 
@@ -49,7 +49,7 @@ async def async_validate_trigger_config(
                 translation_placeholders={"device_id": device_id},
             ) from err
 
-    return config
+    return config  # type: ignore[no-any-return]
 
 
 async def async_get_triggers(

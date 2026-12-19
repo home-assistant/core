@@ -1,13 +1,14 @@
 """BleBox button entities implementation."""
 
+from typing import override
+
 import blebox_uniapi.button
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import BleBoxConfigEntry
-from .coordinator import BleBoxCoordinator
+from .coordinator import BleBoxConfigEntry, BleBoxCoordinator
 from .entity import BleBoxEntity
 from .util import blebox_command
 
@@ -19,6 +20,9 @@ BUTTON_TYPES: dict[str, ButtonEntityDescription] = {
     "fav": ButtonEntityDescription(key="fav", translation_key="fav"),
     "open": ButtonEntityDescription(key="open", translation_key="open"),
     "close": ButtonEntityDescription(key="close", translation_key="close"),
+    "second_output": ButtonEntityDescription(
+        key="second_output", translation_key="second_output"
+    ),
 }
 
 _DEFAULT_BUTTON = ButtonEntityDescription(key="button")
@@ -57,6 +61,7 @@ class BleBoxButtonEntity(BleBoxEntity[blebox_uniapi.button.Button], ButtonEntity
         return _DEFAULT_BUTTON
 
     @blebox_command
+    @override
     async def async_press(self) -> None:
         """Handle the button press."""
         await self._feature.set()

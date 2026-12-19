@@ -1,69 +1,93 @@
 """Test the condition helper."""
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 import io
 import logging
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockPlatform,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.components.recorder.common import (
+    async_wait_recorder,
+    async_wait_recording_done,
+)
+from pytest_homeassistant.typing import RecorderInstanceGenerator
 from pytest_unordered import unordered
-import voluptuous as vol
+from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.components.device_automation import (
     DOMAIN as DEVICE_AUTOMATION_DOMAIN,
+    InvalidDeviceAutomationConfig,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
+from homeassistant.components.recorder import Recorder, get_instance, history
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.components.sun import DOMAIN as SUN_DOMAIN
 from homeassistant.components.system_health import DOMAIN as SYSTEM_HEALTH_DOMAIN
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_DEVICE_CLASS,
-    ATTR_LABEL_ID,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_CONDITION,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
-    CONF_ENTITY_ID,
+    CONF_EXCLUDE,
     CONF_FOR,
     CONF_OPTIONS,
     CONF_TARGET,
+    EVENT_HOMEASSISTANT_STARTED,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
+    TargetKey,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.exceptions import ConditionError, HomeAssistantError
 from homeassistant.helpers import (
     area_registry as ar,
     condition,
     config_validation as cv,
+    device_registry as dr,
     entity_registry as er,
+    floor_registry as fr,
     label_registry as lr,
+    recorder as recorder_helper,
     trace,
 )
 from homeassistant.helpers.automation import (
     DomainSpec,
     move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.condition import (
     ATTR_BEHAVIOR,
     BEHAVIOR_ALL,
     BEHAVIOR_ANY,
     CONDITIONS,
+    DATA_HISTORY_PRIMING_MANAGER,
+    MAX_HISTORY_PRIMING_LOOKBACK,
     Condition,
     ConditionChecker,
+    ConditionConfig,
     EntityConditionBase,
     EntityNumericalConditionWithUnitBase,
+    HistoryPrimingManager,
     _async_get_condition_platform,
     async_validate_condition_config,
     make_entity_numerical_condition,
@@ -71,15 +95,12 @@ from homeassistant.helpers.condition import (
     make_entity_state_condition,
 )
 from homeassistant.helpers.template import Template
-from homeassistant.helpers.typing import UNDEFINED, ConfigType, UndefinedType
+from homeassistant.helpers.typing import ConfigType, Undefined
 from homeassistant.loader import Integration, async_get_integration
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.yaml.loader import parse_yaml
-
-from tests.common import MockModule, MockPlatform, mock_integration, mock_platform
-from tests.typing import WebSocketGenerator
 
 
 async def _create_primary_and_diagnostic_entities_in_area(
@@ -168,7 +189,7 @@ def assert_condition_trace(expected):
 )
 async def test_invalid_condition(hass: HomeAssistant, config: dict, error: str) -> None:
     """Test if validating an invalid condition raises."""
-    with pytest.raises(vol.Invalid, match=error):
+    with pytest.raises(probatio.Invalid, match=error):
         cv.CONDITION_SCHEMA(config)
 
 
@@ -195,6 +216,177 @@ async def test_unknown_condition(hass: HomeAssistant, config: dict, error: str) 
     config = cv.CONDITION_SCHEMA(config)
     with pytest.raises(HomeAssistantError, match=error):
         await condition.async_from_config(hass, config)
+
+
+_VALID_CONDITION = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+_INVALID_CONDITION = {
+    "condition": "state",
+    "entity_id": "0123456789abcdef0123456789abcdef",
+    "state": "on",
+}
+_INVALID_CONDITION_ERROR = (
+    "Unknown entity registry entry 0123456789abcdef0123456789abcdef"
+)
+
+
+@pytest.mark.parametrize(
+    ("conditions", "expected_exception", "expected_error", "expected_path"),
+    [
+        pytest.param(
+            [_VALID_CONDITION, _INVALID_CONDITION],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [1],
+            id="condition_list",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [_VALID_CONDITION, _INVALID_CONDITION],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="and",
+        ),
+        pytest.param(
+            [{"condition": "or", "conditions": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="or",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "not",
+                    "conditions": [_VALID_CONDITION, _INVALID_CONDITION],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="not",
+        ),
+        pytest.param(
+            [_VALID_CONDITION, {"and": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [1, "conditions", 1],
+            id="and_shorthand",
+        ),
+        pytest.param(
+            [{"condition": [_VALID_CONDITION, _INVALID_CONDITION]}],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 1],
+            id="list_shorthand",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "or",
+                    "conditions": [
+                        {
+                            "condition": "and",
+                            "conditions": [
+                                _VALID_CONDITION,
+                                {
+                                    "condition": "not",
+                                    "conditions": [_INVALID_CONDITION],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+            probatio.Invalid,
+            _INVALID_CONDITION_ERROR,
+            [0, "conditions", 0, "conditions", 1, "conditions", 0],
+            id="nested",
+        ),
+        pytest.param(
+            [_VALID_CONDITION, {"condition": "sun"}],
+            probatio.MultipleInvalid,
+            "at least one of ['before', 'after'] is required",
+            [1],
+            id="platform_path",
+        ),
+        pytest.param(
+            [
+                {
+                    "condition": "and",
+                    "conditions": [
+                        {"condition": "device", "domain": "light", "device_id": "abc"}
+                    ],
+                }
+            ],
+            InvalidDeviceAutomationConfig,
+            "Unknown device 'abc'",
+            [0, "conditions", 0],
+            id="device_automation",
+        ),
+    ],
+)
+async def test_validate_conditions_config_error_path(
+    hass: HomeAssistant,
+    conditions: list[ConfigType],
+    expected_exception: type[probatio.Invalid],
+    expected_error: str,
+    expected_path: list[str | int],
+) -> None:
+    """Test a probatio.Invalid error is located in the validated conditions."""
+    config = cv.CONDITIONS_SCHEMA(conditions)
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await condition.async_validate_conditions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert exc_info.value.error_message == expected_error
+    assert exc_info.value.path == expected_path
+
+
+async def test_validate_condition_config_error_path(hass: HomeAssistant) -> None:
+    """Test a probatio.Invalid error is located in a validated condition."""
+    config = cv.CONDITION_SCHEMA(
+        {"condition": "or", "conditions": [_VALID_CONDITION, _INVALID_CONDITION]}
+    )
+
+    with pytest.raises(probatio.Invalid) as exc_info:
+        await condition.async_validate_condition_config(hass, config)
+
+    assert type(exc_info.value) is probatio.Invalid
+    assert exc_info.value.error_message == _INVALID_CONDITION_ERROR
+    assert exc_info.value.path == ["conditions", 1]
+
+
+@pytest.mark.parametrize(
+    ("conditions", "expected_exception", "expected_error"),
+    [
+        pytest.param(
+            [_VALID_CONDITION, {"condition": "non_existing"}],
+            HomeAssistantError,
+            'Invalid condition "non_existing" specified',
+            id="condition_list",
+        ),
+    ],
+)
+async def test_validate_conditions_config_homeassistant_error(
+    hass: HomeAssistant,
+    conditions: list[ConfigType],
+    expected_exception: type[HomeAssistantError],
+    expected_error: str,
+) -> None:
+    """Test a HomeAssistantError keeps its type and message."""
+    config = cv.CONDITIONS_SCHEMA(conditions)
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await condition.async_validate_conditions_config(hass, config)
+
+    assert type(exc_info.value) is expected_exception
+    assert str(exc_info.value) == expected_error
 
 
 async def test_and_condition(hass: HomeAssistant) -> None:
@@ -531,7 +723,7 @@ async def test_malformed_and_condition_list_shorthand(hass: HomeAssistant) -> No
         "condition": ["bad", "syntax"],
     }
 
-    with pytest.raises(vol.MultipleInvalid):
+    with pytest.raises(probatio.MultipleInvalid):
         cv.CONDITION_SCHEMA(config)
 
 
@@ -1027,28 +1219,28 @@ async def test_time_window(hass: HomeAssistant) -> None:
     test2 = await condition.async_from_config(hass, config2)
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=3),
     ):
         assert not test1.async_check()
         assert test2.async_check()
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=9),
     ):
         assert test1.async_check()
         assert not test2.async_check()
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=15),
     ):
         assert test1.async_check()
         assert not test2.async_check()
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=21),
     ):
         assert not test1.async_check()
@@ -1097,7 +1289,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
     )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=3),
     ):
         assert not condition.time(
@@ -1108,7 +1300,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=9),
     ):
         assert condition.time(
@@ -1119,7 +1311,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=15),
     ):
         assert condition.time(
@@ -1130,7 +1322,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
         )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=21),
     ):
         assert not condition.time(
@@ -1142,7 +1334,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
 
     # Trigger on PM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=18, minute=0, second=0),
     ):
         assert condition.time(
@@ -1156,7 +1348,7 @@ async def test_time_using_input_datetime(hass: HomeAssistant) -> None:
 
     # Trigger on AM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=6, minute=0, second=0),
     ):
         assert not condition.time(
@@ -1195,28 +1387,28 @@ async def test_time_using_time(hass: HomeAssistant) -> None:
     )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=3),
     ):
         assert not condition.time(hass, after="time.am", before="time.pm")
         assert condition.time(hass, after="time.pm", before="time.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=9),
     ):
         assert condition.time(hass, after="time.am", before="time.pm")
         assert not condition.time(hass, after="time.pm", before="time.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=15),
     ):
         assert condition.time(hass, after="time.am", before="time.pm")
         assert not condition.time(hass, after="time.pm", before="time.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=21),
     ):
         assert not condition.time(hass, after="time.am", before="time.pm")
@@ -1224,7 +1416,7 @@ async def test_time_using_time(hass: HomeAssistant) -> None:
 
     # Trigger on PM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=18, minute=0, second=0),
     ):
         assert condition.time(hass, after="time.pm", before="time.am")
@@ -1234,7 +1426,7 @@ async def test_time_using_time(hass: HomeAssistant) -> None:
 
     # Trigger on AM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=6, minute=0, second=0),
     ):
         assert not condition.time(hass, after="time.pm", before="time.am")
@@ -1257,17 +1449,17 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.am",
         "2021-06-03 13:00:00.000000+00:00",  # 6 am local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
     hass.states.async_set(
         "sensor.pm",
         "2020-06-01 01:00:00.000000+00:00",  # 6 pm local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
     hass.states.async_set(
         "sensor.uptime_am",
         "2021-06-03 13:00:00.000000+00:00",  # 6 am local time
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.UPTIME},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.UPTIME},
     )
     hass.states.async_set(
         "sensor.no_device_class",
@@ -1276,18 +1468,18 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
     hass.states.async_set(
         "sensor.invalid_timestamp",
         "This is not a timestamp",
-        {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+        {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
     )
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=3),
     ):
         assert not condition.time(hass, after="sensor.am", before="sensor.pm")
         assert condition.time(hass, after="sensor.pm", before="sensor.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=9),
     ):
         assert condition.time(hass, after="sensor.am", before="sensor.pm")
@@ -1295,14 +1487,14 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
         assert not condition.time(hass, after="sensor.pm", before="sensor.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=15),
     ):
         assert condition.time(hass, after="sensor.am", before="sensor.pm")
         assert not condition.time(hass, after="sensor.pm", before="sensor.am")
 
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=21),
     ):
         assert not condition.time(hass, after="sensor.am", before="sensor.pm")
@@ -1310,7 +1502,7 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
 
     # Trigger on PM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=18, minute=0, second=0),
     ):
         assert condition.time(hass, after="sensor.pm", before="sensor.am")
@@ -1324,7 +1516,7 @@ async def test_time_using_sensor(hass: HomeAssistant) -> None:
 
     # Trigger on AM time
     with patch(
-        "homeassistant.helpers.condition.dt_util.now",
+        "homeassistant.helpers.condition.conditions.dt_util.now",
         return_value=dt_util.now().replace(hour=6, minute=0, second=0),
     ):
         assert not condition.time(hass, after="sensor.pm", before="sensor.am")
@@ -1378,15 +1570,25 @@ async def test_state_raises(hass: HomeAssistant) -> None:
         test.async_check()
 
 
-async def test_state_for(hass: HomeAssistant) -> None:
-    """Test state with duration."""
+@pytest.mark.parametrize(
+    "req_state",
+    [
+        pytest.param("100", id="scalar"),
+        pytest.param(["100"], id="single_item_list"),
+    ],
+)
+async def test_state_for(hass: HomeAssistant, req_state: str | list[str]) -> None:
+    """Test state with duration.
+
+    A single-element list `state` is equivalent to the scalar form.
+    """
     config = {
         "condition": "and",
         "conditions": [
             {
                 "condition": "state",
                 "entity_id": ["sensor.temperature"],
-                "state": "100",
+                "state": req_state,
                 "for": {"seconds": 5},
             },
         ],
@@ -1401,6 +1603,43 @@ async def test_state_for(hass: HomeAssistant) -> None:
     now = dt_util.utcnow() + timedelta(seconds=5)
     with freeze_time(now):
         assert test.async_check()
+
+
+async def test_state_for_list_of_states(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test state with duration and a list of states.
+
+    The entity must stay in one of the listed states for the whole duration;
+    changing between listed states restarts the duration. This matches the
+    state trigger with a duration and a list of states.
+    """
+    config = {
+        "condition": "state",
+        "entity_id": "light.kitchen",
+        "state": ["off", "unavailable"],
+        "for": {"minutes": 5},
+    }
+    config = cv.CONDITION_SCHEMA(config)
+    config = await condition.async_validate_condition_config(hass, config)
+    test = await condition.async_from_config(hass, config)
+
+    hass.states.async_set("light.kitchen", "on")
+    freezer.tick(timedelta(minutes=10))
+    assert not test.async_check()
+
+    hass.states.async_set("light.kitchen", "off")
+    freezer.tick(timedelta(minutes=4))
+    assert not test.async_check()
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    assert test.async_check()
+
+    # Changing to another listed state restarts the duration
+    hass.states.async_set("light.kitchen", "unavailable")
+    freezer.tick(timedelta(minutes=4))
+    assert not test.async_check()
+    freezer.tick(timedelta(minutes=1, seconds=1))
+    assert test.async_check()
 
 
 async def test_state_for_template(hass: HomeAssistant) -> None:
@@ -1455,6 +1694,49 @@ async def test_state_for_invalid_template(
         assert not test.async_check()
 
 
+@pytest.mark.parametrize(
+    ("extra_config", "error"),
+    [
+        pytest.param(
+            {"attribute": "battery_level"},
+            r"Cannot use 'for' with an attribute",
+            id="attribute",
+        ),
+        pytest.param(
+            {"state": "input_number.threshold"},
+            r"Cannot use 'for' with a state referencing an entity",
+            id="state_from_entity",
+        ),
+        pytest.param(
+            {"state": ["input_number.threshold"]},
+            r"Cannot use 'for' with a state referencing an entity",
+            id="single_item_list_from_entity",
+        ),
+        pytest.param(
+            {"state": ["100", "input_number.threshold"]},
+            r"Cannot use 'for' with a state referencing an entity",
+            id="list_with_state_from_entity",
+        ),
+    ],
+)
+def test_state_for_not_allowed(extra_config: dict[str, Any], error: str) -> None:
+    """Test state condition rejects `for` with unsupported `state`/`attribute`.
+
+    `for` is anchored to the entity's last_changed. It therefore cannot be
+    combined with an attribute or a state resolved from another entity, also
+    when that entity is one item of a list.
+    """
+    config = {
+        "condition": "state",
+        "entity_id": "sensor.temperature",
+        "state": "100",
+        "for": {"seconds": 5},
+        **extra_config,
+    }
+    with pytest.raises(probatio.Invalid, match=error):
+        cv.CONDITION_SCHEMA(config)
+
+
 async def test_state_unknown_attribute(hass: HomeAssistant) -> None:
     """Test that state returns False on unknown attribute."""
     # Unknown attribute
@@ -1485,6 +1767,44 @@ async def test_state_unknown_attribute(hass: HomeAssistant) -> None:
             ],
         }
     )
+
+
+@pytest.mark.parametrize(
+    ("req_state", "attribute_value", "expected"),
+    [
+        # A list `state` is matched as alternatives, so the attribute value must
+        # equal one of the items; the list itself is never compared as a whole.
+        pytest.param(["a", "b"], "a", True, id="item_in_list"),
+        pytest.param(["a", "b"], ["a", "b"], False, id="list_is_not_an_item"),
+        # Nesting the list makes the list value itself one of the items to match.
+        pytest.param([["a", "b"]], ["a", "b"], True, id="list_in_list_of_lists"),
+        pytest.param([["a", "b"]], "a", False, id="scalar_not_in_list_of_lists"),
+    ],
+)
+async def test_state_attribute_list_matching(
+    hass: HomeAssistant,
+    req_state: list[Any],
+    attribute_value: str | list[str],
+    expected: bool,
+) -> None:
+    """Test how a state-attribute condition matches against a list `state`.
+
+    A list `state` is treated as alternatives (match any item), so a list-valued
+    attribute only matches when the list is nested as an item of `state`. This
+    documents the current behavior; the implementation is unchanged.
+    """
+    config = {
+        "condition": "state",
+        "entity_id": "sensor.test",
+        "attribute": "options",
+        "state": req_state,
+    }
+    config = cv.CONDITION_SCHEMA(config)
+    config = await condition.async_validate_condition_config(hass, config)
+    test = await condition.async_from_config(hass, config)
+
+    hass.states.async_set("sensor.test", "on", {"options": attribute_value})
+    assert test.async_check() is expected
 
 
 async def test_state_multiple_entities(hass: HomeAssistant) -> None:
@@ -2101,6 +2421,10 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                             "entity_id": "sensor.temperature_4",
                             "below": 110,
                         },
+                        {
+                            "condition": "test.modern",
+                            "options": {"entity_id": "sensor.options_not"},
+                        },
                     ],
                 },
                 {
@@ -2128,10 +2452,59 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
                     "entity_id": ["sensor.temperature_9", "sensor.temperature_10"],
                     "below": 110,
                 },
+                {
+                    "condition": "zone",
+                    "options": {
+                        "entity_id": [
+                            "device_tracker.paulus",
+                            "device_tracker.anne_therese",
+                        ],
+                        "zone": ["zone.home"],
+                    },
+                },
+                {
+                    "condition": "zone.in_zone",
+                    "target": {"entity_id": "person.paulus"},
+                    "options": {"zone": "zone.work", "behavior": "any"},
+                },
+                {
+                    "condition": "zone.occupancy_is_detected",
+                    "options": {"zone": "zone.school"},
+                },
+                {
+                    "condition": "time",
+                    "after": "input_datetime.start",
+                    "before": "sensor.end",
+                },
+                {
+                    "condition": "time",
+                    "after": "08:00:00",
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": ["sensor.options_1", "sensor.options_2"]},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {"entity_id": "sensor.options_single"},
+                },
+                {
+                    "condition": "test.modern",
+                    "options": {},
+                },
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
     ) == {
+        "device_tracker.anne_therese",
+        "device_tracker.paulus",
+        "input_datetime.start",
+        "person.paulus",
+        "sensor.end",
+        "sensor.options_1",
+        "sensor.options_2",
+        "sensor.options_not",
+        "sensor.options_single",
         "sensor.temperature",
         "sensor.temperature_2",
         "sensor.temperature_3",
@@ -2142,6 +2515,29 @@ async def test_extract_entities(hass: HomeAssistant) -> None:
         "sensor.temperature_8",
         "sensor.temperature_9",
         "sensor.temperature_10",
+        "zone.home",
+        "zone.school",
+        "zone.work",
+    }
+
+
+async def test_extract_entities_zone_condition_validated(hass: HomeAssistant) -> None:
+    """Test extracting entities from a validated legacy zone condition.
+
+    Validation moves the top level entity_id and zone fields into options.
+    """
+    assert await async_setup_component(hass, "zone", {})
+    config = await condition.async_validate_condition_config(
+        hass,
+        {
+            "condition": "zone",
+            "entity_id": "device_tracker.paulus",
+            "zone": "zone.home",
+        },
+    )
+    assert condition.async_extract_entities(config) == {
+        "device_tracker.paulus",
+        "zone.home",
     }
 
 
@@ -2159,6 +2555,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                     "state": "100",
                 },
                 {
+                    "condition": "test.modern",
+                    "options": {"device_id": ["abcd_options", "qwer_options"]},
+                },
+                {
                     "condition": "not",
                     "conditions": [
                         {
@@ -2170,6 +2570,10 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                             "condition": "device",
                             "device_id": "qwer_not",
                             "domain": "switch",
+                        },
+                        {
+                            "condition": "test.modern",
+                            "options": {"device_id": "abcd_not_options"},
                         },
                     ],
                 },
@@ -2191,7 +2595,17 @@ async def test_extract_devices(hass: HomeAssistant) -> None:
                 Template("{{ is_state('light.example', 'on') }}", hass),
             ],
         }
-    ) == {"abcd", "qwer", "abcd_not", "qwer_not", "abcd_or", "qwer_or"}
+    ) == {
+        "abcd",
+        "qwer",
+        "abcd_not",
+        "qwer_not",
+        "abcd_or",
+        "qwer_or",
+        "abcd_options",
+        "qwer_options",
+        "abcd_not_options",
+    }
 
 
 async def test_condition_template_error(hass: HomeAssistant) -> None:
@@ -2387,7 +2801,7 @@ async def test_platform_multiple_conditions(hass: HomeAssistant) -> None:
     assert await async_validate_condition_config(hass, config_1) == config_1
     assert await async_validate_condition_config(hass, config_2) == config_2
     with pytest.raises(
-        vol.Invalid, match="Invalid condition 'test.unknown_cond' specified"
+        probatio.Invalid, match="Invalid condition 'test.unknown_cond' specified"
     ):
         await async_validate_condition_config(hass, config_3)
 
@@ -2405,8 +2819,8 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
     """Test a condition platform with a migration."""
 
     OPTIONS_SCHEMA_DICT = {
-        vol.Required("option_1"): str,
-        vol.Optional("option_2"): int,
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
     }
 
     class MockCondition(Condition):
@@ -2469,6 +2883,99 @@ async def test_platform_migrate_condition(hass: HomeAssistant) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "test", "option_1": "value_1", "option_2": "x"},
+            [(["option_2"], "expected int at 'option_2'")],
+            id="field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_1": 1, "option_2": "x"},
+            [
+                (["option_1"], "expected str at 'option_1'"),
+                (["option_2"], "expected int at 'option_2'"),
+            ],
+            id="multiple_fields_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "test", "option_2": 2},
+            [(["option_1"], "required key not provided at 'option_1'")],
+            id="missing_field",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_2": 2}},
+            [
+                (
+                    ["options", "option_1"],
+                    "required key not provided at 'options.option_1'",
+                )
+            ],
+            id="missing_field_in_options",
+        ),
+        pytest.param(
+            {"condition": "test", "options": {"option_1": "value_1", "option_2": "x"}},
+            [(["options", "option_2"], "expected int at 'options.option_2'")],
+            id="field_in_options",
+        ),
+    ],
+)
+async def test_platform_migrate_condition_error_paths(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[list[Any], str]],
+) -> None:
+    """Test errors of migrated conditions are reported where the fields were set."""
+
+    OPTIONS_SCHEMA_DICT = {
+        probatio.Required("option_1"): str,
+        probatio.Optional("option_2"): int,
+    }
+
+    class MockCondition(Condition):
+        """Mock condition."""
+
+        @classmethod
+        async def async_validate_complete_config(
+            cls, hass: HomeAssistant, complete_config: ConfigType
+        ) -> ConfigType:
+            """Validate complete config."""
+            with validate_top_level_schema_fields_in_options(
+                complete_config, OPTIONS_SCHEMA_DICT
+            ) as moved_config:
+                return await super().async_validate_complete_config(hass, moved_config)
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return probatio.Schema({"options": OPTIONS_SCHEMA_DICT})(config)
+
+    async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
+        return {
+            "_": MockCondition,
+        }
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await async_validate_condition_config(hass, config)
+
+    assert [(err.path, str(err)) for err in exc_info.value.errors] == expected_errors
+
+
+async def _async_validate_schema_and_condition(
+    hass: HomeAssistant, config: ConfigType
+) -> ConfigType:
+    """Validate a condition with its schema and then with the condition helper."""
+    return await async_validate_condition_config(hass, cv.CONDITION_SCHEMA(config))
+
+
 async def test_platform_backwards_compatibility_for_new_style_configs(
     hass: HomeAssistant,
 ) -> None:
@@ -2478,7 +2985,7 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
         "entity_id": ["sensor.test"],
         "above": 50,
     }
-    result = await async_validate_condition_config(hass, config_old_style)
+    result = await _async_validate_schema_and_condition(hass, config_old_style)
     assert result == config_old_style
 
     config_new_style = {
@@ -2488,8 +2995,303 @@ async def test_platform_backwards_compatibility_for_new_style_configs(
             "above": 50,
         },
     }
-    result = await async_validate_condition_config(hass, config_new_style)
+    result = await _async_validate_schema_and_condition(hass, config_new_style)
     assert result == config_old_style
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on"},
+            },
+            {
+                "condition": "state",
+                "entity_id": ["light.test"],
+                "state": "on",
+                "match": "all",
+            },
+            id="state",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "alias": "Test",
+                "enabled": False,
+                "options": {"entity_id": "sensor.test", "above": "5"},
+            },
+            {
+                "condition": "numeric_state",
+                "alias": "Test",
+                "enabled": False,
+                "entity_id": ["sensor.test"],
+                "above": 5.0,
+            },
+            id="numeric_state",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {"after": "10:00"}},
+            {"condition": "time", "after": time(10, 0)},
+            id="time",
+        ),
+        pytest.param(
+            {"condition": "trigger", "options": {"id": "test"}},
+            {"condition": "trigger", "id": ["test"]},
+            id="trigger",
+        ),
+    ],
+)
+async def test_new_style_config_validation(
+    hass: HomeAssistant, config: ConfigType, expected: ConfigType
+) -> None:
+    """Test old-style conditions with new-style configs are validated."""
+    assert await _async_validate_schema_and_condition(hass, config) == expected
+
+
+async def test_new_style_config_validation_templates(hass: HomeAssistant) -> None:
+    """Test templates of old-style conditions with new-style configs."""
+    config = {
+        "condition": "template",
+        "enabled": "{{ true }}",
+        "options": {"value_template": "{{ false }}"},
+    }
+    assert await _async_validate_schema_and_condition(hass, config) == {
+        "condition": "template",
+        "enabled": Template("{{ true }}", hass),
+        "value_template": Template("{{ false }}", hass),
+    }
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_errors"),
+    [
+        pytest.param(
+            {"condition": "state", "options": {"state": "on"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="state_missing_entity_id",
+        ),
+        pytest.param(
+            {"condition": "state", "options": {"entity_id": "light.test"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "state"],
+                    "required key not provided",
+                )
+            ],
+            id="state_missing_state",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": 5},
+            },
+            [(probatio.TypeInvalid, ["options", "state"], "expected str")],
+            id="state_invalid_state",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "options": {"entity_id": "light.test", "state": "on", "extra": 1},
+            },
+            [(probatio.ExtraKeysInvalid, ["options", "extra"], "not a valid option")],
+            id="state_extra_key",
+        ),
+        pytest.param(
+            {"condition": "state", "options": "invalid"},
+            [
+                (probatio.ExtraKeysInvalid, ["options"], "not a valid option"),
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["entity_id"],
+                    "required key not provided",
+                ),
+                (probatio.RequiredFieldInvalid, ["state"], "required key not provided"),
+            ],
+            id="state_options_not_a_dict",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "entity_id": "light.test",
+                "options": {"state": "on"},
+            },
+            [
+                (probatio.ExtraKeysInvalid, ["options"], "not a valid option"),
+                (probatio.RequiredFieldInvalid, ["state"], "required key not provided"),
+            ],
+            id="state_field_at_top_level",
+        ),
+        pytest.param(
+            {"condition": "numeric_state", "options": {"above": 5}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="numeric_state_missing_entity_id",
+        ),
+        pytest.param(
+            {"condition": "numeric_state", "options": {"entity_id": "sensor.test"}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    [],
+                    "at least one of ['below', 'above'] is required",
+                )
+            ],
+            id="numeric_state_missing_threshold",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "options": {"entity_id": "sensor.test", "above": "invalid"},
+            },
+            [(probatio.CoerceInvalid, ["options", "above"], "expected float")],
+            id="numeric_state_invalid_threshold",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "options": {"entity_id": "sensor.test", "above": 5, "extra": 1},
+            },
+            [(probatio.ExtraKeysInvalid, ["options", "extra"], "not a valid option")],
+            id="numeric_state_extra_key",
+        ),
+        pytest.param(
+            {"condition": "template", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "value_template"],
+                    "required key not provided",
+                )
+            ],
+            id="template_missing_value_template",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {"after": "invalid"}},
+            [
+                (
+                    probatio.Invalid,
+                    ["options", "after"],
+                    "Invalid time specified: invalid",
+                )
+            ],
+            id="time_invalid_after",
+        ),
+        pytest.param(
+            {"condition": "time", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    [],
+                    "at least one of ['before', 'after', 'weekday'] is required",
+                )
+            ],
+            id="time_missing_fields",
+        ),
+        pytest.param(
+            {"condition": "trigger", "options": {}},
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["options", "id"],
+                    "required key not provided",
+                )
+            ],
+            id="trigger_missing_id",
+        ),
+        pytest.param(
+            {
+                "condition": "and",
+                "conditions": [
+                    {
+                        "condition": "state",
+                        "entity_id": "light.test",
+                        "state": "on",
+                    },
+                    {"condition": "state", "options": {"state": "on"}},
+                ],
+            },
+            [
+                (
+                    probatio.RequiredFieldInvalid,
+                    ["conditions", 1, "options", "entity_id"],
+                    "required key not provided",
+                )
+            ],
+            id="nested_state_missing_entity_id",
+        ),
+        pytest.param(
+            {"or": [{"not": [{"condition": "time", "options": {"after": "invalid"}}]}]},
+            [
+                (
+                    probatio.Invalid,
+                    ["or", 0, "not", 0, "options", "after"],
+                    "Invalid time specified: invalid",
+                )
+            ],
+            id="nested_shorthand_time_invalid_after",
+        ),
+    ],
+)
+async def test_new_style_config_validation_errors(
+    hass: HomeAssistant,
+    config: ConfigType,
+    expected_errors: list[tuple[type[probatio.Invalid], list[str | int], str]],
+) -> None:
+    """Test validation errors of old-style conditions with new-style configs."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await _async_validate_schema_and_condition(hass, config)
+
+    assert [
+        (type(err), err.path, err.error_message) for err in exc_info.value.errors
+    ] == expected_errors
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param(
+            {"condition": "sun", "options": {"after": "sunset"}},
+            {"condition": "sun", "options": {"after": "sunset"}},
+            id="options",
+        ),
+        pytest.param(
+            {"condition": "sun", "after": "sunset"},
+            {"condition": "sun", "options": {"after": "sunset"}},
+            id="fields_at_top_level",
+        ),
+    ],
+)
+async def test_new_style_config_validation_platform_condition(
+    hass: HomeAssistant, config: ConfigType, expected: ConfigType
+) -> None:
+    """Test the options of a condition of a platform are kept in options."""
+    assert await _async_validate_schema_and_condition(hass, config) == expected
+
+
+async def test_new_style_config_validation_platform_condition_error(
+    hass: HomeAssistant,
+) -> None:
+    """Test an error of a condition of a platform is reported in options."""
+    with pytest.raises(probatio.MultipleInvalid) as exc_info:
+        await _async_validate_schema_and_condition(
+            hass, {"condition": "sun", "options": {"after": "invalid"}}
+        )
+
+    assert [err.path for err in exc_info.value.errors] == [["options", "after"]]
 
 
 async def test_get_condition_platform_registers_conditions(
@@ -2735,6 +3537,22 @@ async def test_or_condition_with_disabled_condition(hass: HomeAssistant) -> None
     )
 
 
+_MODERN_SUN_CONDITIONS = (
+    "sun.elevation",
+    "sun.is_ascending",
+    "sun.is_blue_hour",
+    "sun.is_descending",
+    "sun.is_evening_twilight",
+    "sun.is_golden_hour",
+    "sun.is_midnight_sun",
+    "sun.is_morning_twilight",
+    "sun.is_night",
+    "sun.is_polar_night",
+    "sun.is_set",
+    "sun.is_up",
+)
+
+
 @pytest.mark.parametrize(
     "sun_condition_descriptions",
     [
@@ -2759,6 +3577,9 @@ async def test_or_condition_with_disabled_condition(hass: HomeAssistant) -> None
                     - sunrise
                     - sunset
             before_offset:
+              visible:
+                field: before
+                operator: exists
               selector:
                 time: null
         """,
@@ -2778,13 +3599,16 @@ async def test_or_condition_with_disabled_condition(hass: HomeAssistant) -> None
             after: *sunrise_sunset_selector
             after_offset: *offset_selector
             before: *sunrise_sunset_selector
-            before_offset: *offset_selector
+            before_offset:
+              <<: *offset_selector
+              visible:
+                field: before
+                operator: exists
         """,
     ],
 )
 async def test_async_get_all_descriptions(
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     sun_condition_descriptions: str,
 ) -> None:
     """Test async_get_all_descriptions."""
@@ -2814,8 +3638,6 @@ async def test_async_get_all_descriptions(
               domain: light
         """
 
-    ws_client = await hass_ws_client(hass)
-
     assert await async_setup_component(hass, SUN_DOMAIN, {})
     assert await async_setup_component(hass, SYSTEM_HEALTH_DOMAIN, {})
     await hass.async_block_till_done()
@@ -2832,8 +3654,8 @@ async def test_async_get_all_descriptions(
 
     with (
         patch(
-            "homeassistant.helpers.condition._load_conditions_files",
-            side_effect=condition._load_conditions_files,
+            "homeassistant.helpers.condition.descriptions._load_conditions_files",
+            side_effect=condition.descriptions._load_conditions_files,
         ) as proxy_load_conditions_files,
         patch(
             "annotatedyaml.loader.load_yaml",
@@ -2878,9 +3700,14 @@ async def test_async_get_all_descriptions(
                         }
                     },
                 },
-                "before_offset": {"selector": {"time": {}}},
+                "before_offset": {
+                    "selector": {"time": {}},
+                    "visible": {"field": "before", "operator": "exists"},
+                },
             }
-        }
+        },
+        # The modern sun conditions have no entry in the mocked conditions.yaml.
+        **dict.fromkeys(_MODERN_SUN_CONDITIONS),
     }
     assert descriptions == expected_descriptions
 
@@ -2939,39 +3766,6 @@ async def test_async_get_all_descriptions(
     ):
         new_descriptions = await condition.async_get_all_descriptions(hass)
     assert new_descriptions is not descriptions
-    # No light conditions added, they are gated by the
-    # automation.new_triggers_conditions
-    # labs flag
-    assert new_descriptions == expected_descriptions
-
-    # Verify the cache returns the same object
-    assert await condition.async_get_all_descriptions(hass) is new_descriptions
-
-    # Enable the new_triggers_conditions flag and verify light conditions are loaded
-    assert await async_setup_component(hass, "labs", {})
-
-    await ws_client.send_json_auto_id(
-        {
-            "type": "labs/update",
-            "domain": "automation",
-            "preview_feature": "new_triggers_conditions",
-            "enabled": True,
-        }
-    )
-
-    msg = await ws_client.receive_json()
-    assert msg["success"]
-    await hass.async_block_till_done()
-
-    with (
-        patch(
-            "annotatedyaml.loader.load_yaml",
-            side_effect=_load_yaml,
-        ),
-        patch.object(Integration, "has_conditions", return_value=True),
-    ):
-        new_descriptions = await condition.async_get_all_descriptions(hass)
-    assert new_descriptions is not descriptions
     # The light conditions should now be present
     assert new_descriptions == expected_descriptions | {
         "light.is_off": {
@@ -3015,37 +3809,6 @@ async def test_async_get_all_descriptions(
     # Verify the cache returns the same object
     assert await condition.async_get_all_descriptions(hass) is new_descriptions
 
-    # Disable the new_triggers_conditions flag and verify light conditions are removed
-    assert await async_setup_component(hass, "labs", {})
-
-    await ws_client.send_json_auto_id(
-        {
-            "type": "labs/update",
-            "domain": "automation",
-            "preview_feature": "new_triggers_conditions",
-            "enabled": False,
-        }
-    )
-
-    msg = await ws_client.receive_json()
-    assert msg["success"]
-    await hass.async_block_till_done()
-
-    with (
-        patch(
-            "annotatedyaml.loader.load_yaml",
-            side_effect=_load_yaml,
-        ),
-        patch.object(Integration, "has_conditions", return_value=True),
-    ):
-        new_descriptions = await condition.async_get_all_descriptions(hass)
-    assert new_descriptions is not descriptions
-    # The light conditions should no longer be present
-    assert new_descriptions == expected_descriptions
-
-    # Verify the cache returns the same object
-    assert await condition.async_get_all_descriptions(hass) is new_descriptions
-
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
 
 
@@ -3077,35 +3840,63 @@ async def test_async_get_all_descriptions_with_yaml_error(
 
     with (
         patch(
-            "homeassistant.helpers.condition.load_yaml_dict",
+            "homeassistant.helpers.condition.descriptions.load_yaml_dict",
             side_effect=_load_yaml_dict,
         ),
         patch.object(Integration, "has_conditions", return_value=True),
     ):
         descriptions = await condition.async_get_all_descriptions(hass)
 
-    assert descriptions == {SUN_DOMAIN: None}
+    assert descriptions == {SUN_DOMAIN: None, **dict.fromkeys(_MODERN_SUN_CONDITIONS)}
 
     assert expected_message in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
 
 
+@pytest.mark.parametrize(
+    ("sun_condition_descriptions", "expected_error"),
+    [
+        pytest.param(
+            """
+            _:
+              fields: not_a_dict
+            """,
+            "expected a mapping at '_.fields'",
+            id="fields_not_a_dict",
+        ),
+        pytest.param(
+            """
+            _:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            "value must be one of",
+            id="invalid_visible",
+        ),
+    ],
+)
 async def test_async_get_all_descriptions_with_bad_description(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
+    sun_condition_descriptions: str,
+    expected_error: str,
 ) -> None:
     """Test async_get_all_descriptions."""
-    sun_service_descriptions = """
-        _:
-          fields: not_a_dict
-    """
-
     assert await async_setup_component(hass, SUN_DOMAIN, {})
     await hass.async_block_till_done()
 
     def _load_yaml(fname, secrets=None):
-        with io.StringIO(sun_service_descriptions) as file:
+        with io.StringIO(sun_condition_descriptions) as file:
             return parse_yaml(file)
 
     with (
@@ -3117,11 +3908,10 @@ async def test_async_get_all_descriptions_with_bad_description(
     ):
         descriptions = await condition.async_get_all_descriptions(hass)
 
-    assert descriptions == {"sun": None}
+    assert descriptions == {"sun": None, **dict.fromkeys(_MODERN_SUN_CONDITIONS)}
 
     assert (
-        "Unable to parse conditions.yaml for the sun integration: "
-        "expected a dictionary for dictionary value @ data['_']['fields']"
+        f"Unable to parse conditions.yaml for the sun integration: {expected_error}"
     ) in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
@@ -3180,72 +3970,10 @@ async def test_subscribe_conditions(
 
     assert await async_setup_component(hass, "sun", {})
 
-    assert condition_events == [{"sun"}]
+    assert condition_events == [{"sun", *_MODERN_SUN_CONDITIONS}]
     assert "Error while notifying condition platform listener" in caplog.text
 
     await hass.data["entity_components"][SUN_DOMAIN]._async_reset()
-
-
-@patch("annotatedyaml.loader.load_yaml")
-@patch.object(Integration, "has_conditions", return_value=True)
-@pytest.mark.parametrize(
-    ("new_triggers_conditions_enabled", "expected_events"),
-    [
-        (True, [{"light.is_off", "light.is_on", "light.is_brightness"}]),
-        (False, []),
-    ],
-)
-async def test_subscribe_conditions_experimental_conditions(
-    mock_has_conditions: Mock,
-    mock_load_yaml: Mock,
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    caplog: pytest.LogCaptureFixture,
-    new_triggers_conditions_enabled: bool,
-    expected_events: list[set[str]],
-) -> None:
-    """Test async_subscribe_platform_events skips disabled conditions."""
-    # Return empty conditions.yaml for light integration, the actual condition
-    # descriptions are irrelevant for this test
-    light_condition_descriptions = ""
-
-    def _load_yaml(fname, secrets=None):
-        if fname.endswith("light/conditions.yaml"):
-            condition_descriptions = light_condition_descriptions
-        else:
-            raise FileNotFoundError
-        with io.StringIO(condition_descriptions) as file:
-            return parse_yaml(file)
-
-    mock_load_yaml.side_effect = _load_yaml
-
-    condition_events = []
-
-    async def good_subscriber(new_conditions: set[str]):
-        """Simulate a working subscriber."""
-        condition_events.append(new_conditions)
-
-    ws_client = await hass_ws_client(hass)
-
-    assert await async_setup_component(hass, "labs", {})
-    await ws_client.send_json_auto_id(
-        {
-            "type": "labs/update",
-            "domain": "automation",
-            "preview_feature": "new_triggers_conditions",
-            "enabled": new_triggers_conditions_enabled,
-        }
-    )
-
-    msg = await ws_client.receive_json()
-    assert msg["success"]
-    await hass.async_block_till_done()
-
-    condition.async_subscribe_platform_events(hass, good_subscriber)
-
-    assert await async_setup_component(hass, "light", {})
-    await hass.async_block_till_done()
-    assert condition_events == expected_events
 
 
 @patch("annotatedyaml.loader.load_yaml")
@@ -3258,7 +3986,6 @@ async def test_subscribe_conditions_no_conditions(
     mock_has_conditions: Mock,
     mock_load_yaml: Mock,
     hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test async_subscribe_platform_events skips platforms without conditions."""
@@ -3282,22 +4009,6 @@ async def test_subscribe_conditions_no_conditions(
         """Simulate a working subscriber."""
         condition_events.append(new_conditions)
 
-    ws_client = await hass_ws_client(hass)
-
-    assert await async_setup_component(hass, "labs", {})
-    await ws_client.send_json_auto_id(
-        {
-            "type": "labs/update",
-            "domain": "automation",
-            "preview_feature": "new_triggers_conditions",
-            "enabled": True,
-        }
-    )
-
-    msg = await ws_client.receive_json()
-    assert msg["success"]
-    await hass.async_block_till_done()
-
     condition.async_subscribe_platform_events(hass, good_subscriber)
 
     assert await async_setup_component(hass, "light", {})
@@ -3313,7 +4024,7 @@ async def _setup_numerical_condition(
     condition_options: dict[str, Any],
     target_config: dict[str, Any],
     domain_specs: Mapping[str, DomainSpec] | None = None,
-    valid_unit: str | None | UndefinedType = UNDEFINED,
+    valid_unit: str | Undefined | None = Undefined,
     primary_entities_only: bool = True,
 ) -> condition.ConditionChecker:
     """Set up a numerical condition via a mock platform and return the test."""
@@ -3483,7 +4194,7 @@ async def test_numerical_condition_thresholds(
     test = await _setup_numerical_condition(
         hass,
         condition_options=condition_options,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     hass.states.async_set("test.entity_1", state_value)
@@ -3501,7 +4212,7 @@ async def test_numerical_condition_invalid_state(
     test = await _setup_numerical_condition(
         hass,
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     hass.states.async_set("test.entity_1", state_value)
@@ -3516,7 +4227,7 @@ async def test_numerical_condition_attribute_value_source(
         hass,
         domain_specs={"test": DomainSpec(value_source="brightness")},
         condition_options={"threshold": {"type": "above", "value": {"number": 100}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
     )
 
     # Attribute above threshold -> True
@@ -3545,7 +4256,7 @@ async def test_numerical_condition_attribute_value_source_skips_unit_check(
         hass,
         domain_specs={"test": DomainSpec(value_source="humidity")},
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         valid_unit="%",
     )
 
@@ -3568,15 +4279,15 @@ async def test_numerical_condition_attribute_value_source_skips_unit_check(
         # valid_unit=None — only entities without unit pass
         (None, None, True),
         (None, "%", False),
-        # valid_unit=UNDEFINED (default) — any unit passes
-        (UNDEFINED, None, True),
-        (UNDEFINED, "%", True),
-        (UNDEFINED, "°C", True),
+        # valid_unit=Undefined (default) — any unit passes
+        (Undefined, None, True),
+        (Undefined, "%", True),
+        (Undefined, "°C", True),
     ],
 )
 async def test_numerical_condition_valid_unit(
     hass: HomeAssistant,
-    valid_unit: str | None | UndefinedType,
+    valid_unit: str | Undefined | None,
     entity_unit: str | None,
     expected: bool,
 ) -> None:
@@ -3584,11 +4295,13 @@ async def test_numerical_condition_valid_unit(
     test = await _setup_numerical_condition(
         hass,
         condition_options={"threshold": {"type": "above", "value": {"number": 50}}},
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         valid_unit=valid_unit,
     )
 
-    attrs = {ATTR_UNIT_OF_MEASUREMENT: entity_unit} if entity_unit else {}
+    attrs = (
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: entity_unit} if entity_unit else {}
+    )
     hass.states.async_set("test.entity_1", "75", attrs)
     assert test.async_check() is expected
 
@@ -3612,7 +4325,7 @@ async def test_numerical_condition_behavior(
             "threshold": {"type": "above", "value": {"number": 50}},
             ATTR_BEHAVIOR: behavior,
         },
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
     )
 
     # Both above -> True for any and all
@@ -3647,10 +4360,10 @@ async def test_numerical_condition_schema_requires_above_or_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {},
     }
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await async_validate_condition_config(hass, config)
 
 
@@ -3658,7 +4371,7 @@ async def test_numerical_condition_schema_requires_above_or_below(
     ("above", "below", "expected_result"),
     [
         (10.0, 10.0, does_not_raise()),
-        (20.0, 10.0, pytest.raises(vol.Invalid, match="must not be greater")),
+        (20.0, 10.0, pytest.raises(probatio.Invalid, match="must not be greater")),
     ],
 )
 async def test_numerical_condition_schema_above_must_be_less_than_below(
@@ -3682,7 +4395,7 @@ async def test_numerical_condition_schema_above_must_be_less_than_below(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "between",
@@ -3723,7 +4436,7 @@ async def _setup_numerical_condition_with_unit(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options,
     }
 
@@ -3856,7 +4569,7 @@ async def test_numerical_condition_with_unit_thresholds(
     hass.states.async_set(
         "test.entity_1",
         state_value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is expected
 
@@ -3878,12 +4591,12 @@ async def test_numerical_condition_with_unit_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "sensor.temp_limit",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is True
 
@@ -3891,7 +4604,7 @@ async def test_numerical_condition_with_unit_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "20",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -3911,13 +4624,13 @@ async def test_numerical_condition_with_unit_entity_reference_incompatible_unit(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     # "%" is not a temperature unit → conversion fails → condition false
     hass.states.async_set(
         "sensor.bad_limit",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: "%"},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"},
     )
     assert test.async_check() is False
 
@@ -3941,7 +4654,7 @@ async def test_numerical_condition_with_unit_tracked_value_conversion(
     hass.states.async_set(
         "test.entity_1",
         "80",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is True
 
@@ -3949,7 +4662,7 @@ async def test_numerical_condition_with_unit_tracked_value_conversion(
     hass.states.async_set(
         "test.entity_1",
         "50",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.FAHRENHEIT},
     )
     assert test.async_check() is False
 
@@ -3978,7 +4691,7 @@ async def test_numerical_condition_with_unit_attribute_value_source(
         "on",
         {
             "temperature": 25,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     assert test.async_check() is True
@@ -3989,7 +4702,7 @@ async def test_numerical_condition_with_unit_attribute_value_source(
         "on",
         {
             "temperature": 20,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
         },
     )
     assert test.async_check() is False
@@ -4026,7 +4739,7 @@ async def test_numerical_condition_with_unit_get_entity_unit_override(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: ["test.entity_1"]},
+        CONF_TARGET: {TargetKey.ENTITY_ID: ["test.entity_1"]},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4069,7 +4782,7 @@ async def test_numerical_condition_with_unit_schema_accepts_valid_units(
     # Valid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4102,7 +4815,7 @@ async def test_numerical_condition_with_unit_schema_rejects_invalid_units(
     # Invalid unit
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {
             "threshold": {
                 "type": "above",
@@ -4110,7 +4823,7 @@ async def test_numerical_condition_with_unit_schema_rejects_invalid_units(
             }
         },
     }
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         await async_validate_condition_config(hass, config)
 
 
@@ -4136,7 +4849,7 @@ async def test_numerical_condition_with_unit_invalid_state(
     hass.states.async_set(
         "test.entity_1",
         state_value,
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4156,7 +4869,7 @@ async def test_numerical_condition_with_unit_missing_entity_reference(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4190,12 +4903,12 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_1",
         "75",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     hass.states.async_set(
         "test.entity_2",
         "80",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is True
 
@@ -4203,7 +4916,7 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_2",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is one_match_expected
 
@@ -4211,7 +4924,7 @@ async def test_numerical_condition_with_unit_behavior(
     hass.states.async_set(
         "test.entity_1",
         "25",
-        {ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
+        {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS},
     )
     assert test.async_check() is False
 
@@ -4256,7 +4969,7 @@ async def _setup_state_condition(
 async def test_state_condition_single_entity(hass: HomeAssistant) -> None:
     """Test state condition with a single entity."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
     )
 
     hass.states.async_set("test.entity_1", STATE_ON)
@@ -4269,7 +4982,9 @@ async def test_state_condition_single_entity(hass: HomeAssistant) -> None:
 async def test_state_condition_multiple_target_states(hass: HomeAssistant) -> None:
     """Test state condition matching any of multiple target states."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states={"on", "heat"}
+        hass,
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
+        states={"on", "heat"},
     )
 
     hass.states.async_set("test.entity_1", "on")
@@ -4299,7 +5014,7 @@ async def test_state_condition_unavailable_unknown(
     """
     # Single entity: unavailable/unknown → False
     test_single = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.entity_1"]}, states=STATE_ON
     )
     hass.states.async_set("test.entity_1", state_value)
     assert test_single.async_check() is False
@@ -4309,7 +5024,7 @@ async def test_state_condition_unavailable_unknown(
     test_any = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ANY},
@@ -4329,7 +5044,7 @@ async def test_state_condition_unavailable_unknown(
     test_all = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
@@ -4348,7 +5063,7 @@ async def test_state_condition_unavailable_unknown(
 async def test_state_condition_entity_not_found(hass: HomeAssistant) -> None:
     """Test state condition when entity does not exist."""
     test = await _setup_state_condition(
-        hass, target_config={CONF_ENTITY_ID: ["test.nonexistent"]}, states=STATE_ON
+        hass, target_config={TargetKey.ENTITY_ID: ["test.nonexistent"]}, states=STATE_ON
     )
 
     # Entity doesn't exist — condition should be false
@@ -4359,7 +5074,7 @@ async def test_state_condition_attribute_value_source(hass: HomeAssistant) -> No
     """Test state condition reads from attribute when value_source is set."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states="heat",
         domain_specs={"test": DomainSpec(value_source="hvac_action")},
     )
@@ -4385,7 +5100,7 @@ async def test_state_condition_behavior(
     """Test state condition with behavior any/all."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: behavior},
     )
@@ -4410,7 +5125,7 @@ async def test_state_condition_duration_not_met(
     """Test state condition with duration: entity hasn't been in state long enough."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4432,7 +5147,7 @@ async def test_state_condition_duration_met(
     """Test state condition with duration: entity has been in state long enough."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4456,7 +5171,7 @@ async def test_state_condition_duration_zero_behaves_like_no_duration(
     """
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 0}},
     )
@@ -4474,7 +5189,7 @@ async def test_state_condition_duration_wrong_state(
     """Test state condition with duration: entity in wrong state even after duration."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4492,7 +5207,7 @@ async def test_state_condition_duration_reset_on_state_change(
     """Test state condition with duration: timer resets when state changes."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
         states=STATE_ON,
         condition_options={CONF_FOR: {"seconds": 10}},
     )
@@ -4529,7 +5244,7 @@ async def test_state_condition_duration_behavior(
     """Test state condition with duration and behavior any/all."""
     test = await _setup_state_condition(
         hass,
-        target_config={CONF_ENTITY_ID: ["test.entity_1", "test.entity_2"]},
+        target_config={TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2"]},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: behavior, CONF_FOR: {"seconds": 10}},
     )
@@ -4572,7 +5287,7 @@ async def test_state_condition_duration_unavailable_unknown(
     test_any = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ANY, CONF_FOR: {"seconds": 10}},
@@ -4590,7 +5305,7 @@ async def test_state_condition_duration_unavailable_unknown(
     test_all = await _setup_state_condition(
         hass,
         target_config={
-            CONF_ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
+            TargetKey.ENTITY_ID: ["test.entity_1", "test.entity_2", "test.entity_3"]
         },
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL, CONF_FOR: {"seconds": 10}},
@@ -4862,7 +5577,7 @@ async def _setup_attr_state_condition(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: entity_ids},
+        CONF_TARGET: {TargetKey.ENTITY_ID: entity_ids},
         CONF_OPTIONS: condition_options or {},
     }
 
@@ -5074,12 +5789,15 @@ async def test_state_condition_attr_duration_initial_state(
     duration: int,
     initially_met: bool,
 ) -> None:
-    """Test attribute-based condition initialization from existing state.
+    """Test attribute-based condition initialization without a recorder.
 
-    The condition uses last_updated (not last_changed) to determine how long
-    an attribute-based condition has been true. This is conservative: when
+    With no recorder available the condition falls back to anchoring `for:`
+    durations to the current state's last_updated. This is conservative: when
     the main state changes but the tracked attribute stays the same,
-    last_updated is bumped and the effective duration resets.
+    last_updated is bumped and the effective duration resets (see the
+    `state_change_bumps_last_updated_not_met` case). The recorder-backed
+    variant in test_state_condition_attr_duration_initial_state_from_history
+    refines this from real history.
     """
     for step in steps:
         freezer.tick(timedelta(seconds=step.delay_before))
@@ -5155,7 +5873,7 @@ async def test_state_condition_attr_duration_entity_added_to_target(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5202,7 +5920,7 @@ async def test_state_condition_attr_duration_entity_removed_from_target(
 
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={
             ATTR_BEHAVIOR: BEHAVIOR_ALL,
@@ -5258,7 +5976,7 @@ async def test_state_condition_attr_duration_entity_added_then_state_changes(
     # Create condition targeting the label
     test = await _setup_attr_state_condition_with_target(
         hass,
-        target={ATTR_LABEL_ID: label.label_id},
+        target={TargetKey.LABEL_ID: label.label_id},
         states={True},
         condition_options={CONF_FOR: {"seconds": 5}},
     )
@@ -5310,6 +6028,1145 @@ async def test_state_condition_attr_duration_unrelated_attr_update(
     # should be met — the unrelated attribute change must NOT have
     # reset the timer.
     freezer.tick(timedelta(seconds=5))
+    assert test.async_check() is True
+
+
+async def _record_attr_steps(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    start: datetime,
+    entity_id: str,
+    steps: list[_AttrInitStep],
+) -> int:
+    """Record a series of state writes into the recorder at controlled times.
+
+    Returns the number of seconds elapsed from `start` to the final write.
+    """
+    elapsed = 0
+    for step in steps:
+        elapsed += step.delay_before
+        freezer.move_to(start + timedelta(seconds=elapsed))
+        hass.states.async_set(entity_id, step.state, step.attrs)
+        await hass.async_block_till_done()
+    await async_wait_recording_done(hass)
+    return elapsed
+
+
+@pytest.mark.parametrize(
+    ("steps", "wait_before_setup", "initially_met"),
+    [
+        # Valid the entire time → met (10s >= 5s).
+        ([_AttrInitStep(STATE_ON, {"test_attr": True})], 10, True),
+        # Valid for less than the `for:` window → not met (3s < 5s).
+        ([_AttrInitStep(STATE_ON, {"test_attr": True})], 3, False),
+        # The tracked attribute stayed valid across an unrelated main-state
+        # change. The OFF write bumps last_updated, but history shows the
+        # attribute never left the valid range → met. This is exactly the case
+        # the conservative last_updated anchor reports wrong (it returns False;
+        # see test_state_condition_attr_duration_initial_state).
+        (
+            [
+                _AttrInitStep(STATE_ON, {"test_attr": True}),
+                _AttrInitStep(STATE_OFF, {"test_attr": True}, delay_before=8),
+            ],
+            2,
+            True,
+        ),
+        # Invalid, then valid 6s before setup → met (6s >= 5s).
+        (
+            [
+                _AttrInitStep(STATE_ON, {"test_attr": False}),
+                _AttrInitStep(STATE_ON, {"test_attr": True}, delay_before=4),
+            ],
+            6,
+            True,
+        ),
+        # Invalid, then valid only 4s before setup → not met (4s < 5s).
+        (
+            [
+                _AttrInitStep(STATE_ON, {"test_attr": False}),
+                _AttrInitStep(STATE_ON, {"test_attr": True}, delay_before=6),
+            ],
+            4,
+            False,
+        ),
+    ],
+    ids=[
+        "valid_long_enough",
+        "valid_too_short",
+        "valid_across_state_change",
+        "invalid_then_valid_met",
+        "invalid_then_valid_not_met",
+    ],
+)
+async def test_state_condition_attr_duration_initial_state_from_history(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    steps: list[_AttrInitStep],
+    wait_before_setup: int,
+    initially_met: bool,
+) -> None:
+    """Test attribute-based `for:` priming from recorder history.
+
+    With the recorder available, the condition walks recent history to find
+    when the tracked value actually entered its current continuous valid run,
+    rather than conservatively anchoring to the current state's last_updated.
+    The `valid_across_state_change` case is the key improvement: an unrelated
+    main-state change no longer resets the duration.
+    """
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        elapsed = await _record_attr_steps(hass, freezer, start, entity_id, steps)
+
+        freezer.move_to(start + timedelta(seconds=elapsed + wait_before_setup))
+        test = await _setup_attr_state_condition(
+            hass,
+            entity_ids=entity_id,
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+        assert test.async_check() is initially_met
+
+
+async def test_state_condition_attr_duration_history_includes_attr_only_changes(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Attribute-only invalidations inside the window must reset the timer.
+
+    The tracked value dips invalid and recovers through attribute-only changes
+    (the main state stays ON throughout). Those rows are only returned when the
+    history query passes significant_changes_only=False; were they dropped, the
+    window would look continuously valid and the condition would wrongly report
+    the `for:` duration as met.
+    """
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    steps = [
+        _AttrInitStep(STATE_ON, {"test_attr": True}),
+        _AttrInitStep(STATE_ON, {"test_attr": False}, delay_before=6),
+        _AttrInitStep(STATE_ON, {"test_attr": True}, delay_before=2),
+    ]
+    with freeze_time(start) as freezer:
+        elapsed = await _record_attr_steps(hass, freezer, start, entity_id, steps)
+
+        freezer.move_to(start + timedelta(seconds=elapsed + 2))
+        test = await _setup_attr_state_condition(
+            hass,
+            entity_ids=entity_id,
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+        # Valid only for the last 2s (since the recovery at t=8); the dip to
+        # invalid at t=6 falls inside the 5s window → not met.
+        assert test.async_check() is False
+
+
+@pytest.mark.parametrize(
+    ("behavior", "expected"),
+    [(BEHAVIOR_ANY, True), (BEHAVIOR_ALL, False)],
+)
+async def test_state_condition_attr_duration_from_history_multiple_entities(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    behavior: str,
+    expected: bool,
+) -> None:
+    """History priming covers every targeted entity in a single query.
+
+    entity_1 has been valid long enough; entity_2 only recently became valid,
+    so `any` passes while `all` does not.
+    """
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        hass.states.async_set("test.entity_1", STATE_ON, {"test_attr": True})
+        hass.states.async_set("test.entity_2", STATE_ON, {"test_attr": False})
+        await hass.async_block_till_done()
+
+        freezer.move_to(start + timedelta(seconds=7))
+        hass.states.async_set("test.entity_2", STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition(
+            hass,
+            entity_ids=["test.entity_1", "test.entity_2"],
+            states={True},
+            condition_options={ATTR_BEHAVIOR: behavior, CONF_FOR: {"seconds": 5}},
+        )
+        # entity_1 valid for 10s (met); entity_2 valid for only 3s (not met).
+        assert test.async_check() is expected
+
+
+@pytest.mark.parametrize(
+    "history_error",
+    [SQLAlchemyError("boom"), TimeoutError()],
+    ids=["db_error", "timeout"],
+)
+async def test_state_condition_attr_duration_history_error_falls_back(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    history_error: Exception,
+) -> None:
+    """A failing/slow history query must not break setup; it falls back.
+
+    The tracked attribute stayed valid across an unrelated main-state change,
+    so a successful history read would report the duration as met. When the
+    query errors or times out, the condition keeps the conservative
+    last_updated anchor (set when the tracker was wired up) instead, which here
+    reports not met — and crucially, setup does not raise.
+    """
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        freezer.move_to(start + timedelta(seconds=8))
+        hass.states.async_set(entity_id, STATE_OFF, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(seconds=10))
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            side_effect=history_error,
+        ):
+            test = await _setup_attr_state_condition(
+                hass,
+                entity_ids=entity_id,
+                states={True},
+                condition_options={CONF_FOR: {"seconds": 5}},
+            )
+
+        # Fell back to the conservative anchor (last_updated bumped at t=8),
+        # so the 5s `for:` is not satisfied 2s later.
+        assert test.async_check() is False
+
+
+async def test_state_condition_attr_duration_history_lookback_capped(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The history lookback is capped, regardless of a longer `for:` duration."""
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start):
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        captured: dict[str, datetime] = {}
+
+        def _capture(hass_: HomeAssistant, start_time: datetime, **kwargs: Any) -> dict:
+            captured["start_time"] = start_time
+            return {}
+
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            side_effect=_capture,
+        ):
+            await _setup_attr_state_condition(
+                hass,
+                entity_ids=entity_id,
+                states={True},
+                condition_options={CONF_FOR: {"hours": 8}},
+            )
+
+        # The 8h `for:` is clamped to the 6h cap.
+        assert dt_util.utcnow() - captured["start_time"] == MAX_HISTORY_PRIMING_LOOKBACK
+
+
+async def test_state_condition_attr_duration_history_long_for_uses_live_anchor(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A `for:` longer than the lookback cap still uses the live anchor.
+
+    The entity has been valid for 10h (longer than the 6h history cap). History
+    alone can only prove the last 6h, but the live state's last_updated (10h
+    ago, never changed) proves the full run, so the 8h `for:` is met. This
+    requires combining history with the live anchor rather than overriding it.
+    """
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(hours=10))
+        test = await _setup_attr_state_condition(
+            hass,
+            entity_ids=entity_id,
+            states={True},
+            condition_options={CONF_FOR: {"hours": 8}},
+        )
+        assert test.async_check() is True
+
+
+async def test_state_condition_attr_duration_history_loaded_for_added_entity(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """History is loaded for an entity added to the target after setup.
+
+    The entity is only tracked once it gains the targeted label. Resolving its
+    anchor runs in a background task, and the entity is not counted until that
+    completes (no interim conservative anchor). Once loaded, its anchor comes
+    from history just like the initial set: the attribute stayed valid across an
+    unrelated main-state change, so the duration is met even though the live
+    last_updated anchor alone (bumped by the OFF write) would report not met.
+    """
+    label_reg = lr.async_get(hass)
+    label = label_reg.async_create("Test Late History")
+    entity_reg = er.async_get(hass)
+    entry = entity_reg.async_get_or_create(
+        domain="test", platform="test", unique_id="late_history"
+    )
+    entity_id = entry.entity_id
+
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        # Valid since t=0; unrelated main-state change at t=8 keeps the attr valid.
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        freezer.move_to(start + timedelta(seconds=8))
+        hass.states.async_set(entity_id, STATE_OFF, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        # The entity has no label yet, so it is not tracked at setup.
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition_with_target(
+            hass,
+            target={TargetKey.LABEL_ID: label.label_id},
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+        assert test.async_check() is False
+
+        # Adding the label tracks the entity, but its anchor is resolved in a
+        # background task. Until that completes the entity has no _valid_since
+        # entry and is not counted yet — even though it will be met once loaded.
+        # Hold the recorder flush open so the load deterministically cannot
+        # finish before the intermediate check.
+        instance = get_instance(hass)
+        gate: asyncio.Future[None] = hass.loop.create_future()
+        with patch.object(instance, "async_get_commit_future", return_value=gate):
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            assert test.async_check() is False
+
+            # Release the flush; the query runs and the anchor is stored.
+            gate.set_result(None)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        # History loaded: continuously valid for 10s → 5s `for:` is met.
+        assert test.async_check() is True
+
+
+async def test_state_condition_attr_duration_not_counted_while_history_loads(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """The known gap: a new entity is not counted while its history loads.
+
+    Resolving a newly tracked entity's `for:` anchor is asynchronous. Until the
+    recorder read completes the entity has no `_valid_since` entry, so the
+    condition does not count it — even though it will be met once loaded. This
+    holds the recorder read open to observe that window deterministically.
+    """
+    label_reg = lr.async_get(hass)
+    label = label_reg.async_create("Loading Gap")
+    entity_reg = er.async_get(hass)
+    entry = entity_reg.async_get_or_create(
+        domain="test", platform="test", unique_id="loading_gap"
+    )
+    entity_id = entry.entity_id
+
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        # Valid for 10s by the time it is added, so once loaded the 5s `for:`
+        # is met.
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition_with_target(
+            hass,
+            target={TargetKey.LABEL_ID: label.label_id},
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+        assert test.async_check() is False
+
+        # Hold the recorder flush open so the background history load can't
+        # finish, then add the entity to the target.
+        instance = get_instance(hass)
+        gate: asyncio.Future[None] = hass.loop.create_future()
+        with patch.object(instance, "async_get_commit_future", return_value=gate):
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            # Let the prime task start and block on the held flush.
+            await asyncio.sleep(0)
+            # Load in flight → no anchor yet → entity not counted.
+            assert test.async_check() is False
+
+            # Release the flush; the query runs and the anchor is stored.
+            gate.set_result(None)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        # Loaded now → met.
+        assert test.async_check() is True
+
+
+async def test_state_condition_attr_duration_benign_change_during_load_keeps_history(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A valid live change during the load does not discard history.
+
+    If the entity stays valid while its history loads, the run is unbroken and
+    history's earlier run-start is still accurate, so it is applied. An unrelated
+    attribute write must not reset the anchor to "now".
+    """
+    label_reg = lr.async_get(hass)
+    label = label_reg.async_create("Benign During Load")
+    entity_reg = er.async_get(hass)
+    entry = entity_reg.async_get_or_create(
+        domain="test", platform="test", unique_id="benign_during_load"
+    )
+    entity_id = entry.entity_id
+
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        # Valid since t=0; history anchors here, well past the 5s `for:`.
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition_with_target(
+            hass,
+            target={TargetKey.LABEL_ID: label.label_id},
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+        instance = get_instance(hass)
+        gate: asyncio.Future[None] = hass.loop.create_future()
+        with patch.object(instance, "async_get_commit_future", return_value=gate):
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            await asyncio.sleep(0)  # prime task blocks on the held flush
+
+            # Unrelated attribute write while loading: still valid (run unbroken).
+            hass.states.async_set(
+                entity_id, STATE_ON, {"test_attr": True, "other": "x"}
+            )
+            await asyncio.sleep(0)
+
+            # Advance so the change-time anchor alone would satisfy the 5s `for:`.
+            # The entity must still not be counted while its history is loading —
+            # the live listener leaves primed entities alone, so there is no
+            # interim anchor for the change to set.
+            freezer.move_to(start + timedelta(seconds=18))
+            assert test.async_check() is False
+
+            gate.set_result(None)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        # History was applied despite the benign change → valid since t=0 → met.
+        assert test.async_check() is True
+
+
+async def test_state_condition_attr_duration_invalidation_during_load_discards_history(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """An invalidation during the load discards the (now stale) history.
+
+    The commit flush only guarantees history up to the flush point; a dip that
+    commits after it is invisible to the query, so history would still show the
+    old continuous run. The live listener saw the break, so on revalidation the
+    anchor comes from live tracking (the post-dip time), not history.
+    """
+    label_reg = lr.async_get(hass)
+    label = label_reg.async_create("Dip During Load")
+    entity_reg = er.async_get(hass)
+    entry = entity_reg.async_get_or_create(
+        domain="test", platform="test", unique_id="dip_during_load"
+    )
+    entity_id = entry.entity_id
+
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        # Valid since t=0; history alone would (stalely) anchor here and report
+        # the 5s `for:` as met.
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition_with_target(
+            hass,
+            target={TargetKey.LABEL_ID: label.label_id},
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+        instance = get_instance(hass)
+        gate: asyncio.Future[None] = hass.loop.create_future()
+        with patch.object(instance, "async_get_commit_future", return_value=gate):
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            await asyncio.sleep(0)  # prime task blocks on the held flush
+
+            # Dip invalid then valid again while loading: the run broke.
+            hass.states.async_set(entity_id, STATE_ON, {"test_attr": False})
+            await asyncio.sleep(0)
+            hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+            await asyncio.sleep(0)
+
+            gate.set_result(None)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        # Stale history was discarded; the anchor is the post-dip time (now), so
+        # the 5s `for:` is not yet met.
+        assert test.async_check() is False
+
+
+def _read_attr_history(
+    hass: HomeAssistant, start_time: datetime, entity_id: str
+) -> dict[str, list[State | dict[str, Any]]]:
+    """Read history the way condition priming does."""
+    return history.get_significant_states(
+        hass,
+        start_time,
+        entity_ids=[entity_id],
+        include_start_time_state=True,
+        significant_changes_only=False,
+        minimal_response=False,
+    )
+
+
+async def test_state_condition_attr_duration_overlapping_loads_latest_wins(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """When loads for an entity overlap, only the most recent one applies.
+
+    The entity leaves the target and comes back while its history loads. Its run
+    breaks while it is not tracked, which the first load's history predates, so
+    only the second load's result is accurate.
+    """
+    label_reg = lr.async_get(hass)
+    label = label_reg.async_create("Overlapping Loads")
+    entity_reg = er.async_get(hass)
+    entry = entity_reg.async_get_or_create(
+        domain="test", platform="test", unique_id="overlapping_loads"
+    )
+    entity_id = entry.entity_id
+    instance = get_instance(hass)
+
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        # Valid since t=0.
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+        stale_history = await instance.async_add_executor_job(
+            _read_attr_history, hass, start - timedelta(minutes=1), entity_id
+        )
+
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_attr_state_condition_with_target(
+            hass,
+            target={TargetKey.LABEL_ID: label.label_id},
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+        real_query = history.get_significant_states
+        stale_reads = 1
+
+        def _read(*args: Any, **kwargs: Any) -> Any:
+            # The first load's read predates the dip.
+            nonlocal stale_reads
+            if not stale_reads:
+                return real_query(*args, **kwargs)
+            stale_reads -= 1
+            return stale_history
+
+        gate: asyncio.Future[None] = hass.loop.create_future()
+        with (
+            patch.object(instance, "async_get_commit_future", return_value=gate),
+            patch(
+                "homeassistant.components.recorder.history.get_significant_states",
+                side_effect=_read,
+            ),
+        ):
+            # The first load blocks on the held flush.
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            await hass.async_block_till_done()
+
+            # Untracked, the entity is invalid at t=11 and valid again at t=12.
+            entity_reg.async_update_entity(entity_id, labels=set())
+            await hass.async_block_till_done()
+            freezer.move_to(start + timedelta(seconds=11))
+            hass.states.async_set(entity_id, STATE_ON, {"test_attr": False})
+            freezer.move_to(start + timedelta(seconds=12))
+            hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+            await hass.async_block_till_done()
+            await async_wait_recording_done(hass)
+
+            # Tracked again: a second load starts while the first is in flight.
+            entity_reg.async_update_entity(entity_id, labels={label.label_id})
+            await hass.async_block_till_done()
+
+            gate.set_result(None)
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+        # Valid only since t=12, not since t=0 as the first load's history says.
+        freezer.move_to(start + timedelta(seconds=15))
+        assert test.async_check() is False
+
+
+async def test_state_condition_attr_duration_history_flushes_before_query(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Pending recorder writes are flushed before the history query.
+
+    `get_significant_states` only sees committed rows. A state change that
+    already happened but is still queued in the recorder would be missed by
+    both the query and the live listener (which only sees changes after it
+    subscribes), so the queue must be flushed before querying.
+    """
+    entity_id = "test.entity_1"
+    hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+    await hass.async_block_till_done()
+
+    call_order: list[str] = []
+    instance = get_instance(hass)
+    real_commit_future = instance.async_get_commit_future
+    real_query = history.get_significant_states
+
+    def _spy_commit_future() -> Any:
+        call_order.append("flush")
+        return real_commit_future()
+
+    def _spy_query(*args: Any, **kwargs: Any) -> Any:
+        call_order.append("query")
+        return real_query(*args, **kwargs)
+
+    with (
+        patch.object(instance, "async_get_commit_future", _spy_commit_future),
+        patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            _spy_query,
+        ),
+    ):
+        await _setup_attr_state_condition(
+            hass,
+            entity_ids=entity_id,
+            states={True},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+    assert call_order == ["flush", "query"]
+
+
+@pytest.mark.parametrize(
+    ("previous_history", "queued_steps", "expected"),
+    [
+        # Valid since t=0; the main-state change at t=8 keeps the attribute valid.
+        pytest.param(
+            False,
+            [(0, STATE_ON, True), (8, STATE_OFF, True)],
+            True,
+            id="no_previous_history",
+        ),
+        # Valid in the previous run; the live anchor alone (t=8) would not be met.
+        pytest.param(True, [(8, STATE_ON, True)], True, id="previous_history"),
+        # The run broke at t=6; only the queued changes show that.
+        pytest.param(
+            True,
+            [(4, STATE_ON, True), (6, STATE_ON, False), (7, STATE_ON, True)],
+            False,
+            id="queued_dip",
+        ),
+        # A removal also breaks the run.
+        pytest.param(
+            True,
+            [(4, STATE_ON, True), (6, None, None), (7, STATE_ON, True)],
+            False,
+            id="queued_removal",
+        ),
+    ],
+)
+async def test_state_condition_attr_duration_primes_before_recorder_started(
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    hass: HomeAssistant,
+    previous_history: bool,
+    queued_steps: list[tuple[int, str | None, bool | None]],
+    expected: bool,
+) -> None:
+    """Priming at startup does not wait for the recorder to process its queue.
+
+    The recorder only processes its queue once Home Assistant has started, so
+    waiting for a flush during setup would block condition setup — and with it
+    startup — until the priming timeout. Instead the committed history is read
+    without a flush, and the state changes still queued in the recorder are taken
+    from its index of them, so the history is complete without waiting.
+    """
+    instance = await _async_setup_recorder_not_started(
+        hass, async_setup_recorder_instance
+    )
+
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    committed = (
+        _previous_run_history(entity_id, start - timedelta(seconds=100))
+        if previous_history
+        else {}
+    )
+    with freeze_time(start) as freezer:
+        for seconds, state, attr in queued_steps:
+            freezer.move_to(start + timedelta(seconds=seconds))
+            if state is None:
+                hass.states.async_remove(entity_id)
+            else:
+                hass.states.async_set(entity_id, state, {"test_attr": attr})
+        await hass.async_block_till_done()
+
+        freezer.move_to(start + timedelta(seconds=10))
+        with (
+            patch.object(
+                instance,
+                "async_get_commit_future",
+                side_effect=AssertionError("flushed before the recorder was ready"),
+            ),
+            patch(
+                "homeassistant.components.recorder.history.get_significant_states",
+                return_value=committed,
+            ),
+        ):
+            test = await _setup_attr_state_condition(
+                hass,
+                entity_ids=entity_id,
+                states={True},
+                condition_options={CONF_FOR: {"seconds": 5}},
+            )
+
+        assert test.async_check() is expected
+
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            return_value={},
+        ) as get_significant_states:
+            hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+            await async_wait_recording_done(hass)
+            await hass.async_block_till_done(wait_background_tasks=True)
+        assert instance.async_recorder_ready.is_set()
+        # The history was complete, so it is not primed again.
+        get_significant_states.assert_not_called()
+        assert test.async_check() is expected
+
+
+async def _async_setup_recorder_not_started(
+    hass: HomeAssistant, async_setup_recorder_instance: RecorderInstanceGenerator
+) -> Recorder:
+    """Set up the recorder as during startup: it does not process its queue."""
+    hass.set_state(CoreState.not_running)
+    recorder_helper.async_initialize_recorder(hass)
+    hass.async_create_task(async_setup_recorder_instance(hass))
+    await async_wait_recorder(hass)
+    instance = get_instance(hass)
+    await instance.async_db_ready
+    assert not instance.async_recorder_ready.is_set()
+    return instance
+
+
+def _previous_run_history(entity_id: str, when: datetime) -> dict[str, list[State]]:
+    """Return history committed in a previous run: in the database, not queued."""
+    return {
+        entity_id: [
+            State(
+                entity_id,
+                STATE_ON,
+                {"test_attr": True},
+                last_changed=when,
+                last_reported=when,
+                last_updated=when,
+            )
+        ]
+    }
+
+
+async def test_state_condition_attr_duration_recorder_ready_during_read(
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    hass: HomeAssistant,
+) -> None:
+    """The queued changes are taken from the index even if it is dropped mid-read.
+
+    The recorder drops its index of queued changes once it is ready. Priming
+    snapshots the index before reading, so a read the recorder becomes ready
+    during still sees the changes that were queued, here a dip.
+    """
+    instance = await _async_setup_recorder_not_started(
+        hass, async_setup_recorder_instance
+    )
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    committed = _previous_run_history(entity_id, start - timedelta(seconds=100))
+    read_started = threading.Event()
+    release_read = threading.Event()
+
+    def _read(*args: Any, **kwargs: Any) -> dict[str, list[State]]:
+        read_started.set()
+        release_read.wait(10)
+        return committed
+
+    with freeze_time(start) as freezer:
+        # The run broke at t=6.
+        for seconds, attr in ((4, True), (6, False), (7, True)):
+            freezer.move_to(start + timedelta(seconds=seconds))
+            hass.states.async_set(entity_id, STATE_ON, {"test_attr": attr})
+        await hass.async_block_till_done()
+
+        freezer.move_to(start + timedelta(seconds=10))
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            side_effect=_read,
+        ):
+            setup = hass.async_create_task(
+                _setup_attr_state_condition(
+                    hass,
+                    entity_ids=entity_id,
+                    states={True},
+                    condition_options={CONF_FOR: {"seconds": 5}},
+                )
+            )
+            assert await hass.async_add_executor_job(read_started.wait, 10)
+            hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+            await instance.async_recorder_ready.wait()
+            assert instance.async_get_queued_states([entity_id]) is None
+            release_read.set()
+            test = await setup
+
+        # Valid only since t=7, so the 5s `for:` is not met.
+        assert test.async_check() is False
+
+
+async def test_state_condition_attr_duration_read_overlaps_queued_states(
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    hass: HomeAssistant,
+) -> None:
+    """Rows the read returns that overlap the queued states are left out.
+
+    If the recorder commits queued changes before the read, the read returns
+    them too, after the state at the start of the window, which is stamped at
+    the window start. The queued states hold the run since before then, so the
+    read's rows must not cut it short.
+    """
+    instance = await _async_setup_recorder_not_started(
+        hass, async_setup_recorder_instance
+    )
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        # Valid since t=0h; an unrelated attribute change at t=8h keeps it valid.
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True})
+        freezer.move_to(start + timedelta(hours=8))
+        hass.states.async_set(entity_id, STATE_ON, {"test_attr": True, "other": 1})
+        await hass.async_block_till_done()
+
+        # The lookback is capped at 6h, so the window starts at t=3h.
+        window_start = start + timedelta(hours=3)
+        changed = start + timedelta(hours=8)
+        committed = {
+            entity_id: [
+                State(
+                    entity_id,
+                    STATE_ON,
+                    {"test_attr": True},
+                    last_changed=window_start,
+                    last_reported=window_start,
+                    last_updated=window_start,
+                ),
+                State(
+                    entity_id,
+                    STATE_ON,
+                    {"test_attr": True, "other": 1},
+                    last_changed=changed,
+                    last_reported=changed,
+                    last_updated=changed,
+                ),
+            ]
+        }
+
+        freezer.move_to(start + timedelta(hours=9))
+        assert instance.async_get_queued_states([entity_id]) is not None
+        with patch(
+            "homeassistant.components.recorder.history.get_significant_states",
+            return_value=committed,
+        ):
+            test = await _setup_attr_state_condition(
+                hass,
+                entity_ids=entity_id,
+                states={True},
+                condition_options={CONF_FOR: {"hours": 8}},
+            )
+
+        # Valid since t=0h, so the 8h `for:` is met.
+        assert test.async_check() is True
+
+
+async def test_async_setup_creates_history_priming_manager(
+    hass: HomeAssistant,
+) -> None:
+    """The priming manager is created during condition setup, not on demand."""
+    # condition.async_setup runs as part of the test hass fixture.
+    assert isinstance(hass.data[DATA_HISTORY_PRIMING_MANAGER], HistoryPrimingManager)
+
+
+async def test_history_priming_manager_serializes_queries(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """Queries run one at a time even when many conditions prime together."""
+    manager = HistoryPrimingManager(hass)
+    instance = get_instance(hass)
+
+    running = 0
+    max_running = 0
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def _job(_recorder: Recorder) -> str:
+        nonlocal running, max_running
+        running += 1
+        max_running = max(max_running, running)
+        started.set()
+        await release.wait()
+        running -= 1
+        return "ok"
+
+    # No pending commit, so flushing is instant and only query serialization
+    # is exercised.
+    with patch.object(instance, "async_get_commit_future", return_value=None):
+        tasks = [
+            asyncio.create_task(manager.async_prime(_job, flush=True)) for _ in range(5)
+        ]
+        # The first job holds the query lock; the rest must queue behind it.
+        await started.wait()
+        await asyncio.sleep(0)
+        assert running == 1
+        release.set()
+        results = await asyncio.gather(*tasks)
+
+    assert results == ["ok"] * 5
+    assert max_running == 1
+
+
+async def _advance_until(predicate: Callable[[], bool]) -> None:
+    """Pump the event loop until predicate holds, failing if it never does.
+
+    Avoids coupling tests to an exact number of internal await hops while still
+    failing cleanly rather than hanging on a regression.
+    """
+    for _ in range(1000):
+        if predicate():
+            return
+        await asyncio.sleep(0)
+    pytest.fail("condition was not reached")
+
+
+async def test_history_priming_manager_does_not_ride_in_flight_flush(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A priming never rides a flush that began before it arrived (the lobby).
+
+    The flush commits changes still queued in the recorder so the history read
+    sees them. A condition that started tracking after an in-flight flush began
+    could miss its own just-queued change if it rode that flush, so it waits the
+    flush out and a fresh one is performed for it. Without the lobby step this
+    test fails: the late arrivals would ride the first flush (it would stay at
+    one flush total) instead of sharing a second, fresh one.
+    """
+    manager = HistoryPrimingManager(hass)
+    instance = get_instance(hass)
+
+    flush_futures: list[asyncio.Future[None]] = []
+
+    def _spy_commit_future() -> asyncio.Future[None]:
+        fut = hass.loop.create_future()
+        flush_futures.append(fut)
+        return fut
+
+    async def _job(_recorder: Recorder) -> str:
+        return "done"
+
+    with patch.object(instance, "async_get_commit_future", _spy_commit_future):
+        # C0 claims the flush and is mid-flush (its commit future is pending).
+        c0 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        await _advance_until(lambda: len(flush_futures) == 1)
+
+        # Two conditions arrive while C0's flush runs; they must not ride it.
+        c1 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        c2 = asyncio.create_task(manager.async_prime(_job, flush=True))
+
+        # C0's flush completes; C1 then performs a fresh flush and C2 rides it.
+        flush_futures[0].set_result(None)
+        assert await c0 == "done"
+        await _advance_until(lambda: len(flush_futures) == 2)
+
+        flush_futures[1].set_result(None)
+        assert await asyncio.gather(c1, c2) == ["done", "done"]
+        # One fresh flush shared by C1 and C2, not one each (and not C0's stale
+        # one): C1 flushed, C2 rode it.
+        assert len(flush_futures) == 2
+
+
+async def test_history_priming_manager_retries_after_cancelled_flush(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A rider re-flushes when the flush it rode was cancelled before completing.
+
+    If the condition performing a generation's shared flush is cancelled by its
+    timeout while awaiting the commit, the riders must not read against the
+    unflushed queue — they perform a fresh flush instead. Without that retry this
+    test fails: the rider would proceed on the cancelled flush and never make a
+    second one.
+    """
+    manager = HistoryPrimingManager(hass)
+    instance = get_instance(hass)
+
+    flush_futures: list[asyncio.Future[None]] = []
+
+    def _spy_commit_future() -> asyncio.Future[None]:
+        fut = hass.loop.create_future()
+        flush_futures.append(fut)
+        return fut
+
+    async def _job(_recorder: Recorder) -> str:
+        return "done"
+
+    with patch.object(instance, "async_get_commit_future", _spy_commit_future):
+        # C0 takes the lobby so c1 and c2 form one generation behind it.
+        c0 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        await _advance_until(lambda: len(flush_futures) == 1)
+        c1 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        c2 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        flush_futures[0].set_result(None)
+        assert await c0 == "done"
+
+        # c1 performs the generation's flush (the second one) and c2 rides it.
+        await _advance_until(lambda: len(flush_futures) == 2)
+
+        # c1 is cancelled mid-flush, as its timeout would do. c2 must then run
+        # its own fresh flush rather than ride c1's cancelled one.
+        c1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await c1
+        await _advance_until(lambda: len(flush_futures) == 3)
+
+        flush_futures[2].set_result(None)
+        assert await c2 == "done"
+
+
+async def test_history_priming_manager_cancelled_lobby_waiter(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A priming cancelled while waiting in the lobby doesn't wedge later ones.
+
+    A condition whose timeout fires while it waits for an in-flight flush is
+    cancelled. That must leave the manager able to flush for the next priming.
+    """
+    manager = HistoryPrimingManager(hass)
+    instance = get_instance(hass)
+
+    flush_futures: list[asyncio.Future[None]] = []
+
+    def _spy_commit_future() -> asyncio.Future[None]:
+        fut = hass.loop.create_future()
+        flush_futures.append(fut)
+        return fut
+
+    async def _job(_recorder: Recorder) -> str:
+        return "done"
+
+    with patch.object(instance, "async_get_commit_future", _spy_commit_future):
+        c0 = asyncio.create_task(manager.async_prime(_job, flush=True))
+        await _advance_until(lambda: len(flush_futures) == 1)
+        # A second priming parks in the lobby (reached in one step, as its lock
+        # acquire is uncontended), then its timeout cancels it.
+        waiter = asyncio.create_task(manager.async_prime(_job, flush=True))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+        # C0 finishes; a later priming still flushes and completes normally.
+        flush_futures[0].set_result(None)
+        assert await c0 == "done"
+        later = asyncio.create_task(manager.async_prime(_job, flush=True))
+        await _advance_until(lambda: len(flush_futures) == 2)
+        flush_futures[1].set_result(None)
+        assert await later == "done"
+
+
+async def test_state_condition_multi_state_duration_uses_history(
+    recorder_mock: Recorder, hass: HomeAssistant
+) -> None:
+    """A multi-state condition reads history to anchor across in-set toggles.
+
+    A transition within the valid set (here ON->OFF) bumps `last_changed` even
+    though the condition stays valid, so `last_changed` alone is too
+    conservative; history finds the true start of the run.
+    """
+    entity_id = "test.entity_1"
+    start = dt_util.utcnow()
+    with freeze_time(start) as freezer:
+        hass.states.async_set(entity_id, STATE_ON)
+        await hass.async_block_till_done()
+        # Toggle within the valid set: still valid, but last_changed jumps to t=8.
+        freezer.move_to(start + timedelta(seconds=8))
+        hass.states.async_set(entity_id, STATE_OFF)
+        await hass.async_block_till_done()
+        await async_wait_recording_done(hass)
+
+        freezer.move_to(start + timedelta(seconds=10))
+        test = await _setup_state_condition(
+            hass,
+            states={STATE_ON, STATE_OFF},
+            target_config={TargetKey.ENTITY_ID: [entity_id]},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+        # Valid (ON or OFF) for 10s. last_changed alone (t=8) would report not
+        # met; history anchors to the start of the run, so the 5s `for:` is met.
+        assert test.async_check() is True
+
+
+async def test_state_condition_single_state_duration_skips_history(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A single-state condition uses last_changed directly and reads no history.
+
+    `_needs_duration_tracking` is False for single-state, no-value_source
+    conditions, so setup never sets up tracking or queries the recorder.
+    """
+    hass.states.async_set("test.entity_1", STATE_ON)
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.components.recorder.history.get_significant_states",
+        return_value={},
+    ) as mock_history:
+        test = await _setup_state_condition(
+            hass,
+            states=STATE_ON,
+            target_config={TargetKey.ENTITY_ID: ["test.entity_1"]},
+            condition_options={CONF_FOR: {"seconds": 5}},
+        )
+
+    mock_history.assert_not_called()
+
+    # The anchor comes straight from state.last_changed, so the duration is met.
+    freezer.tick(timedelta(seconds=6))
     assert test.async_check() is True
 
 
@@ -5384,7 +7241,7 @@ async def test_state_condition_state_valid_since_anchors_duration(
 
     config: dict[str, Any] = {
         CONF_CONDITION: "test",
-        CONF_TARGET: {CONF_ENTITY_ID: "test.entity_1"},
+        CONF_TARGET: {TargetKey.ENTITY_ID: "test.entity_1"},
         CONF_OPTIONS: {CONF_FOR: {"seconds": 5}},
     }
     config = await async_validate_condition_config(hass, config)
@@ -5414,7 +7271,7 @@ async def test_state_condition_primary_entities_only(
 
     test = await _setup_state_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         states=STATE_ON,
         condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
         primary_entities_only=primary_entities_only,
@@ -5449,7 +7306,7 @@ async def test_numerical_condition_primary_entities_only(
 
     test = await _setup_numerical_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         condition_options={
             "threshold": {"type": "above", "value": {"number": 50}},
             ATTR_BEHAVIOR: BEHAVIOR_ALL,
@@ -5493,7 +7350,7 @@ async def test_state_condition_primary_entities_only_with_duration(
 
     test = await _setup_state_condition(
         hass,
-        target_config={ATTR_AREA_ID: area_id},
+        target_config={TargetKey.AREA_ID: area_id},
         states={True},
         domain_specs={"test": DomainSpec(value_source="test_attr")},
         condition_options={
@@ -5520,6 +7377,134 @@ async def test_state_condition_primary_entities_only_with_duration(
     # has also been matching for >= 5s → True regardless of flag.
     freezer.tick(timedelta(seconds=3))
     assert test.async_check() is True
+
+
+async def test_condition_target_exclude_only_invalid(hass: HomeAssistant) -> None:
+    """Test a condition target consisting of only an exclude block is rejected."""
+
+    class MockCondition(Condition):
+        """Mock condition."""
+
+        @classmethod
+        async def async_validate_config(
+            cls, hass: HomeAssistant, config: ConfigType
+        ) -> ConfigType:
+            """Validate config."""
+            return config
+
+        def _async_check(self, **kwargs) -> bool:
+            """Check the condition."""
+            return True
+
+    async def async_get_conditions(hass: HomeAssistant) -> dict[str, type[Condition]]:
+        return {"_": MockCondition}
+
+    mock_integration(hass, MockModule("test"))
+    mock_platform(
+        hass, "test.condition", Mock(async_get_conditions=async_get_conditions)
+    )
+
+    with pytest.raises(
+        probatio.Invalid, match="an exclude block requires a target to exclude from"
+    ):
+        await async_validate_condition_config(
+            hass,
+            {
+                CONF_CONDITION: "test",
+                CONF_TARGET: {CONF_EXCLUDE: {TargetKey.ENTITY_ID: "test.excluded"}},
+            },
+        )
+
+
+_INCLUDED_ENTITY_ID = "test.included"
+_EXCLUDED_ENTITY_ID = "test.excluded"
+
+
+@pytest.mark.parametrize(
+    "exclude",
+    [
+        pytest.param({TargetKey.ENTITY_ID: _EXCLUDED_ENTITY_ID}, id="exclude_entity"),
+        pytest.param({TargetKey.LABEL_ID: "excluded"}, id="exclude_label"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("behavior", "included_state", "excluded_state", "expected"),
+    [
+        pytest.param(BEHAVIOR_ALL, STATE_ON, STATE_OFF, True, id="all"),
+        pytest.param(BEHAVIOR_ANY, STATE_OFF, STATE_ON, False, id="any"),
+    ],
+)
+async def test_state_condition_target_exclude(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+    exclude: dict[str, str],
+    behavior: str,
+    included_state: str,
+    excluded_state: str,
+    expected: bool,
+) -> None:
+    """Test entities matched by the exclude block are ignored by the condition."""
+    label = label_registry.async_create("Targeted")
+    excluded_label = label_registry.async_create("Excluded")
+    for object_id, labels in (
+        ("included", {label.label_id}),
+        ("excluded", {label.label_id, excluded_label.label_id}),
+    ):
+        entry = entity_registry.async_get_or_create(
+            "test", "test", object_id, suggested_object_id=object_id
+        )
+        entity_registry.async_update_entity(entry.entity_id, labels=labels)
+
+    test = await _setup_state_condition(
+        hass,
+        target_config={TargetKey.LABEL_ID: label.label_id, CONF_EXCLUDE: exclude},
+        states=STATE_ON,
+        condition_options={ATTR_BEHAVIOR: behavior},
+    )
+
+    hass.states.async_set(_INCLUDED_ENTITY_ID, included_state)
+    hass.states.async_set(_EXCLUDED_ENTITY_ID, excluded_state)
+    await hass.async_block_till_done()
+    assert test.async_check() is expected
+
+
+async def test_state_condition_target_exclude_registry_update(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    label_registry: lr.LabelRegistry,
+) -> None:
+    """Test a registry change of the excluded entities is taken into account."""
+    excluded_label = label_registry.async_create("Excluded")
+    for object_id in ("included", "excluded"):
+        entity_registry.async_get_or_create(
+            "test", "test", object_id, suggested_object_id=object_id
+        )
+
+    test = await _setup_state_condition(
+        hass,
+        target_config={
+            TargetKey.ENTITY_ID: [_INCLUDED_ENTITY_ID, _EXCLUDED_ENTITY_ID],
+            CONF_EXCLUDE: {TargetKey.LABEL_ID: excluded_label.label_id},
+        },
+        states=STATE_ON,
+        condition_options={ATTR_BEHAVIOR: BEHAVIOR_ALL},
+    )
+
+    hass.states.async_set(_INCLUDED_ENTITY_ID, STATE_ON)
+    hass.states.async_set(_EXCLUDED_ENTITY_ID, STATE_OFF)
+    await hass.async_block_till_done()
+    assert test.async_check() is False
+
+    entity_registry.async_update_entity(
+        _EXCLUDED_ENTITY_ID, labels={excluded_label.label_id}
+    )
+    await hass.async_block_till_done()
+    assert test.async_check() is True
+
+    entity_registry.async_update_entity(_EXCLUDED_ENTITY_ID, labels=set())
+    await hass.async_block_till_done()
+    assert test.async_check() is False
 
 
 async def test_async_from_config_calls_async_setup_on_checker(
@@ -5625,3 +7610,610 @@ async def test_async_unload_invokes_async_unload_hook(
 
     unload_hook.assert_called_once()
     assert checker._unloaded is True
+
+
+async def test_state_condition_empty_state_value(hass: HomeAssistant) -> None:
+    """Test that async_from_config does not raise an error for an empty state value."""
+    hass.states.async_set("sensor.temperature", "100")
+
+    config = {
+        "condition": "state",
+        "entity_id": "sensor.temperature",
+        "state": [],
+    }
+    config = cv.CONDITION_SCHEMA(config)
+    config = await condition.async_validate_condition_config(hass, config)
+    test = await condition.async_from_config(hass, config)
+    assert not test.async_check()
+
+
+def _make_condition(
+    hass: HomeAssistant, domain_specs: Mapping[str, DomainSpec]
+) -> EntityConditionBase:
+    """Create a minimal EntityConditionBase subclass with the given domain specs."""
+
+    class _SimpleCondition(EntityConditionBase):
+        """Minimal concrete condition for testing entity_filter."""
+
+        _domain_specs = domain_specs
+
+        def is_valid_state(self, entity_state: State) -> bool:
+            """Accept any state."""
+            return True
+
+    config = ConditionConfig(
+        target={TargetKey.ENTITY_ID: []}, options={ATTR_BEHAVIOR: BEHAVIOR_ANY}
+    )
+    return _SimpleCondition(hass, config)
+
+
+async def test_condition_entity_filter_by_domain_only(hass: HomeAssistant) -> None:
+    """Test entity_filter includes entities matching domain, excludes others."""
+    cond = _make_condition(hass, {"sensor": DomainSpec(), "switch": DomainSpec()})
+
+    entities = {
+        "sensor.temp",
+        "sensor.humidity",
+        "switch.light",
+        "light.bedroom",
+        "cover.garage",
+    }
+    result = cond.entity_filter(entities)
+    assert result == {"sensor.temp", "sensor.humidity", "switch.light"}
+
+
+async def test_condition_entity_filter_by_device_class(hass: HomeAssistant) -> None:
+    """Test entity_filter filters by device_class when specified."""
+    cond = _make_condition(hass, {"sensor": DomainSpec(device_class="humidity")})
+
+    hass.states.async_set(
+        "sensor.humidity_1", "50", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature_1", "22", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
+    )
+    hass.states.async_set("sensor.no_class", "10", {})
+
+    entities = {"sensor.humidity_1", "sensor.temperature_1", "sensor.no_class"}
+    result = cond.entity_filter(entities)
+    assert result == {"sensor.humidity_1"}
+
+
+async def test_condition_entity_filter_device_class_unknown_entity(
+    hass: HomeAssistant,
+) -> None:
+    """Test entity_filter excludes entities not in state machine or registry."""
+    cond = _make_condition(hass, {"sensor": DomainSpec(device_class="humidity")})
+
+    entities = {"sensor.nonexistent"}
+    result = cond.entity_filter(entities)
+    assert result == set()
+
+
+async def test_condition_entity_filter_multiple_domains_with_device_class(
+    hass: HomeAssistant,
+) -> None:
+    """Test entity_filter with multiple domains, some with device_class filtering."""
+    cond = _make_condition(
+        hass,
+        {
+            "climate": DomainSpec(value_source="current_humidity"),
+            "sensor": DomainSpec(device_class="humidity"),
+            "weather": DomainSpec(value_source="humidity"),
+        },
+    )
+
+    hass.states.async_set(
+        "sensor.humidity", "60", {EntityStateAttribute.DEVICE_CLASS: "humidity"}
+    )
+    hass.states.async_set(
+        "sensor.temperature", "20", {EntityStateAttribute.DEVICE_CLASS: "temperature"}
+    )
+    hass.states.async_set("climate.hvac", "heat", {})
+    hass.states.async_set("weather.home", "sunny", {})
+    hass.states.async_set("light.bedroom", "on", {})
+
+    entities = {
+        "sensor.humidity",
+        "sensor.temperature",
+        "climate.hvac",
+        "weather.home",
+        "light.bedroom",
+    }
+    result = cond.entity_filter(entities)
+    # sensor.temperature excluded (wrong device_class), light.bedroom excluded
+    # (no matching domain).
+    assert result == {"sensor.humidity", "climate.hvac", "weather.home"}
+
+
+async def test_condition_entity_filter_no_device_class_means_match_all_in_domain(
+    hass: HomeAssistant,
+) -> None:
+    """Test that DomainSpec without device_class matches all entities in the domain."""
+    cond = _make_condition(hass, {"cover": DomainSpec()})
+
+    hass.states.async_set(
+        "cover.door", "open", {EntityStateAttribute.DEVICE_CLASS: "door"}
+    )
+    hass.states.async_set(
+        "cover.garage", "closed", {EntityStateAttribute.DEVICE_CLASS: "garage"}
+    )
+    hass.states.async_set("cover.plain", "open", {})
+
+    entities = {"cover.door", "cover.garage", "cover.plain"}
+    result = cond.entity_filter(entities)
+    assert result == entities
+
+
+_STATE_CONDITION = {"condition": "state", "entity_id": "light.kitchen", "state": "on"}
+_TEMPLATE_CONDITION = {"condition": "template", "value_template": "{{ true }}"}
+
+
+@pytest.mark.parametrize(
+    ("config", "needs_polling"),
+    [
+        pytest.param(_STATE_CONDITION, False, id="state"),
+        pytest.param({**_STATE_CONDITION, "for": {"seconds": 5}}, True, id="state_for"),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "entity_id": "sensor.temperature",
+                "above": 20,
+            },
+            False,
+            id="numeric_state",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "entity_id": "sensor.temperature",
+                "above": 20,
+                "value_template": "{{ state.attributes.value }}",
+            },
+            True,
+            id="numeric_state_template",
+        ),
+        pytest.param(_TEMPLATE_CONDITION, True, id="template"),
+        pytest.param(
+            {**_TEMPLATE_CONDITION, "enabled": False}, False, id="disabled_template"
+        ),
+        pytest.param(
+            {"condition": "and", "conditions": [_STATE_CONDITION, _STATE_CONDITION]},
+            False,
+            id="and",
+        ),
+        pytest.param(
+            {"condition": "or", "conditions": [_STATE_CONDITION, _TEMPLATE_CONDITION]},
+            True,
+            id="or_with_template",
+        ),
+        pytest.param(
+            {"condition": "light.is_on", "target": {"entity_id": "light.kitchen"}},
+            False,
+            id="entity_condition",
+        ),
+        pytest.param(
+            {
+                "condition": "light.is_on",
+                "target": {"entity_id": "light.kitchen"},
+                "options": {"for": {"seconds": 5}},
+            },
+            True,
+            id="entity_condition_for",
+        ),
+    ],
+)
+async def test_needs_polling(
+    hass: HomeAssistant, config: dict[str, Any], needs_polling: bool
+) -> None:
+    """Test which conditions can change without a reported state change."""
+    config = await async_validate_condition_config(hass, cv.CONDITION_SCHEMA(config))
+    test = await condition.async_from_config(hass, config)
+
+    assert test.needs_polling is needs_polling
+
+
+@pytest.mark.parametrize(
+    ("config", "entity_id"),
+    [
+        pytest.param(
+            {"condition": "state", "entity_id": "counter.value", "state": "10"},
+            "counter.value",
+            id="state",
+        ),
+        pytest.param(
+            {
+                "condition": "state",
+                "entity_id": "counter.value",
+                "state": "input_number.threshold",
+            },
+            "input_number.threshold",
+            id="state_entity",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "entity_id": "counter.value",
+                "above": "input_number.threshold",
+            },
+            "input_number.threshold",
+            id="numeric_state_above",
+        ),
+        pytest.param(
+            {
+                "condition": "numeric_state",
+                "entity_id": "counter.value",
+                "below": "input_number.threshold",
+            },
+            "input_number.threshold",
+            id="numeric_state_below",
+        ),
+        pytest.param(
+            {
+                "condition": "not",
+                "conditions": [
+                    {"condition": "state", "entity_id": "counter.value", "state": "10"}
+                ],
+            },
+            "counter.value",
+            id="not",
+        ),
+        pytest.param(
+            {
+                "condition": "counter.is_value",
+                "target": {"entity_id": "counter.value"},
+                "options": {"threshold": {"type": "above", "value": {"number": 5}}},
+            },
+            "counter.value",
+            id="entity_condition",
+        ),
+        pytest.param(
+            {
+                "condition": "counter.is_value",
+                "target": {"entity_id": "counter.value"},
+                "options": {
+                    "threshold": {
+                        "type": "above",
+                        "value": {"entity": "input_number.threshold"},
+                    }
+                },
+            },
+            "input_number.threshold",
+            id="threshold_entity",
+        ),
+        pytest.param(
+            {
+                "condition": "counter.is_value",
+                "target": {"entity_id": "counter.value"},
+                "options": {
+                    "threshold": {
+                        "type": "between",
+                        "value_min": {"entity": "input_number.threshold"},
+                        "value_max": {"number": 50},
+                    }
+                },
+            },
+            "input_number.threshold",
+            id="threshold_entity_min",
+        ),
+        pytest.param(
+            {
+                "condition": "counter.is_value",
+                "target": {"entity_id": "counter.value"},
+                "options": {
+                    "threshold": {
+                        "type": "between",
+                        "value_min": {"number": 0},
+                        "value_max": {"entity": "input_number.threshold"},
+                    }
+                },
+            },
+            "input_number.threshold",
+            id="threshold_entity_max",
+        ),
+    ],
+)
+async def test_track_changes(
+    hass: HomeAssistant, config: dict[str, Any], entity_id: str
+) -> None:
+    """Test a state change of an entity the condition depends on is reported."""
+    config = await async_validate_condition_config(hass, cv.CONDITION_SCHEMA(config))
+    test = await condition.async_from_config(hass, config)
+    action = Mock()
+    unsub = await test.async_track_changes(action)
+
+    hass.states.async_set("sensor.unrelated", "on")
+    action.assert_not_called()
+
+    hass.states.async_set(entity_id, "15")
+    action.assert_called_once()
+
+    unsub()
+    hass.states.async_set(entity_id, "20")
+    action.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("target", "registry_listeners"),
+    [
+        pytest.param(
+            {"entity_id": ["light.kitchen", "sensor.kitchen"]}, 0, id="entity"
+        ),
+        pytest.param({"area_id": "kitchen"}, 1, id="area"),
+    ],
+)
+async def test_track_changes_target(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    target: dict[str, Any],
+    registry_listeners: int,
+) -> None:
+    """Test only targeted entities the condition can evaluate are tracked."""
+    area = area_registry.async_create("Kitchen")
+    light = entity_registry.async_get_or_create(
+        "light", "test", "kitchen", suggested_object_id="kitchen"
+    )
+    sensor = entity_registry.async_get_or_create(
+        "sensor", "test", "kitchen", suggested_object_id="kitchen"
+    )
+    entity_registry.async_update_entity(light.entity_id, area_id=area.id)
+    entity_registry.async_update_entity(sensor.entity_id, area_id=area.id)
+    init_count = hass.bus.async_listeners()[er.EVENT_ENTITY_REGISTRY_UPDATED]
+    config = await async_validate_condition_config(
+        hass, cv.CONDITION_SCHEMA({"condition": "light.is_on", "target": target})
+    )
+    test = await condition.async_from_config(hass, config)
+    action = Mock()
+    unsub = await test.async_track_changes(action)
+
+    assert (
+        hass.bus.async_listeners()[er.EVENT_ENTITY_REGISTRY_UPDATED]
+        == init_count + registry_listeners
+    )
+
+    hass.states.async_set(sensor.entity_id, "20")
+    action.assert_not_called()
+
+    hass.states.async_set(light.entity_id, "on")
+    action.assert_called_once()
+
+    unsub()
+    assert hass.bus.async_listeners()[er.EVENT_ENTITY_REGISTRY_UPDATED] == init_count
+
+
+async def test_track_changes_target_registry_update(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a change of the entities in the target is reported."""
+    area = area_registry.async_create("Kitchen")
+    kitchen = entity_registry.async_get_or_create(
+        "light", "test", "kitchen", suggested_object_id="kitchen"
+    )
+    hallway = entity_registry.async_get_or_create(
+        "light", "test", "hallway", suggested_object_id="hallway"
+    )
+    entity_registry.async_update_entity(kitchen.entity_id, area_id=area.id)
+    config = await async_validate_condition_config(
+        hass,
+        cv.CONDITION_SCHEMA(
+            {"condition": "light.is_on", "target": {"area_id": area.id}}
+        ),
+    )
+    test = await condition.async_from_config(hass, config)
+    action = Mock()
+    unsub = await test.async_track_changes(action)
+    action.assert_not_called()
+
+    entity_registry.async_update_entity(hallway.entity_id, area_id=area.id)
+    await hass.async_block_till_done()
+    action.assert_called_once()
+
+    unsub()
+
+
+def _add_night_label(hass: HomeAssistant, entity_id: str) -> None:
+    er.async_get(hass).async_update_entity(entity_id, labels={"night"})
+
+
+def _remove_night_label(hass: HomeAssistant, entity_id: str) -> None:
+    er.async_get(hass).async_update_entity(entity_id, labels=set())
+
+
+def _move_entity_to_bedroom(hass: HomeAssistant, entity_id: str) -> None:
+    # An entity of a device needs a name of its own to have an area of its own
+    er.async_get(hass).async_update_entity(
+        entity_id, area_id="bedroom", name="Bedroom light"
+    )
+
+
+def _move_device_to_bedroom(hass: HomeAssistant, entity_id: str) -> None:
+    device_id = er.async_get(hass).entities[entity_id].device_id
+    assert device_id is not None
+    dr.async_get(hass).async_update_device(device_id, area_id="bedroom")
+
+
+def _unlink_device(hass: HomeAssistant, entity_id: str) -> None:
+    er.async_get(hass).async_update_entity(entity_id, device_id=None)
+
+
+def _move_kitchen_upstairs(hass: HomeAssistant, entity_id: str) -> None:
+    ar.async_get(hass).async_update("kitchen", floor_id="upstairs")
+
+
+@pytest.mark.parametrize(
+    ("exclude", "initial_labels", "registry_update"),
+    [
+        pytest.param(
+            lambda device_id: {"label_id": "night"},
+            set(),
+            _add_night_label,
+            id="label_added",
+        ),
+        pytest.param(
+            lambda device_id: {"label_id": "night"},
+            {"night"},
+            _remove_night_label,
+            id="label_removed",
+        ),
+        pytest.param(
+            lambda device_id: {"area_id": "bedroom"},
+            set(),
+            _move_entity_to_bedroom,
+            id="area_entity",
+        ),
+        pytest.param(
+            lambda device_id: {"area_id": "bedroom"},
+            set(),
+            _move_device_to_bedroom,
+            id="area_device",
+        ),
+        pytest.param(
+            lambda device_id: {"device_id": device_id},
+            set(),
+            _unlink_device,
+            id="device",
+        ),
+        pytest.param(
+            lambda device_id: {"floor_id": "upstairs"},
+            set(),
+            _move_kitchen_upstairs,
+            id="floor",
+        ),
+    ],
+)
+async def test_track_changes_target_exclude_registry_update(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    floor_registry: fr.FloorRegistry,
+    label_registry: lr.LabelRegistry,
+    exclude: Callable[[str], dict[str, Any]],
+    initial_labels: set[str],
+    registry_update: Callable[[HomeAssistant, str], None],
+) -> None:
+    """Test a registry change of an excluded entity id target is reported."""
+    floor_registry.async_create("Upstairs")
+    area_registry.async_create("Kitchen")
+    area_registry.async_create("Bedroom")
+    label_registry.async_create("Night")
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("test", "kitchen")},
+    )
+    device_registry.async_update_device(device.id, area_id="kitchen")
+    light = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "kitchen",
+        device_id=device.id,
+        suggested_object_id="kitchen",
+    )
+    entity_registry.async_update_entity(light.entity_id, labels=initial_labels)
+    hass.states.async_set(light.entity_id, "on")
+    config = await async_validate_condition_config(
+        hass,
+        cv.CONDITION_SCHEMA(
+            {
+                "condition": "light.is_on",
+                "target": {
+                    "entity_id": light.entity_id,
+                    "exclude": exclude(device.id),
+                },
+                "options": {"behavior": "all"},
+            }
+        ),
+    )
+    test = await condition.async_from_config(hass, config)
+    action = Mock()
+    unsub = await test.async_track_changes(action)
+    action.assert_not_called()
+
+    registry_update(hass, light.entity_id)
+    await hass.async_block_till_done()
+    action.assert_called_once()
+
+    unsub()
+
+
+async def test_track_changes_target_exclude_entity_id(
+    hass: HomeAssistant,
+) -> None:
+    """Test excluded entity ids are not tracked and need no registry tracking."""
+    init_count = hass.bus.async_listeners().get(er.EVENT_ENTITY_REGISTRY_UPDATED, 0)
+    config = await async_validate_condition_config(
+        hass,
+        cv.CONDITION_SCHEMA(
+            {
+                "condition": "light.is_on",
+                "target": {
+                    "entity_id": ["light.kitchen", "light.hallway"],
+                    "exclude": {"entity_id": "light.hallway"},
+                },
+            }
+        ),
+    )
+    test = await condition.async_from_config(hass, config)
+    action = Mock()
+    unsub = await test.async_track_changes(action)
+
+    assert (
+        hass.bus.async_listeners().get(er.EVENT_ENTITY_REGISTRY_UPDATED, 0)
+        == init_count
+    )
+
+    hass.states.async_set("light.hallway", "on")
+    action.assert_not_called()
+
+    hass.states.async_set("light.kitchen", "on")
+    action.assert_called_once()
+
+    unsub()
+
+
+async def test_track_changes_isolates_context(hass: HomeAssistant) -> None:
+    """Test the action does not run in the context of the state change caller."""
+    config = await async_validate_condition_config(
+        hass, cv.CONDITION_SCHEMA(_STATE_CONDITION)
+    )
+    test = await condition.async_from_config(hass, config)
+    unsub = await test.async_track_changes(trace.trace_clear)
+
+    caller_trace = trace.trace_get()
+    hass.states.async_set("light.kitchen", "on")
+    assert trace.trace_get(clear=False) is caller_trace
+
+    unsub()
+
+
+async def test_validate_condition_config_returns_validated_copy(
+    hass: HomeAssistant,
+) -> None:
+    """Test the validated conditions are in the result, not in the condition given."""
+    config = {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [{"condition": "not", "conditions": [_STATE_CONDITION]}],
+    }
+
+    validated = await async_validate_condition_config(hass, config)
+
+    assert validated == {
+        "alias": "test",
+        "condition": "or",
+        "conditions": [
+            {
+                "condition": "not",
+                "conditions": [{**_STATE_CONDITION, "entity_id": ["light.kitchen"]}],
+            }
+        ],
+    }
+    assert list(validated) == ["alias", "condition", "conditions"]
+    assert config["conditions"] == [
+        {"condition": "not", "conditions": [_STATE_CONDITION]}
+    ]

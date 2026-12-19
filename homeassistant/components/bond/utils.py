@@ -1,14 +1,14 @@
 """Reusable utilities for the Bond component."""
 
 import logging
-from typing import Any, cast
+from typing import Any, cast, override
 
 from aiohttp import ClientResponseError
 from bond_async import Action, Bond, BondType
 
 from homeassistant.util.async_ import gather_with_limited_concurrency
 
-from .const import BRIDGE_MAKE
+from .const import BRIDGE_MAKE, SET_HSV
 
 MAX_REQUESTS = 6
 
@@ -32,6 +32,7 @@ class BondDevice:
         self._attrs = attrs or {}
         self._supported_actions: set[str] = set(self._attrs.get("actions", []))
 
+    @override
     def __repr__(self) -> str:
         """Return readable representation of a bond device."""
         return {
@@ -128,6 +129,14 @@ class BondDevice:
     def supports_set_brightness(self) -> bool:
         """Return True if this device supports setting a light brightness."""
         return self._has_any_action({Action.SET_BRIGHTNESS})
+
+    def supports_set_color_temp(self) -> bool:
+        """Return True if this device supports setting a light color temperature."""
+        return self._has_any_action({Action.SET_COLOR_TEMP})
+
+    def supports_set_hsv(self) -> bool:
+        """Return True if this device supports setting a light color as HSV."""
+        return self.has_action(SET_HSV)
 
 
 class BondHub:

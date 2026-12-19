@@ -1,22 +1,29 @@
 """Data update coordinator for iaqualink."""
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, override
 
-import httpx
+import httpx2
 from iaqualink.exception import (
     AqualinkServiceException,
     AqualinkServiceThrottledException,
     AqualinkServiceUnauthorizedException,
+    AqualinkSystemOfflineException,
 )
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, UPDATE_INTERVAL_BY_SYSTEM_TYPE, UPDATE_INTERVAL_DEFAULT
 from .utils import error_detail
+
+if TYPE_CHECKING:
+    from . import AqualinkConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,8 +31,13 @@ _LOGGER = logging.getLogger(__name__)
 class AqualinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
     """Data coordinator for Aqualink systems."""
 
+    config_entry: AqualinkConfigEntry
+
     def __init__(
-        self, hass: HomeAssistant, config_entry: ConfigEntry, system: Any
+        self,
+        hass: HomeAssistant,
+        config_entry: AqualinkConfigEntry,
+        system: Any,
     ) -> None:
         """Initialize the coordinator."""
         update_interval = UPDATE_INTERVAL_BY_SYSTEM_TYPE.get(
@@ -40,6 +52,7 @@ class AqualinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
         )
         self.system = system
 
+    @override
     async def _async_update_data(self) -> None:
         """Refresh internal state for a system."""
         try:
@@ -52,10 +65,16 @@ class AqualinkDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 self.system.serial,
             )
             return
-        except (AqualinkServiceException, TimeoutError, httpx.HTTPError) as err:
+        except AqualinkSystemOfflineException as err:
+            raise UpdateFailedUnreachable(
+                f"iAquaLink system {self.system.serial} is offline"
+            ) from err
+        except (AqualinkServiceException, TimeoutError, httpx2.HTTPError) as err:
             raise UpdateFailed(
                 "Unable to update iAquaLink system "
                 f"{self.system.serial}: {error_detail(err)}"
             ) from err
         if self.system.online is not True:
-            raise UpdateFailed(f"iAquaLink system {self.system.serial} is offline")
+            raise UpdateFailedUnreachable(
+                f"iAquaLink system {self.system.serial} is offline"
+            )

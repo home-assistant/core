@@ -17,7 +17,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .common import (
+    EVSE_V2X_ATTRIBUTES,
     set_node_attribute,
+    set_node_attribute_and_notify,
     snapshot_matter_entities,
     trigger_subscription_callback,
 )
@@ -33,6 +35,12 @@ def binary_sensor_platform() -> Generator[None]:
         },
     ):
         yield
+
+
+@pytest.fixture
+def platform() -> Platform:
+    """Return the platform under test."""
+    return Platform.BINARY_SENSOR
 
 
 @pytest.mark.usefixtures("matter_devices")
@@ -56,9 +64,14 @@ async def test_occupancy_sensor(
     assert state
     assert state.state == "on"
 
-    set_node_attribute(matter_node, 1, 1030, 0, 0)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/1030/0", 0)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=1030,
+        attribute_id=0,
+        value=0,
     )
 
     state = hass.states.get("binary_sensor.mock_occupancy_sensor_occupancy")
@@ -69,7 +82,7 @@ async def test_occupancy_sensor(
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
     [
-        ("eve_contact_sensor", "binary_sensor.eve_door_door"),
+        ("eve_contact_sensor", "binary_sensor.eve_door"),
         ("mock_leak_sensor", "binary_sensor.water_leak_detector_water_leak"),
     ],
 )
@@ -86,9 +99,14 @@ async def test_boolean_state_sensors(
 
     # invert the value
     cur_attr_value = matter_node.get_attribute_value(1, 69, 0)
-    set_node_attribute(matter_node, 1, 69, 0, not cur_attr_value)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/69/0", not cur_attr_value)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=69,
+        attribute_id=0,
+        value=not cur_attr_value,
     )
 
     state = hass.states.get(entity_id)
@@ -109,9 +127,14 @@ async def test_battery_sensor(
     assert state
     assert state.state == "off"
 
-    set_node_attribute(matter_node, 1, 47, 14, 1)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/47/14", 1)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=47,
+        attribute_id=14,
+        value=1,
     )
 
     state = hass.states.get(entity_id)
@@ -132,9 +155,14 @@ async def test_actuator_sensor(
     assert state
     assert state.state == "on"
 
-    set_node_attribute(matter_node, 1, 257, 2, False)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/257/2", False)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=257,
+        attribute_id=2,
+        value=False,
     )
 
     state = hass.states.get(entity_id)
@@ -165,9 +193,14 @@ async def test_optional_sensor_from_featuremap(
     assert state
     assert state.state == "off"
     # now test the reverse, by removing the feature from the feature map
-    set_node_attribute(matter_node, 1, 257, 65532, 0)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/257/65532", 0)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=257,
+        attribute_id=65532,
+        value=0,
     )
     state = hass.states.get(entity_id)
     assert state is None
@@ -186,9 +219,14 @@ async def test_evse_sensor(
     assert state
     assert state.state == "on"
     # switch to PluggedInDemand state
-    set_node_attribute(matter_node, 1, 153, 0, 2)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/153/0", 2)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=0,
+        value=2,
     )
     state = hass.states.get(entity_id)
     assert state
@@ -200,9 +238,14 @@ async def test_evse_sensor(
     assert state
     assert state.state == "on"
     # switch to NotPluggedIn state
-    set_node_attribute(matter_node, 1, 153, 0, 0)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/153/0", 0)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=0,
+        value=0,
     )
     state = hass.states.get(entity_id)
     assert state
@@ -214,13 +257,64 @@ async def test_evse_sensor(
     assert state
     assert state.state == "on"
     # switch to Disabled state
-    set_node_attribute(matter_node, 1, 153, 1, 0)
-    await trigger_subscription_callback(
-        hass, matter_client, data=(matter_node.node_id, "1/153/1", 0)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=1,
+        value=0,
     )
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "off"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
+async def test_evse_v2x_binary_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test EVSE binary sensors with the V2X feature."""
+    assert hass.states.get("binary_sensor.evse_discharging_status").state == "on"
+    assert hass.states.get("binary_sensor.evse_charging_status").state == "off"
+    assert hass.states.get("binary_sensor.evse_plug").state == "on"
+    assert hass.states.get("binary_sensor.evse_charger_supply_state").state == "off"
+
+    # charging and discharging both enabled, EV charging
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=1,
+        value=5,
+    )
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=153,
+        attribute_id=0,
+        value=3,
+    )
+    assert hass.states.get("binary_sensor.evse_discharging_status").state == "off"
+    assert hass.states.get("binary_sensor.evse_charging_status").state == "on"
+    assert hass.states.get("binary_sensor.evse_charger_supply_state").state == "on"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+async def test_evse_discharging_status_not_discovered_without_v2x(
+    hass: HomeAssistant,
+    matter_node: MatterNode,
+) -> None:
+    """Test the discharging status is not created without the V2X feature."""
+    assert hass.states.get("binary_sensor.evse_discharging_status") is None
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_water_heater"])
@@ -733,6 +827,54 @@ async def test_co_detector(
     state = hass.states.get("binary_sensor.smart_co_sensor_carbon_monoxide")
     assert state
     assert state.state == "off"
+
+
+@pytest.mark.parametrize("node_fixture", ["heiman_co_sensor"])
+async def test_battery_binary_sensor_with_percent_attribute(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test that battery binary sensor is created even when BatPercentRemaining exists."""
+    # This fixture has both BatChargeLevel (14) and BatPercentRemaining (12) attributes
+    # Previously, the binary sensor would not be created if BatPercentRemaining was present.
+    # Now they should coexist.
+
+    # Verify the binary sensor from BatChargeLevel exists
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    assert binary_state
+    assert binary_state.state == "off"  # BatChargeLevel = 0 (Ok state)
+
+    # Test that BatChargeLevel changes update the binary sensor state
+    bat_charge_level_attribute = clusters.PowerSource.Attributes.BatChargeLevel
+    # Set BatChargeLevel to kWarning (value 1)
+    set_node_attribute(
+        matter_node,
+        1,
+        bat_charge_level_attribute.cluster_id,
+        bat_charge_level_attribute.attribute_id,
+        1,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    assert binary_state
+    assert binary_state.state == "on"  # BatChargeLevel != Ok
+
+    # Set BatChargeLevel back to kOk (value 0)
+    set_node_attribute(
+        matter_node,
+        1,
+        bat_charge_level_attribute.cluster_id,
+        bat_charge_level_attribute.attribute_id,
+        0,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    binary_state = hass.states.get("binary_sensor.smart_co_sensor_battery")
+    assert binary_state
+    assert binary_state.state == "off"  # BatChargeLevel = Ok
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

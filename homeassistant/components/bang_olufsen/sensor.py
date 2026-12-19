@@ -2,8 +2,10 @@
 
 import contextlib
 from datetime import timedelta
+from typing import override
 
 from aiohttp import ClientConnectorError
+from mozart_api.const import WebSocketEventTypes
 from mozart_api.exceptions import ApiException
 from mozart_api.models import BatteryState, PairedRemote
 
@@ -19,7 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BeoConfigEntry
-from .const import CONNECTION_STATUS, DOMAIN, WebsocketNotification
+from .const import CONNECTION_STATUS, DOMAIN
 from .entity import BeoEntity
 from .util import get_remotes, supports_battery
 
@@ -72,6 +74,7 @@ class BeoSensorBatteryLevel(BeoSensor):
 
         self._attr_unique_id = f"{self._unique_id}_battery_level"
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Turn on the dispatchers."""
         self.async_on_remove(
@@ -84,7 +87,7 @@ class BeoSensorBatteryLevel(BeoSensor):
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,
-                f"{DOMAIN}_{self._unique_id}_{WebsocketNotification.BATTERY}",
+                f"{DOMAIN}_{self._unique_id}_{WebSocketEventTypes.BATTERY}",
                 self._update_battery,
             )
         )
@@ -118,6 +121,7 @@ class BeoSensorRemoteBatteryLevel(BeoSensor):
         self._attr_native_value = remote.battery_level
         self._remote = remote
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Turn on the dispatchers."""
         self.async_on_remove(

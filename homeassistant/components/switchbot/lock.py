@@ -1,12 +1,12 @@
 """Support for SwitchBot lock platform."""
 
-from typing import Any
+from typing import Any, override
 
 import switchbot
 from switchbot.const import LockStatus
 
 from homeassistant.components.lock import LockEntity, LockEntityFeature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import CONF_LOCK_NIGHTLATCH, DEFAULT_LOCK_NIGHTLATCH
@@ -43,6 +43,8 @@ class SwitchBotLock(SwitchbotEntity, LockEntity):
         if self._device.is_night_latch_enabled() or force_nightlatch:
             self._attr_supported_features = LockEntityFeature.OPEN
 
+    @callback
+    @override
     def _async_update_attrs(self) -> None:
         """Update the entity attributes."""
         status = self._device.get_lock_status()
@@ -55,12 +57,14 @@ class SwitchBotLock(SwitchbotEntity, LockEntity):
         }
 
     @exception_handler
+    @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock the lock."""
         self._last_run_success = await self._device.lock()
         self.async_write_ha_state()
 
     @exception_handler
+    @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock the lock."""
         if self._attr_supported_features & (LockEntityFeature.OPEN):
@@ -70,6 +74,7 @@ class SwitchBotLock(SwitchbotEntity, LockEntity):
         self.async_write_ha_state()
 
     @exception_handler
+    @override
     async def async_open(self, **kwargs: Any) -> None:
         """Open the lock."""
         self._last_run_success = await self._device.unlock()

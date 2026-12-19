@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 import logging
-from typing import Any
+from typing import Any, override
 
 from pyfireservicerota import (
     ExpiredTokenError,
@@ -52,6 +52,7 @@ class FireServiceUpdateCoordinator(DataUpdateCoordinator[dict | None]):
 
         self.client = client
 
+    @override
     async def _async_update_data(self) -> dict | None:
         """Get the latest availability data."""
         return await self.client.async_update()
@@ -61,7 +62,7 @@ class FireServiceRotaOauth:
     """Handle authentication tokens."""
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, fsr: FireServiceRota
+        self, hass: HomeAssistant, entry: FireServiceConfigEntry, fsr: FireServiceRota
     ) -> None:
         """Initialize the oauth object."""
         self._hass = hass
@@ -102,7 +103,7 @@ class FireServiceRotaOauth:
 class FireServiceRotaWebSocket:
     """Define a FireServiceRota websocket manager object."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: FireServiceConfigEntry) -> None:
         """Initialize the websocket object."""
         self._hass = hass
         self._entry = entry
@@ -136,7 +137,7 @@ class FireServiceRotaWebSocket:
 class FireServiceRotaClient:
     """Getting the latest data from fireservicerota."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(self, hass: HomeAssistant, entry: FireServiceConfigEntry) -> None:
         """Initialize the data object."""
         self._hass = hass
         self._entry = entry

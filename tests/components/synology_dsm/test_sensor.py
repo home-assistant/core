@@ -2,13 +2,18 @@
 
 from datetime import timedelta
 from itertools import chain
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.components.synology_dsm.const import DOMAIN
+from homeassistant.components.synology_dsm.const import (
+    CONF_MONITOR_EXTERNAL_USB,
+    DOMAIN,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_MAC,
@@ -24,13 +29,12 @@ from .common import (
     mock_dsm_external_usb_devices_usb0,
     mock_dsm_external_usb_devices_usb1,
     mock_dsm_external_usb_devices_usb2,
+    mock_dsm_hardware,
     mock_dsm_information,
     mock_dsm_storage_get_disk,
     mock_dsm_storage_get_volume,
 )
 from .consts import HOST, MACS, PASSWORD, PORT, SERIAL, USE_SSL, USERNAME
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 @pytest.fixture
@@ -49,6 +53,7 @@ def mock_dsm_with_usb():
         dsm.network = Mock(
             update=AsyncMock(return_value=True), macs=MACS, hostname=HOST
         )
+        dsm.hardware = mock_dsm_hardware()
         dsm.information = mock_dsm_information()
         dsm.storage = Mock(
             get_disk=mock_dsm_storage_get_disk,
@@ -72,6 +77,13 @@ def mock_dsm_with_usb():
 
 
 @pytest.fixture
+def mock_dsm_with_usb_no_devices(mock_dsm_with_usb: MagicMock) -> MagicMock:
+    """Mock a successful service with USB support but no USB device connected."""
+    mock_dsm_with_usb.external_usb.get_devices = mock_dsm_external_usb_devices_usb0()
+    return mock_dsm_with_usb
+
+
+@pytest.fixture
 def mock_dsm_without_usb():
     """Mock a successful service without USB devices."""
     with patch("homeassistant.components.synology_dsm.common.SynologyDSM") as dsm:
@@ -83,6 +95,7 @@ def mock_dsm_without_usb():
         dsm.network = Mock(
             update=AsyncMock(return_value=True), macs=MACS, hostname=HOST
         )
+        dsm.hardware = mock_dsm_hardware()
         dsm.information = mock_dsm_information()
         dsm.file = Mock(get_shared_folders=AsyncMock(return_value=None))
         dsm.logout = AsyncMock(return_value=True)
@@ -90,9 +103,16 @@ def mock_dsm_without_usb():
 
 
 @pytest.fixture
+def entry_options() -> dict[str, Any]:
+    """Return the options of the config entry."""
+    return {}
+
+
+@pytest.fixture
 async def setup_dsm_with_usb(
     hass: HomeAssistant,
     mock_dsm_with_usb: MagicMock,
+    entry_options: dict[str, Any],
 ):
     """Mock setup of synology dsm config entry with USB."""
     with patch(
@@ -109,6 +129,7 @@ async def setup_dsm_with_usb(
                 CONF_PASSWORD: PASSWORD,
                 CONF_MAC: MACS[0],
             },
+            options=entry_options,
             unique_id=SERIAL,
         )
         entry.add_to_hass(hass)
@@ -211,6 +232,7 @@ async def test_external_usb(
 async def test_external_usb_new_device(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
     setup_dsm_with_usb: MagicMock,
 ) -> None:
     """Test Synology DSM USB adding new device."""
@@ -272,10 +294,9 @@ async def test_external_usb_new_device(
 
     # Mock the get_devices method to simulate a USB disk being added
     setup_dsm_with_usb.external_usb.get_devices = mock_dsm_external_usb_devices_usb2()
-    # Coordinator refresh
-    coordinator = setup_dsm_with_usb.mock_entry.runtime_data.coordinator_central
-    await coordinator.async_request_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     for sensor_id, (expected_state, expected_attrs) in chain(
         expected_sensors_disk_1.items(), expected_sensors_disk_2.items()
@@ -287,9 +308,58 @@ async def test_external_usb_new_device(
             assert sensor.attributes[attr_key] == attr_value
 
 
+@pytest.mark.usefixtures("mock_dsm_with_usb_no_devices")
+async def test_external_usb_first_device(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_dsm_with_usb: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test Synology DSM USB adding a device when none was connected at setup."""
+    entity_id = "sensor.nas_meontheinternet_com_usb_disk_1_status"
+    entry = setup_dsm_with_usb.mock_entry
+
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id) is None
+
+    # Simulate a USB disk being added, which is only seen by the next update
+    def _update(with_information: bool) -> None:
+        setup_dsm_with_usb.external_usb.get_devices = (
+            mock_dsm_external_usb_devices_usb1()
+        )
+
+    setup_dsm_with_usb.update.side_effect = _update
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "normal"
+
+    # The API is no longer updated once all entities of the device are disabled
+    for usb_entity_id in (
+        "sensor.nas_meontheinternet_com_usb_disk_1_status",
+        "sensor.nas_meontheinternet_com_usb_disk_1_partition_1_partition_size",
+        "sensor.nas_meontheinternet_com_usb_disk_1_partition_1_partition_used_space",
+        "sensor.nas_meontheinternet_com_usb_disk_1_partition_1_partition_used",
+    ):
+        entity_registry.async_update_entity(
+            usb_entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.api.external_usb is None
+
+
 async def test_external_usb_availability(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
     setup_dsm_with_usb: MagicMock,
 ) -> None:
     """Test Synology DSM USB availability."""
@@ -338,10 +408,9 @@ async def test_external_usb_availability(
 
     # Mock the get_devices method to simulate no USB devices being connected
     setup_dsm_with_usb.external_usb.get_devices = mock_dsm_external_usb_devices_usb0()
-    # Coordinator refresh
-    coordinator = setup_dsm_with_usb.mock_entry.runtime_data.coordinator_central
-    await coordinator.async_request_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     for sensor_id, (
         expected_state,
@@ -352,6 +421,29 @@ async def test_external_usb_availability(
         assert sensor.state == expected_state
         for attr_key, attr_value in expected_attrs.items():
             assert sensor.attributes[attr_key] == attr_value
+
+
+@pytest.mark.parametrize(
+    "entry_options",
+    [{CONF_MONITOR_EXTERNAL_USB: False}],
+)
+async def test_external_usb_monitoring_disabled(
+    hass: HomeAssistant,
+    setup_dsm_with_usb: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test Synology DSM never queries external USB drives when disabled."""
+    entry = setup_dsm_with_usb.mock_entry
+
+    assert entry.runtime_data.api.external_usb is None
+    assert hass.states.get("sensor.nas_meontheinternet_com_usb_disk_1_status") is None
+
+    freezer.tick(timedelta(minutes=15, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert entry.runtime_data.api.external_usb is None
+    assert hass.states.get("sensor.nas_meontheinternet_com_usb_disk_1_status") is None
 
 
 async def test_no_external_usb(
@@ -393,13 +485,40 @@ async def test_uptime_sensor(
 
 async def test_hub_device_info_mac_connections(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     setup_dsm_with_usb: MagicMock,
 ) -> None:
     """Test that the hub DeviceInfo includes MAC address connections."""
-    dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, SERIAL)})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SERIAL), setup_dsm_with_usb.mock_entry.entry_id
+    )
     assert device is not None
     assert device.connections == {
         ("mac", "00:11:32:xx:xx:59"),
         ("mac", "00:11:32:xx:xx:5a"),
     }
+
+
+async def test_storage_device_via_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    setup_dsm_with_usb: MagicMock,
+) -> None:
+    """Test that storage/USB child devices link to the hub via via_device_id."""
+    entry_id = setup_dsm_with_usb.mock_entry.entry_id
+    hub_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SERIAL), entry_id
+    )
+    assert hub_device is not None
+
+    volume_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{SERIAL}_volume_1"), entry_id
+    )
+    assert volume_device is not None
+    assert volume_device.via_device_id == hub_device.id
+
+    usb_partition_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{SERIAL}_USB Disk 1 Partition 1"), entry_id
+    )
+    assert usb_partition_device is not None
+    assert usb_partition_device.via_device_id == hub_device.id

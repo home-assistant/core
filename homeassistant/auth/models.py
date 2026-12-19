@@ -26,9 +26,10 @@ TOKEN_TYPE_LONG_LIVED_ACCESS_TOKEN = "long_lived_access_token"
 class AuthFlowContext(FlowContext, total=False):
     """Typed context dict for auth flow."""
 
-    credential_only: bool
     ip_address: IPv4Address | IPv6Address
     redirect_uri: str
+    code_challenge: str
+    code_challenge_method: str
 
 
 class AuthFlowResult(FlowResult[AuthFlowContext, tuple[str, str]], total=False):
@@ -70,11 +71,13 @@ class User:
     )
 
     # List of credentials of a user.
-    credentials: list[Credentials] = attr.ib(factory=list, eq=False, order=False)
+    credentials: list[Credentials] = attr.ib(
+        factory=list, eq=False, order=False, repr=False
+    )
 
     # Tokens associated with a user.
     refresh_tokens: dict[str, RefreshToken] = attr.ib(
-        factory=dict, eq=False, order=False
+        factory=dict, eq=False, order=False, repr=False
     )
 
     @cached_property
@@ -117,8 +120,8 @@ class RefreshToken:
     )
     id: str = attr.ib(factory=lambda: uuid.uuid4().hex)
     created_at: datetime = attr.ib(factory=dt_util.utcnow)
-    token: str = attr.ib(factory=lambda: secrets.token_hex(64))
-    jwt_key: str = attr.ib(factory=lambda: secrets.token_hex(64))
+    token: str = attr.ib(factory=lambda: secrets.token_hex(64), repr=False)
+    jwt_key: str = attr.ib(factory=lambda: secrets.token_hex(64), repr=False)
 
     last_used_at: datetime | None = attr.ib(default=None)
     last_used_ip: str | None = attr.ib(default=None)
@@ -138,7 +141,7 @@ class Credentials:
     auth_provider_id: str | None = attr.ib()
 
     # Allow the auth provider to store data to represent their auth.
-    data: dict = attr.ib()
+    data: dict = attr.ib(repr=False)
 
     id: str = attr.ib(factory=lambda: uuid.uuid4().hex)
     is_new: bool = attr.ib(default=True)

@@ -2,6 +2,7 @@
 
 import dataclasses
 import logging
+from typing import override
 
 from awesomeversion import AwesomeVersion, AwesomeVersionStrategy
 
@@ -25,6 +26,7 @@ class IntegrationAlert:
     integration: str
     filename: str
     date_updated: str | None
+    resolved_by_core_update: bool
 
     @property
     def issue_id(self) -> str:
@@ -50,6 +52,7 @@ class AlertUpdateCoordinator(DataUpdateCoordinator[dict[str, IntegrationAlert]])
         )
         self.supervisor = is_hassio(self.hass)
 
+    @override
     async def _async_update_data(self) -> dict[str, IntegrationAlert]:
         response = await async_get_clientsession(self.hass).get(
             "https://alerts.home-assistant.io/alerts.json",
@@ -108,6 +111,8 @@ class AlertUpdateCoordinator(DataUpdateCoordinator[dict[str, IntegrationAlert]])
                     integration=integration["package"],
                     filename=alert["filename"],
                     date_updated=alert.get("updated"),
+                    resolved_by_core_update="resolved_in_version"
+                    in alert.get("homeassistant", {}),
                 )
 
                 result[integration_alert.issue_id] = integration_alert

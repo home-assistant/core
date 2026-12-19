@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
-from typing import Any, Concatenate
+from typing import Any, Concatenate, override
 
 from duotecno.unit import BaseUnit
 
@@ -31,15 +31,18 @@ class DuotecnoEntity(Entity):
         )
         self._attr_unique_id = f"{unit.get_node_address()}-{unit.get_number()}"
 
+    @override
     async def async_added_to_hass(self) -> None:
         """When added to hass."""
         self._unit.on_status_update(self._on_update)
+        self.async_on_remove(lambda: self._unit.remove_status_update(self._on_update))
 
     async def _on_update(self) -> None:
         """When a unit has an update."""
         self.async_write_ha_state()
 
     @property
+    @override
     def available(self) -> bool:
         """Available state for the unit."""
         return self._unit.is_available()

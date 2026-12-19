@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, override
 
 import aiohttp
 from hatasmota import camera as tasmota_camera
@@ -11,7 +11,6 @@ from hatasmota.models import DiscoveryHashType
 
 from homeassistant.components import camera
 from homeassistant.components.camera import Camera
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import (
@@ -21,7 +20,8 @@ from homeassistant.helpers.aiohttp_client import (
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DATA_REMOVE_DISCOVER_COMPONENT
+from .const import DATA_REMOVE_DISCOVER_COMPONENT, DOMAIN
+from .coordinator import TasmotaConfigEntry
 from .discovery import TASMOTA_DISCOVERY_ENTITY_NEW
 from .entity import TasmotaAvailability, TasmotaDiscoveryUpdate, TasmotaEntity
 
@@ -32,7 +32,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: TasmotaConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tasmota light dynamically through discovery."""
@@ -74,6 +74,7 @@ class TasmotaCamera(
         super().__init__(**kwds)
         Camera.__init__(self)
 
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
@@ -87,16 +88,21 @@ class TasmotaCamera(
 
         except TimeoutError as err:
             raise HomeAssistantError(
-                f"Timeout getting camera image from {self.name}: {err}"
+                translation_domain=DOMAIN,
+                translation_key="camera_image_timeout",
+                translation_placeholders={"entity_id": self.entity_id},
             ) from err
 
         except aiohttp.ClientError as err:
             raise HomeAssistantError(
-                f"Error getting new camera image from {self.name}: {err}"
+                translation_domain=DOMAIN,
+                translation_key="camera_image_error",
+                translation_placeholders={"entity_id": self.entity_id},
             ) from err
 
         return None
 
+    @override
     async def handle_async_mjpeg_stream(
         self, request: aiohttp.web.Request
     ) -> aiohttp.web.StreamResponse | None:

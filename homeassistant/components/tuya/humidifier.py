@@ -1,13 +1,14 @@
 """Support for Tuya (de)humidifiers."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from tuya_device_handlers.definition.humidifier import (
     HumidifierDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.humidifier import (
     HumidifierDeviceClass,
@@ -21,12 +22,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import TUYA_DISCOVERY_NEW, DeviceCategory, DPCode
 from .coordinator import TuyaConfigEntry
-from .entity import TuyaEntity
+from .entity import TuyaEntity, TuyaEntityDescription
 from .util import ActionDPCodeNotFoundError
 
 
 @dataclass(frozen=True)
-class TuyaHumidifierEntityDescription(HumidifierEntityDescription):
+class TuyaHumidifierEntityDescription(
+    TuyaEntityDescription, HumidifierEntityDescription
+):
     """Describe an Tuya (de)humidifier entity."""
 
     # DPCode, to use. If None, the key will be used as DPCode
@@ -36,7 +39,7 @@ class TuyaHumidifierEntityDescription(HumidifierEntityDescription):
     humidity: DPCode | None = None
 
 
-HUMIDIFIERS: dict[DeviceCategory, TuyaHumidifierEntityDescription] = {
+HUMIDIFIERS: dict[str, TuyaHumidifierEntityDescription] = {
     DeviceCategory.CS: TuyaHumidifierEntityDescription(
         key=DPCode.SWITCH,
         dpcode=(DPCode.SWITCH, DPCode.SWITCH_SPRAY),
@@ -60,14 +63,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya (de)humidifier dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya (de)humidifier."""
         entities: list[TuyaHumidifierEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if (description := HUMIDIFIERS.get(device.category)) and (
                 definition := get_default_definition(
                     device,
@@ -81,7 +85,7 @@ async def async_setup_entry(
                 )
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -96,7 +100,7 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaHumidifierEntityDescription,
         definition: HumidifierDefinition,
@@ -117,6 +121,9 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             self._attr_max_humidity = round(
                 definition.target_humidity_wrapper.max_value
             )
+            self._attr_target_humidity_step = (
+                definition.target_humidity_wrapper.value_step
+            )
 
         # Determine mode support and provided modes
         if definition.mode_wrapper:
@@ -124,25 +131,30 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             self._attr_available_modes = definition.mode_wrapper.options
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return the device is on or off."""
         return self._read_wrapper(self._switch_wrapper)
 
     @property
+    @override
     def mode(self) -> str | None:
         """Return the current mode."""
         return self._read_wrapper(self._mode_wrapper)
 
     @property
+    @override
     def target_humidity(self) -> int | None:
         """Return the humidity we try to reach."""
         return self._read_wrapper(self._target_humidity_wrapper)
 
     @property
+    @override
     def current_humidity(self) -> int | None:
         """Return the current humidity."""
         return self._read_wrapper(self._current_humidity_wrapper)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the device on."""
         if self._switch_wrapper is None:
@@ -152,6 +164,7 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             )
         await self._async_send_wrapper_updates(self._switch_wrapper, True)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the device off."""
         if self._switch_wrapper is None:
@@ -161,6 +174,7 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             )
         await self._async_send_wrapper_updates(self._switch_wrapper, False)
 
+    @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
         if self._target_humidity_wrapper is None:
@@ -170,6 +184,7 @@ class TuyaHumidifierEntity(TuyaEntity, HumidifierEntity):
             )
         await self._async_send_wrapper_updates(self._target_humidity_wrapper, humidity)
 
+    @override
     async def async_set_mode(self, mode: str) -> None:
         """Set new target preset mode."""
         await self._async_send_wrapper_updates(self._mode_wrapper, mode)

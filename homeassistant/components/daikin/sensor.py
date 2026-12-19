@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from pydaikin.daikin_base import Appliance
 
@@ -13,6 +14,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfEnergy,
     UnitOfFrequency,
     UnitOfPower,
@@ -25,7 +27,9 @@ from .const import (
     ATTR_COMPRESSOR_FREQUENCY,
     ATTR_COOL_ENERGY,
     ATTR_ENERGY_TODAY,
+    ATTR_FAN_SPEED,
     ATTR_HEAT_ENERGY,
+    ATTR_HEAT_EXCHANGER_TEMPERATURE,
     ATTR_HUMIDITY,
     ATTR_INSIDE_TEMPERATURE,
     ATTR_OUTSIDE_TEMPERATURE,
@@ -126,6 +130,24 @@ SENSOR_TYPES: tuple[DaikinSensorEntityDescription, ...] = (
         entity_registry_enabled_default=False,
         value_func=lambda device: round(device.today_total_energy_consumption, 2),
     ),
+    DaikinSensorEntityDescription(
+        key=ATTR_HEAT_EXCHANGER_TEMPERATURE,
+        translation_key="heat_exchanger_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_func=lambda device: device.heat_exchanger_temperature,
+    ),
+    DaikinSensorEntityDescription(
+        key=ATTR_FAN_SPEED,
+        translation_key="fan_speed",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        value_func=lambda device: device.fan_speed,
+    ),
 )
 
 
@@ -150,6 +172,10 @@ async def async_setup_entry(
         sensors.append(ATTR_TARGET_HUMIDITY)
     if daikin_api.device.support_compressor_frequency:
         sensors.append(ATTR_COMPRESSOR_FREQUENCY)
+    if daikin_api.device.support_heat_exchanger_temperature:
+        sensors.append(ATTR_HEAT_EXCHANGER_TEMPERATURE)
+    if daikin_api.device.support_fan_speed:
+        sensors.append(ATTR_FAN_SPEED)
 
     entities = [
         DaikinSensor(daikin_api, description)
@@ -173,6 +199,7 @@ class DaikinSensor(DaikinEntity, SensorEntity):
         self._attr_unique_id = f"{self.device.mac}-{description.key}"
 
     @property
+    @override
     def native_value(self) -> float | None:
         """Return the state of the sensor."""
         return self.entity_description.value_func(self.device)

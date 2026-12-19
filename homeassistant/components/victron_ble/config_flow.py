@@ -2,10 +2,10 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
+import probatio
 from victron_ble_ha_parser import VictronBluetoothDeviceData
-import voluptuous as vol
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
@@ -19,9 +19,9 @@ from .const import DOMAIN, VICTRON_IDENTIFIER
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_ACCESS_TOKEN_DATA_SCHEMA = vol.Schema(
+STEP_ACCESS_TOKEN_DATA_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_ACCESS_TOKEN): str,
+        probatio.Required(probatio.Secret(CONF_ACCESS_TOKEN)): str,
     }
 )
 
@@ -37,6 +37,7 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovered_devices: dict[str, str] = {}
         self._discovered_devices_info: dict[str, BluetoothServiceInfoBleak] = {}
 
+    @override
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
@@ -68,6 +69,14 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
 
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The key changes with the device PIN, so check the latest advertisement,
+            # unless its mode is not recognized and the key can't be checked against it
+            if (
+                service_info := bluetooth.async_last_service_info(
+                    self.hass, self._discovered_device, connectable=False
+                )
+            ) and VictronBluetoothDeviceData().supported(service_info):
+                discovery_info = service_info
             # see if we can create a device with the access token
             device = VictronBluetoothDeviceData(user_input[CONF_ACCESS_TOKEN])
             if device.validate_advertisement_key(
@@ -86,6 +95,7 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -96,6 +106,7 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             self._discovered_device = address
             title = self._discovered_devices_info[address].name
+            # pylint: disable-next=home-assistant-step_id-match-method
             return self.async_show_form(
                 step_id="access_token",
                 data_schema=STEP_ACCESS_TOKEN_DATA_SCHEMA,
@@ -103,7 +114,7 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         await bluetooth.async_request_active_scan(self.hass)
-        current_addresses = self._async_current_ids()
+        current_addresses = self._async_current_ids(include_ignore=False)
         for discovery_info in async_discovered_service_info(self.hass, False):
             address = discovery_info.address
             if address in current_addresses or address in self._discovered_devices:
@@ -120,8 +131,8 @@ class VictronBLEConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_ADDRESS): vol.In(self._discovered_devices)}
+            data_schema=probatio.Schema(
+                {probatio.Required(CONF_ADDRESS): probatio.In(self._discovered_devices)}
             ),
         )
 

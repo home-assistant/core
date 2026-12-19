@@ -2,22 +2,19 @@
 
 from unittest.mock import patch
 
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from requests.models import HTTPError
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.components.recorder import Recorder
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfEnergy,
-)
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
-from tests.common import MockConfigEntry
 
-
-async def test_loading_sensors(hass: HomeAssistant, init_integration) -> None:
+async def test_loading_sensors(
+    recorder_mock: Recorder, hass: HomeAssistant, init_integration
+) -> None:
     """Test the srp energy sensors."""
     # Validate the Config Entry was initialized
     assert init_integration.state is ConfigEntryState.LOADED
@@ -26,25 +23,19 @@ async def test_loading_sensors(hass: HomeAssistant, init_integration) -> None:
     assert len(hass.states.async_all()) == 1
 
 
-async def test_srp_entity(hass: HomeAssistant, init_integration) -> None:
+async def test_srp_entity(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+    init_integration: MockConfigEntry,
+) -> None:
     """Test the SrpEntity."""
-    usage_state = hass.states.get("sensor.srp_energy_mock_title_energy_usage")
-    assert usage_state.state == "150.8"
-
-    # Validate attributions
-    assert (
-        usage_state.attributes.get("state_class") is SensorStateClass.TOTAL_INCREASING
-    )
-    assert usage_state.attributes.get(ATTR_ATTRIBUTION) == "Powered by SRP Energy"
-    assert (
-        usage_state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        == UnitOfEnergy.KILO_WATT_HOUR
-    )
-
-    assert usage_state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.ENERGY
+    await snapshot_platform(hass, entity_registry, snapshot, init_integration.entry_id)
 
 
 async def test_srp_entity_update_failed(
+    recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
@@ -66,6 +57,7 @@ async def test_srp_entity_update_failed(
 
 
 async def test_srp_entity_timeout(
+    recorder_mock: Recorder,
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:

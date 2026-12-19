@@ -1,7 +1,7 @@
 """Provides the Fully Kiosk Browser DataUpdateCoordinator."""
 
 import asyncio
-from typing import Any, cast
+from typing import Any, cast, override
 
 from fullykiosk import FullyKiosk
 from fullykiosk.exceptions import FullyKioskError
@@ -12,12 +12,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_PORT, LOGGER, UPDATE_INTERVAL
+from .const import DEFAULT_PORT, DOMAIN, LOGGER, UPDATE_INTERVAL
 
 type FullyKioskConfigEntry = ConfigEntry[FullyKioskDataUpdateCoordinator]
 
 
-class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator):
+class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Define an object to hold Fully Kiosk Browser data."""
 
     config_entry: FullyKioskConfigEntry
@@ -41,6 +41,7 @@ class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator):
             update_interval=UPDATE_INTERVAL,
         )
 
+    @override
     async def _async_update_data(self) -> dict[str, Any]:
         """Update data via library."""
         try:
@@ -53,4 +54,6 @@ class FullyKioskDataUpdateCoordinator(DataUpdateCoordinator):
                 result[0]["settings"] = result[1]
                 return cast(dict[str, Any], result[0])
         except FullyKioskError as error:
-            raise UpdateFailed(error) from error
+            raise UpdateFailed(
+                translation_domain=DOMAIN, translation_key="update_failed"
+            ) from error

@@ -1,27 +1,31 @@
 """Tests for miele sensor module."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
+import http
+from unittest.mock import MagicMock, Mock
 
+from aiohttp import ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
 from pymiele import MieleDevices, MieleTemperature
 import pytest
-from syrupy.assertion import SnapshotAssertion
-
-from homeassistant.components.miele.const import DOMAIN
-from homeassistant.components.miele.sensor import _convert_temperature
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, State
-from homeassistant.helpers import entity_registry as er
-
-from tests.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_load_json_object_fixture,
     mock_restore_cache_with_extra_data,
     snapshot_platform,
 )
+from syrupy.assertion import SnapshotAssertion
+
+from homeassistant.components.miele.const import DOMAIN
+from homeassistant.components.miele.sensor import _convert_temperature, _get_plate_count
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
+
+from . import get_data_callback, setup_integration
 
 
 @pytest.mark.freeze_time("2025-05-31 12:30:00+00:00")
@@ -52,6 +56,29 @@ async def test_sensor_states_api_push(
 ) -> None:
     """Test sensor state when the API pushes data via SSE."""
 
+    await snapshot_platform(hass, entity_registry, snapshot, setup_platform.entry_id)
+
+
+@pytest.mark.freeze_time("2025-05-31 12:30:00+00:00")
+@pytest.mark.parametrize("platforms", [(SENSOR_DOMAIN,)])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_sensor_states_api_push_one_device(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    snapshot: SnapshotAssertion,
+    entity_registry: er.EntityRegistry,
+    setup_platform: MockConfigEntry,
+    push_data_and_actions: None,
+) -> None:
+    """Test sensor state when the API pushes data for one device only via SSE."""
+
+    dev_file = await async_load_json_object_fixture(hass, "1_device.json", DOMAIN)
+    data_callback = get_data_callback(mock_miele_client)
+    await data_callback(dev_file)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.refrigerator_temperature").state != "unavailable"
+    assert hass.states.get("sensor.freezer_temperature").state == "-19.0"
     await snapshot_platform(hass, entity_registry, snapshot, setup_platform.entry_id)
 
 
@@ -877,3 +904,70 @@ def test_convert_temperature_invalid_raw_types() -> None:
     """int() must not raise: bad API payloads become unknown."""
     assert _convert_temperature([_core_temperature_entry("n/a")], 0) is None
     assert _convert_temperature([_core_temperature_entry([1])], 0) is None
+
+
+@pytest.mark.parametrize(
+    ("tech_type", "expected"),
+    [
+        ("KM7575", 6),
+        ("KM7699", 5),
+        ("KM7899", 5),
+        ("KM7999 FR/R01", 5),
+        ("KMX 123", 6),
+        ("KMDA7774-1 R01", 5),
+        ("Unknown model", 4),
+    ],
+)
+def test_get_plate_count(tech_type: str, expected: int) -> None:
+    """Cover _get_plate_count prefix matching, including the KM7999 entry."""
+    assert _get_plate_count(tech_type) == expected
+
+
+async def test_filling_level_sensors_added_after_recovery(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test filling level sensors are added once the endpoint recovers."""
+    mock_miele_client.get_filling_levels.side_effect = ClientResponseError(
+        Mock(), Mock(), status=http.HTTPStatus.SERVICE_UNAVAILABLE
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.washing_machine_twindos_1_level") is None
+
+    mock_miele_client.get_filling_levels.side_effect = None
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.washing_machine_twindos_1_level").state == "63"
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_filling_levels_polling_stops_without_sensors_after_recovery(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test polling stops after recovery when no filling level sensors exist."""
+    mock_miele_client.get_filling_levels.side_effect = TimeoutError
+    await setup_integration(hass, mock_config_entry)
+
+    mock_miele_client.get_filling_levels.side_effect = None
+    mock_miele_client.get_filling_levels.return_value = []
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_miele_client.get_filling_levels.call_count == 2
+
+    freezer.tick(timedelta(seconds=120))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_miele_client.get_filling_levels.call_count == 2

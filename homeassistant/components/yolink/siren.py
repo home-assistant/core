@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
 from yolink.client_request import ClientRequest
 from yolink.const import ATTR_DEVICE_SIREN
@@ -32,7 +32,7 @@ DEVICE_TYPES: tuple[YoLinkSirenEntityDescription, ...] = (
     YoLinkSirenEntityDescription(
         key="state",
         value=lambda value: value == "alert" if value is not None else None,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_SIREN,
+        exists_fn=lambda device: device.type == ATTR_DEVICE_SIREN,
     ),
 )
 
@@ -49,7 +49,7 @@ async def async_setup_entry(
     siren_device_coordinators = [
         device_coordinator
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in DEVICE_TYPE
+        if device_coordinator.device.type in DEVICE_TYPE
     ]
     async_add_entities(
         YoLinkSirenEntity(config_entry, siren_device_coordinator, description)
@@ -75,14 +75,13 @@ class YoLinkSirenEntity(YoLinkEntity, SirenEntity):
         """Init YoLink Siren."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device.device_id} {self.entity_description.key}"
-        )
+        self._attr_unique_id = f"{coordinator.device.id} {self.entity_description.key}"
         self._attr_supported_features = (
             SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF
         )
 
     @callback
+    @override
     def update_entity_state(self, state: dict[str, Any]) -> None:
         """Update HA Entity State."""
         self._attr_is_on = self.entity_description.value(
@@ -96,10 +95,12 @@ class YoLinkSirenEntity(YoLinkEntity, SirenEntity):
         self._attr_is_on = self.entity_description.value("alert" if state else "normal")
         self.async_write_ha_state()
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the entity on."""
         await self.call_state_change(True)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the entity off."""
         await self.call_state_change(False)

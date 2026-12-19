@@ -3,16 +3,13 @@
 from aiohttp import ClientSession
 from freezegun.api import FrozenDateTimeFactory
 from iottycloud.verbs import RESULT, STATUS, STATUS_OFF, STATUS_ON
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.iotty.const import DOMAIN
 from homeassistant.components.iotty.coordinator import UPDATE_INTERVAL
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     config_entry_oauth2_flow,
@@ -21,8 +18,6 @@ from homeassistant.helpers import (
 )
 
 from .conftest import test_ls_one_added, test_ls_one_removed, test_ou_one_added
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def check_command_ok(
@@ -54,7 +49,7 @@ async def check_command_ok(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         command,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -81,7 +76,7 @@ async def test_turn_on_light_ok(
         entity_id=entity_id,
         initial_status=STATUS_OFF,
         final_status=STATUS_ON,
-        command=SERVICE_TURN_ON,
+        command=SwitchService.TURN_ON,
         hass=hass,
         mock_config_entry=mock_config_entry,
         local_oauth_impl=local_oauth_impl,
@@ -106,7 +101,7 @@ async def test_turn_on_outlet_ok(
         entity_id=entity_id,
         initial_status=STATUS_OFF,
         final_status=STATUS_ON,
-        command=SERVICE_TURN_ON,
+        command=SwitchService.TURN_ON,
         hass=hass,
         mock_config_entry=mock_config_entry,
         local_oauth_impl=local_oauth_impl,
@@ -131,7 +126,7 @@ async def test_turn_off_light_ok(
         entity_id=entity_id,
         initial_status=STATUS_ON,
         final_status=STATUS_OFF,
-        command=SERVICE_TURN_OFF,
+        command=SwitchService.TURN_OFF,
         hass=hass,
         mock_config_entry=mock_config_entry,
         local_oauth_impl=local_oauth_impl,
@@ -156,7 +151,7 @@ async def test_turn_off_outlet_ok(
         entity_id=entity_id,
         initial_status=STATUS_ON,
         final_status=STATUS_OFF,
-        command=SERVICE_TURN_OFF,
+        command=SwitchService.TURN_OFF,
         hass=hass,
         mock_config_entry=mock_config_entry,
         local_oauth_impl=local_oauth_impl,

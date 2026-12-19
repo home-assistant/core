@@ -5,9 +5,9 @@ import asyncio
 from datetime import timedelta
 import logging
 from time import monotonic
-from typing import TypeVar
+from typing import override
 
-from httpx import ConnectError
+from httpx2 import HTTPError
 from pyprusalink import (
     JobInfo,
     LegacyPrinterStatus,
@@ -36,21 +36,13 @@ _MINIMUM_REFRESH_INTERVAL = 1.0
 # endpoints always return data or raise on failure. Using `bound=` rather
 # than constraint members so `JobInfo | None` fits without forcing a union
 # into the constraint list.
-T = TypeVar(
-    "T",
-    bound=PrinterStatus
-    | LegacyPrinterStatus
-    | JobInfo
-    | None
-    | PrinterInfo
-    | VersionInfo,
+type _PrusaDataType = (
+    PrinterStatus | LegacyPrinterStatus | JobInfo | PrinterInfo | VersionInfo | None
 )
-
-
 type PrusaLinkConfigEntry = ConfigEntry[dict[str, PrusaLinkUpdateCoordinator]]
 
 
-class PrusaLinkUpdateCoordinator(DataUpdateCoordinator[T], ABC):
+class PrusaLinkUpdateCoordinator[T: _PrusaDataType](DataUpdateCoordinator[T], ABC):
     """Update coordinator for the printer."""
 
     config_entry: PrusaLinkConfigEntry
@@ -73,6 +65,7 @@ class PrusaLinkUpdateCoordinator(DataUpdateCoordinator[T], ABC):
             ),
         )
 
+    @override
     async def _async_update_data(self) -> T:
         """Update the data."""
         try:
@@ -82,7 +75,7 @@ class PrusaLinkUpdateCoordinator(DataUpdateCoordinator[T], ABC):
             raise UpdateFailed("Invalid authentication") from None
         except PrusaLinkError as err:
             raise UpdateFailed(str(err)) from err
-        except (TimeoutError, ConnectError) as err:
+        except (TimeoutError, HTTPError) as err:
             raise UpdateFailed("Cannot connect") from err
 
         self.update_interval = self._get_update_interval(data)
@@ -116,6 +109,7 @@ class PrusaLinkUpdateCoordinator(DataUpdateCoordinator[T], ABC):
 class StatusCoordinator(PrusaLinkUpdateCoordinator[PrinterStatus]):
     """Printer update coordinator."""
 
+    @override
     async def _fetch_data(self) -> PrinterStatus:
         """Fetch the printer data."""
         return await self.api.get_status()
@@ -124,6 +118,7 @@ class StatusCoordinator(PrusaLinkUpdateCoordinator[PrinterStatus]):
 class LegacyStatusCoordinator(PrusaLinkUpdateCoordinator[LegacyPrinterStatus]):
     """Printer legacy update coordinator."""
 
+    @override
     async def _fetch_data(self) -> LegacyPrinterStatus:
         """Fetch the printer data."""
         return await self.api.get_legacy_printer()
@@ -137,6 +132,7 @@ class JobUpdateCoordinator(PrusaLinkUpdateCoordinator[JobInfo | None]):
     coordinator's data must be `None`-aware.
     """
 
+    @override
     async def _fetch_data(self) -> JobInfo | None:
         """Fetch the printer data."""
         return await self.api.get_job()
@@ -145,6 +141,7 @@ class JobUpdateCoordinator(PrusaLinkUpdateCoordinator[JobInfo | None]):
 class InfoUpdateCoordinator(PrusaLinkUpdateCoordinator[PrinterInfo]):
     """Info update coordinator."""
 
+    @override
     async def _fetch_data(self) -> PrinterInfo:
         """Fetch the printer data."""
         return await self.api.get_info()
@@ -153,6 +150,7 @@ class InfoUpdateCoordinator(PrusaLinkUpdateCoordinator[PrinterInfo]):
 class VersionUpdateCoordinator(PrusaLinkUpdateCoordinator[VersionInfo]):
     """Version update coordinator."""
 
+    @override
     async def _fetch_data(self) -> VersionInfo:
         """Fetch the version data."""
         return await self.api.get_version()

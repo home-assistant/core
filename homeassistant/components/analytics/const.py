@@ -3,7 +3,7 @@
 from datetime import timedelta
 import logging
 
-import voluptuous as vol
+import probatio
 
 DOMAIN = "analytics"
 INTERVAL = timedelta(days=1)
@@ -30,6 +30,7 @@ ATTR_CERTIFICATE = "certificate"
 ATTR_CONFIGURED = "configured"
 ATTR_CUSTOM_INTEGRATIONS = "custom_integrations"
 ATTR_DIAGNOSTICS = "diagnostics"
+ATTR_DOMAIN = "domain"
 ATTR_ENERGY = "energy"
 ATTR_ENGINE = "engine"
 ATTR_HEALTHY = "healthy"
@@ -53,12 +54,12 @@ ATTR_UUID = "uuid"
 ATTR_VERSION = "version"
 
 
-PREFERENCE_SCHEMA = vol.Schema(
+PREFERENCE_SCHEMA = probatio.Schema(
     {
-        vol.Optional(ATTR_BASE): bool,
-        vol.Optional(ATTR_SNAPSHOTS): bool,
-        vol.Optional(ATTR_DIAGNOSTICS): bool,
-        vol.Optional(ATTR_STATISTICS): bool,
-        vol.Optional(ATTR_USAGE): bool,
+        probatio.Optional(ATTR_BASE): bool,
+        probatio.Optional(ATTR_SNAPSHOTS): bool,
+        probatio.Optional(ATTR_DIAGNOSTICS): bool,
+        probatio.Optional(ATTR_STATISTICS): bool,
+        probatio.Optional(ATTR_USAGE): bool,
     }
 )

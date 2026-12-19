@@ -1,7 +1,5 @@
 """Tests for the Matter integration BLE proxy adapter."""
 
-from __future__ import annotations
-
 from unittest.mock import MagicMock, patch
 
 from bleak.backends.device import BLEDevice
@@ -10,6 +8,7 @@ from matter_ble_proxy import AdvertisementData
 import pytest
 
 from homeassistant.components.bluetooth import (
+    BluetoothCallbackReplay,
     BluetoothScanningMode,
     BluetoothServiceInfoBleak,
 )
@@ -92,10 +91,11 @@ async def test_scan_source_start_registers_passive_callback(
         await source.start(MagicMock())
 
     register.assert_called_once()
-    args, _ = register.call_args
+    args, kwargs = register.call_args
     assert args[0] is hass
     assert args[2] is None
     assert args[3] is BluetoothScanningMode.PASSIVE
+    assert kwargs["replay"] is BluetoothCallbackReplay.NEWEST_FIRST
     assert source._cancel is cancel
 
 
@@ -135,7 +135,7 @@ async def test_scan_source_callback_forwards_advertisement(
     forwarded: list[AdvertisementData] = []
     captured: dict[str, object] = {}
 
-    def fake_register(hass_, cb, _matcher, _mode):
+    def fake_register(hass_, cb, _matcher, _mode, **_kwargs):
         captured["cb"] = cb
         return MagicMock()
 
@@ -155,19 +155,20 @@ async def test_scan_source_callback_forwards_advertisement(
 @pytest.mark.parametrize(
     ("advert_time", "expected_count"),
     [
-        pytest.param(999.0, 0, id="stale-before-scan-start-dropped"),
-        pytest.param(1000.0, 1, id="equal-scan-start-forwarded"),
-        pytest.param(1001.0, 1, id="fresh-after-scan-start-forwarded"),
+        pytest.param(969.0, 0, id="stale-31s-old-dropped"),
+        pytest.param(970.0, 1, id="boundary-30s-old-forwarded"),
+        pytest.param(990.0, 1, id="recent-10s-old-forwarded"),
+        pytest.param(1001.0, 1, id="live-after-scan-start-forwarded"),
     ],
 )
 async def test_scan_source_drops_replayed_history(
     hass: HomeAssistant, advert_time: float, expected_count: int
 ) -> None:
-    """Adverts older than the registration instant (HA history replay) are dropped."""
+    """History older than _MAX_STALE_ADVERTISEMENT_SECONDS is dropped; fresher entries pass."""
     forwarded: list[AdvertisementData] = []
     captured: dict[str, object] = {}
 
-    def fake_register(hass_, cb, _matcher, _mode):
+    def fake_register(hass_, cb, _matcher, _mode, **_kwargs):
         captured["cb"] = cb
         return MagicMock()
 
@@ -195,7 +196,7 @@ async def test_scan_source_callback_swallows_exceptions(
     """A raising user callback is logged but does not bubble out of HA."""
     captured: dict[str, object] = {}
 
-    def fake_register(hass_, cb, _matcher, _mode):
+    def fake_register(hass_, cb, _matcher, _mode, **_kwargs):
         captured["cb"] = cb
         return MagicMock()
 

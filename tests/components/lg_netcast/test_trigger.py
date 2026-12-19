@@ -4,18 +4,17 @@ from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockEntity, MockEntityPlatform
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.lg_netcast import DOMAIN
-from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import ENTITY_ID, UNIQUE_ID, setup_lgnetcast
-
-from tests.common import MockEntity, MockEntityPlatform
 
 
 @pytest.fixture(autouse=True)
@@ -31,10 +30,12 @@ async def test_lg_netcast_turn_on_trigger_device_id(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test for turn_on trigger by device_id firing."""
-    await setup_lgnetcast(hass)
+    config_entry = await setup_lgnetcast(hass)
 
-    device = device_registry.async_get_device(identifiers={(DOMAIN, UNIQUE_ID)})
-    assert device, repr(device_registry.devices)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, UNIQUE_ID), config_entry.entry_id
+    )
+    assert device, repr(device_registry._devices)
 
     assert await async_setup_component(
         hass,
@@ -71,7 +72,9 @@ async def test_lg_netcast_turn_on_trigger_device_id(
     assert service_calls[1].data["id"] == 0
 
     with patch("homeassistant.config.load_yaml_dict", return_value={}):
-        await hass.services.async_call(automation.DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
 
     service_calls.clear()
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from typing import Any, Generic
+from typing import Any, Generic, override
 
 from pylitterbot import FeederRobot, LitterRobot3, LitterRobot4, LitterRobot5, Robot
 
@@ -41,6 +41,12 @@ ROBOT_BUTTON_MAP: dict[tuple[type[Robot], ...], RobotButtonEntityDescription] = 
         entity_category=EntityCategory.CONFIG,
         press_fn=lambda robot: robot.reset(),
     ),
+    (LitterRobot5,): RobotButtonEntityDescription[LitterRobot5](
+        key="change_filter",
+        translation_key="change_filter",
+        entity_category=EntityCategory.CONFIG,
+        press_fn=lambda robot: robot.change_filter(),
+    ),
     (FeederRobot,): RobotButtonEntityDescription[FeederRobot](
         key="give_snack",
         translation_key="give_snack",
@@ -59,8 +65,9 @@ async def async_setup_entry(
     known_robots: set[str] = set()
 
     def _check_robots() -> None:
-        all_robots = coordinator.account.robots
+        all_robots = coordinator.all_robots()
         current_robots = {robot.serial for robot in all_robots}
+        known_robots.intersection_update(current_robots)
         new_robots = current_robots - known_robots
         if new_robots:
             known_robots.update(new_robots)
@@ -84,6 +91,7 @@ class LitterRobotButtonEntity(LitterRobotEntity[_WhiskerEntityT], ButtonEntity):
     entity_description: RobotButtonEntityDescription[_WhiskerEntityT]
 
     @whisker_command
+    @override
     async def async_press(self) -> None:
         """Press the button."""
         await self.entity_description.press_fn(self.robot)

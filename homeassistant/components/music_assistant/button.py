@@ -1,11 +1,13 @@
 """Music Assistant Button platform."""
 
+from typing import override
+
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import MusicAssistantConfigEntry
+from . import MusicAssistantConfigEntry, PlatformHandlers
 from .entity import MusicAssistantEntity
 from .helpers import catch_musicassistant_error
 
@@ -28,7 +30,9 @@ async def async_setup_entry(
         )
 
     # register callback to add players when they are discovered
-    entry.runtime_data.platform_handlers.setdefault(Platform.BUTTON, add_player)
+    entry.runtime_data.platform_handlers.setdefault(
+        Platform.BUTTON, PlatformHandlers(add_player=add_player)
+    )
 
 
 class MusicAssistantFavoriteButton(MusicAssistantEntity, ButtonEntity):
@@ -40,6 +44,7 @@ class MusicAssistantFavoriteButton(MusicAssistantEntity, ButtonEntity):
     )
 
     @catch_musicassistant_error
+    @override
     async def async_press(self) -> None:
         """Handle the button press command."""
         await self.mass.players.add_currently_playing_to_favorites(self.player_id)

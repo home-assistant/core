@@ -1,16 +1,18 @@
 """Support for Tuya Vacuums."""
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, override
 
 from tuya_device_handlers.definition.vacuum import (
     VacuumDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.helpers.homeassistant import (
     TuyaVacuumAction,
     TuyaVacuumActivity,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.vacuum import (
     StateVacuumEntity,
@@ -24,7 +26,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import TUYA_DISCOVERY_NEW, DeviceCategory
 from .coordinator import TuyaConfigEntry
-from .entity import TuyaEntity
+from .entity import TuyaEntity, TuyaEntityDescription
 
 _TUYA_TO_HA_ACTIVITY_MAPPINGS = {
     TuyaVacuumActivity.CLEANING: VacuumActivity.CLEANING,
@@ -35,8 +37,14 @@ _TUYA_TO_HA_ACTIVITY_MAPPINGS = {
     TuyaVacuumActivity.ERROR: VacuumActivity.ERROR,
 }
 
-VACUUMS: dict[DeviceCategory, StateVacuumEntityDescription] = {
-    DeviceCategory.SD: StateVacuumEntityDescription(key=""),
+
+@dataclass(frozen=True)
+class TuyaVacuumEntityDescription(TuyaEntityDescription, StateVacuumEntityDescription):
+    """Describes a Tuya vacuum entity."""
+
+
+VACUUMS: dict[str, TuyaVacuumEntityDescription] = {
+    DeviceCategory.SD: TuyaVacuumEntityDescription(key=""),
 }
 
 
@@ -46,14 +54,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya vacuum dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya vacuum."""
         entities: list[TuyaVacuumEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if description := VACUUMS.get(device.category):
                 entities.append(
                     TuyaVacuumEntity(
@@ -62,7 +71,7 @@ async def async_setup_entry(
                 )
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -76,9 +85,9 @@ class TuyaVacuumEntity(TuyaEntity, StateVacuumEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
-        description: StateVacuumEntityDescription,
+        description: TuyaVacuumEntityDescription,
         definition: VacuumDefinition,
     ) -> None:
         """Init Tuya vacuum."""
@@ -110,50 +119,59 @@ class TuyaVacuumEntity(TuyaEntity, StateVacuumEntity):
             self._attr_supported_features |= VacuumEntityFeature.FAN_SPEED
 
     @property
+    @override
     def fan_speed(self) -> str | None:
         """Return the fan speed of the vacuum cleaner."""
         return self._read_wrapper(self._fan_speed_wrapper)
 
     @property
+    @override
     def activity(self) -> VacuumActivity | None:
         """Return Tuya vacuum device state."""
         tuya_value = self._read_wrapper(self._activity_wrapper)
         return _TUYA_TO_HA_ACTIVITY_MAPPINGS.get(tuya_value) if tuya_value else None
 
+    @override
     async def async_start(self, **kwargs: Any) -> None:
         """Start the device."""
         await self._async_send_wrapper_updates(
             self._action_wrapper, TuyaVacuumAction.START
         )
 
+    @override
     async def async_stop(self, **kwargs: Any) -> None:
         """Stop the device."""
         await self._async_send_wrapper_updates(
             self._action_wrapper, TuyaVacuumAction.STOP
         )
 
+    @override
     async def async_pause(self, **kwargs: Any) -> None:
         """Pause the device."""
         await self._async_send_wrapper_updates(
             self._action_wrapper, TuyaVacuumAction.PAUSE
         )
 
+    @override
     async def async_return_to_base(self, **kwargs: Any) -> None:
         """Return device to dock."""
         await self._async_send_wrapper_updates(
             self._action_wrapper, TuyaVacuumAction.RETURN_TO_BASE
         )
 
+    @override
     async def async_locate(self, **kwargs: Any) -> None:
         """Locate the device."""
         await self._async_send_wrapper_updates(
             self._action_wrapper, TuyaVacuumAction.LOCATE
         )
 
+    @override
     async def async_set_fan_speed(self, fan_speed: str, **kwargs: Any) -> None:
         """Set fan speed."""
         await self._async_send_wrapper_updates(self._fan_speed_wrapper, fan_speed)
 
+    @override
     async def async_send_command(
         self,
         command: str,

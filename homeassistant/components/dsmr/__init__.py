@@ -25,7 +25,7 @@ class DsmrState:
 type DsmrConfigEntry = ConfigEntry[DsmrState]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> None:
     """Set up DSMR from a config entry."""
 
     @callback
@@ -39,12 +39,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> bool
 
     entry.runtime_data = DsmrState()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(async_update_options))
-
-    return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> None:
     """Unload a config entry."""
 
     # Cancel the reconnect task
@@ -53,17 +50,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: DsmrConfigEntry) -> boo
         with suppress(CancelledError):
             await task
 
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-
-async def async_update_options(hass: HomeAssistant, entry: DsmrConfigEntry) -> None:
-    """Update options."""
-    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 @callback
 def async_migrate_entity_entry(
-    config_entry: ConfigEntry, entity_entry: er.RegistryEntry
+    config_entry: DsmrConfigEntry, entity_entry: er.RegistryEntry
 ) -> dict[str, Any] | None:
     """Migrate DSMR entity entries.
 

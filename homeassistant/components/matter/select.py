@@ -2,17 +2,19 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor, ClusterCommand
 from chip.clusters.Types import Nullable
+from matter_server.common import custom_clusters
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -48,6 +50,119 @@ PUMP_OPERATION_MODE_MAP = {
     clusters.PumpConfigurationAndControl.Enums.OperationModeEnum.kLocal: "local",
 }
 PUMP_OPERATION_MODE_MAP_REVERSE = {v: k for k, v in PUMP_OPERATION_MODE_MAP.items()}
+
+CAMERA_FEATURE_NIGHT_VISION = (
+    clusters.CameraAvStreamManagement.Bitmaps.Feature.kNightVision
+)
+
+NIGHT_VISION_MAP = {
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kOff: "off",
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kOn: "on",
+    clusters.CameraAvStreamManagement.Enums.TriStateAutoEnum.kAuto: "auto",
+}
+NIGHT_VISION_MAP_REVERSE = {v: k for k, v in NIGHT_VISION_MAP.items()}
+
+AQARA_INSTALL_MODE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kSideMount: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.InstallModeEnum.kTopMount: "ceiling",
+}
+AQARA_INSTALL_MODE_MAP_REVERSE = {v: k for k, v in AQARA_INSTALL_MODE_MAP.items()}
+
+AQARA_SIDE_INSTALL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kWall: "wall",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kLeftCorner: "left_corner",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.SideInstallEnum.kRightCorner: "right_corner",
+}
+AQARA_SIDE_INSTALL_MAP_REVERSE = {v: k for k, v in AQARA_SIDE_INSTALL_MAP.items()}
+
+AQARA_COORDINATE_REVERSE_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kDisabled: "disabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kEnabled: "enabled",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.CoordinateReverseEnum.kAuto: "auto",
+}
+AQARA_COORDINATE_REVERSE_MAP_REVERSE = {
+    v: k for k, v in AQARA_COORDINATE_REVERSE_MAP.items()
+}
+
+AQARA_DETECTION_DIRECTION_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kOmniDirectional: "omnidirectional",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.DetectionDirectionEnum.kLeftRight: "left_right",
+}
+AQARA_DETECTION_DIRECTION_MAP_REVERSE = {
+    v: k for k, v in AQARA_DETECTION_DIRECTION_MAP.items()
+}
+
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP = {
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kFar: "far",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kMedium: "medium",
+    custom_clusters.AqaraAmbientSensingConfigurationCluster.Enums.ProximityDistanceLevelEnum.kNear: "near",
+}
+AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE = {
+    v: k for k, v in AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.items()
+}
+
+# Zimi button LED colors: index into the device's palette (0 is no color, off only)
+ZIMI_COLORS = {
+    1: "red",
+    2: "neon_pink",
+    3: "fuchsia",
+    4: "magenta",
+    5: "neon_purple",
+    6: "purple",
+    7: "indigo",
+    8: "neon_blue",
+    9: "blue",
+    10: "azure",
+    11: "sky_blue",
+    12: "arctic_blue",
+    13: "cyan",
+    14: "turquoise",
+    15: "aquamarine",
+    16: "mint",
+    17: "green",
+    18: "neon_green",
+    19: "lime",
+    20: "neon_yellow",
+    21: "yellow",
+    22: "gold",
+    23: "amber",
+    24: "orange",
+    25: "scarlet",
+    26: "2300_k",
+    27: "2700_k",
+    28: "3000_k",
+    29: "3500_k",
+    30: "4000_k",
+    31: "5000_k",
+    32: "6000_k",
+    33: "7000_k",
+}
+ZIMI_OFF_COLORS = {0: "no_color", **ZIMI_COLORS}
+ZIMI_COLORS_REVERSE = {v: k for k, v in ZIMI_COLORS.items()}
+ZIMI_OFF_COLORS_REVERSE = {v: k for k, v in ZIMI_OFF_COLORS.items()}
+ZIMI_LED_MODE_MAP = {
+    custom_clusters.ZimiSenoaCluster.Enums.LEDModeEnum.kFixed: "fixed",
+    custom_clusters.ZimiSenoaCluster.Enums.LEDModeEnum.kAmbient: "auto_adjust",
+}
+ZIMI_LED_MODE_MAP_REVERSE = {v: k for k, v in ZIMI_LED_MODE_MAP.items()}
+# Zimi white tone: how much white is blended into a button's LED color, 0-100 %. A
+# button's own tone is a select in steps, as it also offers the device default (null).
+ZIMI_WHITE_TONE_STEPS = {tone: str(tone) for tone in range(0, 101, 10)}
+# A button's own setting; null ("device_default") means the device-wide one applies
+ZIMI_BUTTON_COLORS = ZIMI_COLORS | {None: "device_default"}
+ZIMI_BUTTON_COLORS_REVERSE = {v: k for k, v in ZIMI_BUTTON_COLORS.items()}
+ZIMI_BUTTON_OFF_COLORS = ZIMI_OFF_COLORS | {None: "device_default"}
+ZIMI_BUTTON_OFF_COLORS_REVERSE = {v: k for k, v in ZIMI_BUTTON_OFF_COLORS.items()}
+ZIMI_BUTTON_WHITE_TONES = ZIMI_WHITE_TONE_STEPS | {None: "device_default"}
+ZIMI_BUTTON_WHITE_TONES_REVERSE = {v: k for k, v in ZIMI_BUTTON_WHITE_TONES.items()}
+
+
+def _zimi_button_white_tone(value: int | None) -> str | None:
+    """Map a button's own white tone to its nearest step; null is the device default."""
+    if value is None:
+        return "device_default"
+    return ZIMI_WHITE_TONE_STEPS.get(int(value / 10 + 0.5) * 10)
+
 
 type SelectCluster = (
     clusters.ModeSelect
@@ -111,6 +226,7 @@ class MatterAttributeSelectEntity(MatterEntity, SelectEntity):
 
     entity_description: MatterSelectEntityDescription
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected mode."""
         value_convert = self.entity_description.ha_to_device
@@ -121,6 +237,7 @@ class MatterAttributeSelectEntity(MatterEntity, SelectEntity):
         )
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         value: Nullable | int | None
@@ -137,17 +254,18 @@ class MatterMapSelectEntity(MatterAttributeSelectEntity):
     entity_description: MatterMapSelectEntityDescription
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # the options can dynamically change based on the state of the device
         available_values = cast(
-            list[int],
+            list[int] | None,
             self.get_matter_attribute_value(self.entity_description.list_attribute),
         )
         # map available (int) values to string representation
         self._attr_options = [
             mapped_value
-            for value in available_values
+            for value in available_values or []
             if (mapped_value := self.entity_description.device_to_ha(value))
         ]
         # use base implementation from
@@ -158,6 +276,7 @@ class MatterMapSelectEntity(MatterAttributeSelectEntity):
 class MatterModeSelectEntity(MatterAttributeSelectEntity):
     """Representation of a select entity from Matter (Mode) Cluster attribute(s)."""
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected mode."""
         cluster: SelectCluster = self._endpoint.get_cluster(
@@ -173,6 +292,7 @@ class MatterModeSelectEntity(MatterAttributeSelectEntity):
             break
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # NOTE: cluster can be ModeSelect or a variant of that,
@@ -188,6 +308,31 @@ class MatterModeSelectEntity(MatterAttributeSelectEntity):
             self._attr_name = desc
 
 
+class MatterChimeSelectEntity(MatterAttributeSelectEntity):
+    """Representation of a select entity for the Chime cluster's SelectedChime attribute."""
+
+    @override
+    async def async_select_option(self, option: str) -> None:
+        """Change the selected chime sound."""
+        cluster: clusters.Chime = self._endpoint.get_cluster(clusters.Chime)
+        for sound in cluster.installedChimeSounds:
+            if sound.name != option:
+                continue
+            await self.write_attribute(value=sound.chimeID)
+            break
+
+    @callback
+    @override
+    def _update_from_device(self) -> None:
+        """Update from device."""
+        cluster: clusters.Chime = self._endpoint.get_cluster(clusters.Chime)
+        chime_sounds = {
+            sound.chimeID: sound.name for sound in cluster.installedChimeSounds
+        }
+        self._attr_options = list(chime_sounds.values())
+        self._attr_current_option = chime_sounds.get(cluster.selectedChime)
+
+
 class MatterDoorLockOperatingModeSelectEntity(MatterAttributeSelectEntity):
     """Representation of a Door Lock Operating Mode select entity.
 
@@ -201,6 +346,7 @@ class MatterDoorLockOperatingModeSelectEntity(MatterAttributeSelectEntity):
     entity_description: MatterMapSelectEntityDescription
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         # Get the bitmap of supported operating modes
@@ -235,6 +381,7 @@ class MatterListSelectEntity(MatterEntity, SelectEntity):
 
     entity_description: MatterListSelectEntityDescription
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         option_id = self._attr_options.index(option)
@@ -254,20 +401,21 @@ class MatterListSelectEntity(MatterEntity, SelectEntity):
         )
 
     @callback
+    @override
     def _update_from_device(self) -> None:
         """Update from device."""
         list_values_raw = self.get_matter_attribute_value(
             self.entity_description.list_attribute
         )
-        if TYPE_CHECKING:
-            assert list_values_raw is not None
-
         # Accept both list[str] and list[int], convert to str
-        list_values = [str(v) for v in list_values_raw]
+        list_values = [str(v) for v in list_values_raw or []]
         self._attr_options = list_values
-        current_option_idx: int = self.get_matter_attribute_value(
+        current_option_idx: int | None = self.get_matter_attribute_value(
             self._entity_info.primary_attribute
         )
+        if current_option_idx is None:
+            self._attr_current_option = None
+            return
         try:
             self._attr_current_option = list_values[current_option_idx]
         except IndexError:
@@ -565,95 +713,34 @@ DISCOVERY_SCHEMAS = [
             clusters.PumpConfigurationAndControl.Attributes.OperationMode,
         ),
     ),
-    # Keep the legacy vendor-specific select entities until HA 2026.11.0,
-    # so existing users can migrate before we remove them in favor of the
-    # generic number slider.
     MatterDiscoverySchema(
         platform=Platform.SELECT,
         entity_description=MatterSelectEntityDescription(
-            key="AqaraBooleanStateConfigurationCurrentSensitivityLevel",
+            key="CameraAvStreamManagementNightVision",
             entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["10 mm", "20 mm", "30 mm"],
-            device_to_ha={
-                # CurrentSensitivityLevel=0 / highest
-                0: "10 mm",
-                # CurrentSensitivityLevel=1 / medium
-                1: "20 mm",
-                # CurrentSensitivityLevel=2 / lowest
-                2: "30 mm",
-            }.get,
-            ha_to_device={
-                "10 mm": 0,
-                "20 mm": 1,
-                "30 mm": 2,
-            }.get,
+            translation_key="night_vision",
+            options=list(NIGHT_VISION_MAP.values()),
+            device_to_ha=NIGHT_VISION_MAP.get,
+            ha_to_device=NIGHT_VISION_MAP_REVERSE.get,
         ),
         entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4447,),
-        product_id=(8194,),
-        allow_multi=True,
+        required_attributes=(clusters.CameraAvStreamManagement.Attributes.NightVision,),
+        featuremap_contains=CAMERA_FEATURE_NIGHT_VISION,
     ),
     MatterDiscoverySchema(
         platform=Platform.SELECT,
         entity_description=MatterSelectEntityDescription(
-            key="AqaraOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
+            key="ChimeSelectedChime",
             entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
+            translation_key="selected_chime",
         ),
-        entity_class=MatterAttributeSelectEntity,
+        entity_class=MatterChimeSelectEntity,
         required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
+            clusters.Chime.Attributes.SelectedChime,
+            clusters.Chime.Attributes.InstalledChimeSounds,
         ),
-        vendor_id=(4447,),
-        product_id=(
-            8197,
-            8195,
-        ),
-        allow_multi=True,
-    ),
-    MatterDiscoverySchema(
-        platform=Platform.SELECT,
-        entity_description=MatterSelectEntityDescription(
-            key="HeimanOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
-            entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
-        ),
-        entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4619,),
-        product_id=(4097,),
-        allow_multi=True,
+        # don't discover this entry if the installed chime sounds list is empty
+        secondary_value_is_not=[],
     ),
     MatterDiscoverySchema(
         platform=Platform.SELECT,
@@ -670,5 +757,305 @@ DISCOVERY_SCHEMAS = [
             clusters.DoorLock.Attributes.OperatingMode,
             clusters.DoorLock.Attributes.SupportedOperatingModes,
         ),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoSwitchType",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="switch_type",
+            options=["switch", "button"],
+            device_to_ha={
+                0: "button",
+                1: "switch",
+            }.get,
+            ha_to_device={
+                "button": 0,
+                "switch": 1,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.WagoCluster.Attributes.SwitchType,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoDirectlyConnected",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="switch_connection_mode",
+            options=["directly_connected", "matter_only"],
+            device_to_ha={
+                True: "directly_connected",
+                False: "matter_only",
+            }.get,
+            ha_to_device={
+                "directly_connected": True,
+                "matter_only": False,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.WagoCluster.Attributes.DirectlyConnected,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoManualMode",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="travel_time_mode",
+            options=["automatic", "manual"],
+            device_to_ha={
+                False: "automatic",
+                True: "manual",
+            }.get,
+            ha_to_device={
+                "automatic": False,
+                "manual": True,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(clusters.WindowCovering.Attributes.WagoManualMode,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="WagoBlindType",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="blind_type",
+            options=["roller_shutter", "venetian_blind"],
+            device_to_ha={
+                0: "roller_shutter",
+                1: "venetian_blind",
+            }.get,
+            ha_to_device={
+                "roller_shutter": 0,
+                "venetian_blind": 1,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(clusters.WindowCovering.Attributes.WagoBlindType,),
+        vendor_id=(5428,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraLedStripMusicSyncEffect",
+            translation_key="music_sync_effect",
+            entity_category=EntityCategory.CONFIG,
+            options=["stretch", "pulse", "dash", "flash"],
+            device_to_ha={
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch: "stretch",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse: "pulse",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning: "dash",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink: "flash",
+            }.get,
+            ha_to_device={
+                "stretch": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch,
+                "pulse": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse,
+                "dash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning,
+                "flash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
+            }.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncEffect,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingInstallMode",
+            translation_key="mounting_location",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_INSTALL_MODE_MAP.get,
+            ha_to_device=AQARA_INSTALL_MODE_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallModeSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterMapSelectEntityDescription(
+            key="AqaraAmbientSensingSideInstall",
+            translation_key="wall_mounting_position",
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=AQARA_SIDE_INSTALL_MAP.get,
+            ha_to_device=AQARA_SIDE_INSTALL_MAP_REVERSE.get,
+            list_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes
+            ),
+        ),
+        entity_class=MatterMapSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SideInstallSelection,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.SupportedSideInstallModes,
+        ),
+        secondary_value_is_not=[],
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingCoordinateReverse",
+            translation_key="invert_coordinates",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_COORDINATE_REVERSE_MAP.values()),
+            device_to_ha=AQARA_COORDINATE_REVERSE_MAP.get,
+            ha_to_device=AQARA_COORDINATE_REVERSE_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.CoordinateReverseSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingDetectionDirection",
+            translation_key="direction_detection",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_DETECTION_DIRECTION_MAP.values()),
+            device_to_ha=AQARA_DETECTION_DIRECTION_MAP.get,
+            ha_to_device=AQARA_DETECTION_DIRECTION_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.DetectionDirectionSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="AqaraAmbientSensingProximityDistanceLevel",
+            translation_key="approach_distance",
+            entity_category=EntityCategory.CONFIG,
+            options=list(AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.values()),
+            device_to_ha=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP.get,
+            ha_to_device=AQARA_PROXIMITY_DISTANCE_LEVEL_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.ProximityDistanceLevelSetting,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSenoaLedMode",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_mode",
+            options=list(ZIMI_LED_MODE_MAP.values()),
+            device_to_ha=ZIMI_LED_MODE_MAP.get,
+            ha_to_device=ZIMI_LED_MODE_MAP_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.LEDMode,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSenoaOnColor",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_on_color",
+            options=list(ZIMI_COLORS.values()),
+            device_to_ha=ZIMI_COLORS.get,
+            ha_to_device=ZIMI_COLORS_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OnColor,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSenoaOffColor",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_off_color",
+            options=list(ZIMI_OFF_COLORS.values()),
+            device_to_ha=ZIMI_OFF_COLORS.get,
+            ha_to_device=ZIMI_OFF_COLORS_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OffColor,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSwitchOnColor",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_on_color",
+            options=list(ZIMI_BUTTON_COLORS.values()),
+            device_to_ha=ZIMI_BUTTON_COLORS.get,
+            ha_to_device=ZIMI_BUTTON_COLORS_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSwitchCluster.Attributes.OnColor,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        # null: the device-wide setting applies
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSwitchOnSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_on_white_tone",
+            options=list(ZIMI_BUTTON_WHITE_TONES.values()),
+            device_to_ha=_zimi_button_white_tone,
+            ha_to_device=ZIMI_BUTTON_WHITE_TONES_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSwitchCluster.Attributes.OnSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSwitchOffColor",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_off_color",
+            options=list(ZIMI_BUTTON_OFF_COLORS.values()),
+            device_to_ha=ZIMI_BUTTON_OFF_COLORS.get,
+            ha_to_device=ZIMI_BUTTON_OFF_COLORS_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSwitchCluster.Attributes.OffColor,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+        allow_none_value=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SELECT,
+        entity_description=MatterSelectEntityDescription(
+            key="ZimiSwitchOffSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_off_white_tone",
+            options=list(ZIMI_BUTTON_WHITE_TONES.values()),
+            device_to_ha=_zimi_button_white_tone,
+            ha_to_device=ZIMI_BUTTON_WHITE_TONES_REVERSE.get,
+        ),
+        entity_class=MatterAttributeSelectEntity,
+        required_attributes=(custom_clusters.ZimiSwitchCluster.Attributes.OffSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+        allow_none_value=True,
     ),
 ]

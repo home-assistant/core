@@ -3,22 +3,13 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    STATE_OFF,
-    STATE_ON,
-    EntityCategory,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
+    TargetSupport,
     assert_condition_behavior_all,
     assert_condition_behavior_any,
-    assert_condition_gated_by_labs_flag,
     assert_condition_options_supported,
+    assert_conditions_target_support,
     parametrize_condition_states_all,
     parametrize_condition_states_any,
     parametrize_numerical_condition_above_below_all,
@@ -27,7 +18,16 @@ from tests.components.common import (
     target_entities,
 )
 
-_BATTERY_UNIT_ATTRS = {ATTR_UNIT_OF_MEASUREMENT: "%"}
+from homeassistant.components.battery.condition import CONDITIONS
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    EntityCategory,
+    EntityStateAttribute,
+)
+from homeassistant.core import HomeAssistant
+
+_BATTERY_UNIT_ATTRS = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "%"}
 
 
 @pytest.fixture
@@ -46,27 +46,18 @@ async def target_sensors(hass: HomeAssistant) -> dict[str, list[str]]:
     )
 
 
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "battery.is_low",
-        "battery.is_not_low",
-        "battery.is_charging",
-        "battery.is_not_charging",
-        "battery.is_level",
-    ],
-)
-async def test_battery_conditions_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, condition: str
-) -> None:
-    """Test the battery conditions are gated by the labs flag."""
-    await assert_condition_gated_by_labs_flag(hass, caplog, condition)
-
-
 _LEVEL_THRESHOLD = {"threshold": {"type": "above", "value": {"number": 50}}}
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+_CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "is_low": TargetSupport.STANDARD,
+    "is_not_low": TargetSupport.STANDARD,
+    "is_charging": TargetSupport.STANDARD,
+    "is_not_charging": TargetSupport.STANDARD,
+    "is_level": TargetSupport.STANDARD,
+}
+
+
 @pytest.mark.parametrize(
     ("condition_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -94,7 +85,11 @@ async def test_battery_condition_options_validation(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+def test_condition_target_support() -> None:
+    """Certify the condition registry matches its declared target support."""
+    assert_conditions_target_support(CONDITIONS, _CONDITION_TARGET_SUPPORT)
+
+
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -106,25 +101,29 @@ async def test_battery_condition_options_validation(
             condition="battery.is_low",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_any(
             condition="battery.is_not_low",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_any(
             condition="battery.is_charging",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
         *parametrize_condition_states_any(
             condition="battery.is_not_charging",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
     ],
 )
@@ -151,7 +150,6 @@ async def test_battery_binary_condition_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("binary_sensor"),
@@ -163,25 +161,29 @@ async def test_battery_binary_condition_behavior_any(
             condition="battery.is_low",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_all(
             condition="battery.is_not_low",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery"},
+            required_filter_attributes={EntityStateAttribute.DEVICE_CLASS: "battery"},
         ),
         *parametrize_condition_states_all(
             condition="battery.is_charging",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
         *parametrize_condition_states_all(
             condition="battery.is_not_charging",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: "battery_charging"},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: "battery_charging"
+            },
         ),
     ],
 )
@@ -208,7 +210,6 @@ async def test_battery_binary_condition_behavior_all(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("sensor"),
@@ -244,7 +245,6 @@ async def test_battery_is_level_condition_behavior_any(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("condition_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("sensor"),

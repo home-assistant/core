@@ -5,17 +5,16 @@ from unittest.mock import AsyncMock
 from pysmartthings import Attribute, Capability, Command
 from pysmartthings.models import HealthStatus
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.smartthings import MAIN
-from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN, ValveState
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_CLOSE_VALVE,
-    SERVICE_OPEN_VALVE,
-    STATE_UNAVAILABLE,
-    Platform,
+from homeassistant.components.valve import (
+    DOMAIN as VALVE_DOMAIN,
+    ValveService,
+    ValveState,
 )
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -25,8 +24,6 @@ from . import (
     trigger_health_update,
     trigger_update,
 )
-
-from tests.common import MockConfigEntry
 
 
 async def test_all_entities(
@@ -46,8 +43,8 @@ async def test_all_entities(
 @pytest.mark.parametrize(
     ("action", "command"),
     [
-        (SERVICE_OPEN_VALVE, Command.OPEN),
-        (SERVICE_CLOSE_VALVE, Command.CLOSE),
+        (ValveService.OPEN, Command.OPEN),
+        (ValveService.CLOSE, Command.CLOSE),
     ],
 )
 async def test_valve_open_close(
@@ -63,7 +60,7 @@ async def test_valve_open_close(
     await hass.services.async_call(
         VALVE_DOMAIN,
         action,
-        {ATTR_ENTITY_ID: "valve.theater_volvo"},
+        {TargetKey.ENTITY_ID: "valve.theater_volvo"},
         blocking=True,
     )
     devices.execute_device_command.assert_called_once_with(

@@ -1,7 +1,7 @@
 """Support for the Switchbot BlindTilt, Curtain, Curtain3, RollerShade as Cover."""
 
 import asyncio
-from typing import Any
+from typing import Any, override
 
 from switchbot_api import (
     BlindTiltCommands,
@@ -21,8 +21,9 @@ from homeassistant.components.cover import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import SwitchbotCloudConfigEntry, SwitchBotCoordinator
-from .const import COVER_ENTITY_AFTER_COMMAND_REFRESH
+from . import SwitchbotCloudConfigEntry
+from .const import COVER_ENTITY_AFTER_COMMAND_REFRESH, CURTAIN_MODE_MAP
+from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
 
 
@@ -45,6 +46,7 @@ class SwitchBotCloudCover(SwitchBotCloudEntity, CoverEntity):
     _attr_name = None
     _attr_is_closed: bool | None = None
 
+    @override
     def _set_attributes(self) -> None:
         if self.coordinator.data is None:
             return
@@ -57,7 +59,7 @@ class SwitchBotCloudCover(SwitchBotCloudEntity, CoverEntity):
 
 
 class SwitchBotCloudCoverCurtain(SwitchBotCloudCover):
-    """Representation of a SwitchBot Curtain & Curtain3."""
+    """Representation of a SwitchBot Curtain & Curtain2. ps:Curtain and Curtain2 has same device model."""
 
     _attr_device_class = CoverDeviceClass.CURTAIN
     _attr_supported_features: CoverEntityFeature = (
@@ -67,33 +69,72 @@ class SwitchBotCloudCoverCurtain(SwitchBotCloudCover):
         | CoverEntityFeature.SET_POSITION
     )
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        await self.send_api_command(CommonCommands.ON)
+        mode: str | None = kwargs.get("speed")
+        if mode is not None and self.supported_speeds is not None:
+            await self.send_api_command(
+                CurtainCommands.SET_POSITION,
+                parameters=f"0,{CURTAIN_MODE_MAP.get(mode)},{0}",
+            )
+        else:
+            await self.send_api_command(CommonCommands.ON)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        await self.send_api_command(CommonCommands.OFF)
+        mode: str | None = kwargs.get("speed")
+        if mode is not None and self.supported_speeds is not None:
+            await self.send_api_command(
+                CurtainCommands.SET_POSITION,
+                parameters=f"0,{CURTAIN_MODE_MAP.get(mode)},{100}",
+            )
+        else:
+            await self.send_api_command(CommonCommands.OFF)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         position: int | None = kwargs.get("position")
+        mode: str | None = kwargs.get("speed")
         if position is not None:
-            await self.send_api_command(
-                CurtainCommands.SET_POSITION,
-                parameters=f"{0},ff,{100 - position}",
-            )
+            if mode is not None and self.supported_speeds is not None:
+                await self.send_api_command(
+                    CurtainCommands.SET_POSITION,
+                    parameters=f"0,{CURTAIN_MODE_MAP.get(mode)},{100 - position}",
+                )
+            else:
+                await self.send_api_command(
+                    CurtainCommands.SET_POSITION,
+                    parameters=f"0,ff,{100 - position}",
+                )
             await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
             await self.coordinator.async_request_refresh()
 
+    @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
         await self.send_api_command(CurtainCommands.PAUSE)
         await self.coordinator.async_request_refresh()
+
+
+class SwitchBotCloudCoverCurtainN(SwitchBotCloudCoverCurtain):
+    """Representation of a SwitchBot Curtain3 and Curtain4."""
+
+    _attr_supported_features: CoverEntityFeature = (
+        CoverEntityFeature.OPEN
+        | CoverEntityFeature.CLOSE
+        | CoverEntityFeature.STOP
+        | CoverEntityFeature.SET_POSITION
+        | CoverEntityFeature.SPEED
+    )
+    _attr_supported_speeds = list(CURTAIN_MODE_MAP)
+    _attr_translation_key = "curtain"
 
 
 class SwitchBotCloudCoverRollerShade(SwitchBotCloudCover):
@@ -106,18 +147,21 @@ class SwitchBotCloudCoverRollerShade(SwitchBotCloudCover):
         | CoverEntityFeature.CLOSE
     )
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self.send_api_command(RollerShadeCommands.SET_POSITION, parameters=0)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         await self.send_api_command(RollerShadeCommands.SET_POSITION, parameters=100)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         position: int | None = kwargs.get("position")
@@ -140,6 +184,7 @@ class SwitchBotCloudCoverBlindTilt(SwitchBotCloudCover):
         | CoverEntityFeature.CLOSE_TILT
     )
 
+    @override
     def _set_attributes(self) -> None:
         if self.coordinator.data is None:
             return
@@ -156,6 +201,7 @@ class SwitchBotCloudCoverBlindTilt(SwitchBotCloudCover):
         direction = self.coordinator.data.get("direction")
         self._attr_direction = direction.lower() if direction else None
 
+    @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
         percent: int | None = kwargs.get("tilt_position")
@@ -167,12 +213,14 @@ class SwitchBotCloudCoverBlindTilt(SwitchBotCloudCover):
             await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
             await self.coordinator.async_request_refresh()
 
+    @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self.send_api_command(BlindTiltCommands.FULLY_OPEN)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover."""
         if self._attr_direction is not None:
@@ -192,18 +240,21 @@ class SwitchBotCloudCoverGarageDoorOpener(SwitchBotCloudCover):
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
     )
 
+    @override
     def _set_attributes(self) -> None:
         if self.coordinator.data is None:
             return
         door_status: int | None = self.coordinator.data.get("doorStatus")
         self._attr_is_closed = None if door_status is None else door_status == 1
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         await self.send_api_command(CommonCommands.ON)
         await asyncio.sleep(COVER_ENTITY_AFTER_COMMAND_REFRESH)
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         await self.send_api_command(CommonCommands.OFF)
@@ -219,6 +270,7 @@ def _async_make_entity(
     | SwitchBotCloudCoverRollerShade
     | SwitchBotCloudCoverCurtain
     | SwitchBotCloudCoverGarageDoorOpener
+    | SwitchBotCloudCoverCurtainN
 ):
     """Make a SwitchBotCloudCover device."""
     if device.device_type == "Blind Tilt":
@@ -227,4 +279,6 @@ def _async_make_entity(
         return SwitchBotCloudCoverRollerShade(api, device, coordinator)
     if device.device_type == "Garage Door Opener":
         return SwitchBotCloudCoverGarageDoorOpener(api, device, coordinator)
-    return SwitchBotCloudCoverCurtain(api, device, coordinator)
+    if device.device_type == "Curtain":
+        return SwitchBotCloudCoverCurtain(api, device, coordinator)
+    return SwitchBotCloudCoverCurtainN(api, device, coordinator)

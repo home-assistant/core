@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from itertools import chain
-from typing import Any
+from typing import Any, override
 
 from tesla_fleet_api.const import Scope
 from tesla_fleet_api.tesla import EnergySite, VehicleFleet
@@ -17,7 +17,6 @@ from homeassistant.components.number import (
 from homeassistant.const import PERCENTAGE, PRECISION_WHOLE, UnitOfElectricCurrent
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.icon import icon_for_battery_level
 
 from . import TeslaFleetConfigEntry
 from .entity import TeslaFleetEnergyInfoEntity, TeslaFleetVehicleEntity
@@ -142,6 +141,7 @@ class TeslaFleetVehicleNumberEntity(TeslaFleetVehicleEntity, NumberEntity):
             description.key,
         )
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
         self._attr_native_value = self._value
@@ -159,6 +159,7 @@ class TeslaFleetVehicleNumberEntity(TeslaFleetVehicleEntity, NumberEntity):
             self.entity_description.native_max_value,
         )
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
         value = int(value)
@@ -190,11 +191,12 @@ class TeslaFleetEnergyInfoNumberSensorEntity(TeslaFleetEnergyInfoEntity, NumberE
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
         self._attr_native_value = self._value
-        self._attr_icon = icon_for_battery_level(self.native_value)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
         value = int(value)

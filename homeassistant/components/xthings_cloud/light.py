@@ -1,14 +1,8 @@
 """Light platform for Xthings Cloud."""
 
-from typing import Any
+from typing import Any, override
 
-from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_HS_COLOR,
-    ColorMode,
-    LightEntity,
-)
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -37,11 +31,13 @@ class XthingsCloudBaseLight(XthingsCloudEntity, LightEntity):
     """Xthings Cloud base light entity."""
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if the light is on."""
         return self.device_data["status"]["on"]
 
     @property
+    @override
     def brightness(self) -> int | None:
         """Return brightness (0-255)."""
         level = self.device_data["status"].get("brightness")
@@ -49,10 +45,12 @@ class XthingsCloudBaseLight(XthingsCloudEntity, LightEntity):
             return round(level * 255 / 100)
         return None
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on light."""
         raise NotImplementedError
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off light."""
         raise NotImplementedError
@@ -86,6 +84,7 @@ class XthingsCloudLight(XthingsCloudBaseLight):
         self._attr_supported_color_modes = modes
 
     @property
+    @override
     def color_mode(self) -> ColorMode:
         """Return current color mode."""
         status = self.device_data["status"]
@@ -104,6 +103,7 @@ class XthingsCloudLight(XthingsCloudBaseLight):
         return ColorMode.ONOFF
 
     @property
+    @override
     def hs_color(self) -> tuple[float, float] | None:
         """Return the HS color value."""
         status = self.device_data["status"]
@@ -114,21 +114,23 @@ class XthingsCloudLight(XthingsCloudBaseLight):
         return None
 
     @property
+    @override
     def color_temp_kelvin(self) -> int | None:
         """Return the color temperature in Kelvin."""
         return self.device_data["status"].get("temperature")
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on light."""
         client = self.coordinator.client
 
-        if ATTR_HS_COLOR in kwargs:
-            hue, saturation = kwargs[ATTR_HS_COLOR]
+        if LightServiceArgument.HS_COLOR in kwargs:
+            hue, saturation = kwargs[LightServiceArgument.HS_COLOR]
             status = self.device_data["status"]
             lightness = status.get("lightness", 50)
             cur_brightness = status.get("brightness", 100)
-            if ATTR_BRIGHTNESS in kwargs:
-                lightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                lightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
                 cur_brightness = lightness
             await client.async_brite_color(
                 self._device_id,
@@ -140,25 +142,28 @@ class XthingsCloudLight(XthingsCloudBaseLight):
                     "brightness": cur_brightness,
                 },
             )
-        elif ATTR_COLOR_TEMP_KELVIN in kwargs:
+        elif LightServiceArgument.COLOR_TEMP_KELVIN in kwargs:
             status = self.device_data["status"]
             cur_brightness = status.get("brightness", 100)
-            if ATTR_BRIGHTNESS in kwargs:
-                cur_brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                cur_brightness = round(
+                    kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255
+                )
             await client.async_brite_color(
                 self._device_id,
                 {
                     "colortype": 1,
-                    "temperature": kwargs[ATTR_COLOR_TEMP_KELVIN],
+                    "temperature": kwargs[LightServiceArgument.COLOR_TEMP_KELVIN],
                     "brightness": cur_brightness,
                 },
             )
-        elif ATTR_BRIGHTNESS in kwargs:
-            brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+        elif LightServiceArgument.BRIGHTNESS in kwargs:
+            brightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
             await client.async_brite_brightness(self._device_id, brightness)
         else:
             await client.async_brite_on(self._device_id)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off light."""
         await self.coordinator.client.async_brite_off(self._device_id)
@@ -177,21 +182,24 @@ class XthingsCloudSwitch(XthingsCloudBaseLight):
         super().__init__(coordinator, device_id, device_data)
         status = device_data["status"]
         if "brightness" in status:
-            self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
+            self._attr_color_mode = ColorMode.BRIGHTNESS
         else:
-            self._attr_supported_color_modes = {ColorMode.ONOFF}
+            self._attr_color_mode = ColorMode.ONOFF
+        self._attr_supported_color_modes = {self._attr_color_mode}
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on switch."""
         client = self.coordinator.client
-        if ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.BRIGHTNESS in kwargs:
             modes = self._attr_supported_color_modes or set()
             if ColorMode.BRIGHTNESS in modes:
-                brightness = round(kwargs[ATTR_BRIGHTNESS] * 100 / 255)
+                brightness = round(kwargs[LightServiceArgument.BRIGHTNESS] * 100 / 255)
                 await client.async_switch_brightness(self._device_id, brightness)
                 return
         await client.async_switch_on(self._device_id)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off switch."""
         await self.coordinator.client.async_switch_off(self._device_id)

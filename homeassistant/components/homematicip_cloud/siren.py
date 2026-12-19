@@ -1,16 +1,15 @@
 """Support for HomematicIP Cloud sirens."""
 
 import logging
-from typing import Any
+from typing import Any, override
 
 from homematicip.base.functionalChannels import NotificationMp3SoundChannel
 from homematicip.device import CombinationSignallingDevice
 
 from homeassistant.components.siren import (
-    ATTR_TONE,
-    ATTR_VOLUME_LEVEL,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -72,20 +71,23 @@ class HomematicipMP3Siren(HomematicipGenericEntity, SirenEntity):
         return self._device.functionalChannels[self._channel]
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if siren is playing."""
         return self._func_channel.playingFileActive
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the siren on."""
-        tone = kwargs.get(ATTR_TONE, 0)
-        volume_level = kwargs.get(ATTR_VOLUME_LEVEL, 1.0)
+        tone = kwargs.get(SirenServiceArgument.TONE, 0)
+        volume_level = kwargs.get(SirenServiceArgument.VOLUME_LEVEL, 1.0)
 
         sound_file = _TONE_TO_SOUNDFILE.get(tone, "INTERNAL_SOUNDFILE")
         await self._func_channel.set_sound_file_volume_level_async(
             sound_file=sound_file, volume_level=volume_level
         )
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the siren off."""
         await self._func_channel.stop_sound_async()

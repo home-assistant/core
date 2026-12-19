@@ -3,30 +3,30 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.media_player import (
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    MediaPlayerState,
-)
-from homeassistant.const import CONF_ENTITY_ID
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
+    TargetSupport,
     TriggerStateDescription,
     arm_trigger,
     assert_trigger_behavior_all,
     assert_trigger_behavior_each,
     assert_trigger_behavior_first,
-    assert_trigger_gated_by_labs_flag,
     assert_trigger_ignores_limit_entities_with_wrong_unit,
     assert_trigger_options_supported,
+    assert_triggers_target_support,
     parametrize_numerical_attribute_changed_trigger_states,
     parametrize_numerical_attribute_crossed_threshold_trigger_states,
     parametrize_target_entities,
     parametrize_trigger_states,
     target_entities,
 )
+
+from homeassistant.components.media_player import (
+    MediaPlayerEntityStateAttribute,
+    MediaPlayerState,
+)
+from homeassistant.components.media_player.trigger import TRIGGERS
+from homeassistant.const import TargetKey
+from homeassistant.core import HomeAssistant
 
 _VOLUME_CHANGED_THRESHOLD = {"threshold": {"type": "any"}}
 _VOLUME_CROSSED_THRESHOLD = {"threshold": {"type": "above", "value": {"number": 50}}}
@@ -38,52 +38,49 @@ async def target_media_players(hass: HomeAssistant) -> dict[str, list[str]]:
     return await target_entities(hass, "media_player")
 
 
-@pytest.mark.parametrize(
-    "trigger_key",
-    [
-        "media_player.muted",
-        "media_player.unmuted",
-        "media_player.volume_changed",
-        "media_player.volume_crossed_threshold",
-        "media_player.paused_playing",
-        "media_player.started_playing",
-        "media_player.stopped_playing",
-        "media_player.turned_off",
-        "media_player.turned_on",
-    ],
-)
-async def test_media_player_triggers_gated_by_labs_flag(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, trigger_key: str
-) -> None:
-    """Test the media player triggers are gated by the labs flag."""
-    await assert_trigger_gated_by_labs_flag(hass, caplog, trigger_key)
-
-
 # is_muted=True states (mute attr True OR volume_level == 0)
 _IS_MUTED_STATES = [
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: True}),
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_LEVEL: 0}),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0, ATTR_MEDIA_VOLUME_MUTED: True},
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
+    ),
+    (MediaPlayerState.PLAYING, {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0}),
+    (
+        MediaPlayerState.PLAYING,
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True,
+        },
     ),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 0, ATTR_MEDIA_VOLUME_MUTED: False},
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+        },
     ),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1, ATTR_MEDIA_VOLUME_MUTED: True},
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True,
+        },
     ),
 ]
 
 # is_muted=False states (mute attr False/missing AND volume_level != 0)
 _IS_NOT_MUTED_STATES = [
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: False}),
-    (MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_LEVEL: 1}),
     (
         MediaPlayerState.PLAYING,
-        {ATTR_MEDIA_VOLUME_LEVEL: 1, ATTR_MEDIA_VOLUME_MUTED: False},
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False},
+    ),
+    (MediaPlayerState.PLAYING, {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1}),
+    (
+        MediaPlayerState.PLAYING,
+        {
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 1,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False,
+        },
     ),
 ]
 
@@ -115,7 +112,19 @@ def parametrize_muted_trigger_states(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+_TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
+    "muted": TargetSupport.STANDARD,
+    "unmuted": TargetSupport.STANDARD,
+    "volume_changed": TargetSupport.STANDARD,
+    "volume_crossed_threshold": TargetSupport.STANDARD,
+    "paused_playing": TargetSupport.STANDARD,
+    "started_playing": TargetSupport.STANDARD,
+    "stopped_playing": TargetSupport.STANDARD,
+    "turned_off": TargetSupport.STANDARD,
+    "turned_on": TargetSupport.STANDARD,
+}
+
+
 @pytest.mark.parametrize(
     ("trigger_key", "base_options", "supports_behavior", "supports_duration"),
     [
@@ -152,7 +161,11 @@ async def test_media_player_trigger_options_validation(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
+def test_trigger_target_support() -> None:
+    """Certify the trigger registry matches its declared target support."""
+    assert_triggers_target_support(TRIGGERS, _TRIGGER_TARGET_SUPPORT)
+
+
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -249,7 +262,6 @@ async def test_media_player_state_trigger_behavior_each(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -297,7 +309,6 @@ async def test_media_player_state_trigger_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -345,7 +356,6 @@ async def test_media_player_state_trigger_behavior_all(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -356,14 +366,14 @@ async def test_media_player_state_trigger_behavior_all(
         *parametrize_numerical_attribute_changed_trigger_states(
             "media_player.volume_changed",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_value_scale=0.01,
             attribute_required=True,
         ),
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "media_player.volume_crossed_threshold",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_value_scale=0.01,
             attribute_required=True,
         ),
@@ -392,7 +402,6 @@ async def test_media_player_volume_trigger_behavior_each(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -403,7 +412,7 @@ async def test_media_player_volume_trigger_behavior_each(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "media_player.volume_crossed_threshold",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_value_scale=0.01,
             attribute_required=True,
         ),
@@ -432,7 +441,6 @@ async def test_media_player_volume_trigger_behavior_first(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger_target_config", "entity_id", "entities_in_target"),
     parametrize_target_entities("media_player"),
@@ -443,7 +451,7 @@ async def test_media_player_volume_trigger_behavior_first(
         *parametrize_numerical_attribute_crossed_threshold_trigger_states(
             "media_player.volume_crossed_threshold",
             MediaPlayerState.PLAYING,
-            ATTR_MEDIA_VOLUME_LEVEL,
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
             attribute_value_scale=0.01,
             attribute_required=True,
         ),
@@ -472,7 +480,6 @@ async def test_media_player_volume_trigger_behavior_all(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 @pytest.mark.parametrize(
     ("trigger", "trigger_options", "limit_entities"),
     [
@@ -514,11 +521,11 @@ async def test_media_player_trigger_ignores_limit_entity_with_wrong_unit(
         entity_id="media_player.test_player",
         reset_state={
             "state": MediaPlayerState.PLAYING,
-            "attributes": {ATTR_MEDIA_VOLUME_LEVEL: 0.0},
+            "attributes": {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.0},
         },
         trigger_state={
             "state": MediaPlayerState.PLAYING,
-            "attributes": {ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+            "attributes": {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL: 0.5},
         },
         limit_entities=[
             (limit_entities[0], "10"),
@@ -529,7 +536,6 @@ async def test_media_player_trigger_ignores_limit_entity_with_wrong_unit(
     )
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_muted_trigger_ignores_entities_without_volume_attributes(
     hass: HomeAssistant,
 ) -> None:
@@ -544,7 +550,7 @@ async def test_muted_trigger_ignores_entities_without_volume_attributes(
         hass,
         "media_player.muted",
         None,
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -555,20 +561,23 @@ async def test_muted_trigger_ignores_entities_without_volume_attributes(
 
     # Transition with volume attributes — should not fire (not muted)
     hass.states.async_set(
-        entity_id, MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: False}
+        entity_id,
+        MediaPlayerState.PLAYING,
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False},
     )
     await hass.async_block_till_done()
     assert len(calls) == 0
 
     # Transition to muted — should fire
     hass.states.async_set(
-        entity_id, MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: True}
+        entity_id,
+        MediaPlayerState.PLAYING,
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
     )
     await hass.async_block_till_done()
     assert len(calls) == 1
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_muted_trigger_does_not_fire_on_losing_volume_attributes(
     hass: HomeAssistant,
 ) -> None:
@@ -578,7 +587,9 @@ async def test_muted_trigger_does_not_fire_on_losing_volume_attributes(
 
     # Start muted
     hass.states.async_set(
-        entity_id, MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: True}
+        entity_id,
+        MediaPlayerState.PLAYING,
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: True},
     )
     await hass.async_block_till_done()
 
@@ -586,7 +597,7 @@ async def test_muted_trigger_does_not_fire_on_losing_volume_attributes(
         hass,
         "media_player.muted",
         None,
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -597,7 +608,6 @@ async def test_muted_trigger_does_not_fire_on_losing_volume_attributes(
     assert len(calls) == 0
 
 
-@pytest.mark.usefixtures("enable_labs_preview_features")
 async def test_unmuted_trigger_does_not_fire_when_entity_gains_volume_attributes(
     hass: HomeAssistant,
 ) -> None:
@@ -623,13 +633,15 @@ async def test_unmuted_trigger_does_not_fire_when_entity_gains_volume_attributes
         hass,
         "media_player.unmuted",
         None,
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
     # Gain volume attributes already-unmuted — must not fire
     hass.states.async_set(
-        entity_id, MediaPlayerState.PLAYING, {ATTR_MEDIA_VOLUME_MUTED: False}
+        entity_id,
+        MediaPlayerState.PLAYING,
+        {MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED: False},
     )
     await hass.async_block_till_done()
     assert len(calls) == 0

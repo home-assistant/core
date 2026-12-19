@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from pypaperless.models import Statistic, Status
 from pypaperless.models.common import StatusType
@@ -19,6 +20,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util.unit_conversion import InformationConverter
 
 from .coordinator import (
+    PaperlessAsnCoordinator,
     PaperlessConfigEntry,
     PaperlessCoordinator,
     PaperlessStatisticCoordinator,
@@ -249,6 +251,13 @@ SENSOR_STATUS: tuple[PaperlessEntityDescription[Status], ...] = (
     ),
 )
 
+SENSOR_NEXT_ASN = PaperlessEntityDescription[int](
+    key="next_asn",
+    translation_key="next_archive_serial_number",
+    entity_registry_enabled_default=False,
+    value_fn=lambda data: data,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -275,6 +284,13 @@ async def async_setup_entry(
         for description in SENSOR_STATUS
     ]
 
+    entities.append(
+        PaperlessSensor[PaperlessAsnCoordinator](
+            coordinator=entry.runtime_data.next_asn,
+            description=SENSOR_NEXT_ASN,
+        )
+    )
+
     async_add_entities(entities)
 
 
@@ -286,6 +302,7 @@ class PaperlessSensor[CoordinatorT: PaperlessCoordinator](
     entity_description: PaperlessEntityDescription
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the current value of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

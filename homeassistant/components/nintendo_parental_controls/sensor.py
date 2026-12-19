@@ -4,7 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import override
 
+from pynintendoparental.device import Device
 from pynintendoparental.player import Player
 
 from homeassistant.components.sensor import (
@@ -13,12 +15,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .coordinator import NintendoParentalControlsConfigEntry, NintendoUpdateCoordinator
-from .entity import Device, NintendoDevice
+from .entity import NintendoDevice
 
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
@@ -31,6 +34,7 @@ class NintendoParentalControlsSensor(StrEnum):
     PLAYER_PLAYING_TIME = "player_playing_time"
     TIME_REMAINING = "time_remaining"
     TIME_EXTENDED = "time_extended"
+    LAST_SYNC = "last_sync"
 
 
 @dataclass(kw_only=True, frozen=True)
@@ -76,6 +80,17 @@ DEVICE_SENSOR_DESCRIPTIONS: tuple[
         value_fn=lambda device: device.extra_playing_time,
         available_fn=lambda device: device.extra_playing_time is not None,
     ),
+    NintendoParentalControlsDeviceSensorEntityDescription(
+        key=NintendoParentalControlsSensor.LAST_SYNC,
+        translation_key=NintendoParentalControlsSensor.LAST_SYNC,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: (
+            dt_util.utc_from_timestamp(device.last_sync)
+            if device.last_sync is not None
+            else None
+        ),
+    ),
 )
 
 PLAYER_SENSOR_DESCRIPTIONS: tuple[
@@ -98,21 +113,39 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the sensor platform."""
-    entities: list[NintendoDevice] = []
-    entities.extend(
-        NintendoParentalControlsDeviceSensorEntity(entry.runtime_data, device, sensor)
-        for device in entry.runtime_data.api.devices.values()
+    coordinator = entry.runtime_data
+    devices = list(coordinator.api.devices.values())
+    async_add_entities(
+        NintendoParentalControlsDeviceSensorEntity(coordinator, device, sensor)
+        for device in devices
         for sensor in DEVICE_SENSOR_DESCRIPTIONS
     )
-    for device in entry.runtime_data.api.devices.values():
-        entities.extend(
-            NintendoParentalControlsPlayerSensorEntity(
-                entry.runtime_data, device, player_id, sensor
-            )
-            for player_id in device.players
-            for sensor in PLAYER_SENSOR_DESCRIPTIONS
-        )
-    async_add_entities(entities)
+    known_players: set[tuple[str, str]] = set()
+
+    @callback
+    def _async_add_player_sensors() -> None:
+        """Add sensors for players not seen before.
+
+        A console whose first update failed has no players yet, so its player
+        sensors are added once an update succeeds.
+        """
+        entities: list[NintendoParentalControlsPlayerSensorEntity] = []
+        for device in devices:
+            for player in device.players:
+                if (device.device_id, player.player_id) in known_players:
+                    continue
+                known_players.add((device.device_id, player.player_id))
+                entities.extend(
+                    NintendoParentalControlsPlayerSensorEntity(
+                        coordinator, device, player, sensor
+                    )
+                    for sensor in PLAYER_SENSOR_DESCRIPTIONS
+                )
+        if entities:
+            async_add_entities(entities)
+
+    _async_add_player_sensors()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_player_sensors))
 
 
 class NintendoParentalControlsDeviceSensorEntity(NintendoDevice, SensorEntity):
@@ -131,11 +164,13 @@ class NintendoParentalControlsDeviceSensorEntity(NintendoDevice, SensorEntity):
         self.entity_description = description
 
     @property
+    @override
     def native_value(self) -> datetime | int | float | None:
         """Return the native value."""
         return self.entity_description.value_fn(self._device)
 
     @property
+    @override
     def available(self) -> bool:
         """Return if the sensor is available."""
         return super().available and self.entity_description.available_fn(self._device)
@@ -150,19 +185,21 @@ class NintendoParentalControlsPlayerSensorEntity(NintendoDevice, SensorEntity):
         self,
         coordinator: NintendoUpdateCoordinator,
         device: Device,
-        player_id: str,
+        player: Player,
         description: NintendoParentalControlsPlayerSensorEntityDescription,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator=coordinator, device=device, key=description.key)
         self.entity_description = description
-        self.player_id = player_id
-        player_obj = device.get_player(player_id)
-        nickname = player_obj.nickname or ""
+        self.player_id = player.player_id
+        nickname = player.nickname or ""
         self._attr_translation_placeholders = {"nickname": nickname}
-        self._attr_unique_id = f"{device.device_id}_{player_id}_{description.key}"
+        self._attr_unique_id = (
+            f"{device.device_id}_{player.player_id}_{description.key}"
+        )
 
     @property
+    @override
     def entity_picture(self) -> str | None:
         """Return the entity picture."""
         if self.player_id not in self._device.players:
@@ -170,6 +207,7 @@ class NintendoParentalControlsPlayerSensorEntity(NintendoDevice, SensorEntity):
         return self._device.get_player(self.player_id).player_image
 
     @property
+    @override
     def native_value(self) -> int | float | None:
         """Return the native value."""
         if self.player_id not in self._device.players:

@@ -1,6 +1,6 @@
 """Support for scenes through the SmartThings cloud API."""
 
-from typing import Any
+from typing import Any, override
 
 from pysmartthings import Scene as STScene, SmartThings
 
@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import SmartThingsConfigEntry
+from .entity import translate_api_errors
 
 
 async def async_setup_entry(
@@ -34,11 +35,14 @@ class SmartThingsScene(Scene):
         self._attr_name = scene.name
         self._attr_unique_id = scene.scene_id
 
+    @override
     async def async_activate(self, **kwargs: Any) -> None:
         """Activate scene."""
-        await self.client.execute_scene(self._scene.scene_id)
+        with translate_api_errors(self):
+            await self.client.execute_scene(self._scene.scene_id)
 
     @property
+    @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Get attributes about the state."""
         return {
