@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 import logging
 import re
-from typing import Any, NamedTuple, override
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 from urllib.parse import urlsplit
 
 from aiohttp import CookieJar
@@ -16,16 +16,23 @@ from tplink_omada_client.exceptions import (
     UnsupportedControllerVersion,
 )
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME, CONF_VERIFY_SSL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
 
-from .const import DOMAIN
+from .const import CONF_ENABLE_DEVICE_TRACKERS, DOMAIN
+
+if TYPE_CHECKING:
+    from . import OmadaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -91,10 +98,45 @@ async def _validate_input(hass: HomeAssistant, data: dict[str, Any]) -> HubInfo:
     return HubInfo(controller_id, name, sites)
 
 
+class OmadaDeviceTrackersOptionsFlow(OptionsFlowWithReload):
+    """Configure device tracking for the site."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Configure whether device trackers are enabled."""
+        if user_input is not None:
+            return self.async_create_entry(
+                title="", data={**self.config_entry.options, **user_input}
+            )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_ENABLE_DEVICE_TRACKERS,
+                        default=self.config_entry.options.get(
+                            CONF_ENABLE_DEVICE_TRACKERS, True
+                        ),
+                    ): bool
+                }
+            ),
+        )
+
+
 class TpLinkOmadaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for TP-Link Omada."""
 
     VERSION = 2
+
+    @staticmethod
+    @callback
+    @override
+    def async_get_options_flow(
+        config_entry: OmadaConfigEntry,
+    ) -> OmadaDeviceTrackersOptionsFlow:
+        """Get the options flow for the site."""
+        return OmadaDeviceTrackersOptionsFlow()
 
     def __init__(self) -> None:
         """Create the config flow for a new integration."""
@@ -159,7 +201,11 @@ class TpLinkOmadaConfigFlow(ConfigFlow, domain=DOMAIN):
         ).name
         display_name = f"{self._controller_name} ({site_name})"
 
-        return self.async_create_entry(title=display_name, data=self._omada_opts)
+        return self.async_create_entry(
+            title=display_name,
+            data=self._omada_opts,
+            options={CONF_ENABLE_DEVICE_TRACKERS: True},
+        )
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

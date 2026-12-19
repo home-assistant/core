@@ -157,6 +157,19 @@
       "message": "Omada controller version not supported."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "enable_device_trackers": "Enable device trackers"
+        },
+        "data_description": {
+          "enable_device_trackers": "Show Wi-Fi device trackers for this site."
+        },
+        "title": "Omada device trackers"
+      }
+    }
+  },
   "services": {
     "reconnect_client": {
       "description": "Tries to get wireless client to reconnect to Omada network.",
