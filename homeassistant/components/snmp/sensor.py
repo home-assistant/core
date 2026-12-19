@@ -139,7 +139,9 @@ async def async_setup_platform(
     except PySnmpError:
         # Then try IPv6.
         try:
-            target = Udp6TransportTarget((host, port), timeout=DEFAULT_TIMEOUT)
+            target = await Udp6TransportTarget.create(
+                (host, port), timeout=DEFAULT_TIMEOUT
+            )
         except PySnmpError as err:
             _LOGGER.error("Invalid SNMP host: %s", err)
             return
