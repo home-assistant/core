@@ -15,6 +15,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
+# Seconds allowed for reading one system's smart home mode.
+SMART_HOME_MODE_TIMEOUT = 10
+
 
 @dataclass
 class CoordinatorData:
@@ -72,24 +75,26 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
                 points[device_id] = point_info
 
-            # Smart home mode is per system. A system that doesn't support it,
-            # or a failed request, leaves the mode unknown instead of failing
-            # the whole update.
-            smart_home_modes: dict[str, str | None] = {}
-            for system in systems:
-                try:
+        # Smart home mode is per system and optional. It is read outside the
+        # timeout above, each read with its own, so a system that doesn't
+        # support it, a failed request or a slow one leaves that mode unknown
+        # instead of failing the whole update.
+        smart_home_modes: dict[str, str | None] = {}
+        for system in systems:
+            try:
+                async with asyncio.timeout(SMART_HOME_MODE_TIMEOUT):
                     mode = await self.api.async_get_smart_home_mode(system.id)
-                except ClientError as err:
-                    _LOGGER.debug(
-                        "Smart home mode unavailable for system %s: %s", system.id, err
-                    )
-                    smart_home_modes[system.id] = None
-                else:
-                    smart_home_modes[system.id] = mode.get("smartHomeMode")
+            except (ClientError, TimeoutError) as err:
+                _LOGGER.debug(
+                    "Smart home mode unavailable for system %s: %r", system.id, err
+                )
+                smart_home_modes[system.id] = None
+            else:
+                smart_home_modes[system.id] = mode.get("smartHomeMode")
 
-            return CoordinatorData(
-                systems=systems,
-                devices=devices,
-                points=points,
-                smart_home_modes=smart_home_modes,
-            )
+        return CoordinatorData(
+            systems=systems,
+            devices=devices,
+            points=points,
+            smart_home_modes=smart_home_modes,
+        )

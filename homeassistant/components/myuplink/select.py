@@ -8,7 +8,7 @@ from myuplink import DevicePoint
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -26,7 +26,6 @@ async def async_setup_entry(
 ) -> None:
     """Set up myUplink select."""
     coordinator: MyUplinkDataCoordinator = config_entry.runtime_data
-    known_systems: set[str] = set()
 
     def _entities_for_devices(device_ids: set[str]) -> list[SelectEntity]:
         entities: list[SelectEntity] = []
@@ -46,25 +45,37 @@ async def async_setup_entry(
                             unique_id_suffix=point_id,
                         )
                     )
-
-        # Setup system bound smart home mode select, for systems that report one
-        for system in coordinator.data.systems:
-            if system.id in known_systems:
-                continue
-            if coordinator.data.smart_home_modes.get(system.id) is None:
-                continue
-            known_systems.add(system.id)
-            entities.append(
-                MyUplinkSmartHomeModeSelect(
-                    coordinator=coordinator,
-                    system_id=system.id,
-                    device_id=system.devices[0].id,
-                    unique_id_suffix="smart_home_mode",
-                )
-            )
         return entities
 
     async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)
+
+    # System bound smart home mode select, for systems that report a mode. It
+    # has its own listener rather than going through the new-device check, so a
+    # mode that couldn't be read at setup still gets its select once it can.
+    known_systems: set[str] = set()
+
+    @callback
+    def _async_add_smart_home_mode_selects() -> None:
+        new_selects = [
+            MyUplinkSmartHomeModeSelect(
+                coordinator=coordinator,
+                system_id=system.id,
+                device_id=system.devices[0].id,
+                unique_id_suffix="smart_home_mode",
+            )
+            for system in coordinator.data.systems
+            if system.id not in known_systems
+            and coordinator.data.smart_home_modes.get(system.id) is not None
+        ]
+        if not new_selects:
+            return
+        known_systems.update(select.system_id for select in new_selects)
+        async_add_entities(new_selects)
+
+    _async_add_smart_home_mode_selects()
+    config_entry.async_on_unload(
+        coordinator.async_add_listener(_async_add_smart_home_mode_selects)
+    )
 
 
 class MyUplinkSelect(MyUplinkEntity, SelectEntity):

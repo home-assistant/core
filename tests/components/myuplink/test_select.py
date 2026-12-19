@@ -1,12 +1,16 @@
 """Tests for myuplink select module."""
 
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from aiohttp import ClientError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.myuplink.const import DOMAIN
@@ -173,15 +177,22 @@ async def test_smart_home_mode(
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "vacation"
 
 
+async def _async_next_update(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Advance time to the next coordinator update and let it finish."""
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
 async def test_smart_home_mode_pending(
     hass: HomeAssistant,
     mock_myuplink_client: MagicMock,
-    mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
     setup_platform: None,
 ) -> None:
     """Test that a new mode is shown until the API reports it, or for 30 minutes."""
-    coordinator = mock_config_entry.runtime_data
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
@@ -193,19 +204,19 @@ async def test_smart_home_mode_pending(
     )
 
     # The API still reports the old mode for a while after accepting the new one.
-    await coordinator.async_refresh()
+    await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "away"
 
     # After the pending time the reported mode wins again.
-    freezer.tick(timedelta(minutes=31))
-    await coordinator.async_refresh()
+    freezer.tick(timedelta(minutes=30))
+    await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
 
     # Once the API reports the new mode, it is shown as reported.
     mock_myuplink_client.async_get_smart_home_mode.return_value = {
         "smartHomeMode": "Home"
     }
-    await coordinator.async_refresh()
+    await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "home"
 
 
@@ -229,19 +240,27 @@ async def test_smart_home_mode_set_error(
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
 
 
-@pytest.fixture
-def smart_home_mode_unavailable(mock_myuplink_client: MagicMock) -> None:
-    """Make reading the smart home mode fail."""
-    mock_myuplink_client.async_get_smart_home_mode.side_effect = ClientError
-
-
-@pytest.mark.usefixtures("smart_home_mode_unavailable")
-async def test_smart_home_mode_not_supported(
+@pytest.mark.parametrize("error", [ClientError, TimeoutError])
+async def test_smart_home_mode_unavailable_at_setup(
     hass: HomeAssistant,
     mock_myuplink_client: MagicMock,
-    setup_platform: None,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    platforms: list[Platform],
+    error: type[Exception],
 ) -> None:
-    """Test that no select is created when the mode can't be read."""
-    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID) is None
-    # The rest of the integration still sets up.
-    assert hass.states.get(ENTITY_ID) is not None
+    """Test that a mode that can't be read at setup gets its select later."""
+    mock_myuplink_client.async_get_smart_home_mode.side_effect = error
+    mock_config_entry.add_to_hass(hass)
+    with patch(f"homeassistant.components.{DOMAIN}.PLATFORMS", platforms):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert hass.states.get(SMART_HOME_MODE_ENTITY_ID) is None
+        # The rest of the integration still sets up.
+        assert hass.states.get(ENTITY_ID) is not None
+
+        mock_myuplink_client.async_get_smart_home_mode.side_effect = None
+        await _async_next_update(hass, freezer)
+
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
