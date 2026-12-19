@@ -185,3 +185,71 @@ async def test_camera_pet_feeder(
     await notification_helper.async_send_device_update(mock_device, {dpcode: True})
 
     assert hass.states.get(entity_id).state == "on"
+
+
+@pytest.mark.parametrize(
+    ("mock_device_code", "entity_id", "dpcode", "value", "expected_state"),
+    [
+        (
+            "jtmspro_xqeob8h6",
+            "binary_sensor.s1_ty_ble_pro_2_door",
+            "closed_opened",
+            "open",
+            "on",
+        ),
+        (
+            "jtmspro_xqeob8h6",
+            "binary_sensor.s1_ty_ble_pro_2_door",
+            "closed_opened",
+            "closed",
+            "off",
+        ),
+        (
+            "jtmspro_xqeob8h6",
+            "binary_sensor.s1_ty_ble_pro_2_lock",
+            "lock_motor_state",
+            True,
+            "on",
+        ),
+        (
+            "jtmspro_xqeob8h6",
+            "binary_sensor.s1_ty_ble_pro_2_lock",
+            "lock_motor_state",
+            False,
+            "off",
+        ),
+        (
+            "jtmspro_uffvic2udujqykyx",
+            "binary_sensor.servico_double_lock",
+            "reverse_lock",
+            True,
+            "on",
+        ),
+        (
+            "jtmspro_uffvic2udujqykyx",
+            "binary_sensor.servico_double_lock",
+            "reverse_lock",
+            False,
+            "off",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("no_quirk")
+async def test_lock_state_update(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    notification_helper: TuyaNotificationHelper,
+    entity_id: str,
+    dpcode: str,
+    value: str | bool,
+    expected_state: str,
+) -> None:
+    """Test door and lock binary sensors of jtmspro locks once online."""
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    await notification_helper.async_mock_online(mock_device)
+
+    await notification_helper.async_send_device_update(mock_device, {dpcode: value})
+
+    assert hass.states.get(entity_id).state == expected_state
