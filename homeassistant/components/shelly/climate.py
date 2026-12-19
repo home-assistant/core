@@ -55,6 +55,7 @@ from .utils import (
     get_rpc_key_by_role,
     get_rpc_key_id,
     get_rpc_key_ids,
+    get_virtual_component_ui,
     is_rpc_thermostat_internal_actuator,
 )
 
@@ -105,7 +106,9 @@ class RpcLinkedgoThermostatClimate(ShellyRpcAttributeEntity, ClimateEntity):
 
         self._attr_min_temp = config[key]["min"]
         self._attr_max_temp = config[key]["max"]
-        self._attr_target_temperature_step = config[key]["meta"]["ui"]["step"]
+        self._attr_target_temperature_step = get_virtual_component_ui(config[key]).get(
+            "step"
+        )
 
         self._current_humidity_key = get_rpc_key_by_role(config, "current_humidity")
         self._current_temperature_key = get_rpc_key_by_role(
