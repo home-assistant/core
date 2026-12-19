@@ -598,9 +598,17 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 description_placeholders=description_placeholders,
             )
 
-        return self.async_update_and_abort(
-            self._get_reauth_entry(), title=bot_name, data_updates=updated_data
+        reauth_entry = self._get_reauth_entry()
+        # The update listener reloads a loaded entry whose data changed. An entry
+        # that failed to set up has no update listener.
+        reload = reauth_entry.state is not ConfigEntryState.LOADED
+        result = self.async_update_and_abort(
+            reauth_entry, title=bot_name, data_updates=updated_data
         )
+        # The reload starts right away, so it must follow the update.
+        if reload:
+            self.hass.config_entries.async_schedule_reload(reauth_entry.entry_id)
+        return result
 
 
 class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):

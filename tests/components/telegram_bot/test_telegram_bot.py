@@ -82,6 +82,7 @@ from homeassistant.core import (
     HomeAssistant,
     ServiceResponse,
 )
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.httpx_client import get_async_client
@@ -1070,6 +1071,63 @@ async def test_polling_invalid_token_starts_reauth(
     # The last call to confirm the offset on stop does not reach the API.
     mock_get_updates.assert_awaited_once()
     assert "Traceback" not in caplog.text
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_reauth_after_invalid_token_while_polling_reloads_entry(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test a reauth after polling found an invalid token reloads the entry."""
+    with patch("telegram.Bot.get_updates", side_effect=InvalidToken("Unauthorized")):
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        assert len(flows) == 1
+
+    with patch("telegram.Bot.get_updates", return_value=()) as mock_get_updates:
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], {CONF_API_KEY: "new mock api key"}
+        )
+        await hass.async_block_till_done()
+
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reauth_successful"
+        assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+        # The reloaded entry polls again.
+        mock_get_updates.assert_awaited()
+
+
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_reauth_after_invalid_token_on_setup_reloads_entry(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test a reauth after setup failed on an invalid token sets up the entry."""
+    mock_polling_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.telegram_bot.bot.Bot.get_me",
+        side_effect=InvalidToken("Unauthorized"),
+    ):
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {CONF_API_KEY: "new mock api key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_polling_config_entry.data[CONF_API_KEY] == "new mock api key"
+    assert mock_polling_config_entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.usefixtures("mock_external_calls")
