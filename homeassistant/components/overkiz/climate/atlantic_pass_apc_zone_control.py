@@ -3,10 +3,10 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import cast, override
+from typing import Any, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
-from pyoverkiz.models import Command, State
+from pyoverkiz.models import Command
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -41,8 +41,8 @@ class AbsenceChange:
     """A change of the absence that the device has not reported yet."""
 
     exec_id: str | None
-    # The changed states as they were when the change was sent
-    states: dict[OverkizState, State | None]
+    # The values of the changed states when the change was sent
+    values: dict[OverkizState, Any]
     ended_at: datetime | None = None
 
 
@@ -185,9 +185,9 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         if not changes:
             return
 
-        states = {state: self.device.states.get(state) for state in changes}
+        values = {state: self.device.states.get_value(state) for state in changes}
         exec_id = await self.executor.async_execute_commands([*changes.values()])
-        self._absence_change = AbsenceChange(exec_id, states)
+        self._absence_change = AbsenceChange(exec_id, values)
 
     def _is_absence_change_pending(self) -> bool:
         """Return if the last change of the absence is not reported yet."""
@@ -201,12 +201,13 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
             change.ended_at = dt_util.utcnow()
 
         # A failed execution is not waited for, as it may report nothing. Every
-        # report replaces the state.
+        # command that is sent changes its state, so the change is reported once
+        # all of them have another value.
         if (
             change.exec_id in self.coordinator.failed_executions
             or all(
-                self.device.states.get(state) is not reported
-                for state, reported in change.states.items()
+                self.device.states.get_value(state) != value
+                for state, value in change.values.items()
             )
             or dt_util.utcnow() - change.ended_at >= ABSENCE_REPORT_TIMEOUT
         ):
