@@ -12,7 +12,12 @@ from homeassistant.helpers.llm import (
     ToolAnnotations,
 )
 
-from .const import DOMAIN, INTENT_SET_HVAC_MODE, INTENT_SET_FAN_MODE, INTENT_SET_TEMPERATURE
+from .const import (
+    DOMAIN,
+    INTENT_SET_FAN_MODE,
+    INTENT_SET_HVAC_MODE,
+    INTENT_SET_TEMPERATURE,
+)
 
 # Each intent sets a value on the user's own entities, so calling one again
 # with the same arguments has no further effect.
