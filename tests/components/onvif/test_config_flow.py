@@ -319,6 +319,9 @@ async def test_flow_discovery_ignore_existing_and_abort(hass: HomeAssistant) -> 
 
         # It should abort if already configured and entered manually
         assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
+        mock_onvif_camera.create_media_service.assert_not_called()
+        mock_onvif_camera.close.assert_awaited_once()
 
 
 async def test_flow_manual_entry(hass: HomeAssistant) -> None:
@@ -535,6 +538,7 @@ async def test_flow_manual_entry_no_profiles(hass: HomeAssistant) -> None:
 
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "no_h264"
+        mock_onvif_camera.close.assert_awaited_once()
 
 
 async def test_flow_manual_entry_no_mac(hass: HomeAssistant) -> None:
@@ -578,6 +582,8 @@ async def test_flow_manual_entry_no_mac(hass: HomeAssistant) -> None:
 
         assert result["type"] is FlowResultType.ABORT
         assert result["reason"] == "no_mac"
+        mock_onvif_camera.create_media_service.assert_not_called()
+        mock_onvif_camera.close.assert_awaited_once()
 
 
 async def test_flow_manual_entry_fails(hass: HomeAssistant) -> None:
