@@ -200,3 +200,152 @@ async def test_generic_switch_unknown_event(
     state = hass.states.get("event.mock_generic_switch_button")
     assert state.state == last_event
     assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "initial_press"
+
+
+def _switch_event(
+    node: MatterNode,
+    event_id: int,
+    data: dict[str, int] | None = None,
+    *,
+    endpoint_id: int = 1,
+    cluster_id: int = 59,
+) -> MatterNodeEvent:
+    """Return a Switch cluster event."""
+    return MatterNodeEvent(
+        node_id=node.node_id,
+        endpoint_id=endpoint_id,
+        cluster_id=cluster_id,
+        event_id=event_id,
+        event_number=0,
+        priority=1,
+        timestamp=0,
+        timestamp_type=0,
+        data=data,
+    )
+
+
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id", "events"),
+    [
+        pytest.param(
+            "mock_doorbell",
+            "event.mock_doorbell_doorbell",
+            # ShortRelease
+            [(3, None)],
+            id="momentary",
+        ),
+        pytest.param(
+            "mock_doorbell_multi_press",
+            "event.mock_multi_press_doorbell_doorbell",
+            # ShortRelease, MultiPressComplete
+            [(3, None), (6, {"totalNumberOfPressesCounted": 1})],
+            id="multi_press",
+        ),
+    ],
+)
+async def test_doorbell_ring(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    events: list[tuple[int, dict[str, int] | None]],
+) -> None:
+    """Test only the InitialPress of the doorbell endpoint fires a ring event."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "unknown"
+    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == ["ring"]
+
+    # an InitialPress of another endpoint or cluster must not ring
+    for other_event in (
+        _switch_event(matter_node, 1, endpoint_id=2),
+        _switch_event(matter_node, 1, cluster_id=6),
+    ):
+        await trigger_subscription_callback(
+            hass, matter_client, EventType.NODE_EVENT, other_event
+        )
+    assert hass.states.get(entity_id).state == "unknown"
+
+    await trigger_subscription_callback(
+        hass, matter_client, EventType.NODE_EVENT, _switch_event(matter_node, 1)
+    )
+    state = hass.states.get(entity_id)
+    assert state.state != "unknown"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "ring"
+    ring_state = state.state
+
+    for event_id, data in events:
+        await trigger_subscription_callback(
+            hass,
+            matter_client,
+            EventType.NODE_EVENT,
+            _switch_event(matter_node, event_id, data),
+        )
+
+    # the other events of the press must not trigger another ring
+    assert hass.states.get(entity_id).state == ring_state
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_doorbell_multi_press"])
+async def test_doorbell_with_generic_switch_device_type(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+) -> None:
+    """Test a doorbell also listing Generic Switch gets only the doorbell entity."""
+    assert [
+        entry.entity_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == ["event.mock_multi_press_doorbell_doorbell"]
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_doorbell"])
+@pytest.mark.parametrize(
+    ("attributes", "entity_ids"),
+    [
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 328, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 321, "1": 1}, {"0": 15, "1": 3}]},
+            ["event.mock_doorbell_doorbell"],
+            id="audio_doorbell_and_generic_switch",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 323, "1": 1}]},
+            ["event.mock_doorbell_doorbell"],
+            id="video_doorbell",
+        ),
+        pytest.param(
+            {"1/29/0": [{"0": 323, "1": 1}, {"0": 15, "1": 3}]},
+            ["event.mock_doorbell_doorbell"],
+            id="video_doorbell_and_generic_switch",
+        ),
+        pytest.param(
+            # LatchingSwitch only, so no InitialPress to ring on
+            {"1/29/0": [{"0": 321, "1": 1}], "1/59/65532": 1},
+            [],
+            id="audio_doorbell_latching_switch",
+        ),
+    ],
+)
+async def test_camera_doorbell(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    matter_node: MatterNode,
+    entity_ids: list[str],
+) -> None:
+    """Test an Audio or Video Doorbell gets the doorbell entity with a momentary switch."""
+    assert [
+        entry.entity_id
+        for entry in entity_registry.entities.values()
+        if entry.domain == Platform.EVENT
+    ] == entity_ids
