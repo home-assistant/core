@@ -195,7 +195,6 @@ EXCEPTIONS = {
     "pymitv",  # MIT
     "pybbox",  # https://github.com/HydrelioxGitHub/pybbox/pull/5
     "pysabnzbd",  # https://github.com/jeradM/pysabnzbd/pull/6
-    "pysnmp",  # BSD-2-Clause, license metadata missing since 7.1.29
     "sharp_aquos_rc",  # https://github.com/jmoore987/sharp_aquos_rc/pull/14
     "tapsaff",  # https://github.com/bazwilliams/python-taps-aff/pull/5
     "tempora",  # https://github.com/jaraco/tempora/issues/61
@@ -204,6 +203,7 @@ EXCEPTIONS = {
 
 # fmt: off
 TODO: dict[str, AwesomeVersion] = {
+    "pysnmp": AwesomeVersion("7.1.38"),  # BSD-2-Clause, license metadata missing since 7.1.29
 }
 # fmt: on
 
