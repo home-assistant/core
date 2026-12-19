@@ -118,8 +118,8 @@ async def voip_get_call_history_list(
     with patch(
         "homeassistant.components.sfr_box.coordinator.SFRBox.voip_get_call_history_list",
         return_value=info,
-    ):
-        yield info
+    ) as mock_patch:
+        yield mock_patch
 
 
 @pytest.fixture

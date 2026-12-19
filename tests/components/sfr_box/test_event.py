@@ -1,19 +1,20 @@
 """Test the SFR Box events."""
 
 from collections.abc import Generator
-from unittest.mock import patch
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from sfrbox_api.models import VoipCallHistoryCall, VoipCallHistoryList
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.event import ATTR_EVENT_TYPE
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import snapshot_platform
 
 pytestmark = pytest.mark.usefixtures(
     "system_get_info",
@@ -49,43 +50,39 @@ async def test_events(
     )
 
 
+@pytest.mark.freeze_time("2026-01-01 12:00:00+00:00")
 async def test_events_trigger_on_coordinator_update(
     hass: HomeAssistant,
     config_entry_with_auth: ConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    voip_get_call_history_list: AsyncMock,
 ) -> None:
-    """Test that event entity updates on coordinator update."""
+    """Test that new calls are detected through coordinator polling."""
     await hass.config_entries.async_setup(config_entry_with_auth.entry_id)
     await hass.async_block_till_done()
 
-    # Get the coordinator to access the event entity
-    entry_data = config_entry_with_auth.runtime_data
-    coordinator = entry_data.voip_callhistorylist
+    entity_id = "event.sfr_box_voip_call_history"
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
-    # Find the event entity - should be named event.voip_callhistorylist
-    state = hass.states.get("event.sfr_box_voip_call_history")
-    assert state is not None, "Event entity should be created"
-
-    # Update the coordinator with new data
-    coordinator.async_set_updated_data(
-        VoipCallHistoryList(
-            calls=[
-                VoipCallHistoryCall(
-                    type="voip",
-                    direction="outgoing",
-                    number="0123456789",
-                    length=120,
-                    date=1774309700,
-                ),
-            ],
-        )
-    )
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
-    # Check the entity state and attributes have been updated
-    state = hass.states.get("event.sfr_box_voip_call_history")
+    outgoing_call = VoipCallHistoryCall(
+        type="voip",
+        direction="outgoing",
+        number="0123456789",
+        length=120,
+        date=1774309700,
+    )
+    voip_get_call_history_list.return_value = VoipCallHistoryList(calls=[outgoing_call])
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity_id)
     assert state is not None
-
-    # Verify event was triggered
+    assert state.state == "2026-01-01T12:02:00.000+00:00"
     assert state.attributes[ATTR_EVENT_TYPE] == "outgoing"
     assert state.attributes["type"] == "voip"
     assert state.attributes["direction"] == "outgoing"
@@ -93,34 +90,24 @@ async def test_events_trigger_on_coordinator_update(
     assert state.attributes["length"] == 120
     assert state.attributes["date"] == 1774309700
 
-    # Update the coordinator with new data
-    coordinator.async_set_updated_data(
-        VoipCallHistoryList(
-            calls=[
-                VoipCallHistoryCall(
-                    type="voip",
-                    direction="outgoing",
-                    number="0123456789",
-                    length=120,
-                    date=1774309700,
-                ),
-                VoipCallHistoryCall(
-                    type="voip",
-                    direction="incoming",
-                    number="0234567890",
-                    length=-1,
-                    date=1774309800,
-                ),
-            ],
-        )
+    voip_get_call_history_list.return_value = VoipCallHistoryList(
+        calls=[
+            outgoing_call,
+            VoipCallHistoryCall(
+                type="voip",
+                direction="incoming",
+                number="0234567890",
+                length=-1,
+                date=1774309800,
+            ),
+        ]
     )
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
-
-    # Check the entity state and attributes have been updated
-    state = hass.states.get("event.sfr_box_voip_call_history")
+    state = hass.states.get(entity_id)
     assert state is not None
-
-    # Verify event was triggered
+    assert state.state == "2026-01-01T12:03:00.000+00:00"
     assert state.attributes[ATTR_EVENT_TYPE] == "missed"
     assert state.attributes["type"] == "voip"
     assert state.attributes["direction"] == "incoming"
