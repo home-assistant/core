@@ -569,6 +569,37 @@ async def test_yaml_import_unreachable_station(
         await hass.services.async_call(DOMAIN, KebaService.ENABLE, blocking=True)
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (ConnectionError("no reply"), "cannot_connect"),
+        (RuntimeError("boom"), "unknown"),
+    ],
+)
+async def test_setup_after_a_failed_yaml_import(
+    hass: HomeAssistant,
+    mock_keba: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+    error: Exception,
+    reason: str,
+) -> None:
+    """Test setting up a station without a restart clears the failed import's issue."""
+    mock_keba.setup_error = error
+    await _async_setup_yaml(hass, {CONF_HOST: HOST})
+    assert issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_yaml_import_issue_{reason}"
+    )
+
+    mock_keba.setup_error = None
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not issue_registry.issues
+
+
 @pytest.mark.parametrize("keba_options", [{"rfid": "CAFE0001"}])
 async def test_yaml_with_an_entry(
     hass: HomeAssistant,
