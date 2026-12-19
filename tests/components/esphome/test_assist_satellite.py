@@ -1236,7 +1236,7 @@ async def test_pipeline_audio_settings(
     ) as mock_pipeline_from_audio_stream:
         await satellite.handle_pipeline_start(
             conversation_id="",
-            flags=0,
+            flags=VoiceAssistantCommandFlag.USE_VAD,
             audio_settings=device_audio_settings,
             wake_word_phrase=None,
         )
@@ -1247,6 +1247,48 @@ async def test_pipeline_audio_settings(
         mock_pipeline_from_audio_stream.call_args.kwargs["audio_settings"]
         == expected_audio_settings
     )
+
+
+@pytest.mark.parametrize(
+    ("flags", "is_vad_enabled"),
+    [
+        pytest.param(VoiceAssistantCommandFlag.USE_VAD, True, id="use_vad"),
+        pytest.param(VoiceAssistantCommandFlag(0), False, id="no_vad"),
+    ],
+)
+async def test_pipeline_use_vad_flag(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    flags: VoiceAssistantCommandFlag,
+    is_vad_enabled: bool,
+) -> None:
+    """Test the device's USE_VAD flag decides whether HA ends on silence."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+        },
+    )
+    await hass.async_block_till_done()
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+    ) as mock_pipeline_from_audio_stream:
+        await satellite.handle_pipeline_start(
+            conversation_id="",
+            flags=flags,
+            audio_settings=VoiceAssistantAudioSettings(),
+            wake_word_phrase=None,
+        )
+        await hass.async_block_till_done()
+
+    mock_pipeline_from_audio_stream.assert_called_once()
+    audio_settings = mock_pipeline_from_audio_stream.call_args.kwargs["audio_settings"]
+    assert audio_settings.is_vad_enabled is is_vad_enabled
 
 
 async def test_announce_message(
