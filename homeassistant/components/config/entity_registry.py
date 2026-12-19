@@ -100,7 +100,7 @@ def websocket_list_entities_for_display(
             [
                 entry.display_json_repr
                 for entry in registry.entities.values()
-                if entry.disabled_by is None
+                if entry.in_state_machine
                 and entry.display_json_repr is not None
                 and (not entity_ids or entry.entity_id in entity_ids)
                 and (not entity_filter or entity_filter(entry.entity_id))
@@ -112,7 +112,7 @@ def websocket_list_entities_for_display(
             [
                 entry.display_json_repr
                 for entry in registry.entities.values()
-                if entry.disabled_by is None and entry.display_json_repr is not None
+                if entry.in_state_machine and entry.display_json_repr is not None
             ]
         )
     msg_json = b"".join((msg_json_prefix, inner, b"]}}"))
