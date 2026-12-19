@@ -700,6 +700,7 @@ async def test_list_sensor(
     assert state.state == "rinse"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
