@@ -2344,6 +2344,120 @@ async def test_config_flow_preview_bad_input(
     }
 
 
+@pytest.mark.parametrize(
+    ("user_input", "error", "valid_input"),
+    [
+        pytest.param(
+            {"device_class": "aqi", "unit_of_measurement": "cats"},
+            "unit_of_measurement_invalid",
+            {"device_class": "aqi"},
+            id="unit_not_allowed",
+        ),
+        pytest.param(
+            {"device_class": "temperature", "unit_of_measurement": "cats"},
+            "unit_of_measurement_invalid",
+            {"device_class": "temperature", "unit_of_measurement": "°C"},
+            id="invalid_unit",
+        ),
+        pytest.param(
+            {"device_class": "timestamp", "state_class": "measurement"},
+            "state_class_invalid",
+            {"device_class": "timestamp", "state": "{{ now().isoformat() }}"},
+            id="state_class_not_allowed",
+        ),
+        pytest.param(
+            {"device_class": "aqi", "state_class": "total"},
+            "state_class_invalid",
+            {"device_class": "aqi", "state_class": "measurement"},
+            id="invalid_state_class",
+        ),
+    ],
+)
+async def test_config_flow_sensor_invalid_device_class_options(
+    hass: HomeAssistant,
+    user_input: dict[str, Any],
+    error: str,
+    valid_input: dict[str, Any],
+) -> None:
+    """Test the sensor config flow shows an error for invalid device class options."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "sensor"},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", "state": "{{ 1 }}", **user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", "state": "{{ 1 }}", **valid_input},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "sensor",
+        "state": "{{ 1 }}",
+        **valid_input,
+    }
+
+
+async def test_options_flow_sensor_invalid_device_class_options(
+    hass: HomeAssistant,
+) -> None:
+    """Test the sensor options flow shows an error for invalid device class options."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "sensor",
+            "state": "{{ 20 }}",
+            "device_class": "temperature",
+            "unit_of_measurement": "°C",
+        },
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 20 }}",
+            "device_class": "temperature",
+            "unit_of_measurement": "cats",
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unit_of_measurement_invalid"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 20 }}",
+            "device_class": "temperature",
+            "unit_of_measurement": "°F",
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "sensor",
+        "state": "{{ 20 }}",
+        "device_class": "temperature",
+        "unit_of_measurement": "°F",
+    }
+
+
 LIGHT_ACTIONS = {"turn_on": [], "turn_off": []}
 
 

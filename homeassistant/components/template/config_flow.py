@@ -779,7 +779,7 @@ def validate_user_input(
 ]:
     """Do post validation of user input.
 
-    For sensors: Validate unit of measurement.
+    For sensors: Validate unit of measurement and state class.
     For media players and vacuums: Validate options that require another option.
     For all domaines: Flatten sections and set template type.
     """
@@ -793,8 +793,14 @@ def validate_user_input(
         schema = options_schema(template_type, options=handler.options)
         user_input = _flatten_sections(schema, user_input)
         if template_type == Platform.SENSOR:
-            _validate_unit(user_input)
-            _validate_state_class(user_input)
+            try:
+                _validate_unit(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("unit_of_measurement_invalid") from err
+            try:
+                _validate_state_class(user_input)
+            except probatio.Invalid as err:
+                raise SchemaFlowError("state_class_invalid") from err
         if template_type == Platform.CLIMATE:
             tcv.requires_option(CONF_TARGET_TEMPERATURE, SET_TEMPERATURE_ACTION)(
                 user_input
