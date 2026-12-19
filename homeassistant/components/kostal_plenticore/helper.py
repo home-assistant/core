@@ -8,33 +8,32 @@ class PlenticoreDataFormatter:
     """Provides method to format values of process or settings data."""
 
     INVERTER_STATES = {
-        0: "Off",
-        1: "Init",
-        2: "IsoMEas",
-        3: "GridCheck",
-        4: "StartUp",
-        6: "FeedIn",
-        7: "Throttled",
-        8: "ExtSwitchOff",
-        9: "Update",
-        10: "Standby",
-        11: "GridSync",
-        12: "GridPreCheck",
-        13: "GridSwitchOff",
-        14: "Overheating",
-        15: "Shutdown",
-        16: "ImproperDcVoltage",
-        17: "ESB",
-        18: "DcCheck",
+        0: "off",
+        1: "init",
+        2: "iso_meas",
+        3: "grid_check",
+        4: "start_up",
+        6: "feed_in",
+        7: "throttled",
+        8: "ext_switch_off",
+        9: "update",
+        10: "standby",
+        11: "grid_sync",
+        12: "grid_pre_check",
+        13: "grid_switch_off",
+        14: "overheating",
+        15: "shutdown",
+        16: "improper_dc_voltage",
+        17: "esb",
+        18: "dc_check",
     }
 
+    # Kostal documents the values 1 and 4 as "n/a", so they are reported as unknown
     EM_STATES = {
-        0: "Idle",
-        1: "n/a",
-        2: "Emergency Battery Charge",
-        4: "n/a",
-        8: "Winter Mode Step 1",
-        16: "Winter Mode Step 2",
+        0: "idle",
+        2: "emergency_battery_charge",
+        8: "winter_mode_step_1",
+        16: "winter_mode_step_2",
     }
 
     @classmethod
@@ -83,20 +82,20 @@ class PlenticoreDataFormatter:
 
     @staticmethod
     def format_inverter_state(state: str) -> str | None:
-        """Return a readable string of the inverter state."""
+        """Return the option of the inverter state."""
         try:
             value = int(state)
         except TypeError, ValueError:
-            return state
+            return None
 
         return PlenticoreDataFormatter.INVERTER_STATES.get(value)
 
     @staticmethod
     def format_em_manager_state(state: str) -> str | None:
-        """Return a readable state of the energy manager."""
+        """Return the option of the energy manager state."""
         try:
             value = int(state)
         except TypeError, ValueError:
-            return state
+            return None
 
         return PlenticoreDataFormatter.EM_STATES.get(value)

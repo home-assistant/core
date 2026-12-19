@@ -130,7 +130,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
         title=MOCK_DEVICE_NAME,
         data=MOCK_CONFIG_DATA,
         unique_id=MOCK_DEVICE_ID,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
     return entry

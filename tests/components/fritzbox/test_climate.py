@@ -1,9 +1,11 @@
 """Tests for AVM Fritz!Box climate component."""
 
 from datetime import timedelta
+import re
 from unittest.mock import Mock, _Call, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
+from probatio import MultipleInvalid
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from requests.exceptions import HTTPError
@@ -27,6 +29,10 @@ from homeassistant.components.fritzbox.climate import (
     PRESET_SUMMER,
 )
 from homeassistant.components.fritzbox.const import DOMAIN
+from homeassistant.components.fritzbox.services import (
+    FritzboxService,
+    FritzboxServiceArgument,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_DEVICES, Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -768,3 +774,97 @@ async def test_holidy_summer_mode(
         PRESET_COMFORT,
         PRESET_BOOST,
     ]
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        {FritzboxServiceArgument.DURATION: 1},
+        {FritzboxServiceArgument.DURATION: 30},
+        {FritzboxServiceArgument.DURATION: 86400},
+    ],
+)
+async def test_set_window_open_good(
+    hass: HomeAssistant,
+    fritz: Mock,
+    service_data: dict[str, int],
+) -> None:
+    """Test set_window_open action with valid durations."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        FritzboxService.SET_WINDOW_OPEN,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+        True,
+    )
+    assert device.set_window_open.call_count == 1
+    assert device.set_window_open.call_args.args == (
+        service_data[FritzboxServiceArgument.DURATION],
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        (
+            {FritzboxServiceArgument.DURATION: 0},
+            re.escape("value must be at least 1 at 'duration'"),
+        ),
+        (
+            {FritzboxServiceArgument.DURATION: 86401},
+            re.escape("value must be at most 86400 at 'duration'"),
+        ),
+    ],
+)
+async def test_set_window_open_bad(
+    hass: HomeAssistant,
+    fritz: Mock,
+    service_data: tuple[dict[str, int], str],
+) -> None:
+    """Test set_window_open action with invalid durations."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    with pytest.raises(MultipleInvalid, match=service_data[1]):
+        await hass.services.async_call(
+            DOMAIN,
+            FritzboxService.SET_WINDOW_OPEN,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data[0]},
+            True,
+        )
+
+    assert device.set_window_open.call_count == 0
+
+
+async def test_set_window_close(
+    hass: HomeAssistant,
+    fritz: Mock,
+) -> None:
+    """Test set_window_close action."""
+    device = FritzDeviceClimateMock()
+
+    await setup_config_entry(
+        hass, MOCK_CONFIG[DOMAIN][CONF_DEVICES][0], ENTITY_ID, device, fritz
+    )
+
+    await hass.services.async_call(
+        DOMAIN,
+        FritzboxService.SET_WINDOW_CLOSE,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        True,
+    )
+
+    assert device.set_window_open.call_count == 1
+    assert device.set_window_open.call_args.args == (
+        0,
+        True,
+    )
