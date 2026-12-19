@@ -15,7 +15,7 @@
           "media": "The images, or the media directories with images, to show.",
           "name": "The name of the image entity."
         },
-        "description": "The Collection Image integration creates an image entity which renders an image from the selected media.",
+        "description": "The Image Collection integration creates an image entity which renders an image from the selected media.",
         "submit": "Create"
       }
     }
@@ -51,7 +51,7 @@
         "data_description": {
           "media": "[%key:component::collection_image::config::step::user::data_description::media%]"
         },
-        "description": "Updates the source media used for the collection."
+        "description": "Updates the source media used for the image collection."
       }
     }
   },
@@ -99,5 +99,5 @@
       "name": "Shuffle"
     }
   },
-  "title": "Collection image"
+  "title": "Image Collection"
 }

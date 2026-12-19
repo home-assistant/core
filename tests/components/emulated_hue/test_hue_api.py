@@ -1113,8 +1113,14 @@ async def test_set_position_cover(
     cover_result_json = await cover_result.json()
 
     assert len(cover_result_json) == 2
-    assert True, cover_result_json[0]["success"][f"/lights/{cover_number}/state/on"]
-    assert cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"] == level
+    assert cover_result_json[0]["success"][f"/lights/{cover_number}/state/on"] is True
+    assert (
+        cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"]
+        == brightness
+    )
+
+    cover_json = await perform_get_light_state(hue_client, cover_id, HTTPStatus.OK)
+    assert cover_json["state"][HUE_API_STATE_BRI] == brightness
 
     for _ in range(100):
         future = dt_util.utcnow() + timedelta(seconds=1)
@@ -1125,6 +1131,19 @@ async def test_set_position_cover(
     cover_test_2 = hass_hue.states.get(cover_id)
     assert cover_test_2.state == "open"
     assert cover_test_2.attributes.get("current_position") == level
+
+    # Closing to zero must report the requested off state while moving.
+    cover_result = await perform_put_light_state(
+        hass_hue, hue_client, cover_id, True, brightness=0
+    )
+    assert cover_result.status == HTTPStatus.OK
+    cover_result_json = await cover_result.json()
+    assert cover_result_json[0]["success"][f"/lights/{cover_number}/state/on"] is False
+    assert cover_result_json[1]["success"][f"/lights/{cover_number}/state/bri"] == 0
+
+    cover_json = await perform_get_light_state(hue_client, cover_id, HTTPStatus.OK)
+    assert cover_json["state"][HUE_API_STATE_ON] is False
+    assert cover_json["state"][HUE_API_STATE_BRI] == 1
 
 
 async def test_put_light_state_fan(
@@ -1971,3 +1990,11 @@ async def test_get_light_state_when_none(
     assert state[HUE_API_STATE_HUE] == 0
     assert state[HUE_API_STATE_SAT] == 0
     assert state[HUE_API_STATE_CT] == 153
+
+
+async def test_wait_for_state_change_honors_timeout(hass_hue: HomeAssistant) -> None:
+    """Test waiting for a state change stops after the given timeout."""
+    async with asyncio.timeout(1):
+        await hue_api.wait_for_state_change_or_timeout(
+            hass_hue, "light.ceiling_lights", 0.01
+        )
