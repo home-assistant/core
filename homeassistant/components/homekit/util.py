@@ -1,5 +1,6 @@
 """Collection of useful functions for the HomeKit component."""
 
+from decimal import ROUND_HALF_UP, Decimal
 import io
 import ipaddress
 import logging
@@ -114,6 +115,7 @@ from .const import (
     FEATURE_PLAY_PAUSE,
     FEATURE_PLAY_STOP,
     FEATURE_TOGGLE_MUTE,
+    MAX_FPSPROBESIZE,
     MAX_NAME_LENGTH,
     TYPE_AIR_PURIFIER,
     TYPE_FAN,
@@ -913,3 +915,96 @@ def _async_update_config_entry_from_yaml(
 
     hass.config_entries.async_update_entry(matching_entry, data=data, options=options)
     return True
+
+
+MAX_PROBESIZE = 100000000
+MAX_ANALYZEDURATION = 60000000
+_PROBESIZE_UNITS = {
+    "": 1,
+    "b": 1,
+    "k": 1000,
+    "kb": 1000,
+    "m": 1000000,
+    "mb": 1000000,
+    "kib": 1024,
+    "mib": 1024 * 1024,
+}
+_ANALYZEDURATION_UNITS = {
+    "": 1,
+    "us": 1,
+    "µs": 1,
+    "ms": 1000,
+    "s": 1000000,
+}
+_QUANTITY_RE = re.compile(r"(\d+(?:\.\d+)?)([a-zµ]*)")
+
+
+def _parse_quantity(value: Any, units: dict[str, int]) -> int:
+    """Parse a number with an optional unit suffix into an integer."""
+    text = str(value).strip().lower().replace(" ", "")
+    if (match := _QUANTITY_RE.fullmatch(text)) is None:
+        raise ValueError(f"Invalid quantity: {value}")
+    number, unit = match.groups()
+    if unit not in units:
+        raise ValueError(f"Invalid unit: {unit}")
+    amount = Decimal(number) * units[unit]
+    return int(amount.to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def parse_ffmpeg_probesize(value: Any) -> int:
+    """Parse a probe size such as 131072, 128KiB or 5M into bytes."""
+    size = _parse_quantity(value, _PROBESIZE_UNITS)
+    if not 32 <= size <= MAX_PROBESIZE:
+        raise ValueError(f"Probe size out of range: {size}")
+    return size
+
+
+def parse_ffmpeg_fpsprobesize(value: Any) -> int:
+    """Parse an FPS probe frame count, where -1 means automatic."""
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid FPS probe size: {value}")  # noqa: TRY004
+    if isinstance(value, int):
+        frames = value
+    elif isinstance(value, str):
+        if not re.fullmatch(r"-?\d+", value.strip()):
+            raise ValueError(f"Invalid FPS probe size: {value}")
+        frames = int(value)
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(f"Invalid FPS probe size: {value}")
+        frames = int(value)
+    else:
+        raise ValueError(f"Invalid FPS probe size: {value}")  # noqa: TRY004
+    if not -1 <= frames <= MAX_FPSPROBESIZE:
+        raise ValueError(f"FPS probe size out of range: {frames}")
+    return frames
+
+
+def parse_ffmpeg_analyzeduration(value: Any) -> int:
+    """Parse a duration such as 1000000, 1000ms or 1s into microseconds."""
+    duration = _parse_quantity(value, _ANALYZEDURATION_UNITS)
+    if not 0 <= duration <= MAX_ANALYZEDURATION:
+        raise ValueError(f"Analyze duration out of range: {duration}")
+    return duration
+
+
+def format_ffmpeg_probesize(value: int) -> str:
+    """Format bytes using the largest exact unit for the form default."""
+    for unit, factor in (
+        ("MiB", 1024 * 1024),
+        ("KiB", 1024),
+        ("M", 1000000),
+        ("K", 1000),
+    ):
+        if value and value % factor == 0:
+            return f"{value // factor}{unit}"
+    return str(value)
+
+
+def format_ffmpeg_analyzeduration(value: int) -> str:
+    """Format microseconds using the largest exact unit for the form default."""
+    if value and value % 1000000 == 0:
+        return f"{value // 1000000}s"
+    if value and value % 1000 == 0:
+        return f"{value // 1000}ms"
+    return str(value)
