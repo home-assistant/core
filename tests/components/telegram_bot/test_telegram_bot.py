@@ -142,6 +142,42 @@ async def test_polling_platform_setup_failed(
     assert mock_polling_config_entry.reason == "Failed to set up the Telegram bot"
 
 
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_polling_platform_stopped_when_setup_fails(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+) -> None:
+    """Test polling stops when setup fails after polling has started."""
+    with (
+        patch(
+            "homeassistant.components.telegram_bot.polling.ApplicationBuilder"
+        ) as application_builder_class,
+        patch(
+            "homeassistant.config_entries.ConfigEntries.async_forward_entry_setups",
+            side_effect=RuntimeError("mock forward error"),
+        ),
+    ):
+        application = (
+            application_builder_class.return_value.bot.return_value.build.return_value
+        )
+        application.initialize = AsyncMock()
+        application.updater.start_polling = AsyncMock()
+        application.start = AsyncMock()
+        application.updater.stop = AsyncMock()
+        application.stop = AsyncMock()
+        application.shutdown = AsyncMock()
+
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.SETUP_ERROR
+    application.updater.start_polling.assert_awaited_once()
+    application.updater.stop.assert_awaited_once()
+    application.stop.assert_awaited_once()
+    application.shutdown.assert_awaited_once()
+
+
 async def test_polling_platform_init_failed_does_not_log_token(
     hass: HomeAssistant,
     mock_polling_config_entry: MockConfigEntry,
