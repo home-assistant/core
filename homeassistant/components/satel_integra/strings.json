@@ -40,9 +40,6 @@
         },
         "title": "Change connection settings"
       },
-      "discover_resources": {
-        "title": "Discover resources"
-      },
       "finish_initial_discovery": {
         "description": "Continue to set up the panel without adding discovered resources. You can add them manually later.",
         "title": "Continue without discovery results"
@@ -52,6 +49,9 @@
           "connection": "Change connection settings",
           "rediscover_resources": "Rediscover resources"
         }
+      },
+      "resource_discovery": {
+        "title": "Discover resources"
       },
       "user": {
         "data": {
