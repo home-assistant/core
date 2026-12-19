@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_json_object_fixture
 
+from homeassistant.components.openrgb.config_flow import OpenRGBConfigFlow
 from homeassistant.components.openrgb.const import DOMAIN
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -34,7 +35,7 @@ def mock_config_entry() -> MockConfigEntry:
     """Return the default mocked config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        version=2,
+        version=OpenRGBConfigFlow.VERSION,
         title="Test Computer",
         data={
             CONF_HOST: "127.0.0.1",
