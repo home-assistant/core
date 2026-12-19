@@ -1,4 +1,111 @@
 {
+  "config": {
+    "abort": {
+      "invalid_net_id": "[%key:component::ads::config::error::invalid_net_id%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "invalid_net_id": "Invalid AMS NetID. Use the format `x.x.x.x.x.x`.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "initiate_flow": {
+      "user": "Add PLC runtime"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "device": "AMS NetID",
+          "ip_address": "[%key:common::config_flow::data::ip%]",
+          "port": "[%key:common::config_flow::data::port%]"
+        },
+        "data_description": {
+          "device": "The AMS NetID of the ADS device, for example `192.168.1.10.1.1`.",
+          "ip_address": "The IP address of the ADS device. If left empty, it is derived from the AMS NetID.",
+          "port": "The AMS port of the PLC runtime, for example `851` for the first TwinCAT 3 runtime."
+        },
+        "description": "Set up the connection to your ADS device. Make sure a route to Home Assistant is configured on the device."
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "entry_type": "Device",
+      "error": {
+        "not_bool": "The PLC reports a different type for this variable. This field needs a `BOOL`.",
+        "unknown": "[%key:common::config_flow::error::unknown%]",
+        "wrong_types": "The PLC reports a different type for `{variables}`. Check the type that the description of each field asks for."
+      },
+      "initiate_flow": {
+        "reconfigure": "Reconfigure device",
+        "user": "Add device"
+      },
+      "step": {
+        "confirm_cannot_connect": {
+          "description": "`{adsvar}` could not be checked, because the PLC did not answer: {error}\n\nSaving the device anyway leaves its entity unavailable until the PLC answers with every variable of the device and the ADS integration is reloaded.",
+          "title": "[%key:component::ads::config_subentries::device::step::confirm_not_loaded::title%]"
+        },
+        "confirm_not_found": {
+          "description": "The PLC does not know `{adsvar}`. Saving the device anyway leaves its entity unavailable until the PLC has every variable and the ADS integration is reloaded.",
+          "title": "[%key:component::ads::config_subentries::device::step::confirm_not_loaded::title%]"
+        },
+        "confirm_not_loaded": {
+          "description": "`{adsvar}` could not be checked, because the ADS connection is not set up. Saving the device anyway leaves its entity unavailable until the connection is set up and the PLC has every variable.",
+          "title": "Save without checking on the PLC?"
+        },
+        "confirm_unknown_type": {
+          "description": "`{adsvar}` is of type `{type}`, which could not be confirmed as the type the entity needs. Save the device anyway if this is an alias of that type. Otherwise, its entity may stay unavailable or show wrong values.",
+          "title": "[%key:component::ads::config_subentries::device::step::confirm_not_loaded::title%]"
+        },
+        "switch": {
+          "data": {
+            "adsvar": "State and command",
+            "name": "[%key:common::config_flow::data::name%]"
+          },
+          "data_description": {
+            "adsvar": "The `BOOL` variable Home Assistant reads and writes. `TRUE` is on and `FALSE` is off, for example `GVL.bPump`.",
+            "name": "Name of the device. Its switch gets the same name."
+          },
+          "description": "Map a switch to a `BOOL` variable on the PLC. Home Assistant shows its value and writes `TRUE` or `FALSE` to it.",
+          "title": "Switch"
+        },
+        "user": {
+          "data": {
+            "platform": "Device type"
+          },
+          "data_description": {
+            "platform": "What the device is in Home Assistant, for example a switch."
+          },
+          "description": "Choose what the device does in Home Assistant. The next step asks for the PLC variables it uses.",
+          "title": "Add device"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Could not connect to the ADS device: {error}"
+    },
+    "not_loaded": {
+      "message": "The ADS integration is not set up."
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "description": "Configuring the {integration_title} connection using YAML is being removed. Your existing connection configuration has been imported into the UI automatically.\n\nRemove the `{domain}` key from your configuration.yaml file and restart Home Assistant to fix this issue. Entities configured with `platform: {domain}` are not affected by this change and keep working.",
+      "title": "The {integration_title} YAML configuration is being removed"
+    },
+    "deprecated_yaml_import_issue_invalid_net_id": {
+      "description": "Configuring {integration_title} using YAML is being removed. While importing your YAML configuration, the AMS NetID turned out to be invalid. Fix the connection settings and restart Home Assistant to try again, or remove the `{domain}` key from your configuration and set up the integration in the UI. Your ADS entities defined in YAML keep working once the connection is set up.",
+      "title": "The {integration_title} YAML configuration import failed"
+    }
+  },
+  "selector": {
+    "platform": {
+      "options": {
+        "switch": "Switch"
+      }
+    }
+  },
   "services": {
     "write_data_by_name": {
       "description": "Write a value to the connected ADS device.",
