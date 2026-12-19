@@ -56,6 +56,7 @@ from .const import (
     CONF_TLS_INSECURE,
     CONF_TOPIC,
     CONF_TRANSPORT,
+    CONF_USE_UNIX_SOCKET,
     CONF_WILL_MESSAGE,
     CONF_WS_HEADERS,
     CONF_WS_PATH,
@@ -86,7 +87,10 @@ from .models import (
     ReceiveMessage,
     convert_outgoing_mqtt_payload,
 )
-from .repairs import async_setup_client_certificate_check
+from .repairs import (
+    async_check_unix_socket_available,
+    async_setup_client_certificate_check,
+)
 from .services import async_setup_services
 from .subscription import (
     EntitySubscription,
@@ -230,6 +234,9 @@ async def _async_config_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -
 
     Causes for this is config entry options changing.
     """
+    mqtt_data = hass.data[DATA_MQTT]
+    if mqtt_data.socket_fallback != dict(entry.data):
+        mqtt_data.socket_fallback = None
     hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
@@ -313,6 +320,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Set up the MQTT client."""
         # Fetch configuration
         conf = dict(entry.data | entry.options)
+        if (
+            existing_data := hass.data.get(DATA_MQTT)
+        ) and existing_data.socket_fallback:
+            conf[CONF_USE_UNIX_SOCKET] = False
         hass_config = await conf_util.async_hass_config_yaml(hass)
         mqtt_yaml = CONFIG_SCHEMA(hass_config).get(DOMAIN, [])
         await async_create_certificate_temp_files(hass, conf)
@@ -379,6 +390,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     await async_setup_client_certificate_check(
         hass, entry, conf, mqtt_data.client_certificate
+    )
+    entry.async_create_background_task(
+        hass, async_check_unix_socket_available(hass, entry), "mqtt unix socket check"
     )
 
 
@@ -473,6 +487,12 @@ async def async_remove_config_entry_device(
 
     await device_automation.async_removed_from_device(hass, device_entry.id)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Clear the unix socket fallback when the config entry is removed."""
+    if (mqtt_data := hass.data.get(DATA_MQTT)) is not None:
+        mqtt_data.socket_fallback = None
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
