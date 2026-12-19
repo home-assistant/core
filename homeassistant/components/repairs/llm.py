@@ -227,6 +227,7 @@ async def _async_finalize_fix_flow_step(
         )
 
     formatted = llm_flow.format_result(
+        hass,
         result,
         translations,
         base_prefix,
