@@ -24,7 +24,7 @@ from .const import (
     DATA_ZONES,
 )
 from .entity import RainMachineEntity, RainMachineEntityDescription
-from .util import RUN_STATE_MAP, RunStates, key_exists
+from .util import RUN_STATE_MAP, RunStates, key_exists, queue_entry_timing
 
 DEFAULT_ZONE_COMPLETION_TIME_WOBBLE_TOLERANCE = timedelta(seconds=5)
 
@@ -363,16 +363,14 @@ def _watering_queue_entries(queue: list[dict[str, Any]]) -> list[dict[str, Any]]
     """Return the ordered queue with the number of seconds left for each entry."""
     entries = []
     for entry in queue:
-        running = entry.get("running")
-        remaining = entry.get("remaining")
-        seconds = remaining if running or remaining else entry.get("machineDuration")
-        if seconds is None or seconds < 0:
+        seconds, _ = queue_entry_timing(entry)
+        if seconds is None:
             continue
         entries.append(
             {
                 "zone_id": entry["zid"],
                 "program_id": entry.get("pid"),
-                "running": running,
+                "running": entry.get("running"),
                 "remaining": seconds,
             }
         )

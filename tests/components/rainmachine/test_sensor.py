@@ -13,7 +13,13 @@ from pytest_homeassistant.common import (
 from regenmaschine.errors import RainMachineError, UnknownAPICallError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -146,3 +152,32 @@ async def test_queue_recovery(
     assert zone.state == STATE_ON
     assert zone.attributes["program_id"] == 3
     assert zone.attributes["remaining"] == 30
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_stopped_queue_entries(
+    hass: HomeAssistant, config_entry: MockConfigEntry, controller: AsyncMock
+) -> None:
+    """Exclude cancelled runs even when the controller retains their user duration."""
+    stopped = {
+        "zid": 1,
+        "running": False,
+        "remaining": 0,
+        "machineDuration": 0,
+        "userDuration": 90,
+    }
+    controller.watering.queue.return_value = [
+        stopped,
+        {"zid": 2, "running": False, "remaining": 0, "machineDuration": 120},
+    ]
+    await _setup_queue(hass, config_entry)
+    assert hass.states.get(COMPLETION).attributes["queue"] == [
+        {"zone_id": 2, "program_id": None, "running": False, "remaining": 120}
+    ]
+
+    controller.watering.queue.return_value = [stopped]
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
+    await hass.async_block_till_done()
+    completion = hass.states.get(COMPLETION)
+    assert completion.state == STATE_UNKNOWN
+    assert completion.attributes["queue"] == []

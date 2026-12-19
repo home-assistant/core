@@ -28,7 +28,7 @@ from .const import (
 )
 from .entity import RainMachineEntity, RainMachineEntityDescription
 from .services import async_update_programs_and_zones
-from .util import RUN_STATE_MAP, RunStates, key_exists
+from .util import RUN_STATE_MAP, RunStates, key_exists, queue_entry_timing
 
 ATTR_ACTIVE = "active"
 ATTR_ACTIVITY_TYPE = "activity_type"
@@ -545,21 +545,17 @@ class RainMachineZone(RainMachineActivitySwitch):
             if candidate["zid"] != self.entity_description.uid:
                 continue
 
-            running = candidate.get("running")
-            duration = candidate.get("machineDuration")
-            seconds = candidate.get("remaining")
-            if not running and duration == seconds == 0:
-                # Stopped entries may linger with a positive userDuration.
+            seconds, stopped = queue_entry_timing(candidate)
+            if stopped:
                 has_stopped_entry = True
+            if seconds is None:
                 continue
 
-            seconds = seconds if running or seconds else duration
-            if seconds is None or seconds < 0:
-                continue
+            running = candidate.get("running")
             if not entry or running:
                 entry = candidate
                 queue_position = position
-                machine_duration = duration
+                machine_duration = candidate.get("machineDuration")
                 remaining = seconds
             if running:
                 break
