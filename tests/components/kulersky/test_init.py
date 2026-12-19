@@ -1,5 +1,8 @@
 """Tests for init methods."""
 
+from unittest.mock import patch
+
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.kulersky.const import DOMAIN
@@ -67,3 +70,36 @@ async def test_migrate_entry_no_devices_found(
         == "Cannot migrate the configuration because no devices are registered"
     )
     assert mock_config_entry_v1.version == 1
+
+
+async def test_setup_retries_when_device_not_found(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test setup is retried with a diagnostic reason when the device is missing."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_ADDRESS: "aa:bb:cc:11:22:33"},
+        unique_id="aa:bb:cc:11:22:33",
+        version=2,
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.kulersky.async_ble_device_from_address",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.kulersky.async_address_reachability_diagnostics",
+            return_value="mock reachability reason",
+        ) as mock_diagnostics,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_diagnostics.call_args.args[1] == "AA:BB:CC:11:22:33"
+    assert (
+        "Could not find Kuler Sky device with address aa:bb:cc:11:22:33: "
+        "mock reachability reason" in caplog.text
+    )
