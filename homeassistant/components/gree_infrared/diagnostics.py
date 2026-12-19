@@ -13,10 +13,11 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: GreeIrConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
+    runtime_data = entry.runtime_data
     return {
         "entry_data": dict(entry.data),
         "ac_state": {
             key: value.name.lower() if isinstance(value, Enum) else value
-            for key, value in asdict(entry.runtime_data.ac_state).items()
+            for key, value in asdict(runtime_data.ac_state).items()
         },
     }

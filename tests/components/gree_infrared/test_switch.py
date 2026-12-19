@@ -580,7 +580,9 @@ async def test_failed_send_leaves_the_flag_unset(
         patch.object(
             mock_infrared_emitter_entity,
             "async_send_command",
-            side_effect=HomeAssistantError,
+            side_effect=HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="send_failed"
+            ),
         ),
         pytest.raises(HomeAssistantError),
     ):

@@ -1,5 +1,8 @@
 """Common entity for Gree IR integration."""
 
+from infrared_protocols.commands import Command as InfraredCommand
+
+from homeassistant.components.infrared import InfraredEmitterConsumerEntity
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
@@ -30,3 +33,11 @@ class GreeIrEntity(Entity):
             name=device_name,
             manufacturer="Gree",
         )
+
+
+class GreeIrEmitterEntity(GreeIrEntity, InfraredEmitterConsumerEntity):
+    """Gree IR entity bound to an infrared emitter."""
+
+    async def async_send_ir_command(self, command: InfraredCommand) -> None:
+        """Send an infrared command through the configured emitter entity."""
+        await self._send_command(command)
