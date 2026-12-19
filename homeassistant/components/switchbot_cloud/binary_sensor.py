@@ -59,7 +59,9 @@ MOVE_DETECTED_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
 IS_LIGHT_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
     key="brightness",
     device_class=BinarySensorDeviceClass.LIGHT,
-    on_value="bright",
+    value_fn=lambda data: (
+        None if data.get("brightness") is None else data.get("brightness") == "bright"
+    ),
 )
 
 LEAK_DESCRIPTION = SwitchBotCloudBinarySensorEntityDescription(
@@ -144,7 +146,10 @@ BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES = {
     "Roller Shade": (CALIBRATION_DESCRIPTION,),
     "Blind Tilt": (CALIBRATION_DESCRIPTION,),
     "Garage Door Opener": (DOOR_OPEN_DESCRIPTION,),
-    "Motion Sensor": (MOVE_DETECTED_DESCRIPTION,),
+    "Motion Sensor": (
+        MOVE_DETECTED_DESCRIPTION,
+        IS_LIGHT_DESCRIPTION,
+    ),
     "Contact Sensor": (
         MOVE_DETECTED_DESCRIPTION,
         IS_LIGHT_DESCRIPTION,
@@ -209,6 +214,7 @@ class SwitchBotCloudBinarySensor(SwitchBotCloudEntity, BinarySensorEntity):
     def _set_attributes(self) -> None:
         """Set attributes from coordinator data."""
         if not self.coordinator.data:
+            self._attr_is_on = None
             return
 
         if self.entity_description.value_fn:
