@@ -7,21 +7,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import PeblarConfigEntry
 
-TO_REDACT = {
-    "BopHomeWizardAddress",
-    "BopSourceParameters",
-    "CustomerId",
-    "CustomerUpdatePackagePubKey",
-    "EthMacAddr",
-    "Hostname",
-    "MainboardSn",
-    "ProductSn",
-    "SeccOcppUri",
-    "SolarChargingSourceParameters",
-    "UserDefinedHouseholdPowerLimitSourceParameters",
-    "WlanApMacAddr",
-    "WlanStaMacAddr",
-}
+TO_REDACT = {"CustomerId", "CustomerUpdatePackagePubKey", "MainboardSn", "ProductSn"}
 
 
 async def async_get_config_entry_diagnostics(
