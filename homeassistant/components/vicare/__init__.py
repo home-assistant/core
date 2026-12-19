@@ -301,21 +301,45 @@ async def async_remove_config_entry_device(
     """Allow removing a device that ViCare no longer reports."""
     if entry.state is not ConfigEntryState.LOADED:
         return False
-    return not await hass.async_add_executor_job(
-        _is_reported, entry.runtime_data, device_entry.identifiers
-    )
+    try:
+        return not await hass.async_add_executor_job(
+            _is_reported, entry.runtime_data, device_entry.identifiers
+        )
+    except (
+        PyViCareDeviceCommunicationError,
+        PyViCareInternalServerError,
+        PyViCareInvalidDataError,
+        PyViCareRateLimitError,
+        requests.RequestException,
+    ):
+        return False
 
 
 def _is_reported(data: ViCareData, identifiers: set[tuple[str, str]]) -> bool:
     """Return whether ViCare reports the device, set up or behind an offline gateway."""
-    if identifiers & _current_device_identifiers(data.devices):
+    set_up = {
+        (device.config.getConfig().serial, device.config.getId())
+        for device in data.devices
+    }
+    skipped = {
+        config.getConfig().serial
+        for config in get_supported_devices(data.client.devices)
+        if (config.getConfig().serial, config.getId()) not in set_up
+    }
+    if any(_on_gateway(identifiers, serial) for serial in skipped):
         return True
-    set_up = {device.config.getConfig().serial for device in data.devices}
-    offline = {config.getConfig().serial for config in data.client.devices} - set_up
+    devices = [
+        device
+        for device in data.devices
+        if _on_gateway(identifiers, device.config.getConfig().serial)
+    ]
+    return bool(identifiers & _current_device_identifiers(devices))
+
+
+def _on_gateway(identifiers: set[tuple[str, str]], gateway_serial: str) -> bool:
+    """Return whether a registry device belongs to the gateway."""
     return any(
-        identifier.startswith(f"{serial}_")
-        for _, identifier in identifiers
-        for serial in offline
+        identifier.startswith(f"{gateway_serial}_") for _, identifier in identifiers
     )
 
 

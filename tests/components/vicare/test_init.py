@@ -1,6 +1,7 @@
 """Test ViCare initialization and migration."""
 
 from datetime import timedelta
+from itertools import chain, repeat
 from unittest.mock import Mock, call, patch
 
 from aiohttp import ClientError
@@ -1249,30 +1250,15 @@ async def test_coordinator_backs_off_on_gateway_offline(
     assert service.fetch_all_features.call_count == calls + 1
 
 
-@pytest.mark.parametrize(
-    ("identifier", "removable"),
-    [
-        ("gateway0_deviceId0", False),
-        ("gateway0_deviceId0_room_0", False),
-        ("gateway0_deviceId0_room_9", True),
-        ("gateway0_deviceId1", True),
-        ("gateway1_deviceSerialVitodens300W_circuit_1", False),
-        ("gateway1_deviceSerialVitodens300W_circuit_9", True),
-    ],
-)
-async def test_remove_stale_device(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mock_config_entry: MockConfigEntry,
-    device_registry: dr.DeviceRegistry,
-    identifier: str,
-    removable: bool,
+async def _setup_room_control_and_boiler(
+    hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
-    """Test only devices, rooms and circuits ViCare no longer reports can be removed."""
+    """Set up a room control, a boiler and a gateway with an unsupported device."""
     assert await async_setup_component(hass, "config", {})
     fixtures: list[Fixture] = [
         Fixture({"type:virtual;smartRoomControl"}, "vicare/RoomControl.json"),
         Fixture({"type:boiler"}, "vicare/Vitodens300W.json"),
+        Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwU"),
     ]
     with (
         patch(
@@ -1280,23 +1266,82 @@ async def test_remove_stale_device(
         ),
         patch(f"{MODULE}.PyViCare", return_value=MockPyViCare(fixtures)),
     ):
-        await setup_integration(hass, mock_config_entry)
+        await setup_integration(hass, config_entry)
 
-    device = (
-        device_registry.async_get_device_by_identifier(
-            (DOMAIN, identifier), mock_config_entry.entry_id
-        )
-        or device_registry.async_get_child_device_by_identifier(
-            (DOMAIN, identifier), mock_config_entry.entry_id
-        )
-        or device_registry.async_get_or_create(
-            config_entry_id=mock_config_entry.entry_id,
-            identifiers={(DOMAIN, identifier)},
-        )
+
+async def test_remove_reported_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a device ViCare still reports cannot be removed."""
+    monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
+    await _setup_room_control_and_boiler(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "gateway0_deviceId0"), mock_config_entry.entry_id
     )
     client = await hass_ws_client(hass)
     response = await client.remove_device(device.id)
-    assert response["success"] is removable
+    assert response["success"] is False
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    ["gateway0_deviceId0_room_0", "gateway1_deviceSerialVitodens300W_circuit_1"],
+)
+async def test_remove_reported_child_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    identifier: str,
+) -> None:
+    """Test a room or circuit ViCare still reports cannot be removed."""
+    monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
+    await _setup_room_control_and_boiler(hass, mock_config_entry)
+
+    device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, identifier), mock_config_entry.entry_id
+    )
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert response["success"] is False
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "gateway0_deviceId0_room_9",
+        "gateway0_deviceId1",
+        "gateway1_deviceSerialVitodens300W_circuit_9",
+        # the gateway only reports a device the integration does not support
+        "gwU_deviceSerialVitodens300W",
+    ],
+)
+async def test_remove_stale_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    identifier: str,
+) -> None:
+    """Test a device, room or circuit ViCare no longer reports can be removed."""
+    monkeypatch.setattr(f"{MODULE}.UNSUPPORTED_DEVICES", ["model2"])
+    await _setup_room_control_and_boiler(hass, mock_config_entry)
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, identifier)},
+    )
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert response["success"] is True
+    assert device_registry.async_get(device.id) is None
 
 
 async def test_remove_device_behind_offline_gateway(
@@ -1305,7 +1350,7 @@ async def test_remove_device_behind_offline_gateway(
     mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test a device behind a gateway that is still reported but offline is kept."""
+    """Test a device ViCare reports but skipped as offline cannot be removed."""
     assert await async_setup_component(hass, "config", {})
     fixtures: list[Fixture] = [
         Fixture({"type:climateSensor"}, "vicare/RoomSensor1.json", gateway_id="gwA"),
@@ -1315,12 +1360,30 @@ async def test_remove_device_behind_offline_gateway(
             gateway_id="gwB",
             online=False,
         ),
+        # online, so set up without probing, while its sibling above is skipped
+        Fixture({"type:climateSensor"}, "vicare/RoomSensor1.json", gateway_id="gwC"),
+        Fixture(
+            {"type:climateSensor"},
+            "vicare/RoomSensor2.json",
+            gateway_id="gwC",
+            online=False,
+        ),
     ]
     client = MockPyViCare(fixtures)
     client.services[
         "gwB"
     ].fetch_all_features.side_effect = PyViCareDeviceCommunicationError(
         {"extendedPayload": {"reason": "GATEWAY_OFFLINE"}}
+    )
+    # the probe for the offline device fails, later fetches succeed
+    fetch_gwc = client.services["gwC"].fetch_all_features
+    fetch_gwc.side_effect = chain(
+        [
+            PyViCareDeviceCommunicationError(
+                {"extendedPayload": {"reason": "GATEWAY_OFFLINE"}}
+            )
+        ],
+        repeat(fetch_gwc.side_effect(None)),
     )
     with (
         patch(
@@ -1330,15 +1393,65 @@ async def test_remove_device_behind_offline_gateway(
         patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
     ):
         await setup_integration(hass, mock_config_entry)
+    assert len(mock_config_entry.runtime_data.devices) == 2
 
     client_ws = await hass_ws_client(hass)
-    for identifier, removable in (("gwB_deviceId1", False), ("gwC_deviceId2", True)):
+    for identifier, removable in (
+        ("gwB_deviceId1", False),
+        ("gwC_deviceId3", False),
+        ("gwD_deviceId4", True),
+    ):
         device = device_registry.async_get_or_create(
             config_entry_id=mock_config_entry.entry_id,
             identifiers={(DOMAIN, identifier)},
         )
         response = await client_ws.remove_device(device.id)
         assert response["success"] is removable
+
+
+async def test_remove_device_api_error(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test only an API error on the device's own gateway rejects the removal."""
+    assert await async_setup_component(hass, "config", {})
+    fixtures: list[Fixture] = [
+        Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwA"),
+        Fixture({"type:boiler"}, "vicare/Vitodens300W.json", gateway_id="gwB"),
+    ]
+    client = MockPyViCare(fixtures)
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=client),
+        patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    error = PyViCareDeviceCommunicationError(
+        {"extendedPayload": {"reason": "GATEWAY_OFFLINE"}}
+    )
+    client.services["gwB"].getProperty = Mock(side_effect=error)
+    client_ws = await hass_ws_client(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gwA_deviceSerialVitodens300W_circuit_9")},
+    )
+    response = await client_ws.remove_device(device.id)
+    assert response["success"] is True
+
+    client.services["gwA"].getProperty = Mock(side_effect=error)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gwA_deviceSerialVitodens300W_circuit_8")},
+    )
+    response = await client_ws.remove_device(device.id)
+    assert response["error"]["message"] == (
+        "Failed to remove device entry, rejected by integration"
+    )
 
 
 async def test_remove_device_entry_not_loaded(
