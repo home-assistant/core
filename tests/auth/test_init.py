@@ -423,6 +423,100 @@ async def test_removing_credentials_ends_their_sessions(
     assert manager.async_get_refresh_token(unrelated.id) is unrelated
 
 
+async def test_link_credentials_per_provider(mock_hass: HomeAssistant) -> None:
+    """Test only providers that allow it link several credentials to a user."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass,
+        [{"type": "homeassistant"}, {"type": "insecure_example", "users": []}],
+        [],
+    )
+    password_provider = manager.get_auth_provider("homeassistant", None)
+    example_provider = manager.get_auth_provider("insecure_example", None)
+    assert password_provider is not None
+    assert example_provider is not None
+    user = await manager.async_create_user("Alice")
+    await manager.async_link_user(
+        user, password_provider.async_create_credentials({"username": "alice"})
+    )
+    await manager.async_link_user(
+        user, example_provider.async_create_credentials({"username": "alice"})
+    )
+    await manager.async_link_user(
+        user, example_provider.async_create_credentials({"username": "alice-2"})
+    )
+
+    with pytest.raises(auth.CredentialsExistError):
+        await manager.async_link_user(
+            user, password_provider.async_create_credentials({"username": "alice-2"})
+        )
+    assert [
+        (credential.auth_provider_type, credential.data["username"])
+        for credential in user.credentials
+    ] == [
+        ("homeassistant", "alice"),
+        ("insecure_example", "alice"),
+        ("insecure_example", "alice-2"),
+    ]
+
+
+async def test_link_one_credential_of_an_unconfigured_provider(
+    mock_hass: HomeAssistant,
+) -> None:
+    """Test the limit also holds for credentials of a provider that isn't set up."""
+    manager = await auth.auth_manager_from_config(mock_hass, [], [])
+    user = await manager.async_create_user("Alice")
+    first = Credentials(
+        auth_provider_type="removed", auth_provider_id=None, data={"id": "1"}
+    )
+    await manager.async_link_user(user, first)
+
+    with pytest.raises(auth.CredentialsExistError):
+        await manager.async_link_user(
+            user,
+            Credentials(
+                auth_provider_type="removed", auth_provider_id=None, data={"id": "2"}
+            ),
+        )
+    assert user.credentials == [first]
+
+
+async def test_link_credentials_to_a_removed_user(mock_hass: HomeAssistant) -> None:
+    """Test credentials can't be linked to a user that was removed meanwhile."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass, [{"type": "insecure_example", "users": []}], []
+    )
+    provider = manager.get_auth_provider("insecure_example", None)
+    assert provider is not None
+    # The first user is the owner, who can't be removed.
+    await manager.async_create_user("Owner")
+    user = await manager.async_create_user("Alice")
+    await manager.async_remove_user(user)
+
+    with pytest.raises(auth.CredentialsLinkError, match="removed user"):
+        await manager.async_link_user(
+            user, provider.async_create_credentials({"username": "alice"})
+        )
+    assert user.credentials == []
+
+
+async def test_link_credentials_to_a_system_generated_user(
+    mock_hass: HomeAssistant,
+) -> None:
+    """Test a system generated user can't get credentials to log in with."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass, [{"type": "insecure_example", "users": []}], []
+    )
+    provider = manager.get_auth_provider("insecure_example", None)
+    assert provider is not None
+    user = await manager.async_create_system_user("Hass.io")
+
+    with pytest.raises(auth.CredentialsLinkError, match="system generated user"):
+        await manager.async_link_user(
+            user, provider.async_create_credentials({"username": "hassio"})
+        )
+    assert user.credentials == []
+
+
 async def test_saving_loading(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
