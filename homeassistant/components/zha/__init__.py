@@ -286,6 +286,9 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
 
     # Ensure the gateway is torn down if setup fails after this point
     config_entry.async_on_unload(ha_zha_data.gateway_proxy.shutdown)
+    # A failed setup isn't unloaded, so drop the entities of this gateway here, else
+    # the next setup adds them in place of its own
+    config_entry.async_on_unload(ha_zha_data.platforms.clear)
 
     manufacturer = zha_gateway.state.node_info.manufacturer
     model = zha_gateway.state.node_info.model
