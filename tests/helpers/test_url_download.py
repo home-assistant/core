@@ -1,0 +1,1056 @@
+"""Test the URL download helper."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+import errno
+import hashlib
+import os
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from aiohttp import DummyCookieJar, hdrs, web
+from aiohttp.test_utils import TestServer
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from yarl import URL
+
+from homeassistant import config_entries
+from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import url_download
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.url_download import (
+    DownloadAuth,
+    DownloadConnectionError,
+    DownloadContentTypeError,
+    DownloadError,
+    DownloadHttpError,
+    DownloadOptions,
+    DownloadRequestInvalidError,
+    DownloadTimeoutError,
+    DownloadTooLargeError,
+    DownloadTooManyRedirectsError,
+    DownloadUrlInvalidError,
+    UrlNotAllowedError,
+    _async_fetch_url,
+    async_download_url,
+    async_download_url_to_file,
+)
+
+BODY = b"hello world"
+USERNAME = "user"
+PASSWORD = "secret"
+TOKEN = "token123"
+REALM = "test"
+NONCE = "abcdef"
+
+pytestmark = pytest.mark.usefixtures("socket_enabled")
+
+
+def _md5(value: str) -> str:
+    return hashlib.md5(value.encode()).hexdigest()
+
+
+async def _file(request: web.Request) -> web.Response:
+    return web.Response(body=BODY, content_type="text/plain")
+
+
+async def _redirect(request: web.Request) -> web.Response:
+    return web.Response(status=302, headers={hdrs.LOCATION: request.query["to"]})
+
+
+async def _loop(request: web.Request) -> web.Response:
+    raise web.HTTPFound("/loop")
+
+
+async def _status(request: web.Request) -> web.Response:
+    return web.Response(status=int(request.match_info["status"]))
+
+
+async def _big(request: web.Request) -> web.Response:
+    return web.Response(body=b"x" * int(request.query["size"]))
+
+
+async def _stream(request: web.Request) -> web.StreamResponse:
+    """Send a body without Content-Length."""
+    response = web.StreamResponse()
+    response.enable_chunked_encoding()
+    await response.prepare(request)
+    for _ in range(int(request.query["chunks"])):
+        await response.write(b"x" * 1000)
+    await response.write_eof()
+    return response
+
+
+async def _slow(request: web.Request) -> web.Response:
+    await asyncio.sleep(1)
+    return web.Response(body=BODY)
+
+
+async def _headers(request: web.Request) -> web.Response:
+    """Return the request headers as JSON."""
+    return web.json_response(dict(request.headers))
+
+
+async def _basic(request: web.Request) -> web.Response:
+    if request.headers.get(hdrs.AUTHORIZATION) != "Basic dXNlcjpzZWNyZXQ=":
+        return web.Response(status=401)
+    return web.Response(body=BODY)
+
+
+async def _digest(request: web.Request) -> web.Response:
+    """Check digest auth with MD5 and qop auth."""
+    authorization = request.headers.get(hdrs.AUTHORIZATION, "")
+    if not authorization.startswith("Digest "):
+        return web.Response(
+            status=401,
+            headers={
+                hdrs.WWW_AUTHENTICATE: (
+                    f'Digest realm="{REALM}", nonce="{NONCE}", qop="auth"'
+                )
+            },
+        )
+    params = dict(part.strip().split("=", 1) for part in authorization[7:].split(","))
+    params = {key: value.strip('"') for key, value in params.items()}
+    ha1 = _md5(f"{USERNAME}:{REALM}:{PASSWORD}")
+    ha2 = _md5(f"GET:{params['uri']}")
+    expected = _md5(
+        f"{ha1}:{NONCE}:{params['nc']}:{params['cnonce']}:{params['qop']}:{ha2}"
+    )
+    if params["response"] != expected:
+        return web.Response(status=401)
+    return web.Response(body=BODY)
+
+
+async def _disposition(request: web.Request) -> web.Response:
+    return web.Response(
+        body=BODY, headers={hdrs.CONTENT_DISPOSITION: request.query["value"]}
+    )
+
+
+def _make_app() -> web.Application:
+    app = web.Application()
+    app.router.add_get("/file", _file)
+    app.router.add_get("/files/{name}", _file)
+    app.router.add_get("/files/", _file)
+    app.router.add_get("/redirect", _redirect)
+    app.router.add_get("/loop", _loop)
+    app.router.add_get("/status/{status}", _status)
+    app.router.add_get("/big", _big)
+    app.router.add_get("/stream", _stream)
+    app.router.add_get("/slow", _slow)
+    app.router.add_get("/headers", _headers)
+    app.router.add_get("/basic", _basic)
+    app.router.add_get("/digest", _digest)
+    app.router.add_get("/disposition", _disposition)
+    return app
+
+
+@pytest.fixture
+async def server(hass: HomeAssistant) -> AsyncGenerator[TestServer]:
+    """Start a test server and allow downloads from it."""
+    test_server = TestServer(_make_app())
+    await test_server.start_server()
+    hass.config.allowlist_external_urls = {_url(test_server, "/")}
+    yield test_server
+    await test_server.close()
+
+
+@pytest.fixture
+async def other_server() -> AsyncGenerator[TestServer]:
+    """Start a test server on another origin."""
+    test_server = TestServer(_make_app())
+    await test_server.start_server()
+    yield test_server
+    await test_server.close()
+
+
+def _url(server: TestServer, path: str) -> str:
+    return str(server.make_url(path))
+
+
+async def test_download(hass: HomeAssistant, server: TestServer) -> None:
+    """Test downloading an allowed URL."""
+    result = await async_download_url(hass, _url(server, "/file"))
+
+    assert result.content == BODY
+    assert result.size == len(BODY)
+    assert result.content_type == "text/plain"
+    assert result.url == _url(server, "/file")
+    assert result.filename == "file"
+
+
+async def test_url_not_allowed(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that a URL that isn't allowlisted is rejected."""
+    hass.config.allowlist_external_urls = set()
+
+    with pytest.raises(UrlNotAllowedError) as exc_info:
+        await async_download_url(hass, _url(server, "/file?token=abc"))
+
+    assert exc_info.value.translation_key == "download_url_not_allowed"
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin())
+    }
+
+
+async def test_url_credentials(hass: HomeAssistant, server: TestServer) -> None:
+    """Test credentials in an allowlisted URL, hidden in the result."""
+    url = server.make_url("/basic").with_user(USERNAME).with_password(PASSWORD)
+
+    result = await async_download_url(hass, str(url))
+
+    assert result.content == BODY
+    assert result.url == _url(server, "/basic")
+
+
+async def test_fetch_url_without_allowlist(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that the private function doesn't check the allowlist."""
+    hass.config.allowlist_external_urls = set()
+
+    result = await _async_fetch_url(hass, _url(server, "/file"))
+
+    assert result.content == BODY
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("ftp://127.0.0.1/file", id="ftp"),
+        pytest.param("file:///etc/passwd", id="file"),
+        pytest.param("/file", id="relative"),
+        pytest.param("http://[invalid/", id="invalid"),
+    ],
+)
+async def test_invalid_url(hass: HomeAssistant, url: str) -> None:
+    """Test that only absolute http and https URLs are downloaded."""
+    with pytest.raises(DownloadUrlInvalidError):
+        await async_download_url(hass, url)
+
+
+async def test_redirect_allowed(hass: HomeAssistant, server: TestServer) -> None:
+    """Test following a redirect to an allowed URL."""
+    target = _url(server, "/file")
+
+    result = await async_download_url(
+        hass, str(server.make_url("/redirect").with_query(to=target))
+    )
+
+    assert result.content == BODY
+    assert result.url == target
+
+
+async def test_redirect_relative(hass: HomeAssistant, server: TestServer) -> None:
+    """Test following a relative redirect."""
+    result = await async_download_url(
+        hass, str(server.make_url("/redirect").with_query(to="/file"))
+    )
+
+    assert result.content == BODY
+    assert result.url == _url(server, "/file")
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        pytest.param("/file", id="relative"),
+        pytest.param("{other}/file", id="other_origin"),
+    ],
+)
+async def test_redirect_not_allowed(
+    hass: HomeAssistant, server: TestServer, other_server: TestServer, target: str
+) -> None:
+    """Test that every redirect target is checked against the allowlist."""
+    hass.config.allowlist_external_urls = {_url(server, "/redirect")}
+    target = target.format(other=str(other_server.make_url("/").origin()))
+
+    with pytest.raises(UrlNotAllowedError):
+        await async_download_url(
+            hass, str(server.make_url("/redirect").with_query(to=target))
+        )
+
+
+async def test_redirect_invalid_scheme(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that a redirect to a scheme other than http or https fails."""
+    with pytest.raises(DownloadHttpError):
+        await async_download_url(
+            hass, str(server.make_url("/redirect").with_query(to="ftp://host/file"))
+        )
+
+
+async def test_redirect_invalid_location(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a redirect to a Location that can't be parsed fails."""
+    with pytest.raises(DownloadHttpError) as exc_info:
+        await async_download_url(
+            hass, str(server.make_url("/redirect").with_query(to="http://[invalid"))
+        )
+
+    assert exc_info.value.status == 302
+
+
+async def test_too_many_redirects(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that the number of redirects is limited."""
+    with pytest.raises(DownloadTooManyRedirectsError) as exc_info:
+        await async_download_url(
+            hass, _url(server, "/loop"), DownloadOptions(max_redirects=2)
+        )
+
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin()),
+        "max_redirects": "2",
+    }
+
+
+async def test_redirect_without_location(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a redirect without a Location header fails."""
+    with pytest.raises(DownloadHttpError) as exc_info:
+        await async_download_url(hass, _url(server, "/status/302"))
+
+    assert exc_info.value.status == 302
+
+
+async def test_fetch_url_no_follow_redirects(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a redirect is an error when redirects aren't followed."""
+    with pytest.raises(DownloadHttpError) as exc_info:
+        await _async_fetch_url(
+            hass,
+            str(server.make_url("/redirect").with_query(to="/file")),
+            follow_redirects=False,
+        )
+
+    assert exc_info.value.status == 302
+
+
+@pytest.mark.parametrize(
+    ("path", "max_size"),
+    [
+        pytest.param("/big?size=1001", 1000, id="content_length"),
+        pytest.param("/stream?chunks=3", 2500, id="streamed"),
+    ],
+)
+async def test_too_large(
+    hass: HomeAssistant, server: TestServer, path: str, max_size: int
+) -> None:
+    """Test the size limit with and without Content-Length."""
+    with pytest.raises(DownloadTooLargeError) as exc_info:
+        await async_download_url(
+            hass, _url(server, path), DownloadOptions(max_size=max_size)
+        )
+
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin()),
+        "max_size": str(max_size),
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "max_size"),
+    [
+        pytest.param("/big?size=1000", 1000, id="content_length"),
+        pytest.param("/stream?chunks=3", 3000, id="streamed"),
+    ],
+)
+async def test_size_at_limit(
+    hass: HomeAssistant, server: TestServer, path: str, max_size: int
+) -> None:
+    """Test that a download of exactly the size limit works."""
+    result = await async_download_url(
+        hass, _url(server, path), DownloadOptions(max_size=max_size)
+    )
+
+    assert result.size == max_size
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "match"),
+    [
+        pytest.param(DownloadOptions(max_size=0), ValueError, "max_size", id="size_0"),
+        pytest.param(
+            DownloadOptions(max_size=-1), ValueError, "max_size", id="size_negative"
+        ),
+        pytest.param(DownloadOptions(timeout=0), ValueError, "timeout", id="timeout"),
+        pytest.param(
+            DownloadOptions(max_redirects=-1),
+            ValueError,
+            "max_redirects",
+            id="max_redirects",
+        ),
+        pytest.param(
+            DownloadOptions(allowed_content_types="image/"),
+            TypeError,
+            "allowed_content_types",
+            id="content_types_str",
+        ),
+    ],
+)
+async def test_invalid_options(
+    hass: HomeAssistant,
+    server: TestServer,
+    options: DownloadOptions,
+    error: type[Exception],
+    match: str,
+) -> None:
+    """Test that invalid options are rejected, so the size limit can't be off."""
+    with pytest.raises(error, match=match):
+        await async_download_url(hass, _url(server, "/file"), options)
+
+
+async def test_timeout(hass: HomeAssistant, server: TestServer) -> None:
+    """Test the total timeout."""
+    with pytest.raises(DownloadTimeoutError):
+        await async_download_url(
+            hass, _url(server, "/slow"), DownloadOptions(timeout=0.05)
+        )
+
+
+async def test_read_timeout_without_total_timeout(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that the read timeout stays on without a total timeout."""
+    with (
+        patch.object(url_download, "_READ_TIMEOUT", 0.05),
+        pytest.raises(DownloadTimeoutError),
+    ):
+        await async_download_url(
+            hass, _url(server, "/slow"), DownloadOptions(timeout=None)
+        )
+
+
+async def test_timeout_reports_redirect_origin(
+    hass: HomeAssistant, server: TestServer, other_server: TestServer
+) -> None:
+    """Test that a timeout after a redirect names the origin of the last hop."""
+    hass.config.allowlist_external_urls = {
+        _url(server, "/"),
+        _url(other_server, "/"),
+    }
+
+    with pytest.raises(DownloadTimeoutError) as exc_info:
+        await async_download_url(
+            hass,
+            str(
+                server.make_url("/redirect").with_query(to=_url(other_server, "/slow"))
+            ),
+            DownloadOptions(timeout=0.05),
+        )
+
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(other_server.make_url("/").origin())
+    }
+
+
+async def test_http_error(hass: HomeAssistant, server: TestServer) -> None:
+    """Test an HTTP error status."""
+    with pytest.raises(DownloadHttpError) as exc_info:
+        await async_download_url(hass, _url(server, "/status/404"))
+
+    assert exc_info.value.status == 404
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin()),
+        "status": "404",
+    }
+
+
+async def test_connection_error(hass: HomeAssistant) -> None:
+    """Test a connection error."""
+    hass.config.allowlist_external_urls = {"http://127.0.0.1:1/"}
+
+    with pytest.raises(DownloadConnectionError):
+        await async_download_url(hass, "http://127.0.0.1:1/file")
+
+
+async def test_error_hides_secrets(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that errors only show the origin of the URL."""
+    url = server.make_url("/status/404").with_user(USERNAME).with_password(PASSWORD)
+
+    with pytest.raises(DownloadError) as exc_info:
+        await _async_fetch_url(hass, str(url.with_query(token=TOKEN)))
+
+    placeholders = exc_info.value.translation_placeholders
+    assert placeholders is not None
+    assert placeholders["origin"] == str(server.make_url("/").origin())
+
+
+@pytest.mark.parametrize("verify_ssl", [True, False])
+async def test_session(
+    hass: HomeAssistant, server: TestServer, verify_ssl: bool
+) -> None:
+    """Test the download session per verify_ssl, created once, without cookies."""
+    with patch.object(
+        url_download,
+        "async_create_clientsession",
+        wraps=url_download.async_create_clientsession,
+    ) as mock_create_session:
+        for _ in range(2):
+            await async_download_url(
+                hass, _url(server, "/file"), DownloadOptions(verify_ssl=verify_ssl)
+            )
+
+    mock_create_session.assert_called_once()
+    assert mock_create_session.call_args.args == (hass, verify_ssl)
+    assert mock_create_session.call_args.kwargs["auto_cleanup"] is False
+    session = hass.data[url_download.DATA_SESSIONS][verify_ssl]
+    assert isinstance(session.cookie_jar, DummyCookieJar)
+    assert session is not async_get_clientsession(hass, verify_ssl=verify_ssl)
+
+
+async def test_session_not_bound_to_config_entry(hass: HomeAssistant) -> None:
+    """Test that a session created during entry setup isn't closed on unload."""
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    token = config_entries.current_entry.set(entry)
+    try:
+        url_download._async_get_session(hass, True)
+    finally:
+        config_entries.current_entry.reset(token)
+
+    assert not entry._on_unload
+
+
+async def test_session_closed_on_close(hass: HomeAssistant) -> None:
+    """Test that the download session is closed when Home Assistant closes."""
+    session = url_download._async_get_session(hass, True)
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_CLOSE)
+    await hass.async_block_till_done()
+
+    assert session.closed
+
+
+@pytest.mark.parametrize(
+    ("path", "auth"),
+    [
+        pytest.param(
+            "/basic",
+            DownloadAuth(method="basic", username=USERNAME, password=PASSWORD),
+            id="basic",
+        ),
+        pytest.param(
+            "/digest",
+            DownloadAuth(method="digest", username=USERNAME, password=PASSWORD),
+            id="digest",
+        ),
+    ],
+)
+async def test_auth(
+    hass: HomeAssistant, server: TestServer, path: str, auth: DownloadAuth
+) -> None:
+    """Test basic and digest auth."""
+    result = await async_download_url(
+        hass, _url(server, path), DownloadOptions(auth=auth)
+    )
+
+    assert result.content == BODY
+
+
+async def test_digest_auth_keeps_session_middlewares(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that digest auth keeps the SSRF redirect check of the session."""
+    session = url_download._async_get_session(hass, True)
+    auth = DownloadAuth(method="digest", username=USERNAME, password=PASSWORD)
+
+    with patch.object(session, "get", wraps=session.get) as mock_get:
+        await async_download_url(
+            hass, _url(server, "/digest"), DownloadOptions(auth=auth)
+        )
+
+    middlewares = mock_get.call_args.kwargs["middlewares"]
+    assert middlewares[:-1] == session._middlewares
+
+
+@pytest.mark.parametrize(
+    ("url", "options"),
+    [
+        pytest.param(
+            "http://user:pw@{host}/file",
+            DownloadOptions(auth=DownloadAuth(method="bearer", password=TOKEN)),
+            id="url_credentials_and_auth",
+        ),
+        pytest.param(
+            "http://{host}/basic",
+            DownloadOptions(
+                auth=DownloadAuth(method="basic", username="a:b", password=PASSWORD)
+            ),
+            id="colon_in_username",
+        ),
+        pytest.param(
+            "http://{host}/headers",
+            DownloadOptions(
+                auth=DownloadAuth(method="bearer", password=TOKEN),
+                headers={"authorization": "Bearer other"},
+            ),
+            id="auth_and_authorization_header",
+        ),
+    ],
+)
+async def test_request_invalid(
+    hass: HomeAssistant, server: TestServer, url: str, options: DownloadOptions
+) -> None:
+    """Test that credentials aiohttp can't send give a translated error."""
+    host = f"{server.host}:{server.port}"
+
+    with pytest.raises(DownloadRequestInvalidError):
+        await _async_fetch_url(hass, url.format(host=host), options)
+
+
+def test_auth_repr_hides_password() -> None:
+    """Test that the password isn't in the repr of the options."""
+    options = DownloadOptions(
+        auth=DownloadAuth(method="bearer", password=TOKEN),
+        headers={"X-Api-Key": PASSWORD},
+    )
+
+    assert TOKEN not in repr(options)
+    assert PASSWORD not in repr(options)
+
+
+@pytest.mark.parametrize(
+    ("url", "same_origin"),
+    [
+        pytest.param("http://example.com/b", True, id="same"),
+        pytest.param("http://example.com:80/b", True, id="explicit_default_port"),
+        pytest.param("https://example.com/b", True, id="https_upgrade"),
+        pytest.param("https://example.com:8443/b", False, id="https_other_port"),
+        pytest.param("http://other.example.com/b", False, id="other_host"),
+    ],
+)
+def test_is_same_origin(url: str, same_origin: bool) -> None:
+    """Test which redirect targets get the credentials."""
+    origin = URL("http://example.com/a").origin()
+
+    assert url_download._is_same_origin(URL(url), origin) is same_origin
+
+
+@pytest.mark.parametrize("method", ["basic", "digest"])
+def test_auth_needs_username(method: str) -> None:
+    """Test that basic and digest auth need a username."""
+    with pytest.raises(ValueError, match="needs a username"):
+        DownloadAuth(method=method, password=PASSWORD)
+
+
+async def test_bearer_auth_and_headers(hass: HomeAssistant, server: TestServer) -> None:
+    """Test bearer auth and custom headers."""
+    result = await async_download_url(
+        hass,
+        _url(server, "/headers"),
+        DownloadOptions(
+            auth=DownloadAuth(method="bearer", password=TOKEN),
+            headers={"X-Custom": "value"},
+        ),
+    )
+
+    headers = result.content.decode()
+    assert f'"Authorization": "Bearer {TOKEN}"' in headers
+    assert '"X-Custom": "value"' in headers
+
+
+@pytest.mark.parametrize(
+    "auth",
+    [
+        pytest.param(DownloadAuth(method="bearer", password=TOKEN), id="bearer"),
+        pytest.param(
+            DownloadAuth(method="basic", username=USERNAME, password=TOKEN),
+            id="basic",
+        ),
+    ],
+)
+async def test_credentials_not_sent_to_other_origin(
+    hass: HomeAssistant,
+    server: TestServer,
+    other_server: TestServer,
+    auth: DownloadAuth,
+) -> None:
+    """Test that auth and headers are only sent to the origin of the first URL."""
+    hass.config.allowlist_external_urls = {
+        _url(server, "/"),
+        _url(other_server, "/"),
+    }
+
+    result = await async_download_url(
+        hass,
+        str(server.make_url("/redirect").with_query(to=_url(other_server, "/headers"))),
+        DownloadOptions(
+            auth=auth,
+            headers={
+                "X-Custom": "value",
+                "Cookie": "session=abc",
+                "Proxy-Authorization": "Basic abc",
+                "Host": "other.example.com",
+            },
+        ),
+    )
+
+    headers = result.content.decode()
+    assert "Authorization" not in headers
+    assert "Proxy-Authorization" not in headers
+    assert "other.example.com" not in headers
+    assert "session=abc" not in headers
+    assert "X-Custom" not in headers
+
+
+@pytest.mark.parametrize(
+    "allowed_content_types",
+    [
+        pytest.param(("text/",), id="type"),
+        pytest.param(("image/", "text/plain"), id="exact"),
+        pytest.param(("Text/Plain",), id="case"),
+    ],
+)
+async def test_allowed_content_type(
+    hass: HomeAssistant, server: TestServer, allowed_content_types: tuple[str, ...]
+) -> None:
+    """Test downloading an allowed content type."""
+    result = await async_download_url(
+        hass,
+        _url(server, "/file"),
+        DownloadOptions(allowed_content_types=allowed_content_types),
+    )
+
+    assert result.content == BODY
+
+
+async def test_content_type_not_allowed(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a content type that isn't allowed is rejected."""
+    with pytest.raises(DownloadContentTypeError) as exc_info:
+        await async_download_url(
+            hass,
+            _url(server, "/file"),
+            DownloadOptions(allowed_content_types=("image/", "text/plai")),
+        )
+
+    assert exc_info.value.translation_placeholders == {
+        "origin": str(server.make_url("/").origin()),
+        "content_type": "text/plain",
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "filename"),
+    [
+        pytest.param(
+            "/disposition?value=attachment;+filename%3D%22report.pdf%22",
+            "report.pdf",
+            id="disposition",
+        ),
+        pytest.param(
+            "/disposition?value=attachment;+filename*%3DUTF-8''r%25C3%25A9sum%25C3%25A9.pdf",
+            "résumé.pdf",
+            id="disposition_encoded",
+        ),
+        pytest.param(
+            "/disposition?value=attachment;+filename%3D%22../../etc/passwd%22",
+            "passwd",
+            id="disposition_path",
+        ),
+        pytest.param(
+            "/disposition?value=attachment;+filename*%3DUTF-8''..%255C..%255Cboot.ini",
+            "boot.ini",
+            id="disposition_windows_path",
+        ),
+        pytest.param(
+            "/disposition?value=attachment;+filename%3D%22+report.pdf+%22",
+            "report.pdf",
+            id="disposition_spaces",
+        ),
+        pytest.param(
+            "/disposition?value=attachment;+filename%3D%22..%22",
+            "disposition",
+            id="disposition_dots",
+        ),
+        pytest.param("/files/notes%3Bfinal.pdf", "notes;final.pdf", id="url_path"),
+        pytest.param("/files/a%2Fb.txt", "b.txt", id="url_path_encoded_slash"),
+        pytest.param(
+            "/files/..%5C..%5Cboot.ini", "boot.ini", id="url_path_encoded_backslash"
+        ),
+        pytest.param("/files/", None, id="no_name"),
+    ],
+)
+async def test_filename(
+    hass: HomeAssistant, server: TestServer, path: str, filename: str | None
+) -> None:
+    """Test the file name from Content-Disposition and the URL path."""
+    result = await async_download_url(hass, _url(server, path))
+
+    assert result.filename == filename
+
+
+async def test_download_to_temp_file(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that a temporary file is removed on exit."""
+    async with async_download_url_to_file(hass, _url(server, "/file")) as download:
+        path = download.path
+        assert await hass.async_add_executor_job(path.read_bytes) == BODY
+        assert download.size == len(BODY)
+        assert download.filename == "file"
+
+    assert not path.exists()
+
+
+async def test_download_to_temp_file_body_raises(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that a temporary file is removed when the body raises."""
+    paths: list[Path] = []
+
+    async def download_and_raise() -> None:
+        async with async_download_url_to_file(hass, _url(server, "/file")) as download:
+            paths.append(download.path)
+            raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        await download_and_raise()
+
+    assert not paths[0].exists()
+
+
+async def test_download_to_temp_file_fails(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a temporary file is removed when the download fails."""
+    temp_file = tmp_path / "temp"
+    with (
+        patch.object(url_download, "_create_temp_file", return_value=temp_file),
+        pytest.raises(DownloadTooLargeError),
+    ):
+        async with async_download_url_to_file(
+            hass, _url(server, "/stream?chunks=3"), DownloadOptions(max_size=2500)
+        ):
+            pass
+
+    assert not temp_file.exists()
+
+
+async def test_download_to_target(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a target file is kept."""
+    target = tmp_path / "download.txt"
+
+    async with async_download_url_to_file(
+        hass, _url(server, "/file"), target=target
+    ) as download:
+        assert download.path == target
+
+    assert await hass.async_add_executor_job(target.read_bytes) == BODY
+
+
+async def test_download_to_target_fails(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a partly written target is removed when the download fails."""
+    target = tmp_path / "download.txt"
+
+    with pytest.raises(DownloadTooLargeError):
+        async with async_download_url_to_file(
+            hass,
+            _url(server, "/stream?chunks=3"),
+            DownloadOptions(max_size=2500),
+            target=target,
+        ):
+            pass
+
+    assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/stream?chunks=3", id="too_large"),
+        pytest.param("/status/404", id="http_error"),
+    ],
+)
+async def test_download_to_existing_target_fails(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path, path: str
+) -> None:
+    """Test that an existing target is kept when the download fails."""
+    target = tmp_path / "download.txt"
+    target.write_bytes(b"old")
+
+    with pytest.raises(DownloadError):
+        async with async_download_url_to_file(
+            hass, _url(server, path), DownloadOptions(max_size=2500), target=target
+        ):
+            pass
+
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+async def test_download_to_existing_target(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that an existing target is replaced when the download is complete."""
+    target = tmp_path / "download.txt"
+    target.write_bytes(b"old")
+
+    async with async_download_url_to_file(
+        hass, _url(server, "/file"), target=target
+    ) as download:
+        assert download.path == target
+
+    assert target.read_bytes() == BODY
+    assert list(tmp_path.iterdir()) == [target]
+
+
+async def test_download_to_file_not_allowed(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that the to-file variant checks the allowlist."""
+    hass.config.allowlist_external_urls = set()
+    target = tmp_path / "download.txt"
+
+    with pytest.raises(UrlNotAllowedError):
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=target
+        ):
+            pass
+
+    assert not target.exists()
+
+
+async def test_download_to_target_mode(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a new target is created with the umask."""
+    umask = os.umask(0)
+    os.umask(umask)
+    target = tmp_path / "download.txt"
+
+    async with async_download_url_to_file(hass, _url(server, "/file"), target=target):
+        pass
+
+    assert target.stat().st_mode & 0o777 == 0o666 & ~umask
+
+
+async def test_download_to_target_dir_not_found(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test a translated error when the target directory doesn't exist."""
+    with pytest.raises(HomeAssistantError) as exc_info:
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=tmp_path / "missing" / "download.txt"
+        ):
+            pass
+
+    assert exc_info.value.translation_key == "os_write_dir_not_found"
+
+
+async def test_temp_dir_not_usable(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test a translated error when no temporary file can be created."""
+    with (
+        patch.object(
+            url_download.tempfile,
+            "NamedTemporaryFile",
+            side_effect=PermissionError(errno.EACCES, "Permission denied"),
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    assert exc_info.value.translation_key == "os_write_permission_denied"
+
+
+async def test_digest_auth_not_sent_to_other_origin(
+    hass: HomeAssistant, server: TestServer, other_server: TestServer
+) -> None:
+    """Test that digest auth isn't answered for another origin."""
+    hass.config.allowlist_external_urls = {
+        _url(server, "/"),
+        _url(other_server, "/"),
+    }
+
+    with pytest.raises(DownloadHttpError) as exc_info:
+        await async_download_url(
+            hass,
+            str(
+                server.make_url("/redirect").with_query(
+                    to=_url(other_server, "/digest")
+                )
+            ),
+            DownloadOptions(
+                auth=DownloadAuth(method="digest", username=USERNAME, password=PASSWORD)
+            ),
+        )
+
+    assert exc_info.value.status == 401
+
+
+async def test_download_to_target_is_directory(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test a translated error when the target can't be replaced."""
+    target = tmp_path / "download"
+    target.mkdir()
+    (target / "file").touch()
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        async with async_download_url_to_file(
+            hass, _url(server, "/file"), target=target
+        ):
+            pass
+
+    assert exc_info.value.translation_key == "os_write_error"
+    assert [path.name for path in tmp_path.iterdir()] == ["download"]
+
+
+async def test_download_to_file_open_error(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test a translated error when the file can't be opened."""
+    with (
+        patch.object(url_download, "_create_temp_file", return_value=tmp_path),
+        patch.object(url_download, "_remove_file"),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    assert exc_info.value.translation_key == "os_write_error"
+
+
+async def test_download_to_file_write_error(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test a translated error when writing fails."""
+    mock_file = MagicMock()
+    mock_file.flush.side_effect = OSError(errno.ENOSPC, "No space left on device")
+
+    with (
+        patch.object(Path, "open", return_value=mock_file),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    assert exc_info.value.translation_key == "os_write_no_space"
+    mock_file.close.assert_called_once()
+
+
+def test_no_content_type_not_allowed() -> None:
+    """Test that a response without a content type doesn't match."""
+    assert not url_download._is_allowed_content_type(None, ("text/",))
+
+
+def test_create_temp_file_name_taken(tmp_path: Path) -> None:
+    """Test that a temporary file name that is taken is skipped."""
+    (tmp_path / f".ha_download_{'00' * 8}").touch()
+
+    with patch.object(
+        url_download.os, "urandom", side_effect=[b"\x00" * 8, b"\x01" * 8]
+    ):
+        path = url_download._create_temp_file(tmp_path)
+
+    assert path == tmp_path / f".ha_download_{'01' * 8}"
