@@ -156,9 +156,12 @@ class TeslaFleetSeatHeaterSelectEntity(TeslaFleetVehicleEntity, SelectEntity):
         level = self._attr_options.index(option)
         # AC must be on to turn on seat heater
         if level and not self.get("climate_state_is_climate_on"):
-            await handle_vehicle_command(self.api.auto_conditioning_start())
+            await handle_vehicle_command(self.vehicle, self.api.auto_conditioning_start)
         await handle_vehicle_command(
-            self.api.remote_seat_heater_request(self.entity_description.position, level)
+            self.vehicle,
+            lambda: self.api.remote_seat_heater_request(
+                self.entity_description.position, level
+            ),
         )
         self._attr_current_option = option
         self.async_write_ha_state()
@@ -206,9 +209,10 @@ class TeslaFleetWheelHeaterSelectEntity(TeslaFleetVehicleEntity, SelectEntity):
         level = WHEEL_HEAT_LEVEL[option]
         # AC must be on to turn on steering wheel heater
         if level and not self.get("climate_state_is_climate_on"):
-            await handle_vehicle_command(self.api.auto_conditioning_start())
+            await handle_vehicle_command(self.vehicle, self.api.auto_conditioning_start)
         await handle_vehicle_command(
-            self.api.remote_steering_wheel_heat_level_request(level)
+            self.vehicle,
+            lambda: self.api.remote_steering_wheel_heat_level_request(level),
         )
         self._attr_current_option = option
         self.async_write_ha_state()

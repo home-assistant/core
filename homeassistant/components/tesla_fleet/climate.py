@@ -120,7 +120,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         """Set the climate state to on."""
 
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.auto_conditioning_start())
+        await handle_vehicle_command(self.vehicle, self.api.auto_conditioning_start)
 
         self._attr_hvac_mode = HVACMode.HEAT_COOL
         self.async_write_ha_state()
@@ -130,7 +130,7 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         """Set the climate state to off."""
 
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.auto_conditioning_stop())
+        await handle_vehicle_command(self.vehicle, self.api.auto_conditioning_stop)
 
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = self._attr_preset_modes[0]
@@ -149,10 +149,11 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         temp = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self.wake_up_if_asleep()
         await handle_vehicle_command(
-            self.api.set_temps(
+            self.vehicle,
+            lambda: self.api.set_temps(
                 driver_temp=temp,
                 passenger_temp=temp,
-            )
+            ),
         )
         self._attr_native_target_temperature = temp
 
@@ -175,9 +176,10 @@ class TeslaFleetClimateEntity(TeslaFleetVehicleEntity, ClimateEntity):
         """Set the climate preset mode."""
         await self.wake_up_if_asleep()
         await handle_vehicle_command(
-            self.api.set_climate_keeper_mode(
+            self.vehicle,
+            lambda: self.api.set_climate_keeper_mode(
                 climate_keeper_mode=self._attr_preset_modes.index(preset_mode)
-            )
+            ),
         )
         self._attr_preset_mode = preset_mode
         if preset_mode != self._attr_preset_modes[0]:
@@ -300,7 +302,9 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
             )
 
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.set_cop_temp(cop_mode))
+        await handle_vehicle_command(
+            self.vehicle, lambda: self.api.set_cop_temp(cop_mode)
+        )
         self._attr_native_target_temperature = temp
 
         if mode := kwargs.get(ClimateServiceArgument.HVAC_MODE):
@@ -318,15 +322,20 @@ class TeslaFleetCabinOverheatProtectionEntity(TeslaFleetVehicleEntity, ClimateEn
     async def _async_set_cop(self, hvac_mode: HVACMode) -> None:
         if hvac_mode == HVACMode.OFF:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=False, fan_only=False)
+                self.vehicle,
+                lambda: self.api.set_cabin_overheat_protection(
+                    on=False, fan_only=False
+                ),
             )
         elif hvac_mode == HVACMode.COOL:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=True, fan_only=False)
+                self.vehicle,
+                lambda: self.api.set_cabin_overheat_protection(on=True, fan_only=False),
             )
         elif hvac_mode == HVACMode.FAN_ONLY:
             await handle_vehicle_command(
-                self.api.set_cabin_overheat_protection(on=True, fan_only=True)
+                self.vehicle,
+                lambda: self.api.set_cabin_overheat_protection(on=True, fan_only=True),
             )
 
         self._attr_hvac_mode = hvac_mode

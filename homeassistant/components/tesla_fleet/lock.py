@@ -55,7 +55,7 @@ class TeslaFleetVehicleLockEntity(TeslaFleetVehicleEntity, LockEntity):
         """Lock the doors."""
         self.raise_for_read_only(Scope.VEHICLE_CMDS)
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.door_lock())
+        await handle_vehicle_command(self.vehicle, self.api.door_lock)
         self._attr_is_locked = True
         self.async_write_ha_state()
 
@@ -64,7 +64,7 @@ class TeslaFleetVehicleLockEntity(TeslaFleetVehicleEntity, LockEntity):
         """Unlock the doors."""
         self.raise_for_read_only(Scope.VEHICLE_CMDS)
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.door_unlock())
+        await handle_vehicle_command(self.vehicle, self.api.door_unlock)
         self._attr_is_locked = False
         self.async_write_ha_state()
 
@@ -102,6 +102,6 @@ class TeslaFleetCableLockEntity(TeslaFleetVehicleEntity, LockEntity):
         """Unlock charge cable lock."""
         self.raise_for_read_only(Scope.VEHICLE_CMDS)
         await self.wake_up_if_asleep()
-        await handle_vehicle_command(self.api.charge_port_door_open())
+        await handle_vehicle_command(self.vehicle, self.api.charge_port_door_open)
         self._attr_is_locked = False
         self.async_write_ha_state()
