@@ -267,6 +267,7 @@ class DataGrandLyonAlertsCoordinator(DataUpdateCoordinator[dict[str, list[TclAle
             update_interval=timedelta(minutes=5),
         )
         self._reported_unknown_types: set[str] = set()
+        self._reported_unknown_severity_types: set[str] = set()
 
     @override
     async def _async_update_data(self) -> dict[str, list[TclAlert]]:
@@ -319,9 +320,9 @@ class DataGrandLyonAlertsCoordinator(DataUpdateCoordinator[dict[str, list[TclAle
                 )
             if (
                 alert.type_severite is TclAlertSeverityType.UNKNOWN
-                and alert.type_severite_raw not in self._reported_unknown_types
+                and alert.type_severite_raw not in self._reported_unknown_severity_types
             ):
-                self._reported_unknown_types.add(alert.type_severite_raw)
+                self._reported_unknown_severity_types.add(alert.type_severite_raw)
                 LOGGER.warning(
                     "Unknown TCL alert severity type %r, please report it to the data-grand-lyon-ha library",
                     alert.type_severite_raw,
