@@ -1,6 +1,7 @@
 {
   "config": {
     "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "unique_id_mismatch": "The credentials are for a different account; use those of the account that was set up"
     },
     "error": {
