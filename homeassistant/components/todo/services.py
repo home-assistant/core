@@ -58,6 +58,12 @@ TODO_ITEM_FIELDS = [
         todo_item_field="description",
         required_feature=TodoListEntityFeature.SET_DESCRIPTION_ON_ITEM,
     ),
+    TodoItemFieldDescription(
+        service_field=TodoServiceArgument.PARENT,
+        validation=probatio.Any(cv.string, None),
+        todo_item_field="parent_uid",
+        required_feature=TodoListEntityFeature.SET_PARENT_ON_ITEM,
+    ),
 ]
 
 
@@ -106,20 +112,70 @@ def _find_by_uid_or_summary(
     return None
 
 
+def _resolve_parent_uid(
+    entity: TodoListEntity, parent: str | None, item: TodoItem | None
+) -> str | None:
+    """Resolve the parent of a To-do item, given by uid or summary, to its uid."""
+    if not parent:
+        return None
+
+    items = entity.todo_items or []
+    found = next(
+        (other for other in items if other.uid == parent),
+        _find_by_uid_or_summary(parent, items),
+    )
+    if not found or not found.uid:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="parent_not_found",
+            translation_placeholders={"parent": parent},
+        )
+    if item and found.uid == item.uid:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="parent_is_self",
+            translation_placeholders={"parent": parent},
+        )
+    parents = entity.async_get_parents()
+    if any(uid == found.uid and parent_uid for uid, parent_uid in parents):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="parent_is_subtask",
+            translation_placeholders={"parent": parent},
+        )
+    if item and item.uid and any(parent_uid == item.uid for _, parent_uid in parents):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="item_has_subtasks",
+            translation_placeholders={"item": item.summary or item.uid},
+        )
+    return found.uid
+
+
+def _todo_item_fields(
+    entity: TodoListEntity, call: ServiceCall, item: TodoItem | None = None
+) -> dict[str, Any]:
+    """Return the TodoItem fields set by a service call."""
+    fields = {
+        desc.todo_item_field: call.data[desc.service_field]
+        for desc in TODO_ITEM_FIELDS
+        if desc.service_field in call.data
+    }
+    if "parent_uid" in fields:
+        fields["parent_uid"] = _resolve_parent_uid(entity, fields["parent_uid"], item)
+    return fields
+
+
 async def _async_add_todo_item(entity: TodoListEntity, call: ServiceCall) -> None:
     """Add an item to the To-do list."""
     _validate_supported_features(entity.supported_features, call.data)
-    await entity.async_create_todo_item(
-        item=TodoItem(
-            summary=call.data[TodoServiceArgument.ITEM],
-            status=TodoItemStatus.NEEDS_ACTION,
-            **{
-                desc.todo_item_field: call.data[desc.service_field]
-                for desc in TODO_ITEM_FIELDS
-                if desc.service_field in call.data
-            },
-        )
+    item = TodoItem(
+        summary=call.data[TodoServiceArgument.ITEM],
+        status=TodoItemStatus.NEEDS_ACTION,
+        **_todo_item_fields(entity, call),
     )
+    with entity.async_saving_item(item):
+        await entity.async_create_todo_item(item=item)
 
 
 async def _async_update_todo_item(entity: TodoListEntity, call: ServiceCall) -> None:
@@ -143,14 +199,10 @@ async def _async_update_todo_item(entity: TodoListEntity, call: ServiceCall) -> 
         updated_data["summary"] = summary
     if status := call.data.get(TodoServiceArgument.STATUS):
         updated_data["status"] = status
-    updated_data.update(
-        {
-            desc.todo_item_field: call.data[desc.service_field]
-            for desc in TODO_ITEM_FIELDS
-            if desc.service_field in call.data
-        }
-    )
-    await entity.async_update_todo_item(item=TodoItem(**updated_data))
+    updated_data.update(_todo_item_fields(entity, call, found))
+    updated_item = TodoItem(**updated_data)
+    with entity.async_saving_item(updated_item):
+        await entity.async_update_todo_item(item=updated_item)
 
 
 async def _async_remove_todo_items(entity: TodoListEntity, call: ServiceCall) -> None:
