@@ -394,12 +394,12 @@
           "name": "Mealplan ID"
         },
         "note_text": {
-          "description": "Meal note text for when planning without recipe.",
-          "name": "Note text"
+          "description": "[%key:component::mealie::services::set_mealplan::fields::note_text::description%]",
+          "name": "[%key:component::mealie::services::set_mealplan::fields::note_text::name%]"
         },
         "note_title": {
-          "description": "Meal note title for when planning without recipe.",
-          "name": "Meal note title"
+          "description": "[%key:component::mealie::services::set_mealplan::fields::note_title::description%]",
+          "name": "[%key:component::mealie::services::set_mealplan::fields::note_title::name%]"
         },
         "recipe_id": {
           "description": "The recipe ID or the slug of the recipe to set.",
