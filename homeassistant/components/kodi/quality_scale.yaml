@@ -23,7 +23,7 @@ rules:
     comment: There is no prerequisites section. The page only mentions the web interface, for discovery, and not the Kodi settings Allow remote control via HTTP and Allow remote control from applications on other systems.
   docs-removal-instructions: todo
   docs-triggers: done
-  entity-event-setup: todo
+  entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
@@ -98,7 +98,7 @@ rules:
   icon-translations:
     status: exempt
     comment: The media player has no icon of its own.
-  reconfiguration-flow: todo
+  reconfiguration-flow: done
   repair-issues: done
   stale-devices:
     status: exempt
