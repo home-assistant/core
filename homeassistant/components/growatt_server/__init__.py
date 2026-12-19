@@ -64,6 +64,7 @@ from .const import (
     RATE_LIMIT_RETRY_AFTER,
     SUPPORTED_DEVICE_TYPES,
     V1_DEVICE_TYPES,
+    V1_SUPPORTED_DEVICE_TYPES,
 )
 from .coordinator import GrowattConfigEntry, GrowattCoordinator
 from .models import GrowattRuntimeData
@@ -404,13 +405,20 @@ async def async_setup_entry(
         hass, config_entry, plant_id, "total", plant_id
     )
 
+    # MAX coordinators call the V1-only max_energy() endpoint, so only
+    # create them for token-auth entries; Classic entries skip "max".
+    supported_device_types = (
+        V1_SUPPORTED_DEVICE_TYPES
+        if config.get(CONF_AUTH_TYPE) == AUTH_API_TOKEN
+        else SUPPORTED_DEVICE_TYPES
+    )
     # Create coordinators for each device
     device_coordinators = {
         device["deviceSn"]: GrowattCoordinator(
             hass, config_entry, device["deviceSn"], device["deviceType"], plant_id
         )
         for device in devices
-        if device["deviceType"] in SUPPORTED_DEVICE_TYPES
+        if device["deviceType"] in supported_device_types
     }
 
     # Perform the first refresh for the total coordinator
@@ -492,7 +500,7 @@ async def async_setup_entry(
             device_type = device["deviceType"]
             if device_sn in runtime_data.devices:
                 continue
-            if device_type not in SUPPORTED_DEVICE_TYPES:
+            if device_type not in supported_device_types:
                 _LOGGER.debug(
                     "New device %s with type %s is not supported, skipping",
                     device_sn,
