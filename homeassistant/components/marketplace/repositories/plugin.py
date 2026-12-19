@@ -63,6 +63,14 @@ class PluginRepository(Repository):
 
     ships_release_assets = True
 
+    def __init__(self, marketplace: MarketplaceManager, full_name: str) -> None:
+        """Initialize."""
+        super().__init__(marketplace=marketplace)
+        self.data.full_name = full_name
+        self.data.file_name = ""
+        self.data.category = RepositoryCategory.PLUGIN
+        self.content.path.local = self.localpath
+
     @property
     @override
     def should_try_releases(self) -> bool:
@@ -75,14 +83,6 @@ class PluginRepository(Repository):
             return False
 
         return super().should_try_releases
-
-    def __init__(self, marketplace: MarketplaceManager, full_name: str) -> None:
-        """Initialize."""
-        super().__init__(marketplace=marketplace)
-        self.data.full_name = full_name
-        self.data.file_name = ""
-        self.data.category = RepositoryCategory.PLUGIN
-        self.content.path.local = self.localpath
 
     @property
     @override
