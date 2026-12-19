@@ -868,7 +868,7 @@ cookidoo-api==0.18.4
 cronsim==2.9
 
 # homeassistant.components.data_grand_lyon
-data-grand-lyon-ha==0.9.0
+data-grand-lyon-ha==0.9.3
 
 # homeassistant.components.datadog
 datadog==0.52.1
@@ -1277,7 +1277,7 @@ greenplanet-energy-api==0.1.10
 gridnet==5.0.1
 
 # homeassistant.components.growatt_server
-growattServer==2.3.2
+growattServer==2.4.0
 
 # homeassistant.components.google_sheets
 gspread==6.2.1
@@ -1769,7 +1769,7 @@ mvg==1.6.0
 my-pv==0.0.17
 
 # homeassistant.components.myuplink
-myuplink==0.8.0
+myuplink==0.9.0
 
 # homeassistant.components.nad
 nad-receiver==0.4.0
@@ -2577,6 +2577,9 @@ pyombi==0.1.10
 
 # homeassistant.components.omie
 pyomie==1.2.4
+
+# homeassistant.components.openhardwaremonitor
+pyopenhwmon==0.4.0
 
 # homeassistant.components.openuv
 pyopenuv==2023.02.0
