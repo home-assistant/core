@@ -473,3 +473,10 @@ class AbstractTemplateEntity(Entity):
                 if attr not in last_state.attributes:
                     continue
                 self._attr_extra_state_attributes[attr] = last_state.attributes[attr]
+        elif self._attributes_template:
+            # Restore the whole map, dropping blocked capability attributes.
+            attributes = dict(last_state.attributes)
+            if self._blocked_attributes is not None:
+                for key in self._blocked_attributes.blocked(attributes):
+                    del attributes[key]
+            self._attr_extra_state_attributes = attributes
