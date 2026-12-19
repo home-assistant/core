@@ -182,6 +182,9 @@
       "power_production": {
         "name": "Power production"
       },
+      "production_electricity_price": {
+        "name": "Production electricity price"
+      },
       "range_remaining": {
         "name": "Estimated remaining driving range"
       },
@@ -199,6 +202,9 @@
       },
       "storage_target_state_of_charge": {
         "name": "Target state of charge"
+      },
+      "subsidized_electricity_price": {
+        "name": "Subsidized electricity price"
       },
       "temp_comfort": {
         "name": "Comfort temperature"

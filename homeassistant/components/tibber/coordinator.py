@@ -46,6 +46,8 @@ class TibberHomeData(TypedDict):
     price_unit: str
     current_price: float | None
     current_price_time: datetime | None
+    current_subsidized_price: float | None
+    current_production_price: float | None
     intraday_price_ranking: float | None
     max_price: float | None
     avg_price: float | None
@@ -62,15 +64,33 @@ class TibberHomeData(TypedDict):
     estimated_annual_consumption: int | None
 
 
+def _round_price(price: float | None) -> float | None:
+    return None if price is None else round(price, 4)
+
+
 def _build_home_data(home: tibber.TibberHome) -> TibberHomeData:
-    """Build TibberHomeData from a TibberHome for the price sensor."""
+    """Build TibberHomeData from a TibberHome for the price sensors."""
     current_price, last_updated, price_rank = home.current_price_data()
     attributes = home.current_attributes()
+    subsidized_price: float | None = None
+    production_price: float | None = None
+    if (interval := home.current_price_interval) is not None:
+        if (consumption := interval.consumption) is not None:
+            # Without a subsidy for this interval, the price after subsidy is the price.
+            subsidized_price = (
+                consumption.price
+                if consumption.subsidized_price is None
+                else consumption.subsidized_price
+            )
+        if interval.production is not None:
+            production_price = interval.production.price
     result: TibberHomeData = {
         "currency": home.currency,
         "price_unit": home.price_unit,
         "current_price": current_price,
         "current_price_time": last_updated,
+        "current_subsidized_price": _round_price(subsidized_price),
+        "current_production_price": _round_price(production_price),
         "intraday_price_ranking": price_rank,
         "max_price": attributes.get("max_price"),
         "avg_price": attributes.get("avg_price"),
