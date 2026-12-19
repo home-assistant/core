@@ -56,7 +56,7 @@ type Iperf3ConfigEntry = ConfigEntry[Iperf3Data]
 # libiperf can run only one test per process. Held in the executor thread, so
 # cancelling the waiting task, e.g. on shutdown, can't let a second test in.
 _LIBIPERF_LOCK = threading.Lock()
-DATA_TEST_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_test_lock")
+_DATA_TEST_LOCK: HassKey[asyncio.Lock] = HassKey(f"{DOMAIN}_test_lock")
 
 SENSOR_KEYS: list[str] = [ATTR_DOWNLOAD, ATTR_UPLOAD]
 
@@ -100,7 +100,7 @@ _PLATFORMS: list[Platform] = [Platform.SENSOR]
 
 
 @callback
-@singleton(DATA_TEST_LOCK)
+@singleton(_DATA_TEST_LOCK)
 def _async_get_test_lock(hass: HomeAssistant) -> asyncio.Lock:
     """Return the lock the tests of all hosts queue on."""
     return asyncio.Lock()
@@ -265,9 +265,7 @@ class Iperf3Data:
             self._queued_update = None
             self._running_update = task
             try:
-                await self._hass.async_add_executor_job(
-                    _run_exclusively, self._update
-                )
+                await self._hass.async_add_executor_job(_run_exclusively, self._update)
             finally:
                 self._async_update_done(task)
 

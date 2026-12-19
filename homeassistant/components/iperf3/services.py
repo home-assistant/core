@@ -46,7 +46,11 @@ async def _update(call: ServiceCall) -> None:
     ]
     # Queued before waiting, and a cancelled caller must not cancel a test
     # that is running in libiperf
-    await asyncio.shield(asyncio.gather(*updates))
+    results = await asyncio.shield(asyncio.gather(*updates, return_exceptions=True))
+    # An update is cancelled when its entry unloads, which doesn't fail the call
+    for result in results:
+        if isinstance(result, Exception):
+            raise result
 
 
 @callback

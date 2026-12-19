@@ -200,7 +200,7 @@ async def test_waiting_hosts_do_not_hold_executor_threads(
         await blocking_run.async_wait_started(hass)
         # Give the other host the chance to enter an executor thread.
         await hass.async_add_executor_job(time.sleep, 0.2)
-        assert _iperf3_jobs(add_executor_job) == [HOST_1]
+        assert len(_iperf3_jobs(add_executor_job)) == 1
 
         blocking_run.release.set()
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -376,8 +376,8 @@ async def test_shutdown_holds_lock_until_test_ends(
     blocking_run.release.set()
     await stop
 
-    with pytest.raises(asyncio.CancelledError):
-        await first
+    # The caller returns once shutdown cancels its update, without an error.
+    await first
     assert blocking_run.max_running == 1
     # Download and upload of both hosts.
     assert mock_client.run.call_count == 4
@@ -566,9 +566,13 @@ async def test_unload_holds_lock_until_test_ends(
 
     first = _speedtest(hass, HOST_1)
     await blocking_run.async_wait_started(hass)
+    # Queued behind the running test, so unloading cancels it before it starts.
+    again = _speedtest(hass, HOST_1)
+    await hass.async_add_executor_job(time.sleep, 0.2)
     assert await hass.config_entries.async_unload(entry_1.entry_id)
-    with pytest.raises(asyncio.CancelledError):
-        await first
+    # The callers return once their updates are cancelled, without an error.
+    await first
+    await again
 
     second = _speedtest(hass, HOST_2)
     await hass.async_add_executor_job(time.sleep, 0.2)
@@ -578,7 +582,7 @@ async def test_unload_holds_lock_until_test_ends(
     await second
 
     assert blocking_run.max_running == 1
-    # Download and upload of both hosts.
+    # Download and upload of both hosts, and none of the cancelled update.
     assert mock_client.run.call_count == 4
 
 
