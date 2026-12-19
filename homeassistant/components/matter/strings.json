@@ -402,6 +402,9 @@
       "dimming_range_min": {
         "name": "Minimum dimming level"
       },
+      "evse_user_max_charge_current": {
+        "name": "[%key:component::matter::entity::sensor::evse_user_max_charge_current::name%]"
+      },
       "hold_time": {
         "name": "Hold time"
       },
