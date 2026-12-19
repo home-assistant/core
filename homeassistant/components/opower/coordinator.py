@@ -737,13 +737,13 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
     ) -> list[CostRead] | None:
         """Fetch complete hourly realtime reads not overlapping verified_intervals.
 
-        Returns None on transient API/connection errors.
+        Returns None on transient API, connection, or auth errors.
         """
         try:
             realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
                 account
             )
-        except (ApiException, CannotConnect) as err:
+        except (ApiException, CannotConnect, InvalidAuth, MfaChallenge) as err:
             _LOGGER.debug(
                 "Error getting realtime usage reads for %s; skipping: %s",
                 account.utility_account_id,

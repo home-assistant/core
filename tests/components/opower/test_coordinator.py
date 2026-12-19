@@ -2,12 +2,19 @@
 
 import dataclasses
 from datetime import UTC, datetime, time, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 from freezegun.api import FrozenDateTimeFactory
-from opower import Account, AggregateType, CostRead, ReadResolution, UsageRead
-from opower.exceptions import ApiException, CannotConnect
+from opower import (
+    Account,
+    AggregateType,
+    CostRead,
+    MfaHandlerBase,
+    ReadResolution,
+    UsageRead,
+)
+from opower.exceptions import ApiException, CannotConnect, InvalidAuth, MfaChallenge
 from opower.utilities.coned import ConEd
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -3087,6 +3094,8 @@ async def test_coordinator_realtime_hourly_tick_fills_gaps_and_revises(
     [
         ApiException(status=503, url="https://cned.opower.com", message="unavailable"),
         CannotConnect("connection reset"),
+        InvalidAuth("invalid auth"),
+        MfaChallenge("mfa required", Mock(spec=MfaHandlerBase)),
     ],
 )
 async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
