@@ -2982,7 +2982,10 @@ async def test_options_flow_reconfigure_setup_error_not_retried(
     await hass.async_block_till_done()
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
-    await hass.config_entries.options.async_configure(flow["flow_id"], user_input={})
+    result_init = await hass.config_entries.options.async_configure(
+        flow["flow_id"], user_input={}
+    )
+    assert result_init["step_id"] == "prompt_migrate_or_reconfigure"
 
     with (
         patch(
