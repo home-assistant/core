@@ -11,7 +11,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import zipfile
 
-from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
+from aiogithubapi import (
+    GitHubAuthenticationException,
+    GitHubNotFoundException,
+    GitHubReleaseAssetModel,
+)
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
 from awesomeversion import AwesomeVersion
@@ -3793,17 +3797,65 @@ async def test_refresh_without_the_tree_of_the_new_version(
     assert repository.tree_ref == "1.0.0"
 
 
+async def test_refresh_without_the_fallback_tree_keeps_the_download_count(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a fallback whose tree fails too leaves the download count as it was."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.file_name = "main.zip"
+    repository.data.releases = True
+    repository.data.downloads = 42
+    repository.data.selected_tag = "0.0.1"
+    repository.ref = "0.0.1"
+
+    def release(tag: str, count: int) -> GitHubReleaseModel:
+        return GitHubReleaseModel(
+            {
+                "tag_name": tag,
+                "assets": [{"name": "main.zip", "download_count": count}],
+            }
+        )
+
+    not_found = MarketplaceError(
+        translation_domain=DOMAIN, translation_key="github_failed"
+    )
+    not_found.__cause__ = GitHubNotFoundException("Not Found")
+    failed = MarketplaceError(
+        translation_domain=DOMAIN, translation_key="github_failed"
+    )
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[release("1.0.0", 2000), release("0.0.1", 7)],
+        ),
+        patch.object(repository, "get_tree", side_effect=[not_found, failed]),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is False
+
+    assert repository.data.downloads == 42
+    assert repository.data.selected_tag == "0.0.1"
+    assert repository.ref == "0.0.1"
+
+
 @pytest.mark.parametrize(
-    "installed",
+    ("installed", "catalog_version", "catalog_fetched"),
     [
         # A newer catalog entry is taken over with its time
-        pytest.param(True, id="installed"),
-        # The version is taken over without one
-        pytest.param(False, id="not_installed"),
+        pytest.param(True, "3.0.0", 2000, id="installed"),
+        # Even when it has the version the refresh found
+        pytest.param(True, "2.0.0", 2000, id="installed_same_version"),
+        # Without a newer entry the version is taken over without its time
+        pytest.param(False, "3.0.0", None, id="not_installed"),
     ],
 )
 async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
-    marketplace: MarketplaceManager, installed: bool
+    marketplace: MarketplaceManager,
+    installed: bool,
+    catalog_version: str,
+    catalog_fetched: int | None,
 ) -> None:
     """Test a failed refresh puts back only what the catalog did not take over."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
@@ -3820,9 +3872,9 @@ async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
         return True
 
     async def catalog_takes_over(_: str) -> None:
-        repository.data.last_version = "3.0.0"
-        if installed:
-            repository.data.last_fetched = dt_util.utc_from_timestamp(2000)
+        repository.data.last_version = catalog_version
+        if catalog_fetched is not None:
+            repository.data.last_fetched = dt_util.utc_from_timestamp(catalog_fetched)
         raise MarketplaceError(
             translation_domain=DOMAIN, translation_key="github_failed"
         )
@@ -3842,7 +3894,10 @@ async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
     ):
         assert await repository.common_update_data(ignore_issues=True) is False
 
-    assert repository.data.last_version == "3.0.0"
+    assert repository.data.last_version == catalog_version
+    assert repository.data.last_fetched == dt_util.utc_from_timestamp(
+        catalog_fetched or 1000
+    )
     # The catalog has no say in these, they go back with the tree
     assert repository.data.default_branch == "main"
     assert repository.data.published_tags == ["1.0.0"]

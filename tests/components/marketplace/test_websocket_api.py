@@ -1155,9 +1155,11 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
     marketplace: MarketplaceManager,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test visits waiting for an install refresh the repository once."""
+    """Test visits waiting for an install refresh once and both show the README."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.updated_info = False
+    # A refresh that stops without the tree leaves the README to the page
+    repository.additional_info = ""
     lock = marketplace.filesystem_lock
     message = {
         "type": "marketplace/repository/info",
@@ -1165,7 +1167,13 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
     }
 
     client = await hass_ws_client(hass)
-    with patch.object(repository, "update_repository") as update:
+    with (
+        patch.object(repository, "update_repository") as update,
+        patch.object(
+            repository, "async_get_readme_contents", return_value="The README"
+        ) as readme,
+        patch.object(repository, "async_get_translated_readme", return_value=""),
+    ):
         async with lock:
             await client.send_json_auto_id(message)
             await client.send_json_auto_id(message)
@@ -1173,10 +1181,13 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
                 while len(lock._waiters or ()) < 2:
                     await asyncio.sleep(0)
 
-        assert (await client.receive_json())["success"]
-        assert (await client.receive_json())["success"]
+        for _ in range(2):
+            response = await client.receive_json()
+            assert response["success"]
+            assert response["result"]["additional_info"] == "The README"
 
     update.assert_called_once()
+    readme.assert_called_once()
 
 
 async def test_repository_info_reads_the_readme_of_an_incomplete_refresh(

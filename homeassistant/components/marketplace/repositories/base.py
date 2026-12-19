@@ -1660,13 +1660,20 @@ class Repository:
             self._update_download_count()
 
             written = {key: getattr(self.data, key) for key in _CATALOG_DATA}
+            written_at = self.data.last_fetched
             fetched = await self._async_update_tree(ignore_issues=ignore_issues)
         finally:
             if not fetched:
+                # A newer catalog entry is taken over with its time, even when
+                # its values match the ones this refresh wrote
+                taken_over = bool(written) and self.data.last_fetched != written_at
                 for key, value in known.items():
                     # Unless the catalog took it over while the tree was asked for
-                    if key not in written or getattr(self.data, key) == written[key]:
-                        setattr(self.data, key, value)
+                    if key in written and (
+                        taken_over or getattr(self.data, key) != written[key]
+                    ):
+                        continue
+                    setattr(self.data, key, value)
                 self.releases.objects, self.ref = known_releases, known_ref
         return fetched
 
@@ -1813,8 +1820,8 @@ class Repository:
                     removed_ref,
                     self.ref,
                 )
-                self._update_download_count()
                 await self._async_fetch_tree()
+                self._update_download_count()
         except GitHubAnonymousRateLimitError:
             raise
         except MarketplaceError as exception:
