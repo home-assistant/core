@@ -246,6 +246,41 @@ async def test_create_auth_cancelled_while_saving(
         await auth_provider.async_validate_login("test-user2", "test-pass")
 
 
+async def test_create_auth_username_taken_while_hashing(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    auth_provider: prov_ha.HassAuthProvider,
+) -> None:
+    """Test a username taken without the lock while hashing keeps its password."""
+    client = await hass_ws_client(hass)
+    user = MockUser().add_to_hass(hass)
+    hash_password = auth_provider.async_hash_password
+
+    async def hash_while_onboarding_adds(password: str) -> bytes:
+        hashed_password = await hash_password(password)
+        # Like onboarding, which adds its username without the lock.
+        assert auth_provider.data is not None
+        auth_provider.data.add_auth("test-user2", "onboarding-pass")
+        return hashed_password
+
+    with patch.object(auth_provider, "async_hash_password", hash_while_onboarding_adds):
+        await client.send_json(
+            {
+                "id": 5,
+                "type": "config/auth_provider/homeassistant/create",
+                "user_id": user.id,
+                "username": "test-user2",
+                "password": "test-pass",
+            }
+        )
+        result = await client.receive_json()
+
+    assert not result["success"], result
+    assert result["error"]["translation_key"] == "username_already_exists"
+    assert user.credentials == []
+    await auth_provider.async_validate_login("test-user2", "onboarding-pass")
+
+
 async def test_create_auth_concurrent(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,

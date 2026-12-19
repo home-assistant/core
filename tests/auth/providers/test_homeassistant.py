@@ -303,6 +303,32 @@ async def test_add_hashed_auth_failed_save_removes_it_from_storage(
     assert hass_storage[hass_auth.STORAGE_KEY]["data"]["users"] == []
 
 
+async def test_add_hashed_auth_cancelled_while_saving(
+    hass: HomeAssistant, data: hass_auth.Data
+) -> None:
+    """Test a password whose save is cancelled isn't kept in memory either."""
+    provider = hass_auth.HassAuthProvider(
+        hass, auth_store.AuthStore(hass), {"type": "homeassistant"}
+    )
+    provider.data = data
+    hashed_password = await provider.async_hash_password("test-pass")
+    cancelled: list[bool] = []
+
+    async def cancel_first_save(data: hass_auth.Data) -> None:
+        if not cancelled:
+            cancelled.append(True)
+            raise asyncio.CancelledError
+
+    with (
+        patch.object(hass_auth.Data, "async_save", cancel_first_save),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await provider.async_add_hashed_auth("test-user", hashed_password)
+
+    with pytest.raises(hass_auth.InvalidAuth):
+        data.validate_login("test-user", "test-pass")
+
+
 async def test_add_hashed_auth_removed_while_saving(
     hass: HomeAssistant, data: hass_auth.Data
 ) -> None:

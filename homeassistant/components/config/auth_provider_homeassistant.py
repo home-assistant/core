@@ -76,10 +76,11 @@ async def websocket_create(
             )
             return
 
-        # Checked before hashing and linking, so a taken username costs no hash
-        # and doesn't get linked.
+        # Checked before hashing, so a taken username costs no hash, and again
+        # before linking, as onboarding adds usernames without the lock.
         await provider.async_validate_new_username(msg["username"])
         hashed_password = await provider.async_hash_password(msg["password"])
+        await provider.async_validate_new_username(msg["username"])
         credentials = await provider.async_get_or_create_credentials(
             {"username": msg["username"]}
         )

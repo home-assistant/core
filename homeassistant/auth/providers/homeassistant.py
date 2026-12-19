@@ -345,7 +345,8 @@ class HassAuthProvider(AuthProvider):
         self.data.add_hashed_auth(username, hashed_password)
         try:
             await self.data.async_save()
-        except Exception:
+        # Also when cancelled, so the password isn't left in memory either.
+        except BaseException:
             # Removing its user may have removed it already.
             with suppress(InvalidUser):
                 self.data.async_remove_auth(username)
