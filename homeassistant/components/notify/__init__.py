@@ -18,6 +18,7 @@ from homeassistant.helpers.deprecation import (
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
+from .attachments import Attachment
 from .const import (
     _DEPRECATED_ATTR_DATA as _DEPRECATED_ATTR_DATA,
     _DEPRECATED_ATTR_MESSAGE as _DEPRECATED_ATTR_MESSAGE,
@@ -77,6 +78,7 @@ __all__ = [
     "SERVICE_NOTIFY",
     "SERVICE_PERSISTENT_NOTIFICATION",
     "SERVICE_SEND_MESSAGE",
+    "Attachment",
     "BaseNotificationService",
     "NotifyEntity",
     "NotifyEntityDescription",
