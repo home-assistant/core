@@ -17,7 +17,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.typing import ConfigType
 
 from .conftest import create_config_entry, mock_evohome_api
-from .const import CACHED_TOKENS, USER_ID, USERNAME
+from .const import CACHED_TOKENS, TOKEN_STORE_KEY, USER_ID, USERNAME
 
 NEW_PASSWORD = "new_password"
 NEW_USERNAME = "new_user@gmail.com"
@@ -55,7 +55,8 @@ async def test_user_flow(
 ) -> None:
     """Test the user step creates an entry, which sets up without logging in again."""
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -79,8 +80,8 @@ async def test_user_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the setup used its tokens
-    assert hass_storage[DOMAIN]["data"]["username"] == USERNAME
-    assert hass_storage[DOMAIN] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY]["data"]["username"] == USERNAME
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
@@ -163,7 +164,8 @@ async def test_reauth_flow(
 ) -> None:
     """Test a reauth updates the password, and reloads the entry with its tokens."""
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reauth_flow(hass)
@@ -188,7 +190,7 @@ async def test_reauth_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[DOMAIN] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
@@ -233,7 +235,8 @@ async def test_reconfigure_flow(
     The entry is reloaded with the tokens of the flow.
     """
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)  # the flow must not use these
+    # the flow must not use these
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     mock_config_entry.add_to_hass(hass)
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
@@ -257,7 +260,7 @@ async def test_reconfigure_flow(
     assert (
         mock_token_request.call_count == 1
     )  # by the flow, as the reload used its tokens
-    assert hass_storage[DOMAIN] != CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY] != CACHED_TOKENS
 
 
 @pytest.mark.parametrize(("exception", "error"), FLOW_ERROR_TESTS)
@@ -316,7 +319,7 @@ async def test_flow_wrong_account(
 ) -> None:
     """Test a reauth or reconfigure for another account aborts, and keeps the cache."""
 
-    hass_storage[DOMAIN] = deepcopy(CACHED_TOKENS)
+    hass_storage[TOKEN_STORE_KEY] = deepcopy(CACHED_TOKENS)
     entry = create_config_entry(config, install="h157546")  # has another user id
     entry.add_to_hass(hass)
 
@@ -330,4 +333,4 @@ async def test_flow_wrong_account(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unique_id_mismatch"
     assert entry.data == config
-    assert hass_storage[DOMAIN] == CACHED_TOKENS
+    assert hass_storage[TOKEN_STORE_KEY] == CACHED_TOKENS
