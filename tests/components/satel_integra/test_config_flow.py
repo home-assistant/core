@@ -1180,11 +1180,29 @@ async def test_rediscovery_all_existing_resources_does_not_reload(
 
 
 @pytest.mark.parametrize(
-    ("exception", "reason"),
+    ("partition_results", "exception", "reason", "output_scan_calls"),
     [
-        (None, "nothing_found"),
-        (SatelNoResponseError(), "discovery_failed"),
-        (RuntimeError("Unexpected scan failure"), "discovery_failed"),
+        ([], None, "nothing_found", 1),
+        (
+            [
+                SatelPartitionInfo(
+                    device_number=2, name="House", type_code=0, object_assignment=1
+                )
+            ],
+            SatelNoResponseError(),
+            "discovery_failed",
+            0,
+        ),
+        (
+            [
+                SatelPartitionInfo(
+                    device_number=2, name="House", type_code=0, object_assignment=1
+                )
+            ],
+            RuntimeError("Unexpected scan failure"),
+            "discovery_failed",
+            0,
+        ),
     ],
 )
 async def test_reconfigure_discovery_steps(
@@ -1192,20 +1210,17 @@ async def test_reconfigure_discovery_steps(
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    partition_results: list[SatelPartitionInfo],
     exception: Exception | None,
     reason: str,
+    output_scan_calls: int,
 ) -> None:
     """Report empty or failed scans without saving partial results or reloading."""
     await setup_integration(hass, mock_config_entry)
     mock_satel.connected = True
     _reset_connection_calls(mock_satel)
 
-    if exception is not None:
-        mock_satel.scan_partitions.return_value = [
-            SatelPartitionInfo(
-                device_number=2, name="House", type_code=0, object_assignment=1
-            )
-        ]
+    mock_satel.scan_partitions.return_value = partition_results
     mock_satel.scan_zones.side_effect = exception
     with patch.object(
         hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
@@ -1228,23 +1243,44 @@ async def test_reconfigure_discovery_steps(
     mock_satel.connect.assert_not_called()
     mock_satel.start.assert_not_called()
     mock_satel.close.assert_not_called()
-    if exception is not None:
-        mock_satel.scan_outputs.assert_not_called()
+    assert mock_satel.scan_outputs.call_count == output_scan_calls
 
 
-@pytest.mark.parametrize("loaded", [False, True], ids=["unloaded", "disconnected"])
-async def test_rediscovery_requires_loaded_and_connected_entry(
+async def test_rediscovery_requires_loaded_entry(
     hass: HomeAssistant,
     mock_satel: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
-    loaded: bool,
 ) -> None:
-    """Report discovery_unavailable without starting scans or opening a connection."""
-    if loaded:
-        await setup_integration(hass, mock_config_entry)
-    else:
-        mock_config_entry.add_to_hass(hass)
+    """An unloaded entry must not scan, reload, or open a connection."""
+    mock_config_entry.add_to_hass(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await _start_reconfigure(
+            hass, mock_config_entry, "rediscover_resources"
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "discovery_unavailable"
+        await _async_flush_reload(hass, freezer)
+        reload.assert_not_called()
+    assert not mock_config_entry.subentries
+    mock_satel.scan_partitions.assert_not_called()
+    mock_satel.scan_zones.assert_not_called()
+    mock_satel.scan_outputs.assert_not_called()
+    mock_satel.connect.assert_not_called()
+    mock_satel.start.assert_not_called()
+    mock_satel.close.assert_not_called()
+
+
+async def test_rediscovery_requires_connected_entry(
+    hass: HomeAssistant,
+    mock_satel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A disconnected entry must not scan, reload, or open another connection."""
+    await setup_integration(hass, mock_config_entry)
     mock_satel.connected = False
     _reset_connection_calls(mock_satel)
     with patch.object(
