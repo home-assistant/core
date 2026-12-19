@@ -57,6 +57,7 @@ async def test_reload_config_entry(
     assert config_entry.state is ConfigEntryState.LOADED
 
     assert hass.config_entries.async_update_entry(config_entry, data=new_data)
+    await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert config_entry.data == new_data
