@@ -6,7 +6,11 @@ from unittest.mock import AsyncMock, patch
 from bosch_shc_camera_client.actions import ActionResult
 from bosch_shc_camera_client.cameras import Camera, CameraModel
 from bosch_shc_camera_client.cloud import CloudPutResult
-from bosch_shc_camera_client.settings import SettingWriteResult
+from bosch_shc_camera_client.settings import (
+    LightGroup,
+    LightingSwitch,
+    SettingWriteResult,
+)
 from bosch_shc_camera_client.states import (
     CameraAccountStates,
     FirmwareStatus,
@@ -80,6 +84,22 @@ def mock_get_firmware_status() -> Generator[AsyncMock]:
         "homeassistant.components.bosch_smart_camera.coordinator.get_firmware_status",
         autospec=True,
         return_value=FirmwareStatus("9.40.25", None, True, False),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture(autouse=True)
+def mock_lighting_switch() -> Generator[AsyncMock]:
+    """Mock the Gen2 light groups of the library, all off."""
+    with patch(
+        "bosch_shc_camera_client.client.get_lighting_switch",
+        autospec=True,
+        return_value=LightingSwitch(
+            LightGroup(0, white_balance=-1.0),
+            LightGroup(0, "#FF0000"),
+            LightGroup(60, white_balance=0.5),
+            {},
+        ),
     ) as mock:
         yield mock
 

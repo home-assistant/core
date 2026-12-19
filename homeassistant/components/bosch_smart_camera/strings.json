@@ -23,8 +23,17 @@
   },
   "entity": {
     "light": {
+      "bottom_led": {
+        "name": "Bottom LED"
+      },
       "camera_light": {
         "name": "Camera light"
+      },
+      "front": {
+        "name": "Front light"
+      },
+      "top_led": {
+        "name": "Top LED"
       }
     },
     "sensor": {
