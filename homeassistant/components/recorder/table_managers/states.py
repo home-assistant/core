@@ -6,6 +6,8 @@ from typing import Any, cast
 from sqlalchemy.engine.row import Row
 from sqlalchemy.orm.session import Session
 
+from homeassistant.core import State
+
 from ..db_schema import States
 from ..queries import find_oldest_state
 from ..util import execute_stmt_lambda_element
@@ -19,12 +21,48 @@ class StatesManager:
         self._pending: dict[str, States] = {}
         self._last_committed_id: dict[str, int] = {}
         self._last_reported: dict[int, float] = {}
+        self._last_sample: dict[str, tuple[float, bytes]] = {}
         self._oldest_ts: float | None = None
 
     @property
     def oldest_ts(self) -> float | None:
         """Return the oldest timestamp."""
         return self._oldest_ts
+
+    def coalesce_report(
+        self, entity_id: str, old: State | None, new: State | None, attributes: bytes
+    ) -> bool:
+        """Update the previous row if only unrecorded attributes changed."""
+        if not (
+            new
+            and new.state_info
+            and new.state_info.get("coalesce_unrecorded_attributes")
+            and new.state_info["unrecorded_attributes"]
+            and attributes
+        ):
+            self._last_sample.pop(entity_id, None)
+            return False
+
+        previous = self._last_sample.get(entity_id)
+        self._last_sample[entity_id] = (new.last_updated_timestamp, attributes)
+        # Forced updates reset last_changed. A gap can mean recording was disabled.
+        if (
+            old is None
+            or new.last_changed == new.last_updated
+            or previous != (old.last_updated_timestamp, attributes)
+            or old.state_info != new.state_info
+            # Keep a daily sample so normal retention purges can age out old rows.
+            or old.last_updated.date() != new.last_updated.date()
+        ):
+            return False
+
+        if pending := self._pending.get(entity_id):
+            pending.last_reported_ts = new.last_reported_timestamp
+        elif state_id := self._last_committed_id.get(entity_id):
+            self.update_pending_last_reported(state_id, new.last_reported_timestamp)
+        else:
+            return False
+        return True
 
     def pop_pending(self, entity_id: str) -> States | None:
         """Pop a pending state.
@@ -87,6 +125,7 @@ class StatesManager:
         recorder thread.
         """
         self._last_committed_id.clear()
+        self._last_sample.clear()
         self._pending.clear()
         self._last_reported.clear()
         # _oldest_ts is a database aggregate, not session state.
@@ -122,7 +161,9 @@ class StatesManager:
         for purged_state_id in purged_state_ids.intersection(
             last_committed_ids_reversed
         ):
-            last_committed_ids.pop(last_committed_ids_reversed[purged_state_id], None)
+            entity_id = last_committed_ids_reversed[purged_state_id]
+            last_committed_ids.pop(entity_id, None)
+            self._last_sample.pop(entity_id, None)
 
         # A pending last reported update of a purged state would match no row
         for purged_state_id in purged_state_ids.intersection(self._last_reported):
@@ -137,3 +178,4 @@ class StatesManager:
         last_committed_ids = self._last_committed_id
         for entity_id in purged_entity_ids:
             last_committed_ids.pop(entity_id, None)
+            self._last_sample.pop(entity_id, None)
