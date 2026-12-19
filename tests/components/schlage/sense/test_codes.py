@@ -51,7 +51,7 @@ async def test_ambiguous_name(hass: HomeAssistant, mock_lock: AsyncMock) -> None
         KeypadUser("a", "Guest", False, False),
         KeypadUser("b", "guest", False, False),
     ]
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError, match="Multiple Sense PINs"):
         await hass.services.async_call(
             DOMAIN, "delete_code", {**TARGET, "name": NAME}, blocking=True
         )
@@ -63,11 +63,12 @@ async def test_ambiguous_name(hass: HomeAssistant, mock_lock: AsyncMock) -> None
     [
         {"name": "x" * 33},
         {"code": "12345"},
+        {"notify_on_use": True},
         {"start_datetime": "2027-01-01T00:00:00+00:00"},
     ],
 )
 async def test_invalid(
-    hass: HomeAssistant, mock_lock: AsyncMock, fields: dict[str, str]
+    hass: HomeAssistant, mock_lock: AsyncMock, fields: dict[str, str | bool]
 ) -> None:
     """Test invalid keypad input."""
     with pytest.raises(ServiceValidationError):

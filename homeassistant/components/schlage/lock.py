@@ -341,11 +341,15 @@ class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
         self,
         name: str,
         code: str,
-        notify_on_use: bool = True,
+        notify_on_use: bool = False,
         start_datetime: datetime | None = None,
         end_datetime: datetime | None = None,
     ) -> None:
         """Add a permanent PIN."""
+        if notify_on_use:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sense_notifications"
+            )
         if (
             start_datetime is not None
             or end_datetime is not None
@@ -370,7 +374,7 @@ class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
             ]
             if len(matches) > 1:
                 raise ServiceValidationError(
-                    translation_domain=DOMAIN, translation_key="sense_codes_failed"
+                    translation_domain=DOMAIN, translation_key="sense_ambiguous_name"
                 )
             if matches:
                 await lock.revoke_user(matches[0])

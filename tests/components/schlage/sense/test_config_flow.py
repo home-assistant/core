@@ -11,7 +11,8 @@ from homeassistant import config_entries
 from homeassistant.components.schlage.const import DOMAIN
 from homeassistant.const import CONF_ADDRESS, CONF_CODE
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
+from homeassistant.util.file import WriteError
 
 from .conftest import ADDRESS
 
@@ -93,6 +94,24 @@ async def test_pair_failure(
         assert retry["reason"] == "uncertain"
 
 
+async def test_cancel_pairing(hass: HomeAssistant, mock_commission: AsyncMock) -> None:
+    """Test cancellation before pairing confirmation."""
+    flow = hass.config_entries.flow
+    result = await _start_sense(hass)
+
+    async def cancel(
+        connect: AsyncMock, save: AsyncMock, record: dict | None, code: str
+    ) -> None:
+        flow.async_abort(result["flow_id"])
+        await save({"stage": "pairing"})
+        pytest.fail("Pairing continued after cancellation")
+
+    mock_commission.side_effect = cancel
+    with pytest.raises(UnknownFlow):
+        await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
+    assert (await _start_sense(hass))["step_id"] == "pair"
+
+
 @pytest.mark.parametrize("stage", ["pairing", "claiming"])
 async def test_interrupted(
     hass: HomeAssistant,
@@ -130,10 +149,13 @@ async def test_resume(
     assert mock_commission.await_args.args[2:] == ({"stage": stage}, None)
 
 
-async def test_storage_failure(hass: HomeAssistant, mock_commission: AsyncMock) -> None:
+@pytest.mark.parametrize("error", [None, WriteError()])
+async def test_storage_failure(
+    hass: HomeAssistant, mock_commission: AsyncMock, error: WriteError | None
+) -> None:
     """Test failed pairing storage."""
     flow = hass.config_entries.flow
     result = await _start_sense(hass)
-    with patch("homeassistant.helpers.storage.Store.async_save", return_value=None):
+    with patch("homeassistant.helpers.storage.Store.async_save", side_effect=error):
         result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
-    assert result["reason"] == "cannot_connect"
+    assert result["reason"] == "storage_failed"

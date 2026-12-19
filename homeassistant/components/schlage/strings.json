@@ -9,7 +9,8 @@
       "already_paired": "The lock reports an existing pairing. Check the current controller before proceeding.",
       "cannot_connect": "Could not complete the Bluetooth connection. Check the lock and the nearest Bluetooth adapter.",
       "declined": "The lock declined the request.",
-      "uncertain": "An earlier pairing attempt was interrupted. Check the existing pairing before continuing.",
+      "storage_failed": "Home Assistant could not save the Sense pairing. Check available storage before continuing.",
+      "uncertain": "Pairing was interrupted. Home Assistant cannot verify ownership and will not retry automatically.",
       "wrong_account": "The user credentials provided do not match this Schlage account."
     },
     "error": {
@@ -146,19 +147,25 @@
     "schlage_temporary_dates_required": {
       "message": "Both start and end datetimes must be provided for a temporary PIN."
     },
+    "sense_ambiguous_name": {
+      "message": "Multiple Sense PINs match this name. No PIN was deleted."
+    },
     "sense_codes_failed": {
       "message": "Could not verify keypad access. Check the lock before retrying."
     },
     "sense_invalid_code": {
       "message": "Use a four-digit PIN and a name of up to 32 bytes without leading or trailing spaces. Schlage Sense does not support scheduled codes."
+    },
+    "sense_notifications": {
+      "message": "Schlage Sense does not support PIN notifications. Turn off Notify when PIN is used."
     }
   },
   "services": {
     "add_code": {
-      "description": "Adds a PIN code to a lock.",
+      "description": "Adds a PIN code to a lock. Sense supports permanent PINs only.",
       "fields": {
         "code": {
-          "description": "The PIN code to add. Must be unique to the lock and be between 4 and 8 digits long.",
+          "description": "The PIN code to add. Use a unique PIN with 4 digits for Sense or 4 to 8 digits for Wi-Fi locks.",
           "name": "PIN code"
         },
         "end_datetime": {
@@ -170,7 +177,7 @@
           "name": "PIN name"
         },
         "notify_on_use": {
-          "description": "Whether the native Schlage notification should be sent when this PIN is used.",
+          "description": "Wi-Fi only. Turn this off for Schlage Sense.",
           "name": "Notify when PIN is used"
         },
         "start_datetime": {

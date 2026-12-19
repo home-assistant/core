@@ -141,6 +141,8 @@ CONNECTION_ERRORS = (BleakError, OSError, ProtocolError, ValueError, KeyError)
 @asynccontextmanager
 async def connect(hass: HomeAssistant, address: str) -> AsyncIterator[Link]:
     """Connect through the current Bluetooth adapter."""
+    if bluetooth.DOMAIN not in hass.config.components:
+        raise ConnectionError
     device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
     if device is None:
         raise ConnectionError

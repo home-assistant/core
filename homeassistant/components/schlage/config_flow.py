@@ -13,6 +13,7 @@ from schlage_ble.session import Declined
 
 from homeassistant.config_entries import SOURCE_BLUETOOTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS, CONF_CODE, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.util.file import WriteError
 
 from .const import DOMAIN, LOGGER
 from .coordinator import CONNECTION_ERRORS, connect, owner_store
@@ -80,9 +81,12 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="uncertain")
 
         async def save(data: dict[str, Any]) -> None:
+            # Cancellation must not discard credentials returned by the lock.
+            if data["stage"] in ("pairing", "claiming"):
+                self.hass.config_entries.flow.async_get(self.flow_id)
             await store.async_save(data)
             if await owner_store(self.hass, address).async_load() != data:
-                raise OSError
+                raise WriteError
 
         try:
             await commission(partial(connect, self.hass, address), save, record, code)
@@ -92,6 +96,8 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
             if err.code == 145 and record is None:
                 return self.async_abort(reason="already_paired")
             return self.async_abort(reason="declined")
+        except WriteError:
+            return self.async_abort(reason="storage_failed")
         except CONNECTION_ERRORS:
             return self.async_abort(reason="cannot_connect")
         return self.async_create_entry(
