@@ -14,6 +14,7 @@ from homeassistant.helpers.condition import (
 )
 from homeassistant.helpers.entity import (
     entity_sources,
+    get_capability,
     get_device_class,
     get_supported_features,
 )
@@ -56,6 +57,7 @@ class _EntityFilter:
     domains: set[str]
     device_classes: set[str]
     supported_features: set[int]
+    capabilities: dict[str, list[list[str]]]
 
     def matches(
         self, hass: HomeAssistant, entity_id: str, domain: str, integration: str
@@ -78,6 +80,18 @@ class _EntityFilter:
             if not any(
                 feature & entity_supported_features == feature
                 for feature in self.supported_features
+            ):
+                return False
+
+        for capability, alternatives in self.capabilities.items():
+            entity_values = get_capability(hass, entity_id, capability)
+            if entity_values is None:
+                return False
+            if not isinstance(entity_values, (list, tuple, set, frozenset)):
+                entity_values = [entity_values]
+            if not any(
+                all(value in entity_values for value in required_values)
+                for required_values in alternatives
             ):
                 return False
 
@@ -107,6 +121,7 @@ class _AutomationComponentLookupData:
                 supported_features=set(
                     entity_filter_config.get("supported_features", [])
                 ),
+                capabilities=entity_filter_config.get("capabilities", {}),
             )
             filters.append(entity_filter)
 

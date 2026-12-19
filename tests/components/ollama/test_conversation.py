@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import conversation, ollama
 from homeassistant.components.conversation import trace
 from homeassistant.components.llm import LLMTools
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, CONF_LLM_HASS_API, MATCH_ALL
+from homeassistant.const import CONF_LLM_HASS_API, MATCH_ALL, EntityStateAttribute
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import (
@@ -834,7 +834,7 @@ async def test_conversation_agent(
 
     state = hass.states.get("conversation.ollama_conversation")
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == 0
 
     entity_entry = entity_registry.async_get("conversation.ollama_conversation")
     assert entity_entry
@@ -868,7 +868,7 @@ async def test_conversation_agent_with_assist(
     state = hass.states.get("conversation.ollama_conversation")
     assert state
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == conversation.ConversationEntityFeature.CONTROL
     )
 

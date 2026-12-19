@@ -36,17 +36,20 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.home_connect.const import DOMAIN
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_STEP,
-    ATTR_VALUE as SERVICE_ATTR_VALUE,
     DEFAULT_MAX_VALUE,
     DEFAULT_MIN_VALUE,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_RESTORED, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    EntityStateAttribute,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -56,6 +59,77 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 def platforms() -> list[Platform]:
     """Fixture to specify platforms to test."""
     return [Platform.NUMBER]
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.HOOD], indirect=True)
+@pytest.mark.parametrize(
+    ("entity_key", "event_key", "updates"),
+    [
+        pytest.param(
+            EventKey(SettingKey.COOKING_HOOD_COLOR_TEMPERATURE_PERCENT.value),
+            EventKey(SettingKey.COOKING_HOOD_COLOR_TEMPERATURE_PERCENT.value),
+            ((50, "50"), (80, "80")),
+            id="setting",
+        )
+    ],
+)
+async def test_entity_is_created_when_data_first_arrives(
+    hass: HomeAssistant,
+    client: MagicMock,
+    appliance: HomeAppliance,
+    entity_registry: er.EntityRegistry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    entity_key: EventKey,
+    event_key: EventKey,
+    updates: tuple[tuple[int, str], ...],
+) -> None:
+    """Test entity creation when its setting is missing during setup."""
+    original_get_settings = client.get_settings
+    settings_response: ArrayOfSettings = await original_get_settings(appliance.ha_id)
+    client.get_settings = AsyncMock(
+        return_value=ArrayOfSettings(
+            [
+                setting
+                for setting in settings_response.settings
+                if setting.key.value != entity_key.value
+            ]
+        )
+    )
+    assert await integration_setup(client)
+
+    unique_id = f"{appliance.ha_id}-{entity_key.value}"
+    assert (
+        entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id) is None
+    )
+
+    for event_value, expected_state in updates:
+        await client.add_events(
+            [
+                EventMessage(
+                    appliance.ha_id,
+                    EventType.NOTIFY,
+                    ArrayOfEvents(
+                        [
+                            Event(
+                                event_key,
+                                event_key.value,
+                                0,
+                                level="",
+                                handling="",
+                                value=event_value,
+                            )
+                        ]
+                    ),
+                )
+            ]
+        )
+        await hass.async_block_till_done()
+
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.NUMBER, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.is_state(entity_id, expected_state)
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
@@ -125,6 +199,44 @@ async def test_paired_depaired_devices_flow(
     )
     for entity_entry in entity_entries:
         assert entity_registry.async_get(entity_entry.entity_id)
+
+
+@pytest.mark.parametrize("appliance", [ApplianceType.WASHER], indirect=True)
+async def test_unload_after_depaired_appliance(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+    appliance: HomeAppliance,
+) -> None:
+    """Test the entry unloads after an appliance with option entities is depaired."""
+    client.get_available_program = AsyncMock(
+        return_value=ProgramDefinition(
+            ProgramKey.UNKNOWN,
+            options=[
+                ProgramDefinitionOption(
+                    OptionKey.BSH_COMMON_FINISH_IN_RELATIVE,
+                    "Integer",
+                )
+            ],
+        )
+    )
+    assert await integration_setup(client)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    await client.add_events(
+        [
+            EventMessage(
+                appliance.ha_id,
+                EventType.DEPAIRED,
+                data=ArrayOfEvents([]),
+            )
+        ]
+    )
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
 
 
 @pytest.mark.parametrize(
@@ -351,7 +463,7 @@ async def test_number_entity_functionality(
         NumberService.SET_VALUE,
         {
             TargetKey.ENTITY_ID: entity_id,
-            SERVICE_ATTR_VALUE: value,
+            NumberServiceArgument.VALUE: value,
         },
     )
     await hass.async_block_till_done()
@@ -500,7 +612,7 @@ async def test_number_entity_error(
             NumberService.SET_VALUE,
             {
                 TargetKey.ENTITY_ID: entity_id,
-                SERVICE_ATTR_VALUE: DEFAULT_MIN_VALUE,
+                NumberServiceArgument.VALUE: DEFAULT_MIN_VALUE,
             },
             blocking=True,
         )
@@ -617,14 +729,14 @@ async def test_options_functionality(
     entity_state = hass.states.get(entity_id)
     assert entity_state
     assert entity_state.attributes["unit_of_measurement"] == unit
-    assert entity_state.attributes[ATTR_MIN] == min
-    assert entity_state.attributes[ATTR_MAX] == max
-    assert entity_state.attributes[ATTR_STEP] == step_size
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MIN] == min
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.MAX] == max
+    assert entity_state.attributes[NumberEntityCapabilityAttribute.STEP] == step_size
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
         NumberService.SET_VALUE,
-        {TargetKey.ENTITY_ID: entity_id, SERVICE_ATTR_VALUE: 80},
+        {TargetKey.ENTITY_ID: entity_id, NumberServiceArgument.VALUE: 80},
     )
     await hass.async_block_till_done()
 
@@ -803,4 +915,4 @@ async def test_restore_option_entity(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert not state.attributes.get(ATTR_RESTORED)
+    assert not state.attributes.get(EntityStateAttribute.RESTORED)

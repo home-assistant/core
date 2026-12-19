@@ -51,6 +51,9 @@ UPDATE_INTERVAL_SAUTER_SMART_CONTROL: Final = timedelta(seconds=25)
 UPDATE_INTERVAL_EXECUTION: Final = timedelta(seconds=2)
 RATE_LIMIT_RETRY_AFTER: Final = timedelta(minutes=1)
 
+# Default tilt step size (in degrees) used for RTS tilt commands
+TILT_STEP_SIZE: Final = 5
+
 PLATFORMS: list[Platform] = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.BINARY_SENSOR,
@@ -86,6 +89,7 @@ OVERKIZ_DEVICE_TO_PLATFORM: dict[UIClass | UIWidget, Platform | None] = {
     UIClass.GATE: Platform.COVER,
     UIClass.LIGHT: Platform.LIGHT,
     UIClass.ON_OFF: Platform.SWITCH,
+    UIClass.OVEN: Platform.SWITCH,
     UIClass.PERGOLA: Platform.COVER,
     UIClass.ROLLER_SHUTTER: Platform.COVER,
     UIClass.SCREEN: Platform.COVER,

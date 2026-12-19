@@ -54,9 +54,9 @@ if TYPE_CHECKING:
     import axis
 
 AXIS_OUI = {"00:40:8c", "ac:cc:8e", "b8:a4:4f", "e8:27:25"}
-DEFAULT_PORT = 443
 DEFAULT_PROTOCOL = "https"
-PROTOCOL_CHOICES = ["https", "http"]
+PROTOCOL_DEFAULT_PORTS = {"https": 443, "http": 80}
+PROTOCOL_CHOICES = list(PROTOCOL_DEFAULT_PORTS)
 
 
 class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -89,8 +89,12 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
         errors = {}
 
         if user_input is not None:
+            connection = user_input | {
+                CONF_PORT: user_input.get(CONF_PORT)
+                or PROTOCOL_DEFAULT_PORTS[user_input[CONF_PROTOCOL]]
+            }
             try:
-                api = await get_axis_api(self.hass, user_input)
+                api = await get_axis_api(self.hass, connection)
 
             except AuthenticationRequired:
                 errors["base"] = "invalid_auth"
@@ -107,7 +111,7 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
                 config = {
                     CONF_PROTOCOL: user_input[CONF_PROTOCOL],
                     CONF_HOST: user_input[CONF_HOST],
-                    CONF_PORT: user_input[CONF_PORT],
+                    CONF_PORT: connection[CONF_PORT],
                     CONF_USERNAME: user_input[CONF_USERNAME],
                     CONF_PASSWORD: user_input[CONF_PASSWORD],
                     CONF_COMPANION: is_companion_device(api),
@@ -130,17 +134,23 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
                 return await self._create_entry()
 
         data = self.discovery_schema or {
-            probatio.Required(CONF_PROTOCOL): probatio.In(PROTOCOL_CHOICES),
+            probatio.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): probatio.In(
+                PROTOCOL_CHOICES
+            ),
             probatio.Required(CONF_HOST): str,
             probatio.Required(CONF_USERNAME): str,
             probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
-            probatio.Required(CONF_PORT, default=DEFAULT_PORT): int,
+            probatio.Optional(CONF_PORT): int,
         }
 
         return self.async_show_form(
             step_id="user",
             description_placeholders=self.config,
-            data_schema=probatio.Schema(data),
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(data),
+                # An omitted port must not bring back an earlier suggestion
+                user_input and {CONF_PORT: None} | user_input,
+            ),
             errors=errors,
         )
 
@@ -181,6 +191,7 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
         """Re-run configuration step."""
         protocol = entry_data.get(CONF_PROTOCOL, "http")
         password = entry_data[CONF_PASSWORD] if keep_password else ""
+        port = entry_data[CONF_PORT]
         self.discovery_schema = {
             probatio.Required(CONF_PROTOCOL, default=protocol): probatio.In(
                 PROTOCOL_CHOICES
@@ -188,7 +199,15 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
             probatio.Required(CONF_HOST, default=entry_data[CONF_HOST]): str,
             probatio.Required(CONF_USERNAME, default=entry_data[CONF_USERNAME]): str,
             probatio.Required(probatio.Secret(CONF_PASSWORD), default=password): str,
-            probatio.Required(CONF_PORT, default=entry_data[CONF_PORT]): int,
+            # Leave a protocol default port empty so it follows protocol changes
+            probatio.Optional(
+                CONF_PORT,
+                description=(
+                    None
+                    if port == PROTOCOL_DEFAULT_PORTS.get(protocol)
+                    else {"suggested_value": port}
+                ),
+            ): int,
         }
 
         return await self.async_step_user()
@@ -263,13 +282,15 @@ class AxisFlowHandler(ConfigFlow, domain=DOMAIN):
         )
 
         self.discovery_schema = {
-            probatio.Required(CONF_PROTOCOL): probatio.In(PROTOCOL_CHOICES),
+            probatio.Required(CONF_PROTOCOL, default=DEFAULT_PROTOCOL): probatio.In(
+                PROTOCOL_CHOICES
+            ),
             probatio.Required(
                 CONF_HOST, default=discovery_info[CONF_HOST]
             ): TextSelector(TextSelectorConfig(read_only=True)),
             probatio.Required(CONF_USERNAME): str,
             probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
-            probatio.Required(CONF_PORT, default=DEFAULT_PORT): int,
+            probatio.Optional(CONF_PORT): int,
         }
 
         return await self.async_step_user()
