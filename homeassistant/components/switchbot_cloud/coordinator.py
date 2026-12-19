@@ -10,7 +10,6 @@ from switchbot_api import (
     SwitchBotAPI,
     SwitchBotAuthenticationError,
     SwitchBotConnectionError,
-    SwitchBotError,
 )
 
 from homeassistant.core import HomeAssistant
@@ -33,10 +32,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     config_entry: SwitchbotCloudConfigEntry
     _api: SwitchBotAPI
     _device_id: str
-    _discard_stale_poll: bool
     _manageable_by_webhook: bool
     _webhooks_connected: bool = False
-    _last_brightness: str | None = None
 
     def __init__(
         self,
@@ -56,7 +53,6 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         )
         self._api = api
         self._device_id = device.device_id
-        self._discard_stale_poll = device.device_type == "Motion Sensor"
         self._should_poll = not isinstance(device, Remote)
         self._manageable_by_webhook = manageable_by_webhook
 
@@ -73,51 +69,17 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         """Return update_by_webhook value."""
         return self._manageable_by_webhook
 
-    @property
-    def last_brightness(self) -> str | None:
-        """Return the last brightness reported by the status API."""
-        return self._last_brightness
-
-    def _update_last_brightness(self, status: Status) -> None:
-        """Update the cached brightness from a status response."""
-        self._last_brightness = status.get("brightness") if status else None
-
-    async def async_fetch_status(self) -> Status:
-        """Fetch the current device status without updating the coordinator."""
-        if not self._should_poll:
-            return None
-        async with timeout(10):
-            status: Status = await self._api.get_status(self._device_id)
-            return status
-
-    async def async_refresh_motion_brightness(self, context: dict[str, Any]) -> None:
-        """Refresh Motion Sensor brightness and apply it if context is current."""
-        try:
-            status = await self.async_fetch_status()
-        except SwitchBotAuthenticationError as err:
-            _LOGGER.debug("Authentication failed refreshing Motion Sensor: %s", err)
-            self.config_entry.async_start_reauth(self.hass)
-            return
-        except (SwitchBotError, TimeoutError) as err:
-            _LOGGER.debug("Could not refresh Motion Sensor status: %s", err)
-            return
-        if self.data is not context:
-            return
-        self._update_last_brightness(status)
-        brightness = status.get("brightness") if status else None
-        if context.get("brightness") != brightness:
-            self.async_set_updated_data(context | {"brightness": brightness})
-
     @override
     async def _async_update_data(self) -> Status:
         """Fetch data from API endpoint."""
         if not self._should_poll:
             return None
-        current = self.data
-        _LOGGER.debug("Refreshing %s", self._device_id)
         try:
+            _LOGGER.debug("Refreshing %s", self._device_id)
             async with timeout(10):
                 status: Status = await self._api.get_status(self._device_id)
+                _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
+                return status
         except SwitchBotAuthenticationError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -128,8 +90,3 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 translation_domain=DOMAIN,
                 translation_key="update_connection_error",
             ) from err
-        if self._discard_stale_poll and self.data is not current:
-            return self.data
-        self._update_last_brightness(status)
-        _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
-        return status

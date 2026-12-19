@@ -1,6 +1,5 @@
 """Test for the switchbot_cloud vacuum."""
 
-import asyncio
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -115,80 +114,6 @@ async def test_k11_plus_pro_partial_webhook(
 
     assert hass.states.get(K11_PLUS_PRO_VACUUM).state == activity
     assert hass.states.get(K11_PLUS_PRO_BATTERY).state == battery
-
-
-@pytest.mark.usefixtures("mock_k11_plus_pro", "mock_setup_webhook")
-async def test_k11_plus_pro_poll_does_not_discard_webhook_update(
-    hass: HomeAssistant,
-    mock_get_status: AsyncMock,
-    mock_get_webook_configuration: AsyncMock,
-    hass_client_no_auth: ClientSessionGenerator,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test a poll result is applied after a partial webhook update."""
-    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
-    mock_get_webook_configuration.return_value = {"urls": []}
-
-    poll_started = asyncio.Event()
-    release_poll = asyncio.Event()
-    calls = 0
-
-    async def _get_status(device_id: str) -> dict[str, str | int]:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return {
-                "deviceId": K11_PLUS_PRO_DEVICE_ID,
-                "deviceType": K11_PLUS_PRO_DEVICE_TYPE,
-                "battery": 88,
-                "workingStatus": "ChargeDone",
-                "onlineStatus": "online",
-            }
-        poll_started.set()
-        await release_poll.wait()
-        return {
-            "deviceId": K11_PLUS_PRO_DEVICE_ID,
-            "deviceType": K11_PLUS_PRO_DEVICE_TYPE,
-            "battery": 87,
-            "workingStatus": "Clearing",
-            "onlineStatus": "online",
-        }
-
-    mock_get_status.side_effect = _get_status
-
-    entry = await configure_integration(hass)
-    assert entry.state is ConfigEntryState.LOADED
-    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == VacuumActivity.DOCKED
-    assert hass.states.get(K11_PLUS_PRO_BATTERY).state == "88"
-
-    freezer.tick(DEFAULT_SCAN_INTERVAL)
-    async_fire_time_changed(hass)
-    await asyncio.wait_for(poll_started.wait(), timeout=2)
-
-    client = await hass_client_no_auth()
-    response = await client.post(
-        f"/api/webhook/{entry.data[CONF_WEBHOOK_ID]}",
-        json={
-            "eventType": "changeReport",
-            "eventVersion": "1",
-            "context": {
-                "deviceMac": K11_PLUS_PRO_DEVICE_ID,
-                "deviceType": K11_PLUS_PRO_DEVICE_TYPE,
-                "battery": 87,
-            },
-        },
-    )
-    assert response.status == 200
-    await asyncio.sleep(0)
-
-    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == VacuumActivity.DOCKED
-    assert hass.states.get(K11_PLUS_PRO_BATTERY).state == "87"
-
-    release_poll.set()
-    await hass.async_block_till_done()
-
-    assert hass.states.get(K11_PLUS_PRO_VACUUM).state == VacuumActivity.CLEANING
-    assert hass.states.get(K11_PLUS_PRO_BATTERY).state == "87"
 
 
 @pytest.mark.usefixtures("mock_k11_plus_pro")
