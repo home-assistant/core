@@ -360,6 +360,44 @@
             }
           }
         }
+      },
+      "rgbicww_ceiling_color_light": {
+        "name": "Color light",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "alarm": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::alarm%]",
+              "cherry_blossom": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::cherry_blossom%]",
+              "christmas": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::christmas%]",
+              "dream": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::dream%]",
+              "dynamic": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::dynamic%]",
+              "energy": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::energy%]",
+              "fireworks": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::fireworks%]",
+              "game": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::game%]",
+              "halloween": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::halloween%]",
+              "heartbeat": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::heartbeat%]",
+              "lightning": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::lightning%]",
+              "meditation": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::meditation%]",
+              "movie": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::movie%]",
+              "mystery": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::mystery%]",
+              "new_year": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::new_year%]",
+              "party": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::party%]",
+              "rainbow": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::rainbow%]",
+              "rock": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::rock%]",
+              "romance": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::romance%]",
+              "sleep": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::sleep%]",
+              "starlight": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::starlight%]",
+              "starlit_sky": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::starlit_sky%]",
+              "sunrise": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::sunrise%]",
+              "sunset": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::sunset%]",
+              "valentine_day": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::valentine_day%]",
+              "waves": "[%key:component::switchbot::entity::light::light::state_attributes::effect::state::waves%]"
+            }
+          }
+        }
+      },
+      "rgbicww_ceiling_main_light": {
+        "name": "Main light"
       }
     },
     "lock": {
