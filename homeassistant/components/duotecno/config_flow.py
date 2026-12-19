@@ -36,14 +36,15 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the initial step."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            controller = PyDuotecno(session=async_get_clientsession(self.hass))
             try:
-                controller = PyDuotecno(session=async_get_clientsession(self.hass))
                 await controller.connect(
                     user_input[CONF_HOST],
                     user_input[CONF_PORT],
                     user_input[CONF_PASSWORD],
                     True,
                 )
+                await controller.fetch_gateway_info()
             except OSError:
                 errors["base"] = "cannot_connect"
             except InvalidPassword:
@@ -51,7 +52,25 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
-            else:
+            finally:
+                await controller.disconnect()
+            if not errors:
+                if gateway_id := controller.gateway_id:
+                    await self.async_set_unique_id(gateway_id)
+                    self._abort_if_unique_id_configured(updates=user_input)
+                # Gateways without an address, and entries that have none yet,
+                # are matched on their address.
+                for entry in self._async_current_entries(include_ignore=False):
+                    if (
+                        (gateway_id is None or entry.unique_id is None)
+                        and entry.data[CONF_HOST] == user_input[CONF_HOST]
+                        and entry.data[CONF_PORT] == user_input[CONF_PORT]
+                    ):
+                        return self.async_update_reload_and_abort(
+                            entry,
+                            data_updates=user_input,
+                            reason="already_configured",
+                        )
                 return self.async_create_entry(
                     title=f"{user_input[CONF_HOST]}", data=user_input
                 )
