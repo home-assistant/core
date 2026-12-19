@@ -302,7 +302,7 @@ class HomeeCover(HomeeNodeEntity, CoverEntity):
                 homee_max = attribute.maximum
                 homee_position = (position / 100) * (homee_max - homee_min) + homee_min
                 if self.device_class == CoverDeviceClass.WINDOW:
-                    homee_position = 100 - homee_position
+                    homee_position = homee_min + homee_max - homee_position
 
                 await self.async_set_homee_value(attribute, homee_position)
 
