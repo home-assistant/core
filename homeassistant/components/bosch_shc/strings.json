@@ -362,6 +362,9 @@
       "communication_quality": {
         "name": "Communication quality"
       },
+      "energy_yield": {
+        "name": "Energy yield"
+      },
       "floor_temperature": {
         "name": "Floor temperature"
       },
