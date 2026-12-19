@@ -6,12 +6,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN, MANAGEMENT_MANUAL
+from .models import HomeKitConfigEntry
 
 if TYPE_CHECKING:
     from .manager import AppleHomeManager
-    from .models import HomeKitConfigEntry
 
 ISSUE_NO_LONGER_MATCHES = "no_longer_matches"
+ISSUE_NEW_BRIDGE = "new_bridge_to_pair"
 ISSUE_BRIDGE_FULL = "bridge_full"
 ISSUE_OPTION_CONFLICT = "option_conflict"
 ISSUE_NOT_CONVERTED = "not_converted"
@@ -77,6 +78,38 @@ def async_update_bridge_issues(hass: HomeAssistant, manager: AppleHomeManager) -
 
 
 @callback
+def async_create_new_bridge_issue(
+    hass: HomeAssistant, entry: HomeKitConfigEntry
+) -> None:
+    """Ask the user to pair a bridge Home Assistant added."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}",
+        # Removing the entry also removes the reminder
+        config_entry_id=entry.entry_id,
+        data={"entry_id": entry.entry_id},
+        is_fixable=True,
+        # Nothing raises it again after a restart
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=ISSUE_NEW_BRIDGE,
+        translation_placeholders={"bridge": entry.title},
+    )
+
+
+@callback
+def async_rename_new_bridge_issue(
+    hass: HomeAssistant, entry: HomeKitConfigEntry
+) -> None:
+    """Name a renamed bridge as it is now in its reminder to pair, if it has one."""
+    if ir.async_get(hass).async_get_issue(
+        DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}"
+    ):
+        async_create_new_bridge_issue(hass, entry)
+
+
+@callback
 def async_create_not_converted_issue(
     hass: HomeAssistant, entry: HomeKitConfigEntry
 ) -> None:
@@ -95,6 +128,12 @@ def async_create_not_converted_issue(
 
 
 @callback
+def async_delete_new_bridge_issue(hass: HomeAssistant, entry_id: str) -> None:
+    """Drop the reminder to pair a bridge."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry_id}")
+
+
+@callback
 def async_delete_not_converted_issue(hass: HomeAssistant, entry_id: str) -> None:
     """Drop the repair once a bridge from before moved to Apple Home."""
     ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_NOT_CONVERTED}_{entry_id}")
@@ -103,7 +142,12 @@ def async_delete_not_converted_issue(hass: HomeAssistant, entry_id: str) -> None
 @callback
 def async_delete_bridge_issues(hass: HomeAssistant, entry_id: str) -> None:
     """Drop every repair about a bridge."""
-    for issue in (ISSUE_NO_LONGER_MATCHES, ISSUE_BRIDGE_FULL, ISSUE_NOT_CONVERTED):
+    for issue in (
+        ISSUE_NO_LONGER_MATCHES,
+        ISSUE_NEW_BRIDGE,
+        ISSUE_BRIDGE_FULL,
+        ISSUE_NOT_CONVERTED,
+    ):
         ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry_id}")
 
 

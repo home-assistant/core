@@ -122,10 +122,13 @@ from .manager import (
     accessory_entity_id,
     accessory_is_pinned,
     async_pin_legacy_accessory,
+)
+from .models import (
+    HomeKitConfigEntry,
+    HomeKitEntryData,
     entry_config,
     entry_is_accessory,
 )
-from .models import HomeKitConfigEntry, HomeKitEntryData
 from .services import async_setup_services
 from .type_triggers import DeviceTriggerAccessory
 from .util import (
@@ -1181,13 +1184,12 @@ class HomeKit:
                 self._async_set_status(STATUS_STOPPED)
             await self._starting.wait()
         # One that ran by then stops as usual
-        if self.status != STATUS_RUNNING:
-            return
-        async with self._reset_lock:
-            self._async_set_status(STATUS_STOPPED)
-            _LOGGER.debug("Driver stop for %s", self._name)
-            if self.driver:
-                await self.driver.async_stop()
+        if self.status == STATUS_RUNNING:
+            async with self._reset_lock:
+                self._async_set_status(STATUS_STOPPED)
+                _LOGGER.debug("Driver stop for %s", self._name)
+                if self.driver:
+                    await self.driver.async_stop()
 
     @callback
     def _async_configure_linked_sensors(
