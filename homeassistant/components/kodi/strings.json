@@ -160,12 +160,12 @@
           "name": "Icon"
         },
         "message": {
-          "description": "The message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "title": {
-          "description": "Title of the notification.",
-          "name": "Title"
+          "description": "[%key:component::notify::services::persistent_notification::fields::title::description%]",
+          "name": "[%key:component::notify::services::persistent_notification::fields::title::name%]"
         }
       },
       "name": "Send message"

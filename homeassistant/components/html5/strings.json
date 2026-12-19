@@ -131,8 +131,8 @@
           "name": "Language"
         },
         "message": {
-          "description": "The message body of the notification.",
-          "name": "Message"
+          "description": "[%key:component::notify::services::notify::fields::message::description%]",
+          "name": "[%key:component::notify::services::notify::fields::message::name%]"
         },
         "renotify": {
           "description": "If enabled, the user will be alerted again (sound/vibration) when a notification with the same tag replaces a previous one.",
@@ -155,8 +155,8 @@
           "name": "Timestamp"
         },
         "title": {
-          "description": "Title for your notification message.",
-          "name": "Title"
+          "description": "[%key:component::notify::services::send_message::fields::title::description%]",
+          "name": "[%key:component::notify::services::send_message::fields::title::name%]"
         },
         "ttl": {
           "description": "Specifies how long the push service should retain the message if the user's browser or device is offline. After this period, the notification expires. A value of 0 means the notification is discarded immediately if the target is not connected. Defaults to 1 day.",

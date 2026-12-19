@@ -39,7 +39,7 @@
       "description": "Sets the target humidity of WeMo humidifier devices.",
       "fields": {
         "target_humidity": {
-          "description": "Target humidity.",
+          "description": "[%key:component::humidifier::services::set_humidity::fields::humidity::description%]",
           "name": "Target humidity"
         }
       },
