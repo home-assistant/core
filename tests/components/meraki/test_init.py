@@ -6,19 +6,32 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from meraki.aio import AsyncDashboardAPI
 from meraki.aio.api.networks import AsyncNetworks
 from meraki.aio.api.organizations import AsyncOrganizations
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_load_json_array_fixture
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_load_json_array_fixture,
+)
+from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 
 from homeassistant.components.meraki.const import DOMAIN
-from homeassistant.components.meraki.coordinator import MAX_PARALLEL_REQUESTS
+from homeassistant.components.meraki.coordinator import (
+    MAX_PARALLEL_REQUESTS,
+    UPDATE_INTERVAL,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from . import api_error, setup_integration
+
+PHONE = "device_tracker.pixel_9"
 
 
 async def test_load_unload(
@@ -191,3 +204,76 @@ async def test_real_client_writes_no_files(
     assert not any(Path(hass.config.config_dir).glob("meraki_api_*.log"))
     assert capsys.readouterr().out == ""
     assert logging.getLogger("meraki.aio").handlers == []
+
+
+async def _remove_device(
+    ws_client: MockHAClientWebSocket, device_id: str, config_entry_id: str
+) -> bool:
+    """Try to remove a device in the UI and return whether it worked."""
+    await ws_client.send_json_auto_id(
+        {
+            "type": "config/device_registry/remove_config_entry",
+            "config_entry_id": config_entry_id,
+            "device_id": device_id,
+        }
+    )
+    return (await ws_client.receive_json())["success"]
+
+
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+async def test_remove_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test only devices of clients that are not tracked at the moment can go."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    phone = entity_registry.async_get(PHONE)
+
+    assert not await _remove_device(
+        ws_client, phone.device_id, mock_config_entry.entry_id
+    )
+    assert entity_registry.async_get(PHONE) is not None
+
+    # After an hour without connecting, the API stops listing a client.
+    clients = await async_load_json_array_fixture(hass, "clients.json", DOMAIN)
+    mock_meraki_client.networks.getNetworkClients.return_value = clients[1:]
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert await _remove_device(ws_client, phone.device_id, mock_config_entry.entry_id)
+    assert entity_registry.async_get(PHONE) is None
+
+    # It gets a tracker again when it connects again.
+    mock_meraki_client.networks.getNetworkClients.return_value = clients
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entity_registry.async_get(PHONE) is not None
+
+
+async def test_remove_device_not_loaded(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test no device can be removed while the integration is not loaded."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:00:09")},
+    )
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+    assert not await _remove_device(ws_client, device.id, mock_config_entry.entry_id)
+    assert device_registry.async_get(device.id) is not None

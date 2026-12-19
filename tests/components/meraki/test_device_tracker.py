@@ -18,7 +18,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import device_tracker
 from homeassistant.components.device_tracker import legacy
-from homeassistant.components.meraki.const import CONF_ORGANIZATION_ID, DOMAIN
+from homeassistant.components.meraki.const import (
+    CONF_NETWORKS,
+    CONF_ORGANIZATION_ID,
+    CONF_VLANS,
+    DOMAIN,
+)
 from homeassistant.components.meraki.coordinator import UPDATE_INTERVAL
 from homeassistant.components.meraki.device_tracker import (
     CONF_SECRET,
@@ -43,6 +48,8 @@ from . import api_error, setup_integration
 from .conftest import ORGANIZATION_ID
 
 PHONE = "device_tracker.pixel_9"
+NAS = "device_tracker.nas"
+LAPTOP = "device_tracker.aa_bb_cc_00_00_03"
 
 
 async def _async_poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
@@ -379,3 +386,115 @@ async def test_client_in_several_organizations(
     assert first == PHONE
     assert second == f"{PHONE}_2"
     assert hass.states.get(second).state == STATE_HOME
+
+
+@pytest.mark.parametrize("options", [{CONF_NETWORKS: [], CONF_VLANS: ["10"]}])
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_meraki_client")
+async def test_vlan_filter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test only clients in the chosen VLANs get a tracker."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(PHONE).state == STATE_HOME
+    assert entity_registry.async_get(NAS) is None
+
+
+@pytest.mark.parametrize(
+    ("vlan", "options", "tracked"),
+    [
+        (10, {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, True),
+        (None, {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, False),
+        ("", {CONF_NETWORKS: [], CONF_VLANS: ["10"]}, False),
+        (None, {CONF_NETWORKS: [], CONF_VLANS: []}, True),
+        ("", {CONF_NETWORKS: [], CONF_VLANS: []}, True),
+    ],
+    ids=["number", "null", "empty", "null_unfiltered", "empty_unfiltered"],
+)
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_vlan_filter_values(
+    hass: HomeAssistant,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    vlan: int | str | None,
+    tracked: bool,
+) -> None:
+    """Test VLANs reported as numbers match, and clients without one only unfiltered."""
+    clients = await async_load_json_array_fixture(hass, "clients.json", DOMAIN)
+    clients[0]["vlan"] = vlan
+    mock_meraki_client.networks.getNetworkClients.return_value = clients
+    await setup_integration(hass, mock_config_entry)
+
+    assert (entity_registry.async_get(PHONE) is not None) is tracked
+
+
+@pytest.mark.parametrize("options", [{CONF_NETWORKS: ["L_111"], CONF_VLANS: []}])
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_network_filter(
+    hass: HomeAssistant,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test only clients in the chosen networks get a tracker."""
+    networks = await async_load_json_array_fixture(hass, "networks.json", DOMAIN)
+    networks.append({**networks[0], "id": "L_333", "name": "Office"})
+    mock_meraki_client.organizations.getOrganizationNetworks.return_value = networks
+    clients = await async_load_json_array_fixture(hass, "clients.json", DOMAIN)
+    tablet = {**clients[0], "mac": "aa:bb:cc:00:00:04", "description": "Tablet"}
+    mock_meraki_client.networks.getNetworkClients.side_effect = [clients, [tablet]]
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(PHONE).state == STATE_HOME
+    assert entity_registry.async_get("device_tracker.tablet") is None
+
+
+@pytest.mark.freeze_time("2026-10-20 21:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_filter_removes_trackers(
+    hass: HomeAssistant,
+    mock_meraki_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test trackers of clients outside the filter go with their devices."""
+    await setup_integration(hass, mock_config_entry)
+    nas_device = entity_registry.async_get(NAS).device_id
+    # A tracker added to another integration's device leaves that device alone.
+    other_entry = MockConfigEntry(domain="other")
+    other_entry.add_to_hass(hass)
+    other_device = device_registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:00:00:03")},
+    )
+    entity_registry.async_update_entity(LAPTOP, device_id=other_device.id)
+    # The phone is not listed at the moment, so its VLAN is unknown.
+    clients = await async_load_json_array_fixture(hass, "clients.json", DOMAIN)
+    clients[2]["vlan"] = "30"
+    mock_meraki_client.networks.getNetworkClients.return_value = clients[1:]
+
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_NETWORKS: [], CONF_VLANS: ["10"]}
+    )
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(NAS) is None
+    assert device_registry.async_get(nas_device) is None
+    assert entity_registry.async_get(LAPTOP) is None
+    assert device_registry.async_get(other_device.id) is not None
+    assert hass.states.get(PHONE).state == STATE_NOT_HOME
+
+    # A client that shows up in another VLAN later loses its tracker then.
+    clients[0]["vlan"] = "20"
+    mock_meraki_client.networks.getNetworkClients.return_value = clients
+    await _async_poll(hass, freezer)
+    assert entity_registry.async_get(PHONE) is None
+    assert hass.states.get(PHONE) is None
