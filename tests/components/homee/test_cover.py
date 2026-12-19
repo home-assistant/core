@@ -95,9 +95,7 @@ async def test_device_class_for_profile(
 
     state = hass.states.get("cover.no_position")
     assert state is not None
-    assert state.attributes.get("device_class") == (
-        device_class.value if device_class is not None else None
-    )
+    assert state.attributes.get("device_class") == device_class
 
 
 async def test_unknown_profile_is_not_added(
@@ -186,13 +184,32 @@ async def test_open_close_reverse_cover(
         assert f"{enum_value}" in ("0", "1")
 
 
+@pytest.mark.parametrize(
+    ("profile", "expected_positions"),
+    [
+        pytest.param(
+            NodeProfile.SHUTTER_POSITION_SWITCH,
+            [0, 100, 50],
+            id="shutter",
+        ),
+        pytest.param(
+            NodeProfile.WINDOW_MOTOR_SWITCH,
+            [100, 0, 50],
+            id="window",
+        ),
+    ],
+)
 async def test_set_cover_position(
     hass: HomeAssistant,
     mock_homee: MagicMock,
     mock_config_entry: MockConfigEntry,
+    profile: NodeProfile,
+    expected_positions: list[int],
 ) -> None:
     """Test setting the cover position."""
-    mock_homee.nodes = [build_mock_node("cover_with_position_slats.json")]
+    cover = build_mock_node("cover_with_position_slats.json")
+    cover.profile = profile
+    mock_homee.nodes = [cover]
     mock_homee.get_node_by_id.return_value = mock_homee.nodes[0]
 
     await setup_integration(hass, mock_config_entry)
@@ -226,9 +243,9 @@ async def test_set_cover_position(
     )
 
     calls = mock_homee.set_value.call_args_list
-    positions = [0, 100, 50]
-    for call in calls:
-        assert call[0] == (3, 2, positions.pop(0))
+    assert [call[0] for call in calls] == [
+        (3, 2, position) for position in expected_positions
+    ]
 
 
 async def test_close_open_slats(
