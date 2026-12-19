@@ -1,6 +1,9 @@
 """The Smappee integration."""
 # pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
+import asyncio
+import logging
+
 import probatio
 from pysmappee import Smappee, helper, mqtt
 from pysmappee.api import SmappeeLocalApi
@@ -13,6 +16,7 @@ from homeassistant.const import (
     CONF_PLATFORM,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import Throttle
@@ -20,12 +24,15 @@ from homeassistant.util import Throttle
 from . import api, config_flow
 from .const import (
     AUTHORIZE_URL,
+    CLOUD_TIMEOUT,
     CONF_SERIALNUMBER,
     DOMAIN,
     MIN_TIME_BETWEEN_UPDATES,
     PLATFORMS,
     TOKEN_URL,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 type SmappeeConfigEntry = ConfigEntry[SmappeeBase]
 
@@ -109,7 +116,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
         smappee_api = api.ConfigEntrySmappeeApi(hass, entry, session)
 
         smappee = Smappee(api=smappee_api)
-        await hass.async_add_executor_job(smappee.load_service_locations)
+        try:
+            async with asyncio.timeout(CLOUD_TIMEOUT):
+                await hass.async_add_executor_job(smappee.load_service_locations)
+        except TimeoutError as err:
+            raise ConfigEntryNotReady(
+                "Timeout while loading the Smappee service locations"
+            ) from err
 
     entry.runtime_data = SmappeeBase(hass, smappee)
 
@@ -132,6 +145,14 @@ class SmappeeBase:
     @Throttle(MIN_TIME_BETWEEN_UPDATES)
     async def async_update(self) -> None:
         """Update all Smappee trends and appliance states."""
-        await self.hass.async_add_executor_job(
-            self.smappee.update_trends_and_appliance_states
-        )
+        try:
+            async with asyncio.timeout(CLOUD_TIMEOUT):
+                await self.hass.async_add_executor_job(
+                    self.smappee.update_trends_and_appliance_states
+                )
+        except TimeoutError:
+            # Without a timeout a request that never returns blocks every
+            # following poll of the platform, so the entities stop updating.
+            _LOGGER.warning(
+                "Timeout while updating Smappee data, retrying on next update"
+            )
