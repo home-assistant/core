@@ -1,6 +1,6 @@
 """Test for the switchbot_cloud binary sensors."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import async_load_json_array_fixture, snapshot_platform
@@ -77,6 +77,41 @@ async def test_motion_sensor_light_off_when_dim(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.states.get("binary_sensor.test_device_name_1_motion").state == "off"
     assert hass.states.get("binary_sensor.test_device_name_1_light").state == "off"
+
+
+@pytest.mark.parametrize(
+    "device_type",
+    ["Motion Sensor", "Contact Sensor", "Home Climate Panel"],
+)
+async def test_light_sensor_unknown_without_brightness(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    device_type: str,
+) -> None:
+    """Test the shared light sensor is unknown when brightness is missing."""
+    mock_list_devices.return_value = [
+        Device(
+            version="V1.0",
+            deviceId="test-device-id-1",
+            deviceName="test-device-name-1",
+            deviceType=device_type,
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.return_value = {
+        "deviceId": "test-device-id-1",
+        "moveDetected": False,
+    }
+
+    with patch(
+        "homeassistant.components.switchbot_cloud.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        entry = await configure_integration(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("binary_sensor.test_device_name_1_light").state == "unknown"
 
 
 @pytest.mark.parametrize(
