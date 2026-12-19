@@ -480,6 +480,25 @@ async def test_link_one_credential_of_an_unconfigured_provider(
     assert user.credentials == [first]
 
 
+async def test_link_credentials_to_a_removed_user(mock_hass: HomeAssistant) -> None:
+    """Test credentials can't be linked to a user that was removed meanwhile."""
+    manager = await auth.auth_manager_from_config(
+        mock_hass, [{"type": "insecure_example", "users": []}], []
+    )
+    provider = manager.get_auth_provider("insecure_example", None)
+    assert provider is not None
+    # The first user is the owner, who can't be removed.
+    await manager.async_create_user("Owner")
+    user = await manager.async_create_user("Alice")
+    await manager.async_remove_user(user)
+
+    with pytest.raises(auth.CredentialsLinkError, match="removed user"):
+        await manager.async_link_user(
+            user, provider.async_create_credentials({"username": "alice"})
+        )
+    assert user.credentials == []
+
+
 async def test_link_credentials_to_a_system_generated_user(
     mock_hass: HomeAssistant,
 ) -> None:

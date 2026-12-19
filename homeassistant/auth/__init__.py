@@ -367,6 +367,9 @@ class AuthManager:
             raise CredentialsLinkError(
                 "Unable to link credentials to a system generated user"
             )
+        # A user removed meanwhile would keep the credentials only in memory.
+        if await self.async_get_user(user.id) is not user:
+            raise CredentialsLinkError("Unable to link credentials to a removed user")
         # Credentials of a provider that isn't set up are held to the limit.
         provider = self._async_get_auth_provider(credentials)
         if (provider is None or not provider.support_multiple_credentials) and any(
