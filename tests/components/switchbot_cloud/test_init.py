@@ -298,6 +298,140 @@ async def test_posting_to_webhook(
     mock_setup_webhook.assert_called_once()
 
 
+async def test_motion_sensor_webhook_uses_status_brightness(
+    hass: HomeAssistant,
+    mock_list_devices,
+    mock_get_status,
+    mock_get_webook_configuration,
+    mock_delete_webhook,
+    mock_setup_webhook,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test Motion Sensor webhook uses brightness from the status API."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.side_effect = [
+        {"brightness": "dim", "moveDetected": False, "deviceId": "motion-sensor-1"},
+        {"brightness": "dim", "moveDetected": True, "deviceId": "motion-sensor-1"},
+        {"brightness": "dim", "moveDetected": False, "deviceId": "motion-sensor-1"},
+        {"brightness": "bright", "moveDetected": True, "deviceId": "motion-sensor-1"},
+    ]
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "off"
+    assert mock_get_status.call_count == 1
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+
+    # The webhook reports motion and a stale "bright" brightness.
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "bright",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456789,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "on"
+    assert hass.states.get(light_entity_id).state == "off"
+    assert mock_get_status.call_count == 2
+
+    # Repeated DETECTED webhook does not fetch status again and keeps the
+    # brightness reported by the status API.
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "bright",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456790,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(light_entity_id).state == "off"
+    assert mock_get_status.call_count == 2
+
+    # On motion cleared, the status is refreshed again.
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "bright",
+                "detectionState": "NOT_DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456820,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "off"
+    assert mock_get_status.call_count == 3
+
+    # A bright status is reflected when motion is detected again.
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "dim",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456850,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "on"
+    assert hass.states.get(light_entity_id).state == "on"
+    assert mock_get_status.call_count == 4
+
+
 async def test_polling_is_only_disabled_after_webhook_delivery(
     hass: HomeAssistant,
     mock_list_devices,

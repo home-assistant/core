@@ -34,6 +34,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
     _device_id: str
     _manageable_by_webhook: bool
     _webhooks_connected: bool = False
+    _last_brightness: str | None = None
 
     def __init__(
         self,
@@ -69,6 +70,25 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         """Return update_by_webhook value."""
         return self._manageable_by_webhook
 
+    @property
+    def last_brightness(self) -> str | None:
+        """Return the last brightness reported by the status API."""
+        return self._last_brightness
+
+    def _update_last_brightness(self, status: Status) -> None:
+        """Update the cached brightness from a status response."""
+        if status and (brightness := status.get("brightness")) is not None:
+            self._last_brightness = brightness
+
+    async def async_fetch_status(self) -> Status:
+        """Fetch the current device status without updating the coordinator."""
+        if not self._should_poll:
+            return None
+        async with timeout(10):
+            status = await self._api.get_status(self._device_id)
+        self._update_last_brightness(status)
+        return status
+
     @override
     async def _async_update_data(self) -> Status:
         """Fetch data from API endpoint."""
@@ -78,6 +98,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             _LOGGER.debug("Refreshing %s", self._device_id)
             async with timeout(10):
                 status: Status = await self._api.get_status(self._device_id)
+                self._update_last_brightness(status)
                 _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
                 return status
         except SwitchBotAuthenticationError as err:
