@@ -54,9 +54,9 @@ async def test_unsupported_device_type(
 
 async def test_motion_sensor_light_off_when_dim(
     hass: HomeAssistant,
-    mock_list_devices,
-    mock_get_status,
-    mock_setup_webhook,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_setup_webhook: AsyncMock,
 ) -> None:
     """Test the Motion Sensor light binary sensor is off when brightness is dim."""
     mock_list_devices.return_value = [
