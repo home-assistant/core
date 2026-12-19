@@ -816,6 +816,9 @@
       }
     },
     "switch": {
+      "extended_heating": {
+        "name": "Extended heating"
+      },
       "quickmode_comfort": {
         "name": "Intensive"
       },
@@ -892,6 +895,9 @@
     },
     "schedule_too_many_slots": {
       "message": "This device allows at most {max_entries} slots per day, but {day} has more"
+    },
+    "switch_not_changed": {
+      "message": "Unable to change {entity}, the ViCare device did not accept the command"
     }
   },
   "issues": {
