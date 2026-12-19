@@ -1863,7 +1863,7 @@ async def test_group_address_usage_includes_exposes(
     )
     await _create_switch(hass, hass_admin_user, "A", "2/2/2")
 
-    result = await _call_api(hass, hass_admin_user, "list_group_address_usage", {})
+    result = await _call_api(hass, hass_admin_user, "knx__list_group_address_usage", {})
     assert [
         (ga["address"], ga["name"], ga["entities"], ga["exposes"])
         for ga in result["group_addresses"]
@@ -1894,7 +1894,7 @@ async def test_group_address_usage_includes_exposes(
     ]
 
     result = await _call_api(
-        hass, hass_admin_user, "list_group_addresses", {"text": "1/0/0"}
+        hass, hass_admin_user, "knx__list_group_addresses", {"text": "1/0/0"}
     )
     assert [
         (ga["address"], ga["entity_ids"], ga["exposed_entity_ids"])
@@ -1902,7 +1902,7 @@ async def test_group_address_usage_includes_exposes(
     ] == [("1/0/0", [], ["cover.test", "sensor.yaml_only"])]
 
     result = await _call_api(
-        hass, hass_admin_user, "describe_group_address", {"address": "1/0/0"}
+        hass, hass_admin_user, "knx__describe_group_address", {"address": "1/0/0"}
     )
     assert result["group_address"]["exposed_entity_ids"] == [
         "cover.test",
