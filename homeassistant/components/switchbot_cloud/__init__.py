@@ -498,21 +498,13 @@ def _create_handle_webhook(
             context = (coordinator.data or {}) | context
         if context["deviceType"] == "WoPresence":
             # The Motion Sensor webhook may carry a stale brightness value.
-            # Refresh the status from the API so the ambient light entity
-            # reflects the current reading.
-            try:
-                await coordinator.async_fetch_status()
-            except (
-                SwitchBotAuthenticationError,
-                SwitchBotConnectionError,
-                SwitchBotDeviceOfflineError,
-                TimeoutError,
-            ) as err:
-                _LOGGER.debug(
-                    "Could not refresh Motion Sensor status after webhook: %s", err
-                )
+            # Publish motion immediately with the cached status brightness,
+            # then refresh the brightness from the status API.
             if coordinator.last_brightness is not None:
                 context = context | {"brightness": coordinator.last_brightness}
+            coordinator.async_set_updated_data(context)
+            await coordinator.async_refresh_motion_brightness(context)
+            return
         coordinator.async_set_updated_data(context)
 
     return _internal_handle_webhook

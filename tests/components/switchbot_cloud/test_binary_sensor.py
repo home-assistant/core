@@ -47,6 +47,38 @@ async def test_unsupported_device_type(
     assert len([e for e in entities if e.domain == "binary_sensor"]) == 0
 
 
+async def test_motion_sensor_light_off_when_dim(
+    hass: HomeAssistant,
+    mock_list_devices,
+    mock_get_status,
+    mock_setup_webhook,
+) -> None:
+    """Test the Motion Sensor light binary sensor is off when brightness is dim."""
+    mock_list_devices.return_value = [
+        Device(
+            version="V1.0",
+            deviceId="test-device-id-1",
+            deviceName="test-device-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.return_value = {
+        "brightness": "dim",
+        "deviceId": "test-device-id-1",
+        "moveDetected": False,
+    }
+
+    with patch(
+        "homeassistant.components.switchbot_cloud.PLATFORMS", [Platform.BINARY_SENSOR]
+    ):
+        entry = await configure_integration(hass)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.states.get("binary_sensor.test_device_name_1_motion").state == "off"
+    assert hass.states.get("binary_sensor.test_device_name_1_light").state == "off"
+
+
 @pytest.mark.parametrize(
     "device_model",
     list(BINARY_SENSOR_DESCRIPTIONS_BY_DEVICE_TYPES),
