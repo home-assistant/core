@@ -208,7 +208,7 @@ async def test_esphome_device_service_calls_not_allowed(
     )
     await hass.async_block_till_done()
     assert len(mock_esphome_test) == 0
-    issue_id = "service_calls_not_enabled-11:22:33:44:55:aa"
+    issue_id = f"service_calls_not_enabled-{device.entry.entry_id}"
     issue = issue_registry.async_get_issue("esphome", issue_id)
     assert issue is not None
     assert issue.config_entry_id == device.entry.entry_id
@@ -795,7 +795,7 @@ async def test_esphome_device_service_calls_allowed(
     )
     await hass.async_block_till_done()
     issue = issue_registry.async_get_issue(
-        "esphome", "service_calls_not_enabled-11:22:33:44:55:aa"
+        "esphome", f"service_calls_not_enabled-{device.entry.entry_id}"
     )
     assert issue is None
     assert len(mock_calls) == 1
@@ -1263,7 +1263,7 @@ async def test_esphome_device_with_old_bluetooth(
         device_info={"bluetooth_proxy_feature_flags": 1, "esphome_version": "2023.3.0"},
     )
     await hass.async_block_till_done()
-    issue_id = "ble_firmware_outdated-11:22:33:44:55:AA"
+    issue_id = f"ble_firmware_outdated-{device.entry.entry_id}"
     issue = issue_registry.async_get_issue("esphome", issue_id)
     assert (
         issue.learn_more_url
@@ -1298,13 +1298,8 @@ async def test_esphome_device_with_password(
         entry=entry,
     )
     await hass.async_block_till_done()
-    issue_id = "api_password_deprecated-11:22:33:44:55:AA"
-    issue = issue_registry.async_get_issue(
-        # This issue uses the ESPHome mac address which
-        # is always UPPER case
-        "esphome",
-        issue_id,
-    )
+    issue_id = f"api_password_deprecated-{entry.entry_id}"
+    issue = issue_registry.async_get_issue("esphome", issue_id)
     assert issue is not None
     assert issue.config_entry_id == entry.entry_id
 
@@ -1320,7 +1315,7 @@ async def test_esphome_device_with_current_bluetooth(
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test a device with recent bluetooth does not create an issue."""
-    await mock_esphome_device(
+    device = await mock_esphome_device(
         mock_client=mock_client,
         device_info={
             "bluetooth_proxy_feature_flags": 1,
@@ -1329,13 +1324,127 @@ async def test_esphome_device_with_current_bluetooth(
     )
     await hass.async_block_till_done()
     assert (
-        # This issue uses the ESPHome device info mac address which
-        # is always UPPER case
         issue_registry.async_get_issue(
-            "esphome", "ble_firmware_outdated-11:22:33:44:55:AA"
+            "esphome", f"ble_firmware_outdated-{device.entry.entry_id}"
         )
         is None
     )
+
+
+_LEGACY_MAC_ISSUES = pytest.mark.parametrize(
+    ("legacy_issue_id", "translation_key", "translation_placeholders"),
+    [
+        pytest.param(
+            "ble_firmware_outdated-11:22:33:44:55:AA",
+            "ble_firmware_outdated",
+            {"name": "test", "version": STABLE_BLE_VERSION_STR},
+            id="ble_firmware_outdated",
+        ),
+        pytest.param(
+            "api_password_deprecated-11:22:33:44:55:AA",
+            "api_password_deprecated",
+            {"name": "test"},
+            id="api_password_deprecated",
+        ),
+        pytest.param(
+            "service_calls_not_enabled-11:22:33:44:55:aa",
+            "service_calls_not_allowed",
+            {"name": "test"},
+            id="service_calls_not_enabled",
+        ),
+    ],
+)
+_LEGACY_ISSUE_DISMISSED = pytest.mark.parametrize(
+    "dismissed",
+    [pytest.param(False, id="active"), pytest.param(True, id="dismissed")],
+)
+
+
+def _create_legacy_mac_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    entry: MockConfigEntry,
+    legacy_issue_id: str,
+    translation_key: str,
+    translation_placeholders: dict[str, str],
+    dismissed: bool,
+) -> None:
+    """Create an issue as older versions did, keyed by the MAC address."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        legacy_issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=translation_key,
+        translation_placeholders=translation_placeholders,
+        config_entry_id=entry.entry_id,
+    )
+    issue_registry.async_ignore(DOMAIN, legacy_issue_id, dismissed)
+
+
+@_LEGACY_MAC_ISSUES
+@_LEGACY_ISSUE_DISMISSED
+async def test_legacy_mac_issue_removed_on_connect(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    issue_registry: ir.IssueRegistry,
+    legacy_issue_id: str,
+    translation_key: str,
+    translation_placeholders: dict[str, str],
+    dismissed: bool,
+) -> None:
+    """Test an issue keyed by the MAC address is removed when the device connects."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="11:22:33:44:55:aa",
+        data={CONF_HOST: "test.local", CONF_PORT: 6053, CONF_PASSWORD: ""},
+    )
+    entry.add_to_hass(hass)
+    _create_legacy_mac_issue(
+        hass,
+        issue_registry,
+        entry,
+        legacy_issue_id,
+        translation_key,
+        translation_placeholders,
+        dismissed,
+    )
+
+    await mock_esphome_device(mock_client=mock_client, entry=entry)
+    await hass.async_block_till_done()
+
+    assert issue_registry.async_get_issue(DOMAIN, legacy_issue_id) is None
+
+
+@_LEGACY_MAC_ISSUES
+@_LEGACY_ISSUE_DISMISSED
+async def test_legacy_mac_issue_removed_while_offline(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    legacy_issue_id: str,
+    translation_key: str,
+    translation_placeholders: dict[str, str],
+    dismissed: bool,
+) -> None:
+    """Test an issue keyed by the MAC address is removed before the device connects."""
+    entry = _seed_deep_sleep_storage(hass, hass_storage)
+    _create_legacy_mac_issue(
+        hass,
+        issue_registry,
+        entry,
+        legacy_issue_id,
+        translation_key,
+        translation_placeholders,
+        dismissed,
+    )
+
+    await _async_setup_without_connecting(hass, mock_client, entry)
+
+    assert issue_registry.async_get_issue(DOMAIN, legacy_issue_id) is None
 
 
 @pytest.mark.usefixtures("mock_zeroconf")
