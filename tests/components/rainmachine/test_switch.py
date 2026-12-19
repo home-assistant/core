@@ -1,14 +1,20 @@
 """Test RainMachine switches."""
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
+from regenmaschine.errors import UnknownAPICallError
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -34,15 +40,69 @@ async def test_switches(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
+async def _setup_switches(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Set up RainMachine switches."""
+    with patch(
+        "homeassistant.components.rainmachine.PLATFORMS",
+        [Platform.SWITCH],
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_unsupported_queue(
+    hass: HomeAssistant, config_entry: MockConfigEntry, controller: AsyncMock
+) -> None:
+    """Use the zone state when the controller has no watering queue."""
+    controller.watering.queue.side_effect = UnknownAPICallError
+    await _setup_switches(hass, config_entry)
+    assert hass.states.get(ZONE).state == STATE_OFF
+
+
+@pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
+async def test_watering_queue(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Update zone switches when the watering queue recovers."""
+    controller.watering.queue.side_effect = [
+        TimeoutError(),
+        [
+            {"zid": 1, "running": True, "remaining": 30, "pid": 3},
+            {"zid": 2, "running": False, "remaining": -1},
+            {"zid": 2, "running": False, "machineDuration": 120},
+        ],
+    ]
+    await _setup_switches(hass, config_entry)
+    assert hass.states.get(ZONE).state == STATE_OFF
+
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    running = hass.states.get(ZONE)
+    assert running.state == STATE_ON
+    assert running.attributes["program_id"] == 3
+    assert running.attributes["status"] == "Running"
+    assert running.attributes["remaining"] == 30
+    assert running.attributes["queue_position"] == 1
+    queued = hass.states.get(PROGRAM_ZONE)
+    assert queued.attributes["status"] == "Queued"
+    assert queued.attributes["remaining"] == 120
+    assert queued.attributes["queue_position"] == 3
+
+
 @pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("program_queue", "program_zone_state", "completion"),
+    ("program_queue", "program_zone_state"),
     [
-        pytest.param([], STATE_OFF, STATE_UNKNOWN, id="manual_only"),
+        pytest.param([], STATE_OFF, id="manual_only"),
         pytest.param(
             [{"zid": 2, "pid": 1, "manual": False, "running": True, "remaining": 30}],
             STATE_ON,
-            "2026-01-01T00:00:30+00:00",
             id="program_running",
         ),
     ],
@@ -51,13 +111,10 @@ async def test_cancel_queued_zone(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     controller: AsyncMock,
-    freezer: FrozenDateTimeFactory,
     program_queue: list[dict[str, int | bool]],
     program_zone_state: str,
-    completion: str,
 ) -> None:
     """A cancelled manual run overrides a stale queued zone state."""
-    freezer.move_to("2026-01-01T00:00:00+00:00")
     zones = controller.zones.all.return_value
     controller.zones.all.return_value = {**zones, 1: {**zones[1], "state": 2}}
     manual = {
@@ -71,12 +128,7 @@ async def test_cancel_queued_zone(
         *program_queue,
         {**manual, "machineDuration": 90},
     ]
-    with patch(
-        "homeassistant.components.rainmachine.PLATFORMS",
-        [Platform.SENSOR, Platform.SWITCH],
-    ):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+    await _setup_switches(hass, config_entry)
     assert hass.states.get(ZONE).state == STATE_ON
     assert hass.states.get(ZONE).attributes["manual"] is True
     assert hass.states.get(PROGRAM_ZONE).state == program_zone_state
@@ -102,7 +154,3 @@ async def test_cancel_queued_zone(
     assert zone.attributes["machine_duration"] is None
     assert zone.attributes["manual"] is None
     assert hass.states.get(PROGRAM_ZONE).state == program_zone_state
-    assert (
-        hass.states.get("sensor.12345_watering_queue_completion_time").state
-        == completion
-    )

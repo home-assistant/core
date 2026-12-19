@@ -1,9 +1,10 @@
 """Test RainMachine sensors."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -13,19 +14,12 @@ from pytest_homeassistant.common import (
 from regenmaschine.errors import RainMachineError, UnknownAPICallError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import (
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNAVAILABLE,
-    STATE_UNKNOWN,
-    Platform,
-)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 COMPLETION = "sensor.12345_watering_queue_completion_time"
-ZONE = "switch.12345_landscaping"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -71,10 +65,10 @@ async def test_device_info_hw_version_is_string(
 
 
 async def _setup_queue(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
-    """Set up the platforms that consume the watering queue."""
+    """Set up the watering queue sensor."""
     with patch(
         "homeassistant.components.rainmachine.PLATFORMS",
-        [Platform.SENSOR, Platform.SWITCH],
+        [Platform.SENSOR],
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
@@ -82,32 +76,24 @@ async def _setup_queue(hass: HomeAssistant, config_entry: MockConfigEntry) -> No
 
 @pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
 async def test_watering_queue(
-    hass: HomeAssistant, config_entry: MockConfigEntry, controller: AsyncMock
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test completion time and zone attributes for running and queued zones."""
+    """Test completion time for running and queued zones."""
+    freezer.move_to("2026-01-01T00:00:00+00:00")
     controller.watering.queue.return_value = [
         {"zid": 1, "running": True, "remaining": 30, "machineDuration": 90},
         {"zid": 2, "running": False, "remaining": -1},
         {"zid": 2, "running": False},
         {"zid": 2, "running": False, "remaining": 0, "machineDuration": 120},
     ]
-    with patch(
-        "homeassistant.components.rainmachine.sensor.utcnow",
-        return_value=datetime(2026, 1, 1, tzinfo=UTC),
-    ):
-        await _setup_queue(hass, config_entry)
+    await _setup_queue(hass, config_entry)
 
     completion = hass.states.get(COMPLETION)
     assert completion.state == "2026-01-01T00:02:30+00:00"
     assert [entry["zone_id"] for entry in completion.attributes["queue"]] == [1, 2]
-    running = hass.states.get(ZONE)
-    assert running.attributes["status"] == "Running"
-    assert running.attributes["remaining"] == 30
-    assert running.attributes["queue_position"] == 1
-    queued = hass.states.get("switch.12345_flower_box")
-    assert queued.attributes["status"] == "Queued"
-    assert queued.attributes["remaining"] == 120
-    assert queued.attributes["queue_position"] == 4
 
 
 @pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
@@ -118,7 +104,6 @@ async def test_unsupported_queue(
     controller.watering.queue.side_effect = UnknownAPICallError
     await _setup_queue(hass, config_entry)
     assert hass.states.get(COMPLETION) is None
-    assert hass.states.get(ZONE).state == STATE_OFF
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
     await hass.async_block_till_done()
@@ -134,31 +119,30 @@ async def test_queue_recovery(
     controller: AsyncMock,
     error: type[Exception],
 ) -> None:
-    """Retry transient failures and update switches when only the queue changes."""
+    """Restore the completion sensor after a transient queue failure."""
     controller.watering.queue.side_effect = [
         error(),
         [{"zid": 1, "running": True, "remaining": 30, "pid": 3}],
     ]
     await _setup_queue(hass, config_entry)
     assert hass.states.get(COMPLETION).state == STATE_UNAVAILABLE
-    assert hass.states.get(ZONE).state == STATE_OFF
 
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=16))
     await hass.async_block_till_done()
     assert hass.states.get(COMPLETION).attributes["queue"] == [
         {"zone_id": 1, "program_id": 3, "running": True, "remaining": 30}
     ]
-    zone = hass.states.get(ZONE)
-    assert zone.state == STATE_ON
-    assert zone.attributes["program_id"] == 3
-    assert zone.attributes["remaining"] == 30
 
 
 @pytest.mark.usefixtures("patch_rainmachine", "entity_registry_enabled_by_default")
 async def test_stopped_queue_entries(
-    hass: HomeAssistant, config_entry: MockConfigEntry, controller: AsyncMock
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Exclude cancelled runs even when the controller retains their user duration."""
+    freezer.move_to("2026-01-01T00:00:00+00:00")
     stopped = {
         "zid": 1,
         "running": False,
@@ -168,11 +152,13 @@ async def test_stopped_queue_entries(
     }
     controller.watering.queue.return_value = [
         stopped,
-        {"zid": 2, "running": False, "remaining": 0, "machineDuration": 120},
+        {"zid": 2, "pid": 1, "running": True, "remaining": 30},
     ]
     await _setup_queue(hass, config_entry)
-    assert hass.states.get(COMPLETION).attributes["queue"] == [
-        {"zone_id": 2, "program_id": None, "running": False, "remaining": 120}
+    completion = hass.states.get(COMPLETION)
+    assert completion.state == "2026-01-01T00:00:30+00:00"
+    assert completion.attributes["queue"] == [
+        {"zone_id": 2, "program_id": 1, "running": True, "remaining": 30}
     ]
 
     controller.watering.queue.return_value = [stopped]
