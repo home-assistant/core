@@ -11,6 +11,7 @@ CONF_STT_CUSTOM_PROMPT_KEYWORDS = "custom_prompt_keywords"
 CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
 CONF_TTS_VOICE = "voice"
+CONF_REASONING_EFFORT = "reasoning_effort"
 CONF_WEB_SEARCH = "web_search"
 
 # LiteLLM proxies may run without authentication. The OpenAI client requires a

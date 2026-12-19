@@ -74,12 +74,14 @@
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
             "model": "[%key:common::generic::model%]",
             "prompt": "[%key:common::config_flow::data::prompt%]",
+            "reasoning_effort": "Reasoning effort",
             "web_search": "Web search"
           },
           "data_description": {
             "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
             "model": "The model to use for the conversation agent",
             "prompt": "Instruct how the LLM should respond. This can be a template.",
+            "reasoning_effort": "How much the model reasons before it answers. Select Proxy default to let the proxy choose.",
             "web_search": "Let the model search the web. The LiteLLM proxy runs the search server-side, so it needs a search tool configured and the `websearch_interception` callback enabled."
           },
           "description": "Configure the conversation agent"
@@ -140,6 +142,18 @@
           },
           "description": "Select the text-to-speech model and voice. LiteLLM does not report language capabilities for individual backend models."
         }
+      }
+    }
+  },
+  "selector": {
+    "reasoning_effort": {
+      "options": {
+        "high": "[%key:common::state::high%]",
+        "low": "[%key:common::state::low%]",
+        "medium": "[%key:common::state::medium%]",
+        "minimal": "Minimal",
+        "none": "None",
+        "unset": "Proxy default"
       }
     }
   }
