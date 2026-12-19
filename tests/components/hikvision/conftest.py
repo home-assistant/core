@@ -24,6 +24,10 @@ TEST_USERNAME = "admin"
 TEST_PASSWORD = "password123"
 TEST_DEVICE_ID = "DS-2CD2142FWD-I20170101AAAA"
 TEST_DEVICE_NAME = "Front Camera"
+TEST_DEVICE_MODEL = "DS-2CD2142FWD-I"
+TEST_DEVICE_SERIAL_NUMBER = "DS-2CD2142FWD-I0123456789"
+TEST_DEVICE_MAC_ADDRESS = "AA:BB:CC:DD:EE:FF"
+TEST_DEVICE_FIRMWARE_VERSION = "V5.7.12"
 
 
 @pytest.fixture
@@ -113,6 +117,14 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         camera.get_id = TEST_DEVICE_ID
         camera.get_name = TEST_DEVICE_NAME
         camera.get_type = "Camera"
+        camera.device_model = TEST_DEVICE_MODEL
+        camera.firmware_version = TEST_DEVICE_FIRMWARE_VERSION
+        camera.get_device_info.return_value = {
+            "model": TEST_DEVICE_MODEL,
+            "serialNumber": TEST_DEVICE_SERIAL_NUMBER,
+            "macAddress": TEST_DEVICE_MAC_ADDRESS,
+            "firmwareVersion": TEST_DEVICE_FIRMWARE_VERSION,
+        }
         camera.current_event_states = {
             "Motion": [(True, 1)],
             "Line Crossing": [(False, 1)],
