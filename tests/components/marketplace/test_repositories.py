@@ -4367,6 +4367,28 @@ async def test_update_of_an_unchanged_repository_is_not_an_update(
     readme.assert_not_called()
 
 
+async def test_update_counts_its_readme_write(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a refresh that reads the README counts the write."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.repository_object = None
+    repository.tree = []
+    writes = repository.readme_writes
+
+    with (
+        patch.object(repository, "common_update_data", return_value=True),
+        patch.object(
+            repository, "async_get_readme_contents", return_value="The README"
+        ),
+    ):
+        assert await repository.common_update() is True
+
+    assert repository.additional_info == "The README"
+    assert repository.readme_writes == writes + 1
+
+
 async def test_registration_of_an_unchanged_repository(
     marketplace: MarketplaceManager,
 ) -> None:

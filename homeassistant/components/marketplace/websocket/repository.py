@@ -112,15 +112,14 @@ async def marketplace_repository_info(
                     refreshed = False
                 except MarketplaceError as exception:
                     repository.logger.error("%s %s", repository.string, exception)
-                # A refresh that stopped without the tree did not read it. Read
-                # before the page counts as refreshed, or a visit that waited
-                # would show no README. Installs need not wait for it, but one
-                # that ends meanwhile makes it the README of the old version.
-                cleared = repository.readme_cleared
+                # Read outside the filesystem lock, so an install or refresh
+                # can replace the cached README meanwhile. Keep it only if
+                # none did, the next visit reads the current one otherwise.
+                writes = repository.readme_writes
                 readme = repository.additional_info or (
                     await repository.async_get_readme_contents()
                 )
-                if repository.readme_cleared == cleared:
+                if repository.readme_writes == writes:
                     repository.additional_info = readme
                     repository.updated_info = refreshed
 

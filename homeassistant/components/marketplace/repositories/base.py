@@ -533,8 +533,8 @@ class Repository:
         self.updated_info = False
         # One page refresh at a time, without holding up installs for the README
         self.info_lock = asyncio.Lock()
-        # Counts the README cache clears, a README read across one is stale
-        self.readme_cleared = 0
+        # Counts the README cache writes, a README read across one is stale
+        self.readme_writes = 0
         # What the catalog wrote during the running refresh, a failed refresh
         # keeps it
         self.catalog_values: dict[str, Any] = {}
@@ -812,6 +812,7 @@ class Repository:
                 )
 
         self.additional_info = await self.async_get_readme_contents()
+        self.readme_writes += 1
 
         self.data.last_fetched = dt_util.utcnow()
 
@@ -1380,7 +1381,7 @@ class Repository:
         """
         self.additional_info = ""
         self.updated_info = False
-        self.readme_cleared += 1
+        self.readme_writes += 1
         self._translated_readmes = None
 
     @property

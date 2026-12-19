@@ -1201,27 +1201,47 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
     assert install_lock_held == [False]
 
 
-async def test_repository_info_drops_a_readme_an_install_made_stale(
+@pytest.mark.parametrize(
+    ("replace_readme", "kept"),
+    [
+        # An install ends, the next visit reads the README of the new version
+        pytest.param("_clear_readme_cache", "", id="install"),
+        # A refresh finishes and caches the README of the new version
+        pytest.param("common_update", "The README of the new version", id="refresh"),
+    ],
+)
+async def test_repository_info_drops_a_readme_made_stale(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
     hass_ws_client: WebSocketGenerator,
+    replace_readme: str,
+    kept: str,
 ) -> None:
-    """Test a README read while an install ended is not kept for the next visit."""
+    """Test a README read while the cached one was replaced is not kept."""
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.updated_info = False
     repository.additional_info = ""
 
-    async def readme_while_an_install_ends() -> str:
+    def install_ends() -> None:
         repository._clear_readme_cache()
+
+    def refresh_finishes() -> None:
+        repository.additional_info = "The README of the new version"
+        repository.readme_writes += 1
+
+    replace = {"_clear_readme_cache": install_ends, "common_update": refresh_finishes}[
+        replace_readme
+    ]
+
+    async def readme_meanwhile() -> str:
+        replace()
         return "The README of the old version"
 
     client = await hass_ws_client(hass)
     with (
         patch.object(repository, "update_repository"),
         patch.object(
-            repository,
-            "async_get_readme_contents",
-            side_effect=readme_while_an_install_ends,
+            repository, "async_get_readme_contents", side_effect=readme_meanwhile
         ),
         patch.object(repository, "async_get_translated_readme", return_value=""),
     ):
@@ -1233,9 +1253,8 @@ async def test_repository_info_drops_a_readme_an_install_made_stale(
         )
         assert (await client.receive_json())["success"]
 
-    # The next visit reads the README of the version installed now
     assert repository.updated_info is False
-    assert repository.additional_info == ""
+    assert repository.additional_info == kept
 
 
 async def test_repository_info_reads_the_readme_of_an_incomplete_refresh(
