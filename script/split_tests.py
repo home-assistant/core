@@ -212,7 +212,11 @@ def _collect_batch(paths: list[Path]) -> tuple[str, str, int]:
         capture_output=True,
         text=True,
     )
-    return result.stdout, result.stderr, result.returncode
+    # pytest exits with code 5 when the batch yields no tests at all.
+    # That is expected for helper modules like test_common.py, which
+    # contain no tests; their count simply stays 0.
+    returncode = 0 if result.returncode == 5 else result.returncode
+    return result.stdout, result.stderr, returncode
 
 
 def _iter_eligible_children(path: Path) -> list[Path]:
