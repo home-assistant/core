@@ -14,7 +14,7 @@ from .const import CPU_SENSOR_PREFIXES
 
 _LOGGER = logging.getLogger(__name__)
 
-SKIP_DISK_TYPES = {"proc", "tmpfs", "devtmpfs"}
+SKIP_DISK_TYPES = {"proc", "tmpfs", "devtmpfs", "squashfs"}
 
 
 def split_legacy_disk_resource(resource: str) -> tuple[str, str]:
@@ -33,7 +33,7 @@ def get_all_disk_mounts(
     disks: set[str] = set()
     for part in psutil_wrapper.psutil.disk_partitions(all=True):
         if part.fstype in SKIP_DISK_TYPES:
-            # Ignore disks which are memory
+            # Ignore memory disks and read-only images, such as snaps
             continue
         try:
             if not os.path.isdir(part.mountpoint):

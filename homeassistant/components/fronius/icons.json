@@ -35,9 +35,6 @@
       "current_dc": {
         "default": "mdi:current-dc"
       },
-      "current_dc_mppt_no": {
-        "default": "mdi:current-dc"
-      },
       "delivery_factor": {
         "default": "mdi:cash-minus"
       },
@@ -72,9 +69,6 @@
         "default": "mdi:current-dc"
       },
       "voltage_dc_minimum_cell": {
-        "default": "mdi:current-dc"
-      },
-      "voltage_dc_mppt_no": {
         "default": "mdi:current-dc"
       }
     },
