@@ -1053,6 +1053,44 @@ async def test_device_key_preserves_slots_across_refresh_disconnect_and_reload(
     await _assert_entity_controls_device(entity_1, second, first)
 
 
+async def test_device_key_refreshes_path_before_peer_reuses_old_path(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a disconnected peer cannot claim a path persisted for its peer."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    first.metadata.location = "HID: /dev/hidraw31"
+    mock_openrgb_client.devices = [first]
+    freezer.tick(SCAN_INTERVAL * 3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    second.metadata.location = "HID: /dev/hidraw14"
+    mock_openrgb_client.devices = [first, second]
+    freezer.tick(SCAN_INTERVAL * 3)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    data = mock_config_entry.runtime_data.data
+    assert data[_key(mock_config_entry, "none", "hid_0")] is first
+    assert data[_key(mock_config_entry, "none", "hid_1")] is second
+
+
 async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1561,6 +1599,61 @@ async def test_migrated_suffix_slot_prefers_exact_device_name(
 
     assert model_2.set_color.called
     assert not model.set_color.called
+
+
+async def test_migrated_suffix_conflict_stays_unavailable_until_unambiguous(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a literal suffixed name cannot take a conflicting migrated slot."""
+    model = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    model.name = "Model"
+    model_2 = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw31")
+    model_2.id = 1
+    model_2.name = "Model 2"
+    mock_openrgb_client.devices = [model, model_2]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_key = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_key, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_key)},
+        name="Model 2",
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    migrated_key = _key(mock_config_entry, "none", "hid_0")
+    assert migrated_key not in mock_config_entry.runtime_data.data
+    assert hass.states.get(entity.entity_id) is None
+
+    mock_openrgb_client.devices = [model]
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity.entity_id)
+    assert state and state.state == STATE_ON
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
+        },
+        blocking=True,
+    )
+    assert model.set_color.called
+    assert not model_2.set_color.called
 
 
 async def test_serialized_device_keeps_key_when_name_changes(

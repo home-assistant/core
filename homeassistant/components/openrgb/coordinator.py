@@ -264,9 +264,33 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 continue
             matched_items: set[int] = set()
             active_slots: set[int] = set()
+            conflicted_slots: set[int] = set()
+            conflicting_items: set[int] = set()
+
+            for slot_index, slot in slots.items():
+                saved_name = slot["name"]
+                if not slot.get("name_from_registry") or saved_name is None:
+                    continue
+                exact_items = {
+                    item_idx
+                    for item_idx, (_, device) in enumerate(items)
+                    if device.name == saved_name
+                }
+                suffix_items = {
+                    item_idx
+                    for item_idx, (raw_location, device) in enumerate(items)
+                    if raw_location == slot["location"]
+                    and device.name != saved_name
+                    and _names_match(slot, device.name)
+                }
+                if exact_items and suffix_items:
+                    conflicted_slots.add(slot_index)
+                    conflicting_items.update(exact_items | suffix_items)
 
             slot_matches: list[tuple[int, int, int]] = []
             for slot_index, slot in sorted(slots.items()):
+                if slot_index in conflicted_slots:
+                    continue
                 for item_idx, (raw_location, device) in enumerate(items):
                     exact_name = (
                         slot["name"] is not None and slot["name"] == device.name
@@ -295,7 +319,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 matched_items.add(item_idx)
                 active_slots.add(slot_index)
                 if persist_changes and (
-                    slot.get("name_from_registry") or slot["name"] != device.name
+                    slot.get("name_from_registry")
+                    or slot["name"] != device.name
+                    or slot["location"] != raw_location
                 ):
                     slots[slot_index] = {
                         "location": raw_location,
@@ -306,7 +332,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
             # Assign remaining devices to the first free slot.
             for item_idx, (raw_location, device) in enumerate(items):
-                if item_idx in matched_items:
+                if item_idx in matched_items or item_idx in conflicting_items:
                     continue
                 if not persist_changes:
                     continue
