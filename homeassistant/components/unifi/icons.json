@@ -138,6 +138,9 @@
     }
   },
   "services": {
+    "create_backup": {
+      "service": "mdi:backup-restore"
+    },
     "reconnect_client": {
       "service": "mdi:sync"
     },
