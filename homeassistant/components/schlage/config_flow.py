@@ -160,7 +160,9 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
         """Discover the Schlage Home account independently of Sense locks."""
-        if any(CONF_USERNAME in entry.data for entry in self._async_current_entries()):
+        if any(
+            CONF_ADDRESS not in entry.data for entry in self._async_current_entries()
+        ):
             return self.async_abort(reason="already_configured")
         await self.async_set_unique_id(_CLOUD_DISCOVERY)
         self._abort_if_unique_id_configured()

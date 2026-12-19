@@ -437,6 +437,30 @@ async def test_sense_without_bluetooth(hass: HomeAssistant) -> None:
     assert result["reason"] == "cannot_connect"
 
 
+async def test_ignored_cloud_discovery(hass: HomeAssistant) -> None:
+    """Legacy ignores apply only to cloud discovery."""
+    MockConfigEntry(
+        domain=DOMAIN, source=config_entries.SOURCE_IGNORE, data={}, unique_id=None
+    ).add_to_hass(hass)
+    flow = hass.config_entries.flow
+    result = await flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_BLUETOOTH},
+        data=_bluetooth_discovery(),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+    result = await flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await flow.async_configure(result["flow_id"], {"next_step_id": "sense"})
+    result = await flow.async_configure(
+        result["flow_id"], {"address": "AA:BB:CC:DD:EE:02"}
+    )
+    assert result["step_id"] == "pair"
+
+
 async def test_sense_does_not_block_discovery(hass: HomeAssistant) -> None:
     """Sense entries and flows leave Encode discovery available."""
     MockConfigEntry(
