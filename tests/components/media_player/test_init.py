@@ -803,15 +803,13 @@ async def test_group_members_without_grouping_support(hass: HomeAssistant) -> No
 @pytest.mark.parametrize(
     ("input", "expected"),
     [
-        (True, MediaPlayerEnqueue.ADD),
-        (False, MediaPlayerEnqueue.PLAY),
         ("play", MediaPlayerEnqueue.PLAY),
         ("next", MediaPlayerEnqueue.NEXT),
         ("add", MediaPlayerEnqueue.ADD),
         ("replace", MediaPlayerEnqueue.REPLACE),
     ],
 )
-async def test_enqueue_rewrite(hass: HomeAssistant, input, expected) -> None:
+async def test_enqueue(hass: HomeAssistant, input, expected) -> None:
     """Test that group_members are still available when media_player is off."""
     await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
     await hass.async_block_till_done()
@@ -834,6 +832,26 @@ async def test_enqueue_rewrite(hass: HomeAssistant, input, expected) -> None:
 
     assert len(mock_play_media.mock_calls) == 1
     assert mock_play_media.mock_calls[0][2]["enqueue"] == expected
+
+
+@pytest.mark.parametrize("enqueue", [True, False])
+async def test_enqueue_boolean_rejected(hass: HomeAssistant, enqueue: bool) -> None:
+    """Test that a boolean enqueue value is rejected."""
+    await async_setup_component(hass, DOMAIN, {"media_player": {"platform": "demo"}})
+    await hass.async_block_till_done()
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": "media_player.bedroom",
+                "media_content_type": "music",
+                "media_content_id": "1234",
+                "enqueue": enqueue,
+            },
+            blocking=True,
+        )
 
 
 async def test_enqueue_alert_exclusive(hass: HomeAssistant) -> None:

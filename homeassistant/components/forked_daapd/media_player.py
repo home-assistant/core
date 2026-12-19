@@ -809,14 +809,10 @@ class ForkedDaapdMaster(MediaPlayerEntity):
             await self._async_announce(media_id)
             return
 
-        # if the enqueue field is None, we assume MediaPlayerEnqueue.REPLACE
-        # if the enqueue field is True, we assume MediaPlayerEnqueue.ADD
-        # the enqueue field is assumed to never be False
-        # See https://github.com/home-assistant/architecture/issues/765
-        enqueue: bool | MediaPlayerEnqueue = kwargs.get(
+        enqueue: MediaPlayerEnqueue = kwargs.get(
             MediaPlayerServiceArgument.ENQUEUE, MediaPlayerEnqueue.REPLACE
         )
-        if enqueue in {True, MediaPlayerEnqueue.ADD, MediaPlayerEnqueue.REPLACE}:
+        if enqueue in {MediaPlayerEnqueue.ADD, MediaPlayerEnqueue.REPLACE}:
             await self.api.add_to_queue(
                 uris=media_id,
                 playback="start",
