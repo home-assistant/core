@@ -68,6 +68,7 @@ SUBSCRIBE_DELAY = timedelta(seconds=5)
 UNSUBSCRIBE_DELAY = timedelta(seconds=1)
 WEBHOOK_REGISTER_DELAY = 1
 MAX_WEBHOOK_RETRY_INTERVAL = 1800
+MAX_INVALID_URL_RETRIES = 3
 CONF_CLOUDHOOK_URL = "cloudhook_url"
 type WithingsConfigEntry = ConfigEntry[WithingsData]
 
@@ -360,11 +361,29 @@ class WithingsWebhookManager:
                 self.entry.async_start_reauth(self.hass)
                 return
             except WithingsInvalidParamsError as err:
-                LOGGER.error(
-                    "Webhook URL rejected by Withings: %s",
-                    err,
+                # Withings validates the callback with an HTTP HEAD, so a
+                # transient reachability problem looks exactly like a wrong
+                # URL. Retry a limited number of times with the same backoff
+                # as other subscription failures, then give up so a URL that
+                # is really wrong still ends in an error instead of looping
+                # forever.
+                if self._subscribe_attempt >= MAX_INVALID_URL_RETRIES:
+                    LOGGER.error(
+                        "Webhook URL rejected by Withings: %s",
+                        err,
+                    )
+                    return
+                delay = min(
+                    30 * (2**self._subscribe_attempt),
+                    MAX_WEBHOOK_RETRY_INTERVAL,
                 )
-                return
+                LOGGER.warning(
+                    "Webhook URL rejected by Withings (attempt %d): %s. "
+                    "Retrying in %d seconds",
+                    self._subscribe_attempt + 1,
+                    err,
+                    delay,
+                )
             except WithingsTooManyRequestsError as err:
                 delay = min(
                     300 * (self._subscribe_attempt + 1), MAX_WEBHOOK_RETRY_INTERVAL
