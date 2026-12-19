@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 
+from aioshelly.ble.const import BLE_MAX_ALLOWED_ADDRESSES
 from aioshelly.const import (
     DEFAULT_HTTP_PORT,
     DEFAULT_HTTPS_PORT,
@@ -5871,6 +5872,37 @@ async def test_options_flow_ble_filter_address_options(hass: HomeAssistant) -> N
         {"value": "AA:BB:CC:DD:EE:FF", "label": "Victron (AA:BB:CC:DD:EE:FF)"},
         {"value": "CC:DD:EE:FF:00:11", "label": "CC:DD:EE:FF:00:11"},
     ]
+
+
+@pytest.mark.usefixtures("mock_rpc_device")
+async def test_options_flow_ble_filter_too_many_addresses(hass: HomeAssistant) -> None:
+    """Test selecting more Bluetooth devices than the script supports."""
+    entry = await init_integration(hass, 2)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    addresses = [f"AA:BB:CC:DD:EE:{i:02X}" for i in range(BLE_MAX_ALLOWED_ADDRESSES)]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_ALLOWED_ADDRESSES: [*addresses, "AA:BB:CC:DD:EF:00"],
+        },
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_BLE_ALLOWED_ADDRESSES: "too_many_ble_addresses"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            CONF_BLE_SCANNER_MODE: BLEScannerMode.PASSIVE,
+            CONF_BLE_ALLOWED_ADDRESSES: addresses,
+        },
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BLE_ALLOWED_ADDRESSES] == addresses
+    await hass.async_block_till_done()
 
 
 @pytest.mark.usefixtures("mock_rpc_device")

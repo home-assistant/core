@@ -1097,7 +1097,8 @@
       "zigbee_firmware": "A device with Zigbee firmware cannot be used as a Bluetooth scanner. Please switch to Matter firmware to use the device as a Bluetooth scanner."
     },
     "error": {
-      "invalid_ble_address": "Enter Bluetooth addresses in the format AA:BB:CC:DD:EE:FF."
+      "invalid_ble_address": "Enter Bluetooth addresses in the format AA:BB:CC:DD:EE:FF.",
+      "too_many_ble_addresses": "Select at most {max_addresses} Bluetooth devices."
     },
     "step": {
       "init": {

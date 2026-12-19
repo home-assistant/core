@@ -8,6 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any, Final, cast, override
 
 from aioshelly.ble import get_name_from_model_id
+from aioshelly.ble.const import BLE_MAX_ALLOWED_ADDRESSES
 from aioshelly.ble.manufacturer_data import (
     has_rpc_over_ble,
     parse_shelly_manufacturer_data,
@@ -1465,6 +1466,8 @@ class OptionsFlowHandler(OptionsFlowWithReload):
                     break
                 if formatted not in addresses:
                     addresses.append(formatted)
+            if not errors and len(addresses) > BLE_MAX_ALLOWED_ADDRESSES:
+                errors[CONF_BLE_ALLOWED_ADDRESSES] = "too_many_ble_addresses"
             if not errors:
                 options = {**user_input}
                 # Leave unset filter options out of the entry so the
@@ -1513,6 +1516,7 @@ class OptionsFlowHandler(OptionsFlowWithReload):
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(data_schema, current),
             errors=errors or None,
+            description_placeholders={"max_addresses": str(BLE_MAX_ALLOWED_ADDRESSES)},
         )
 
     @callback
