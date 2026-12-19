@@ -1224,6 +1224,16 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
     ),
     DeviceCategory.QCCDZ: (
         TuyaSensorEntityDescription(
+            key=DPCode.EVSE_STATE,
+            translation_key="ev_charging_state",
+        ),
+        TuyaSensorEntityDescription(
+            key=DPCode.CHARGE_POWER,
+            translation_key="power",
+            device_class=SensorDeviceClass.POWER,
+            state_class=SensorStateClass.MEASUREMENT,
+        ),
+        TuyaSensorEntityDescription(
             key=DPCode.WORK_STATE,
             translation_key="charger_status",
         ),
