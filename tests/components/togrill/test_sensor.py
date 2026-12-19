@@ -270,15 +270,28 @@ async def test_cook_phase(
     assert state.state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("packets", "expected"),
+    [
+        pytest.param([], "28.0", id="ac_only"),
+        pytest.param([PacketA1Notify([10.0, None])], "10.0", id="a1_first"),
+        pytest.param([PacketA1Notify([None, None])], "28.0", id="a1_none"),
+        pytest.param([PacketA1Notify([])], "28.0", id="a1_missing_probe"),
+    ],
+)
 async def test_wireless_temperature(
     hass: HomeAssistant,
     mock_entry: MockConfigEntry,
     mock_client: Mock,
+    packets: list[PacketA1Notify],
+    expected: str,
 ) -> None:
     """Test probe temperatures from a wireless base."""
     inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
     await setup_entry(hass, mock_entry, [Platform.SENSOR])
 
+    for packet in packets:
+        mock_client.mocked_notify(packet)
     mock_client.mocked_notify(
         PacketACNotify(
             probes=[
@@ -296,7 +309,7 @@ async def test_wireless_temperature(
 
     state = hass.states.get("sensor.pro_05_probe_1_temperature")
     assert state
-    assert state.state == "28.0"
+    assert state.state == expected
 
     state = hass.states.get("sensor.pro_05_probe_2_temperature")
     assert state
