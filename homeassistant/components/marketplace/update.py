@@ -122,6 +122,11 @@ class RepositoryUpdateEntity(RepositoryEntity, UpdateEntity):
             if (
                 refused_at := self.marketplace.github_refused_at
             ) and dt_util.utcnow() - refused_at < GITHUB_RATE_LIMIT_WINDOW:
+                self.repository.logger.debug(
+                    "%s Not refreshed, GitHub refused a request for the rate limit at %s",
+                    self.repository.string,
+                    refused_at,
+                )
                 return
 
             try:

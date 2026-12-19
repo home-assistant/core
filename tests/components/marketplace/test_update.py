@@ -1247,6 +1247,55 @@ async def test_check_for_updates_stops_at_github_refusal(
     assert len(asked_github()) == 1
 
 
+@pytest.mark.parametrize("github_token", [TOKEN])
+async def test_check_for_updates_stops_at_a_releases_refusal(
+    hass: HomeAssistant,
+    update_entities: list[str],
+    response_mocker: MarketplaceResponses,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test GitHub refusing the releases of a connected account stops the refresh."""
+    for repository in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
+        url = f"https://api.github.com/repos/{repository}/releases"
+        response_mocker.add(
+            url,
+            mocked_response(
+                url,
+                status=HTTPStatus.FORBIDDEN,
+                json_content={"message": "API rate limit exceeded for 127.0.0.1."},
+            ),
+            keep=True,
+        )
+    marketplace = get_marketplace(hass)
+    integration = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    plugin = marketplace.repositories.get_by_id(REPOSITORY_PLUGIN_ID)
+    releases_before = integration.data.releases
+    version_before = integration.data.last_version
+
+    calls_before = len(github_api_calls(aioclient_mock))
+    caplog.set_level(logging.DEBUG)
+    await _check_for_updates(hass, update_entities)
+
+    # The repository and its refused releases, no tree, files or other repository
+    assert [
+        url.path
+        for url in github_api_calls(aioclient_mock)[calls_before:]
+        if url.parts[1] == "repos"
+    ] == [
+        f"/repos/{REPOSITORY_INTEGRATION}",
+        f"/repos/{REPOSITORY_INTEGRATION}/releases",
+    ]
+    assert marketplace.github_refused_at is not None
+    assert integration.data.releases == releases_before
+    assert integration.data.last_version == version_before
+    assert f"{integration.string} GitHub refused the request for the rate limit" in (
+        caplog.text
+    )
+    # The skipped repository says why at debug level
+    assert f"{plugin.string} Not refreshed, GitHub refused a request" in caplog.text
+
+
 async def test_check_for_updates_after_the_rate_limit_lifted(
     hass: HomeAssistant, update_entities: list[str]
 ) -> None:

@@ -1709,13 +1709,10 @@ class Repository:
         """Take the newest version, pre-release and published versions from GitHub."""
         try:
             releases = await self.get_releases(prerelease=True, returnlimit=30)
-        except GitHubAnonymousRateLimitError:
-            raise
+        # A refusal stops the refresh like a refused repository request, the
+        # releases stay as they were.
         except GitHubRateLimitError:
-            # Running out of requests says nothing about the releases, the
-            # anonymous limit runs out on browsing alone.
-            self.logger.debug("%s Rate limited, keeping the releases", self.string)
-            return
+            raise
         except MarketplaceError:
             self.data.releases = False
             return

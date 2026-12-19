@@ -3703,31 +3703,39 @@ async def test_repository_removed_on_request_stays_usable(
     assert not repository.validate.errors
 
 
-@pytest.mark.parametrize(
-    ("exception", "releases"),
-    [
-        # Running out of requests says nothing about the releases
-        pytest.param(GitHubRateLimitError(), True, id="rate_limited"),
-        pytest.param(
-            MarketplaceError(
-                translation_domain=DOMAIN, translation_key="github_failed"
-            ),
-            False,
-            id="failed",
-        ),
-    ],
-)
 async def test_releases_that_can_not_be_read(
-    marketplace: MarketplaceManager, exception: MarketplaceError, releases: bool
+    marketplace: MarketplaceManager,
 ) -> None:
-    """Test what a failed look at the releases leaves behind."""
+    """Test a failed look at the releases switches the repository off them."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.releases = True
 
-    with patch.object(repository, "get_releases", side_effect=exception):
+    with patch.object(
+        repository,
+        "get_releases",
+        side_effect=MarketplaceError(
+            translation_domain=DOMAIN, translation_key="github_failed"
+        ),
+    ):
         await repository._async_update_releases()
 
-    assert repository.data.releases is releases
+    assert repository.data.releases is False
+
+
+async def test_releases_refused_for_the_rate_limit(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a refused look at the releases stops the refresh and keeps them."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.releases = True
+
+    with (
+        patch.object(repository, "get_releases", side_effect=GitHubRateLimitError()),
+        pytest.raises(GitHubRateLimitError),
+    ):
+        await repository._async_update_releases()
+
+    assert repository.data.releases is True
 
 
 async def test_update_that_fails_is_not_an_update(
