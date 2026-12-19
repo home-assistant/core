@@ -119,6 +119,7 @@ class WeatherFlowCoordinator:
         serial = device.serial_number
         self._device_timeout_unsubs.pop(serial, None)
         self._device_available[serial] = False
+        LOGGER.info("WeatherFlow device %s is unavailable", serial)
         async_dispatcher_send(self.hass, self.signal_device_availability(serial))
 
     async def _async_notify_device_available(self, serial: str) -> None:
@@ -132,6 +133,7 @@ class WeatherFlowCoordinator:
         self._async_reset_device_timeout(device)
         if not self._device_available.get(serial, True):
             self._device_available[serial] = True
+            LOGGER.info("WeatherFlow device %s is back online", serial)
             # Defer so entity listeners for this event refresh their cached
             # values before remaining entities are notified of recovery.
             self.config_entry.async_create_task(
