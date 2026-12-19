@@ -678,8 +678,9 @@ class MarketplaceManager:
         """Call a GitHub API method.
 
         Without a connected account the call is anonymous, a refusal then only
-        fails the call that hit it. An anonymous rate limit always raises, so
-        the action that hit it fails instead of carrying on with stale data.
+        fails the call that hit it. A rate limit always raises, connected or
+        not, so the action that hit it fails instead of carrying on with stale
+        data.
         """
         _exception = None
 
@@ -694,9 +695,8 @@ class MarketplaceManager:
             if not self.github_connected:
                 raise GitHubAnonymousRateLimitError from exception
             self.disable(DisabledReason.RATE_LIMIT)
-            if raise_exception:
-                raise GitHubRateLimitError from exception
-            return None
+            # Like the anonymous refusal, so no caller goes on to the next request
+            raise GitHubRateLimitError from exception
         except GitHubNotModifiedException:
             raise
         except GitHubException as exception:
