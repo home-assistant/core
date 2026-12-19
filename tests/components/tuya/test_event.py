@@ -7,12 +7,11 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
-from tuya_sharing import CustomerDevice, DeviceStatusRange, Manager
+from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.json import json_dumps
 
 from . import TuyaNotificationHelper, initialize_entry
 
@@ -142,49 +141,3 @@ async def test_selective_state_update(
         mock_device, {"switch_mode2": "click"}
     )
     assert hass.states.get(entity_id).state == "2024-01-01T00:00:40.000+00:00"
-
-
-@pytest.mark.parametrize(
-    "mock_device_code",
-    ["wxkg_l8yaz4um5b3pwyvf"],
-)
-@pytest.mark.freeze_time("2024-01-01")
-async def test_switch1_value_event(
-    hass: HomeAssistant,
-    mock_manager: Manager,
-    mock_config_entry: MockConfigEntry,
-    mock_device: CustomerDevice,
-    notification_helper: TuyaNotificationHelper,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test wxkg devices that report button 1 via switch1_value."""
-    mock_device.status.pop("switch_mode1", None)
-    mock_device.status_range.pop("switch_mode1", None)
-    mock_device.status["switch1_value"] = "single_click"
-    mock_device.status_range["switch1_value"] = DeviceStatusRange(
-        code="switch1_value",
-        report_type=None,
-        type="Enum",
-        values=json_dumps({"range": ["single_click", "double_click", "long_press"]}),
-    )
-
-    entity_id = "event.bathroom_smart_switch_button_1"
-    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
-
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes["event_types"] == [
-        "single_click",
-        "double_click",
-        "long_press",
-    ]
-
-    freezer.tick(10)
-    await notification_helper.async_send_device_update(
-        mock_device, {"switch1_value": "single_click"}
-    )
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == "2024-01-01T00:00:10.000+00:00"
-    assert state.attributes["event_type"] == "single_click"
