@@ -226,6 +226,8 @@ _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
 _LIGHT_BRIGHTNESS_SECTION = "brightness_options"
 _LIGHT_HS_SECTION = "hs_options"
 _LIGHT_COLOR_TEMPERATURE_SECTION = "color_temperature_options"
+_UPDATE_INSTALL_SECTION = "install_options"
+_UPDATE_RELEASE_SECTION = "release_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -529,14 +531,28 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_INSTALLED_VERSION): selector.TemplateSelector(),
             probatio.Optional(CONF_LATEST_VERSION): selector.TemplateSelector(),
-            probatio.Optional(CONF_INSTALL): selector.ActionSelector(),
-            probatio.Optional(CONF_IN_PROGRESS): selector.TemplateSelector(),
-            probatio.Optional(CONF_RELEASE_SUMMARY): selector.TemplateSelector(),
-            probatio.Optional(CONF_RELEASE_URL): selector.TemplateSelector(),
-            probatio.Optional(CONF_TITLE): selector.TemplateSelector(),
-            probatio.Optional(CONF_UPDATE_PERCENTAGE): selector.TemplateSelector(),
-            probatio.Optional(CONF_BACKUP): selector.BooleanSelector(),
-            probatio.Optional(CONF_SPECIFIC_VERSION): selector.BooleanSelector(),
+            probatio.Optional(_UPDATE_INSTALL_SECTION): _section(
+                {
+                    probatio.Optional(CONF_INSTALL): selector.ActionSelector(),
+                    probatio.Optional(CONF_IN_PROGRESS): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_UPDATE_PERCENTAGE
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(CONF_BACKUP): selector.BooleanSelector(),
+                    probatio.Optional(
+                        CONF_SPECIFIC_VERSION
+                    ): selector.BooleanSelector(),
+                }
+            ),
+            probatio.Optional(_UPDATE_RELEASE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_TITLE): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_RELEASE_SUMMARY
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(CONF_RELEASE_URL): selector.TemplateSelector(),
+                }
+            ),
         }
 
     if domain == Platform.VACUUM:
