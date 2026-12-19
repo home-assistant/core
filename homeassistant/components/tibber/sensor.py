@@ -10,6 +10,7 @@ from tibber import (
     InsufficientScopeError,
     InvalidLoginError,
     LiveMeasurement,
+    NoLiveMeasurementError,
     RealTimeConsumptionDisabledError,
     TibberHome,
 )
@@ -1158,7 +1159,10 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
     @callback
     def async_stream_error(self, error: Exception) -> None:
         """Handle live errors while the library reconnects."""
-        if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
+        # A home that never sent live data has no sensors to mark unavailable.
+        if not self.data and isinstance(
+            error, (NoLiveMeasurementError, RealTimeConsumptionDisabledError)
+        ):
             return
         # The library retries a first 401 at once with a fresh token.
         if isinstance(error, InsufficientScopeError) or (

@@ -9,6 +9,7 @@ from tibber import (
     InsufficientScopeError,
     InvalidLoginError,
     LiveMeasurement,
+    NoLiveMeasurementError,
     RealTimeConsumptionDisabledError,
 )
 from tibber.data_api import PriceDetails, PriceInterval
@@ -206,26 +207,55 @@ async def test_realtime_missing_measurement_recovery(
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
-async def test_no_live_devices(
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(RealTimeConsumptionDisabledError("No live data"), id="no_devices"),
+        pytest.param(NoLiveMeasurementError("No live data"), id="silent_meter"),
+    ],
+)
+async def test_home_without_live_data_is_not_reported(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
-    """A home can receive its first live measurement after initial discovery."""
+    """A home that has sent no live data yet is quiet and can still start later."""
     realtime_home.live_event_devices = []
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     subscribe = realtime_home.subscribe_live_measurements.call_args
-    subscribe.kwargs["on_error"](RealTimeConsumptionDisabledError("No live devices"))
+    subscribe.kwargs["on_error"](error)
     await hass.async_block_till_done()
-    assert "No live devices" not in caplog.text
+    assert "No live data" not in caplog.text
     assert hass.states.get(RT_POWER_ENTITY_ID) is None
 
     subscribe.args[0](LiveMeasurement(device_id="pulse", power=0.0))
     await hass.async_block_till_done()
     assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
     assert float(state.state) == 0.0
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_meter_that_goes_silent_is_reported(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A meter that stops sending makes its sensors unavailable."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    subscribe = realtime_home.subscribe_live_measurements.call_args
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
+    await hass.async_block_till_done()
+
+    subscribe.kwargs["on_error"](NoLiveMeasurementError("No live data"))
+    await hass.async_block_till_done()
+    assert "No live data" in caplog.text
+    assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
+    assert state.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
