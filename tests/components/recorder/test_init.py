@@ -2708,6 +2708,70 @@ async def test_connect_args_priority(hass: HomeAssistant, config_url) -> None:
     assert connect_params[0]["charset"] == "utf8mb4"
 
 
+@pytest.mark.parametrize("excluded", ["last_seen", MATCH_ALL])
+async def test_unrecorded_attribute_changes(
+    hass: HomeAssistant, setup_recorder: None, excluded: str
+) -> None:
+    """Only recorded changes and forced updates should create history rows."""
+    entity_id = "sensor.test"
+
+    def report(value: str, seen: int, name: str, *, force: bool = False) -> None:
+        hass.states.async_set(
+            entity_id,
+            value,
+            {"last_seen": seen, "friendly_name": name},
+            force_update=force,
+            state_info={"unrecorded_attributes": frozenset({excluded})},
+        )
+
+    report("1", 1, "First")
+    report("1", 2, "First")
+    await async_wait_recording_done(hass)
+    report("1", 3, "First")
+    last_report = hass.states.get(entity_id)
+    assert last_report.attributes["last_seen"] == 3
+    report("1", 4, "Second")
+    report("1", 5, "Second", force=True)
+    report("2", 6, "Second")
+    await async_wait_recording_done(hass)
+
+    with session_scope(hass=hass, read_only=True) as session:
+        rows = session.query(States).order_by(States.state_id).all()
+        assert [row.state for row in rows] == ["1", "1", "1", "2"]
+        assert rows[0].last_reported_ts == last_report.last_reported_timestamp
+        assert [row.old_state_id for row in rows[1:]] == [
+            row.state_id for row in rows[:-1]
+        ]
+
+
+async def test_unrecorded_attribute_after_recording_gap(
+    hass: HomeAssistant, setup_recorder: None
+) -> None:
+    """Record the first update after missing a state change while disabled."""
+    entity_id = "sensor.test"
+
+    def report(value: str, seen: int) -> None:
+        hass.states.async_set(
+            entity_id,
+            value,
+            {"last_seen": seen},
+            state_info={"unrecorded_attributes": frozenset({"last_seen"})},
+        )
+
+    report("1", 1)
+    await async_wait_recording_done(hass)
+    await hass.services.async_call(DOMAIN, RecorderService.DISABLE, blocking=True)
+    report("2", 2)
+    await async_wait_recording_done(hass)
+    await hass.services.async_call(DOMAIN, RecorderService.ENABLE, blocking=True)
+    report("2", 3)
+    await async_wait_recording_done(hass)
+
+    with session_scope(hass=hass, read_only=True) as session:
+        rows = session.query(States).order_by(States.state_id).all()
+        assert [row.state for row in rows] == ["1", "2"]
+
+
 async def test_excluding_attributes_by_integration(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,

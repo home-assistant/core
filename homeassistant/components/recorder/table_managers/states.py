@@ -6,7 +6,9 @@ from typing import Any, cast
 from sqlalchemy.engine.row import Row
 from sqlalchemy.orm.session import Session
 
-from ..db_schema import States
+from homeassistant.core import State
+
+from ..db_schema import StateAttributes, States
 from ..queries import find_oldest_state
 from ..util import execute_stmt_lambda_element
 
@@ -19,12 +21,33 @@ class StatesManager:
         self._pending: dict[str, States] = {}
         self._last_committed_id: dict[str, int] = {}
         self._last_reported: dict[int, float] = {}
+        self._last_updated: dict[str, float] = {}
         self._oldest_ts: float | None = None
 
     @property
     def oldest_ts(self) -> float | None:
         """Return the oldest timestamp."""
         return self._oldest_ts
+
+    def only_unrecorded_attributes_changed(
+        self, entity_id: str, old: State | None, new: State | None
+    ) -> bool:
+        """Check for consecutive updates that differ only in excluded attributes."""
+        if not (new and new.state_info and new.state_info["unrecorded_attributes"]):
+            self._last_updated.pop(entity_id, None)
+            return False
+
+        previous = self._last_updated.get(entity_id)
+        self._last_updated[entity_id] = new.last_updated_timestamp
+        # A forced update resets last_changed. A gap can mean recording was disabled.
+        return (
+            old is not None
+            and new.last_changed != new.last_updated
+            and previous == old.last_updated_timestamp
+            and old.state_info == new.state_info
+            and StateAttributes.recorded_attributes(old)
+            == StateAttributes.recorded_attributes(new)
+        )
 
     def pop_pending(self, entity_id: str) -> States | None:
         """Pop a pending state.
@@ -87,6 +110,7 @@ class StatesManager:
         recorder thread.
         """
         self._last_committed_id.clear()
+        self._last_updated.clear()
         self._pending.clear()
         self._last_reported.clear()
         # _oldest_ts is a database aggregate, not session state.
@@ -122,7 +146,9 @@ class StatesManager:
         for purged_state_id in purged_state_ids.intersection(
             last_committed_ids_reversed
         ):
-            last_committed_ids.pop(last_committed_ids_reversed[purged_state_id], None)
+            entity_id = last_committed_ids_reversed[purged_state_id]
+            last_committed_ids.pop(entity_id, None)
+            self._last_updated.pop(entity_id, None)
 
         # A pending last reported update of a purged state would match no row
         for purged_state_id in purged_state_ids.intersection(self._last_reported):
@@ -137,3 +163,4 @@ class StatesManager:
         last_committed_ids = self._last_committed_id
         for entity_id in purged_entity_ids:
             last_committed_ids.pop(entity_id, None)
+            self._last_updated.pop(entity_id, None)

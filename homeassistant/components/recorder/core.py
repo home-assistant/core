@@ -1187,13 +1187,22 @@ class Recorder(threading.Thread):
         entity_removed = not event.data.get("new_state")
         entity_id = event.data["entity_id"]
 
-        dbstate = States.from_event(event)
-        old_state = event.data["old_state"]
+        if entity_id is None or not (
+            shared_attrs_bytes := state_attributes_manager.serialize_from_event(event)
+        ):
+            return
 
+        states_manager = self.states_manager
+        old_state = event.data["old_state"]
+        if states_manager.only_unrecorded_attributes_changed(
+            entity_id, old_state, event.data["new_state"]
+        ):
+            return
+
+        dbstate = States.from_event(event)
         assert self.event_session is not None
         session = self.event_session
 
-        states_manager = self.states_manager
         if pending_state := states_manager.pop_pending(entity_id):
             dbstate.old_state = pending_state
             if old_state:
@@ -1208,11 +1217,6 @@ class Recorder(threading.Thread):
             dbstate.state = None
         else:
             states_manager.add_pending(entity_id, dbstate)
-
-        if entity_id is None or not (
-            shared_attrs_bytes := state_attributes_manager.serialize_from_event(event)
-        ):
-            return
 
         # Map the entity_id to the StatesMeta table
         if pending_states_meta := states_meta_manager.get_pending(entity_id):
