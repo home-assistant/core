@@ -84,8 +84,14 @@
     }
   },
   "services": {
+    "get_time_programs": {
+      "service": "mdi:calendar-clock"
+    },
     "set_cover_position_and_tilt": {
       "service": "mdi:window-shutter-cog"
+    },
+    "set_time_program": {
+      "service": "mdi:calendar-edit"
     }
   }
 }

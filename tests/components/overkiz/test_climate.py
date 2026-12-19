@@ -7,7 +7,8 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyoverkiz.enums import OverkizState
+import probatio
+from pyoverkiz.enums import ExecutionState, OverkizState
 from pyoverkiz.exceptions import OverkizError
 from pyoverkiz.models import Event
 import pytest
@@ -24,20 +25,31 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import Platform
+from homeassistant.components.overkiz.climate.atlantic_pass_apc_zone_control import (
+    TIME_PROGRAM_REPORT_TIMEOUT,
+)
+from homeassistant.components.overkiz.const import (
+    DOMAIN,
+    TIME_PROGRAM_DAYS,
+    OverkizService,
+    OverkizServiceArgument,
+)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er, restore_state as rs
 from homeassistant.util import dt as dt_util
 
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
 from .helpers import (
     assert_command_call,
+    assert_commands_call,
     async_deliver_events,
     device_available_event,
     device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
+    execution_state_changed_event,
 )
 
 # io:HeatingValveIOComponent
@@ -87,6 +99,18 @@ HEAT_RECOVERY_VENTILATION = FixtureDevice(
     "setup/local_somfy_tahoma_switch_europe.json",
     "io://1234-5678-6508/2840629#1",
     "climate.ventilation",
+)
+# io:AtlanticPassAPCZoneControlMainComponent
+ZONE_CONTROL = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#1",
+    "climate.my_home_zone_control",
+)
+# io:AtlanticPassAPCZoneControlZoneComponent
+ZONE_CONTROL_ZONE = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "climate.my_home_zone_control_living_room",
 )
 
 SNAPSHOT_FIXTURES = [
@@ -1416,3 +1440,461 @@ async def test_towel_dryer_heating_level_set_level_fails_after_cancel(
     assert state is not None
     assert state.state == HVACMode.HEAT
     assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
+
+
+async def test_get_time_programs(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the time programs of a zone control are returned."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    response = await hass.services.async_call(
+        DOMAIN,
+        OverkizService.GET_TIME_PROGRAMS,
+        {TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id},
+        blocking=True,
+        return_response=True,
+    )
+
+    assert response == snapshot
+
+
+async def test_set_time_program(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a time program is written and refreshed in one execution."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {
+            TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+            OverkizServiceArgument.PROGRAM: 3,
+            OverkizServiceArgument.SCHEDULE: {
+                "monday": [
+                    {"start": "17:00", "end": "23:59"},
+                    {"start": "06:00:00", "end": "08:30:00"},
+                ],
+                "friday": [],
+            },
+        },
+        blocking=True,
+    )
+
+    unused = {"start": "00:00", "end": "00:00"}
+    unchanged = [{"end": "18:00", "start": "08:00"}, unused, unused]
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            (
+                "setTimeProgramById",
+                [
+                    "3",
+                    [
+                        {
+                            "monday": [
+                                {"start": "06:00", "end": "08:30"},
+                                {"start": "17:00", "end": "23:59"},
+                                unused,
+                            ]
+                        },
+                        {"tuesday": unchanged},
+                        {"wednesday": unchanged},
+                        {"thursday": unchanged},
+                        {"friday": [unused, unused, unused]},
+                        {"saturday": [unused, unused, unused]},
+                        {"sunday": [unused, unused, unused]},
+                    ],
+                ],
+            ),
+            ("refreshTimeProgramById", ["3"]),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "periods",
+    [
+        pytest.param([{"start": "08:00", "end": "08:00"}], id="empty_period"),
+        pytest.param([{"start": "08:00", "end": "07:00"}], id="end_before_start"),
+        pytest.param(
+            [{"start": "08:00:10", "end": "08:00:50"}], id="empty_period_in_minutes"
+        ),
+        pytest.param(
+            [{"start": "06:00", "end": "09:00"}, {"start": "08:00", "end": "10:00"}],
+            id="overlap",
+        ),
+    ],
+)
+async def test_set_time_program_invalid_periods(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    periods: list[dict[str, str]],
+) -> None:
+    """Test periods that the device cannot store are rejected."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.SET_TIME_PROGRAM,
+            {
+                TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+                OverkizServiceArgument.PROGRAM: 1,
+                OverkizServiceArgument.SCHEDULE: {"monday": periods},
+            },
+            blocking=True,
+        )
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+@pytest.mark.parametrize(
+    ("program", "schedule"),
+    [
+        pytest.param(5, {"monday": []}, id="unknown_program"),
+        pytest.param(1, {}, id="no_days"),
+        pytest.param(1, {"someday": []}, id="unknown_day"),
+        pytest.param(
+            1, {"monday": [{"start": "25:00", "end": "26:00"}]}, id="invalid_time"
+        ),
+        pytest.param(
+            1,
+            {
+                "monday": [
+                    {"start": "01:00", "end": "02:00"},
+                    {"start": "03:00", "end": "04:00"},
+                    {"start": "05:00", "end": "06:00"},
+                    {"start": "07:00", "end": "08:00"},
+                ]
+            },
+            id="too_many_periods",
+        ),
+    ],
+)
+async def test_set_time_program_invalid_input(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    program: int,
+    schedule: dict[str, list[dict[str, str]]],
+) -> None:
+    """Test input that does not match the schema is rejected."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.SET_TIME_PROGRAM,
+            {
+                TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+                OverkizServiceArgument.PROGRAM: program,
+                OverkizServiceArgument.SCHEDULE: schedule,
+            },
+            blocking=True,
+        )
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_time_program_services_not_supported(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test the time program services reject entities other than a zone control."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.GET_TIME_PROGRAMS,
+            {TargetKey.ENTITY_ID: ZONE_CONTROL_ZONE.entity_id},
+            blocking=True,
+            return_response=True,
+        )
+
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.SET_TIME_PROGRAM,
+            {
+                TargetKey.ENTITY_ID: ZONE_CONTROL_ZONE.entity_id,
+                OverkizServiceArgument.PROGRAM: 1,
+                OverkizServiceArgument.SCHEDULE: {"monday": []},
+            },
+            blocking=True,
+        )
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+def _time_program_3_state(without: tuple[str, ...]) -> dict[str, Any]:
+    """Return time program 3 of the fixture, without the periods of some days."""
+    without = (*without, "saturday", "sunday")
+    unused = {"start": "00:00", "end": "00:00"}
+    return {
+        "name": "core:TimeProgram3State",
+        "type": 10,
+        "value": [
+            {
+                day: [
+                    unused if day in without else {"start": "08:00", "end": "18:00"},
+                    unused,
+                    unused,
+                ]
+            }
+            for day in TIME_PROGRAM_DAYS
+        ],
+    }
+
+
+async def test_set_time_program_while_previous_change_is_running(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a program is not changed again before its previous change has ended."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    monday = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+        OverkizServiceArgument.SCHEDULE: {"monday": []},
+    }
+    tuesday = {**monday, OverkizServiceArgument.SCHEDULE: {"tuesday": []}}
+
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_update_in_progress"
+
+    # Another program is not affected
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {**tuesday, OverkizServiceArgument.PROGRAM: 1},
+        blocking=True,
+    )
+    assert mock_client.execute_action_group.await_count == 1
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.COMPLETED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    # The execution has ended, but the device has not reported the program yet
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_update_in_progress"
+    assert mock_client.execute_action_group.await_count == 1
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                ZONE_CONTROL.device_url,
+                [_time_program_3_state(without=("monday",))],
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+    )
+
+    # The change of Monday is kept
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            (
+                "setTimeProgramById",
+                ["3", _time_program_3_state(without=("monday", "tuesday"))["value"]],
+            ),
+            ("refreshTimeProgramById", ["3"]),
+        ],
+    )
+
+
+async def test_set_time_program_after_failed_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a failed change does not hold back the next change of the program."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    tuesday = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+        OverkizServiceArgument.SCHEDULE: {"tuesday": []},
+    }
+
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {**tuesday, OverkizServiceArgument.SCHEDULE: {"monday": []}},
+        blocking=True,
+    )
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.FAILED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+    )
+
+    # Nothing was changed on Monday, its reported periods are kept
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            (
+                "setTimeProgramById",
+                ["3", _time_program_3_state(without=("tuesday",))["value"]],
+            ),
+            ("refreshTimeProgramById", ["3"]),
+        ],
+    )
+
+
+async def test_set_time_program_after_change_that_is_not_reported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test days are not taken from a program whose last change was not reported."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    data = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+    }
+    monday = {**data, OverkizServiceArgument.SCHEDULE: {"monday": []}}
+    tuesday = {**data, OverkizServiceArgument.SCHEDULE: {"tuesday": []}}
+
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+    )
+
+    # The time to report the change starts when its execution ends
+    freezer.tick(TIME_PROGRAM_REPORT_TIMEOUT)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.COMPLETED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_update_in_progress"
+
+    # Without a report the periods of Monday are not known
+    freezer.tick(TIME_PROGRAM_REPORT_TIMEOUT)
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_not_reported"
+    assert mock_client.execute_action_group.await_count == 0
+
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {
+            **data,
+            OverkizServiceArgument.SCHEDULE: {day: [] for day in TIME_PROGRAM_DAYS},
+        },
+        blocking=True,
+    )
+    assert mock_client.execute_action_group.await_count == 1
+
+
+async def test_set_time_program_not_reported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test days are not cleared when the device has not reported the program."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                ZONE_CONTROL.device_url,
+                [{"name": "core:TimeProgram3State", "type": 10, "value": []}],
+            )
+        ],
+    )
+    data = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+    }
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            OverkizService.SET_TIME_PROGRAM,
+            {**data, OverkizServiceArgument.SCHEDULE: {"monday": []}},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "time_program_not_reported"
+    assert mock_client.execute_action_group.await_count == 0
+
+    # Nothing is taken from the reported program when all days are given
+    await hass.services.async_call(
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {
+            **data,
+            OverkizServiceArgument.SCHEDULE: {day: [] for day in TIME_PROGRAM_DAYS},
+        },
+        blocking=True,
+    )
+    assert mock_client.execute_action_group.await_count == 1

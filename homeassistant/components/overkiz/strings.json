@@ -251,6 +251,21 @@
     }
   },
   "exceptions": {
+    "time_program_not_reported": {
+      "message": "The device has not reported all days of time program {program}. Set all days to change it."
+    },
+    "time_program_period_end_before_start": {
+      "message": "A period on {day} ends before or when it starts."
+    },
+    "time_program_periods_overlap": {
+      "message": "The periods on {day} overlap."
+    },
+    "time_program_update_in_progress": {
+      "message": "Time program {program} is still being changed, try again when that is done."
+    },
+    "time_programs_not_supported": {
+      "message": "{entity_id} does not have time programs."
+    },
     "unsupported_set_position_and_tilt": {
       "message": "This device does not support setting position and tilt simultaneously."
     }
@@ -266,6 +281,10 @@
     }
   },
   "services": {
+    "get_time_programs": {
+      "description": "Returns the weekly time programs of an Atlantic zone control: the comfort periods of each day. Zones are at their eco temperature outside these periods.",
+      "name": "Get time programs"
+    },
     "set_cover_position_and_tilt": {
       "description": "Moves the cover and tilt to the target position simultaneously, preventing the motor from stopping between movements.",
       "fields": {
@@ -279,6 +298,20 @@
         }
       },
       "name": "Set cover position and tilt"
+    },
+    "set_time_program": {
+      "description": "Sets the comfort periods of one weekly time program of an Atlantic zone control.",
+      "fields": {
+        "program": {
+          "description": "Number of the time program to change.",
+          "name": "Program"
+        },
+        "schedule": {
+          "description": "Comfort periods per day of the week, up to three per day, each with a start and an end time. Days that are not given keep their periods; an empty list removes the periods of that day.",
+          "name": "Schedule"
+        }
+      },
+      "name": "Set time program"
     }
   }
 }

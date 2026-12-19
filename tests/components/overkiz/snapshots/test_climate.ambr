@@ -1029,3 +1029,195 @@
     'state': 'fan_only',
   })
 # ---
+# name: test_get_time_programs
+  dict({
+    'climate.my_home_zone_control': dict({
+      'time_programs': dict({
+        '1': dict({
+          'friday': list([
+            dict({
+              'end': '07:30',
+              'start': '04:30',
+            }),
+            dict({
+              'end': '13:30',
+              'start': '11:30',
+            }),
+            dict({
+              'end': '21:30',
+              'start': '17:00',
+            }),
+          ]),
+          'monday': list([
+            dict({
+              'end': '07:30',
+              'start': '04:30',
+            }),
+            dict({
+              'end': '13:30',
+              'start': '11:30',
+            }),
+            dict({
+              'end': '21:30',
+              'start': '17:00',
+            }),
+          ]),
+          'saturday': list([
+            dict({
+              'end': '21:30',
+              'start': '04:30',
+            }),
+          ]),
+          'sunday': list([
+            dict({
+              'end': '21:30',
+              'start': '04:30',
+            }),
+          ]),
+          'thursday': list([
+            dict({
+              'end': '07:30',
+              'start': '04:30',
+            }),
+            dict({
+              'end': '13:30',
+              'start': '11:30',
+            }),
+            dict({
+              'end': '21:30',
+              'start': '17:00',
+            }),
+          ]),
+          'tuesday': list([
+            dict({
+              'end': '07:30',
+              'start': '04:30',
+            }),
+            dict({
+              'end': '13:30',
+              'start': '11:30',
+            }),
+            dict({
+              'end': '21:30',
+              'start': '17:00',
+            }),
+          ]),
+          'wednesday': list([
+            dict({
+              'end': '07:30',
+              'start': '04:30',
+            }),
+            dict({
+              'end': '13:30',
+              'start': '11:30',
+            }),
+            dict({
+              'end': '21:30',
+              'start': '17:00',
+            }),
+          ]),
+        }),
+        '2': dict({
+          'friday': list([
+          ]),
+          'monday': list([
+            dict({
+              'end': '06:10',
+              'start': '06:00',
+            }),
+          ]),
+          'saturday': list([
+          ]),
+          'sunday': list([
+          ]),
+          'thursday': list([
+          ]),
+          'tuesday': list([
+          ]),
+          'wednesday': list([
+          ]),
+        }),
+        '3': dict({
+          'friday': list([
+            dict({
+              'end': '18:00',
+              'start': '08:00',
+            }),
+          ]),
+          'monday': list([
+            dict({
+              'end': '18:00',
+              'start': '08:00',
+            }),
+          ]),
+          'saturday': list([
+          ]),
+          'sunday': list([
+          ]),
+          'thursday': list([
+            dict({
+              'end': '18:00',
+              'start': '08:00',
+            }),
+          ]),
+          'tuesday': list([
+            dict({
+              'end': '18:00',
+              'start': '08:00',
+            }),
+          ]),
+          'wednesday': list([
+            dict({
+              'end': '18:00',
+              'start': '08:00',
+            }),
+          ]),
+        }),
+        '4': dict({
+          'friday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'monday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'saturday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'sunday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'thursday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'tuesday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+          'wednesday': list([
+            dict({
+              'end': '21:00',
+              'start': '06:00',
+            }),
+          ]),
+        }),
+      }),
+    }),
+  })
+# ---
