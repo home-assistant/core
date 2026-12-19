@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -105,7 +106,7 @@ def mock_switch_fixture() -> Generator[MagicMock]:
             temperature=30,
             load_power=10,
             mode=None,
-            wifi_led=None,
+            led=None,
             power_price=None,
         )
     )
@@ -372,3 +373,26 @@ async def test_service_requires_target(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             DOMAIN, XiaomiMiioService.LIGHT_REMINDER_ON, {}, blocking=True
         )
+
+
+async def test_chuangmi_plug_wifi_led(hass: HomeAssistant) -> None:
+    """Test the Wi-Fi LED state uses the non-deprecated property."""
+    mock_plug = MagicMock()
+    mock_plug.status.return_value = SimpleNamespace(
+        is_on=True,
+        usb_power=True,
+        temperature=30,
+        led=True,
+        load_power=10,
+    )
+
+    with patch(
+        "homeassistant.components.xiaomi_miio.switch.ChuangmiPlug",
+        return_value=mock_plug,
+    ):
+        await setup_device(hass, "chuangmi.plug.v3", Platform.SWITCH)
+
+    for entity_id in ("switch.test_device", "switch.test_device_usb"):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.attributes["wifi_led"] is True

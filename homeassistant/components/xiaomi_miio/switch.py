@@ -912,10 +912,10 @@ class XiaomiPowerStripSwitch(XiaomiPlugGenericSwitch):
                     XiaomiMiioSwitchEntityStateAttribute.POWER_MODE
                 ] = state.mode.value
 
-            if self._device_features & FEATURE_SET_WIFI_LED == 1 and state.wifi_led:
+            if self._device_features & FEATURE_SET_WIFI_LED == 1 and state.led:
                 self._attr_extra_state_attributes[
                     XiaomiMiioSwitchEntityStateAttribute.WIFI_LED
-                ] = state.wifi_led
+                ] = state.led
 
             if (
                 self._device_features & FEATURE_SET_POWER_PRICE == 1
@@ -1031,10 +1031,10 @@ class ChuangMiPlugSwitch(XiaomiPlugGenericSwitch):
                 XiaomiMiioSwitchEntityStateAttribute.TEMPERATURE
             ] = state.temperature
 
-            if state.wifi_led:
+            if state.led:
                 self._attr_extra_state_attributes[
                     XiaomiMiioSwitchEntityStateAttribute.WIFI_LED
-                ] = state.wifi_led
+                ] = state.led
 
             if self._channel_usb is False and state.load_power:
                 self._attr_extra_state_attributes[
