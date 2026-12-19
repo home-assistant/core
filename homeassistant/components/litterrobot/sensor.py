@@ -170,6 +170,12 @@ ROBOT_SENSOR_MAP: dict[
     ],
     LitterRobot5: [
         RobotSensorEntityDescription[LitterRobot5](
+            key="hopper_last_dispensed",
+            translation_key="hopper_last_dispensed",
+            device_class=SensorDeviceClass.TIMESTAMP,
+            value_fn=lambda robot: robot.hopper_last_dispensed,
+        ),
+        RobotSensorEntityDescription[LitterRobot5](
             key="scoops_saved_count",
             translation_key="scoops_saved_count",
             entity_category=EntityCategory.DIAGNOSTIC,

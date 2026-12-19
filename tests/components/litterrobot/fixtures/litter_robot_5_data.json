@@ -22,6 +22,7 @@
     "isLaserDirty": false,
     "isOnline": true,
     "isHopperInstalled": true,
+    "hopperLastDispensed": "2023-02-27T04:29:37Z",
     "isSleeping": false,
     "isNightLightOn": false,
     "isFirmwareUpdating": false,
