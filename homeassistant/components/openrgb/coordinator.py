@@ -176,6 +176,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 ) from err
 
             # Build stable keys and persist any slot updates before releasing lock
+            persisted_slots = {
+                group_key: slots.copy()
+                for group_key, slots in self._location_slots.items()
+            }
             device_map = self._build_device_map(self.client.devices)
             if self._slots_dirty:
                 try:
@@ -191,6 +195,11 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     _LOGGER.warning(
                         "Failed to persist OpenRGB slot assignments: %s", err
                     )
+                    self._location_slots = persisted_slots
+                    self._slots_dirty = False
+                    device_map = self._build_device_map(
+                        self.client.devices, persist_changes=False
+                    )
                 else:
                     self._slots_dirty = False
 
@@ -205,7 +214,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.client.connect()
             self.client.update()
 
-    def _build_device_map(self, devices: list[Device]) -> dict[str, Device]:
+    def _build_device_map(
+        self, devices: list[Device], *, persist_changes: bool = True
+    ) -> dict[str, Device]:
         """Build a mapping of stable device keys to devices.
 
         Identical devices that share the same normalized location (for example,
@@ -244,7 +255,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             grouped[group_key].append((raw_location, device))
 
         for group_key, items in grouped.items():
-            slots = self._location_slots.setdefault(group_key, {})
+            if persist_changes:
+                slots = self._location_slots.setdefault(group_key, {})
+            elif not (slots := self._location_slots.get(group_key)):
+                continue
             matched_items: set[int] = set()
             active_slots: set[int] = set()
 
@@ -277,7 +291,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 slot = slots[slot_index]
                 matched_items.add(item_idx)
                 active_slots.add(slot_index)
-                if slot.get("name_from_registry") or slot["name"] != device.name:
+                if persist_changes and (
+                    slot.get("name_from_registry") or slot["name"] != device.name
+                ):
                     slots[slot_index] = {
                         "location": raw_location,
                         "name": device.name,
@@ -288,6 +304,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             # Assign remaining devices to the first free slot.
             for item_idx, (raw_location, device) in enumerate(items):
                 if item_idx in matched_items:
+                    continue
+                if not persist_changes:
                     continue
                 slot_index = 0
                 while slot_index in active_slots or (

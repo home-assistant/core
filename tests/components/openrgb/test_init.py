@@ -1277,17 +1277,25 @@ async def test_remove_entry_cleans_up_slot_store(
     assert storage_key not in hass_storage
 
 
-@pytest.mark.usefixtures("mock_openrgb_client")
 async def test_slot_save_retries_after_failure(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
     hass_storage: dict[str, Any],
-    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test that a failed slot storage save stays dirty and succeeds on retry."""
+    """Test that unsaved slot assignments are not exposed before they persist."""
     storage_key = f"{DOMAIN}.{mock_config_entry.entry_id}"
     original_async_save = Store.async_save
     fail_once = True
+    device_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    device_a.id = 0
+    device_a.name = "Model A"
+    device_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    device_b.id = 1
+    device_b.name = "Model B"
+    mock_openrgb_client.devices = [device_a, device_b]
 
     async def _flaky_save(self: Store[Any], *args: Any, **kwargs: Any) -> None:
         nonlocal fail_once
@@ -1302,15 +1310,34 @@ async def test_slot_save_retries_after_failure(
         await hass.async_block_till_done()
 
         assert storage_key not in hass_storage
-        state = hass.states.get("light.ene_dram")
-        assert state and state.state == STATE_ON
+        assert not _light_unique_ids(entity_registry, mock_config_entry)
 
-        # Next refresh retries saving even though device paths have not changed
-        freezer.tick(SCAN_INTERVAL)
-        async_fire_time_changed(hass)
-        await hass.async_block_till_done(wait_background_tasks=True)
+        device_a.metadata.location = "HID: /dev/hidraw31"
+        device_b.metadata.location = "HID: /dev/hidraw32"
+        mock_openrgb_client.devices = [device_b, device_a]
+        await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert storage_key in hass_storage
+    key_0 = _key(mock_config_entry, "none", "hid_0")
+    key_1 = _key(mock_config_entry, "none", "hid_1")
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {key_0, key_1}
+
+    entity_0 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    assert entity_0 is not None
+    device_a.set_color.reset_mock()
+    device_b.set_color.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_0,
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
+        },
+        blocking=True,
+    )
+    assert device_b.set_color.called
+    assert not device_a.set_color.called
 
 
 @pytest.mark.usefixtures("mock_openrgb_client")
