@@ -17,9 +17,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.dt import utc_from_timestamp, utcnow
 
 from . import RainMachineConfigEntry, RainMachineData
-from .const import DATA_PROGRAMS, DATA_PROVISION_SETTINGS, DATA_ZONES
+from .const import (
+    DATA_PROGRAMS,
+    DATA_PROVISION_SETTINGS,
+    DATA_WATERING_QUEUE,
+    DATA_ZONES,
+)
 from .entity import RainMachineEntity, RainMachineEntityDescription
-from .util import RUN_STATE_MAP, RunStates, key_exists
+from .util import RUN_STATE_MAP, RunStates, key_exists, queue_entry_timing
 
 DEFAULT_ZONE_COMPLETION_TIME_WOBBLE_TOLERANCE = timedelta(seconds=5)
 
@@ -32,6 +37,7 @@ TYPE_FLOW_SENSOR_WATERING_CLICKS = "flow_sensor_watering_clicks"
 TYPE_LAST_LEAK_DETECTED = "last_leak_detected"
 TYPE_PROGRAM_RUN_COMPLETION_TIME = "program_run_completion_time"
 TYPE_RAIN_SENSOR_RAIN_START = "rain_sensor_rain_start"
+TYPE_WATERING_QUEUE_COMPLETION_TIME = "watering_queue_completion_time"
 TYPE_ZONE_RUN_COMPLETION_TIME = "zone_run_completion_time"
 
 
@@ -137,6 +143,14 @@ SENSOR_DESCRIPTIONS = (
         api_category=DATA_PROVISION_SETTINGS,
         data_key="rainSensorRainStart",
     ),
+    RainMachineSensorDataDescription(
+        key=TYPE_WATERING_QUEUE_COMPLETION_TIME,
+        translation_key=TYPE_WATERING_QUEUE_COMPLETION_TIME,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        api_category=DATA_WATERING_QUEUE,
+        data_key="queue",
+    ),
 )
 
 
@@ -148,11 +162,16 @@ async def async_setup_entry(
     """Set up RainMachine sensors based on a config entry."""
     data = entry.runtime_data
 
-    api_category_sensor_map = {
+    api_category_sensor_map: dict[
+        str, type[ProvisionSettingsSensor | WateringQueueCompletionSensor]
+    ] = {
         DATA_PROVISION_SETTINGS: ProvisionSettingsSensor,
+        DATA_WATERING_QUEUE: WateringQueueCompletionSensor,
     }
 
-    sensors: list[ProvisionSettingsSensor | TimeRemainingSensor] = [
+    sensors: list[
+        ProvisionSettingsSensor | TimeRemainingSensor | WateringQueueCompletionSensor
+    ] = [
         api_category_sensor_map[description.api_category](entry, data, description)
         for description in SENSOR_DESCRIPTIONS
         if (
@@ -338,3 +357,62 @@ class ZoneTimeRemainingSensor(TimeRemainingSensor):
         return cast(
             int, self.coordinator.data[self.entity_description.uid]["remaining"]
         )
+
+
+def _watering_queue_entries(queue: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the ordered queue with the number of seconds left for each entry."""
+    entries = []
+    for entry in queue:
+        seconds, _ = queue_entry_timing(entry)
+        if seconds is None:
+            continue
+        entries.append(
+            {
+                "zone_id": entry["zid"],
+                "program_id": entry.get("pid"),
+                "running": entry.get("running"),
+                "remaining": seconds,
+            }
+        )
+    return entries
+
+
+class WateringQueueCompletionSensor(RainMachineEntity, SensorEntity):
+    """Estimate when the controller's watering queue will finish."""
+
+    entity_description: RainMachineSensorDataDescription
+    _attr_native_value: datetime | None = None
+    _unrecorded_attributes = frozenset({"queue"})
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the watering queue was fetched."""
+        return (
+            super().available
+            and self.coordinator.data.get(self.entity_description.data_key) is not None
+        )
+
+    @callback
+    @override
+    def update_from_latest_data(self) -> None:
+        """Update the completion estimate and the ordered queue."""
+        queue = _watering_queue_entries(
+            self.coordinator.data.get(self.entity_description.data_key) or []
+        )
+        self._attr_extra_state_attributes = {
+            "activity_type": "watering_queue",
+            "queue": queue,
+        }
+        remaining = sum(entry["remaining"] for entry in queue)
+        if not remaining:
+            self._attr_native_value = None
+            return
+
+        estimate = utcnow() + timedelta(seconds=remaining)
+        if (
+            self._attr_native_value is None
+            or abs(estimate - self._attr_native_value)
+            >= DEFAULT_ZONE_COMPLETION_TIME_WOBBLE_TOLERANCE
+        ):
+            self._attr_native_value = estimate
