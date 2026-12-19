@@ -443,7 +443,9 @@ class LocalMediaView(http.HomeAssistantView):
     ) -> web.FileResponse:
         """Handle a GET request."""
         media_path, mime_type = await self._validate_media_path(source_dir_id, location)
-        return web.FileResponse(media_path, headers=_async_media_headers(mime_type))
+        headers = _async_media_headers(mime_type)
+        headers[hdrs.CONTENT_TYPE] = mime_type
+        return web.FileResponse(media_path, headers=headers)
 
 
 class UploadMediaView(http.HomeAssistantView):
