@@ -10,7 +10,7 @@ from switchbot_api import (
     SwitchBotAPI,
     SwitchBotAuthenticationError,
     SwitchBotConnectionError,
-    SwitchBotDeviceOfflineError,
+    SwitchBotError,
 )
 
 from homeassistant.core import HomeAssistant
@@ -80,8 +80,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
 
     def _update_last_brightness(self, status: Status) -> None:
         """Update the cached brightness from a status response."""
-        if status and (brightness := status.get("brightness")) is not None:
-            self._last_brightness = brightness
+        self._last_brightness = status.get("brightness") if status else None
 
     async def async_fetch_status(self) -> Status:
         """Fetch the current device status without updating the coordinator."""
@@ -99,18 +98,13 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
             _LOGGER.debug("Authentication failed refreshing Motion Sensor: %s", err)
             self.config_entry.async_start_reauth(self.hass)
             return
-        except (
-            SwitchBotConnectionError,
-            SwitchBotDeviceOfflineError,
-            TimeoutError,
-        ) as err:
+        except (SwitchBotError, TimeoutError) as err:
             _LOGGER.debug("Could not refresh Motion Sensor status: %s", err)
-            return
-        if not status or (brightness := status.get("brightness")) is None:
             return
         if self.data is not context:
             return
         self._update_last_brightness(status)
+        brightness = status.get("brightness") if status else None
         if context.get("brightness") != brightness:
             self.async_set_updated_data(context | {"brightness": brightness})
 

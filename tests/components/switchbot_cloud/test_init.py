@@ -18,6 +18,7 @@ from switchbot_api import (
     SwitchBotAuthenticationError,
     SwitchBotConnectionError,
     SwitchBotDeviceOfflineError,
+    SwitchBotDeviceRequestError,
 )
 
 from homeassistant.components import cloud
@@ -465,6 +466,73 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert mock_get_status.call_count == 5
 
 
+async def test_motion_sensor_webhook_clears_cached_brightness(
+    hass: HomeAssistant,
+    mock_list_devices,
+    mock_get_status,
+    mock_get_webook_configuration,
+    mock_delete_webhook,
+    mock_setup_webhook,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test successful status responses without brightness clear the cache."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.side_effect = [
+        {
+            "brightness": "bright",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-1",
+        },
+        {"moveDetected": True, "deviceId": "motion-sensor-1"},
+        {"moveDetected": False, "deviceId": "motion-sensor-1"},
+    ]
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+    assert hass.states.get(light_entity_id).state == "on"
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(motion_entity_id).state == "on"
+    assert hass.states.get(light_entity_id).state == "unknown"
+
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "NOT_DETECTED", 123456790),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(motion_entity_id).state == "off"
+    assert hass.states.get(light_entity_id).state == "unknown"
+
+
 async def test_motion_sensor_webhook_without_cached_brightness_uses_unknown(
     hass: HomeAssistant,
     mock_list_devices,
@@ -838,6 +906,7 @@ async def test_motion_sensor_webhook_auth_failure_starts_reauth(
     [
         SwitchBotConnectionError,
         SwitchBotDeviceOfflineError,
+        SwitchBotDeviceRequestError,
         TimeoutError,
     ],
 )
