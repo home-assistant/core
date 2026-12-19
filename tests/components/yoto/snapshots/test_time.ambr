@@ -1,4 +1,104 @@
 # serializer version: 1
+# name: test_all_entities[time.nursery_yoto_alarm_1_time-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('yoto', 'player-test')]>,
+    'disabled_by': None,
+    'domain': 'time',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'time.nursery_yoto_alarm_1_time',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Alarm 1 time',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Alarm 1 time',
+    'platform': 'yoto',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'alarm_time',
+    'unique_id': 'player-test_alarm_1_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[time.nursery_yoto_alarm_1_time-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Nursery Yoto Alarm 1 time',
+    }),
+    'context': <ANY>,
+    'entity_id': 'time.nursery_yoto_alarm_1_time',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '09:00:00',
+  })
+# ---
+# name: test_all_entities[time.nursery_yoto_alarm_2_time-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('yoto', 'player-test')]>,
+    'disabled_by': None,
+    'domain': 'time',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'time.nursery_yoto_alarm_2_time',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Alarm 2 time',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Alarm 2 time',
+    'platform': 'yoto',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'alarm_time',
+    'unique_id': 'player-test_alarm_2_time',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities[time.nursery_yoto_alarm_2_time-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Nursery Yoto Alarm 2 time',
+    }),
+    'context': <ANY>,
+    'entity_id': 'time.nursery_yoto_alarm_2_time',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '07:30:00',
+  })
+# ---
 # name: test_all_entities[time.nursery_yoto_day_mode_start-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
