@@ -5,6 +5,7 @@
   "codeowners": ["@wtxu-gs"],
   "config_flow": true,
   "connectivity": ["network"],
+  "dependencies": ["webhook"],
   "documentation": "https://www.home-assistant.io/integrations/grandstream_home",
   "integration_type": "device",
   "iot_class": "local_polling",
