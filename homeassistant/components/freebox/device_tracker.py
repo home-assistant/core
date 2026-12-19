@@ -27,8 +27,16 @@ async def async_setup_entry(
         """Update the values of the router."""
         add_entities(router, async_add_entities, tracked)
 
+    @callback
+    def forget_devices(macs: set[str]) -> None:
+        """Forget hosts, so they are added again if the Freebox lists them."""
+        tracked.difference_update(macs)
+
     entry.async_on_unload(
         async_dispatcher_connect(hass, router.signal_device_new, update_router)
+    )
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, router.signal_device_removed, forget_devices)
     )
 
     update_router()
@@ -76,7 +84,9 @@ class FreeboxDevice(ScannerEntity):
     @callback
     def async_update_state(self) -> None:
         """Update the Freebox device."""
-        device = self._router.devices[self._mac]
+        # A forgotten host's entity is removed with its device, shortly after
+        if (device := self._router.devices.get(self._mac)) is None:
+            return
         self._active = device["active"]
         if device.get("attrs") is None:
             self._attr_ip_address = ipv4_for_freebox_device(device)

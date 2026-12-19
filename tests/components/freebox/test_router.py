@@ -68,8 +68,9 @@ async def test_get_hosts_list_if_supported(
     router: Mock,
 ) -> None:
     """In router mode, get_hosts_list is supported and list is filled."""
-    supports_hosts, fbx_devices = await get_hosts_list_if_supported(router())
+    supports_hosts, fbx_devices, complete = await get_hosts_list_if_supported(router())
     assert supports_hosts is True
+    assert complete is True
     # List must not be empty; but its content depends on
     # how many unit tests are executed...
     assert fbx_devices
@@ -84,7 +85,7 @@ async def test_get_hosts_list_if_supported_bridge(
     router_bridge_mode: Mock,
 ) -> None:
     """In bridge mode, get_hosts_list is NOT supported and list is empty."""
-    supports_hosts, fbx_devices = await get_hosts_list_if_supported(
+    supports_hosts, fbx_devices, _ = await get_hosts_list_if_supported(
         router_bridge_mode()
     )
     assert supports_hosts is False
