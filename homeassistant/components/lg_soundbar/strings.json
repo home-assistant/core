@@ -17,5 +17,12 @@
         }
       }
     }
+  },
+  "entity": {
+    "switch": {
+      "night_time": {
+        "name": "Night time"
+      }
+    }
   }
 }
