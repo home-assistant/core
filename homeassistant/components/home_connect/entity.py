@@ -84,15 +84,19 @@ class HomeConnectEntity(CoordinatorEntity[HomeConnectApplianceCoordinator]):
         """Create a translated fetch error and start reauth if required."""
         if isinstance(err, UnauthorizedError):
             self.coordinator.async_start_reauth()
-        if update_availability and isinstance(err, ConflictError):
-            if err.key in (
+        if (
+            update_availability
+            and isinstance(err, ConflictError)
+            and err.key
+            in (
                 "SDK.Error.UnsupportedStatus",
                 "SDK.Error.UnsupportedSetting",
                 "SDK.Error.UnsupportedOption",
                 "SDK.Error.InvalidOptionState",
-            ):
-                self._attr_available = False
-                self.async_write_ha_state()
+            )
+        ):
+            self._attr_available = False
+            self.async_write_ha_state()
         return HomeAssistantError(
             translation_domain=DOMAIN,
             translation_key="fetch_entity_state",

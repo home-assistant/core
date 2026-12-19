@@ -578,7 +578,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM
                 )
             )
-            and isinstance(selected_program_event.value, str)
+            and isinstance(selected_program := selected_program_event.value, str)
+            and self.last_fetched_program
+            != (
+                EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM,
+                program := ProgramKey(selected_program),
+            )
             and all(  # If there's already a select program event, don't fetch
                 event.key != EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM
                 for event in event_message.data.items
@@ -588,28 +593,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         # When the active program is cleared, refresh options from the selected
         # program so the UI doesn't keep showing the completed program's options.
         # Wait for READY; earlier requests fail.
-        await self._update_options_for_selected_program()
-
-    async def _update_options_for_selected_program(
-        self, *, raise_on_error: bool = False
-    ) -> None:
-        """Update options for the selected program."""
-        selected_program_event = self.data.events.get(
-            EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM
+        await self.update_options(program)
+        self.last_fetched_program = (
+            EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM,
+            program,
         )
-        if not (
-            selected_program_event
-            and isinstance(selected_program := selected_program_event.value, str)
-        ):
-            return
-
-        program = ProgramKey(selected_program)
-        program_update = (EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM, program)
-        if self.last_fetched_program == program_update:
-            return
-
-        await self.update_options(program, raise_on_error=raise_on_error)
-        self.last_fetched_program = program_update
+        # Notify listeners to discover entities for the refreshed options.
         for listener in self._get_listeners_for_event_key(
             EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM
         ):
@@ -658,6 +647,8 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                 )
                 await asyncio_sleep(delay)
             except UnauthorizedError as error:
+                # Reauth flow need to be started explicitly as
+                # we don't use the default config entry coordinator.
                 self.async_start_reauth()
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
@@ -824,7 +815,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         )
 
     async def get_options_definitions(
-        self, program_key: ProgramKey, *, raise_on_error: bool = False
+        self, program_key: ProgramKey
     ) -> dict[OptionKey, ProgramDefinitionOption]:
         """Get options with constraints for appliance."""
         if program_key is ProgramKey.UNKNOWN:
@@ -842,8 +833,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         except TooManyRequestsError:
             raise
         except HomeConnectError as error:
-            if raise_on_error:
-                raise
             _LOGGER.debug(
                 "Error fetching options for %s: %s",
                 self.data.info.ha_id,
@@ -851,13 +840,12 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             )
             return {}
 
-    async def update_options(
-        self, program_key: ProgramKey, *, raise_on_error: bool = False
-    ) -> None:
+    async def update_options(self, program_key: ProgramKey) -> None:
         """Update options for appliance."""
         options = self.data.options
         events = self.data.events
         options_to_notify = options.copy()
+        options.clear()
         if (
             program_key in FAVORITE_PROGRAMS
             and (event := events.get(EventKey.BSH_COMMON_OPTION_BASE_PROGRAM))
@@ -869,11 +857,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
         else:
             resolved_program_key = program_key
 
-        new_options = await self.get_options_definitions(
-            resolved_program_key, raise_on_error=raise_on_error
-        )
-        options.clear()
-        options.update(new_options)
+        options.update(await self.get_options_definitions(resolved_program_key))
 
         for option in options.values():
             option_event_key = EventKey(option.key)
@@ -923,8 +907,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
 
     async def update_current_program(self, key: EventKey) -> None:
         """Update the current program for appliance."""
-        resolved_program_key: ProgramKey | None = None
-        program_options = None
         try:
             if key == EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM:
                 updated_program = await self.client.get_active_program(
@@ -939,10 +921,8 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             current_program_key = None
         else:
             current_program_key = updated_program.key
-            resolved_program_key = current_program_key
-            program_options = updated_program.options
-            if current_program_key in FAVORITE_PROGRAMS and program_options:
-                for option in program_options:
+            if current_program_key in FAVORITE_PROGRAMS and updated_program.options:
+                for option in updated_program.options:
                     if option.key == OptionKey.BSH_COMMON_BASE_PROGRAM:
                         event_key = EventKey.BSH_COMMON_OPTION_BASE_PROGRAM
                         if (event := self.data.events.get(event_key)) is None:
@@ -955,7 +935,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                                 option.value,
                             )
                         event.value = option.value
-                        resolved_program_key = ProgramKey(option.value)
                         break
 
         self.data.events[key] = Event(
@@ -966,46 +945,6 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             "",
             str(current_program_key) if current_program_key is not None else None,
         )
-
-        active_program_event = self.data.events.get(
-            EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM
-        )
-        active_program_is_set = (
-            active_program_event is not None and active_program_event.value is not None
-        )
-
-        if (
-            key == EventKey.BSH_COMMON_ROOT_ACTIVE_PROGRAM
-            and resolved_program_key is None
-        ):
-            await self._update_options_for_selected_program(raise_on_error=True)
-        elif resolved_program_key is not None and not (
-            key == EventKey.BSH_COMMON_ROOT_SELECTED_PROGRAM and active_program_is_set
-        ):
-            for option in program_options or []:
-                event_key = EventKey(option.key)
-                if event := self.data.events.get(event_key):
-                    event.value = option.value
-                else:
-                    self.data.events[event_key] = Event(
-                        event_key,
-                        option.key.value,
-                        0,
-                        "",
-                        "",
-                        option.value,
-                        option.name,
-                        display_value=option.display_value,
-                        unit=option.unit,
-                    )
-
-            if (key, resolved_program_key) != self.last_fetched_program:
-                await self.update_options(resolved_program_key, raise_on_error=True)
-                self.last_fetched_program = (key, resolved_program_key)
-
-            for option in program_options or []:
-                for listener in self._get_listeners_for_event_key(EventKey(option.key)):
-                    listener()
 
         for listener in self._get_listeners_for_event_key(key):
             listener()
