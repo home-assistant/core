@@ -448,7 +448,7 @@ async def test_device_path_migration_to_unique_path(
         device="/dev/serial/by-id/coordinator-symlink",
         vid="1234",
         pid="5678",
-        serial_number="12345678",
+        serial_number="80B54EF10CA0",
         manufacturer="Test",
         description="Test Device",
     )
@@ -553,7 +553,7 @@ async def test_device_path_not_changed_when_already_unique(
         device=unique_path,
         vid="1234",
         pid="5678",
-        serial_number="12345678",
+        serial_number="80B54EF10CA0",
         manufacturer="Test",
         description="Test Device",
     )
@@ -570,6 +570,86 @@ async def test_device_path_not_changed_when_already_unique(
     # The path remains the same and the config entry was not updated unnecessarily
     assert "Migrating ZHA device path from" not in caplog.text
     assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == unique_path
+    assert config_entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    ("serial_number", "by_id_link"),
+    [
+        (
+            "0001",
+            "/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0",
+        ),
+        (None, "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"),
+    ],
+    ids=["non_unique_serial", "no_serial"],
+)
+@pytest.mark.parametrize(
+    ("configured_path", "link_points_here"),
+    [
+        (
+            "/dev/serial/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.3:1.0-port0",
+            True,
+        ),
+        (
+            "/dev/serial/by-path/platform-fd500000.pcie-pci-0000:01:00.0-usb-0:1.3:1.0-port0",
+            False,
+        ),
+        ("/dev/zigbee", True),
+        ("/dev/zigbee", False),
+        ("/dev/ttyUSB0", True),
+    ],
+    ids=[
+        "by_path_link_here",
+        "by_path_link_elsewhere",
+        "custom_link_here",
+        "custom_link_elsewhere",
+        "device_node_link_here",
+    ],
+)
+@pytest.mark.usefixtures("mock_zigpy_connect")
+async def test_device_path_not_migrated_without_unique_serial_number(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    serial_number: str | None,
+    by_id_link: str,
+    configured_path: str,
+    link_points_here: bool,
+) -> None:
+    """Test the path of an adapter without a unique serial number is kept."""
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={
+            **config_entry.data,
+            CONF_DEVICE: {
+                **config_entry.data[CONF_DEVICE],
+                CONF_DEVICE_PATH: configured_path,
+            },
+        },
+    )
+
+    # Identical adapters share one by-id link, which may point to either of them
+    mock_usb_device = USBDevice(
+        device=by_id_link if link_points_here else "/dev/ttyUSB0",
+        resolved_device="/dev/ttyUSB0",
+        vid="10C4",
+        pid="EA60",
+        serial_number=serial_number,
+        manufacturer="Silicon Labs",
+        description="CP2102 USB to UART Bridge Controller",
+    )
+
+    with patch(
+        "homeassistant.components.zha.usb_device_from_path",
+        return_value=mock_usb_device,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert "Migrating ZHA device path from" not in caplog.text
+    assert config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH] == configured_path
     assert config_entry.state is ConfigEntryState.LOADED
 
 
@@ -595,12 +675,14 @@ async def test_gateway_created_with_migrated_device_path(
         },
     )
 
-    unique_path = "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_1234567890-if00"
+    unique_path = (
+        "/dev/serial/by-id/usb-Nabu_Casa_SkyConnect_v1.0_80B54EF10CA0-if00-port0"
+    )
     mock_usb_device = USBDevice(
         device=unique_path,
         vid="10C4",
         pid="EA60",
-        serial_number="1234567890",
+        serial_number="80B54EF10CA0",
         manufacturer="Nabu Casa",
         description="SkyConnect v1.0",
     )

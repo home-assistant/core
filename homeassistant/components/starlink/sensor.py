@@ -22,7 +22,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import now
@@ -72,12 +72,24 @@ class StarlinkAccumulationSensor(StarlinkSensorEntity, RestoreSensor):
     @property
     @override
     def native_value(self) -> int | float:
-        """Calculate new value from current value and the entity description."""
-        new_value = super().native_value
+        """Return the accumulated value."""
+        return self._attr_native_value
+
+    def _add_latest_usage(self) -> None:
+        """Add the usage from the latest poll to the accumulated value."""
+        new_value = self.entity_description.value_fn(self.coordinator.data)
         if TYPE_CHECKING:
             assert isinstance(new_value, (int, float))
         self._attr_native_value += new_value
-        return self._attr_native_value
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        # After a failed poll, the coordinator still holds the previous usage
+        if self.coordinator.last_update_success:
+            self._add_latest_usage()
+        super()._handle_coordinator_update()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -91,6 +103,7 @@ class StarlinkAccumulationSensor(StarlinkSensorEntity, RestoreSensor):
             if TYPE_CHECKING:
                 assert isinstance(last_native_value, (int, float))
             self._attr_native_value = last_native_value
+        self._add_latest_usage()
 
 
 uptime_to_stable_datetime = ignore_variance(

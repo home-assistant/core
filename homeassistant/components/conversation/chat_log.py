@@ -412,6 +412,7 @@ class ChatLog:
                     "?",
                     ";",  # Greek question mark
                     "？",  # Chinese question mark
+                    "؟",  # Arabic question mark
                 )
             )
         )

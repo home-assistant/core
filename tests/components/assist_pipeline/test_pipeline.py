@@ -2845,6 +2845,8 @@ def _stt_to_intent_input(
     hass: HomeAssistant,
     session: chat_session.ChatSession,
     pipeline: assist_pipeline.Pipeline,
+    *,
+    event_callback: assist_pipeline.PipelineEventCallback = lambda event: None,
 ) -> assist_pipeline.pipeline.PipelineInput:
     """Return input for a pipeline that runs from speech-to-text to intent."""
 
@@ -2869,7 +2871,7 @@ def _stt_to_intent_input(
             pipeline=pipeline,
             start_stage=assist_pipeline.PipelineStage.STT,
             end_stage=assist_pipeline.PipelineStage.INTENT,
-            event_callback=lambda event: None,
+            event_callback=event_callback,
             audio_settings=assist_pipeline.AudioSettings(is_vad_enabled=False),
         ),
     )
@@ -2963,3 +2965,70 @@ async def test_stt_prepares_recognition_language(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_load_intents.assert_called_once_with("en")
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize("intent_input", ["", " \n"])
+async def test_blank_text_input(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    intent_input: str,
+) -> None:
+    """Test blank text does not reach the conversation agent."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    pipeline_input = assist_pipeline.pipeline.PipelineInput(
+        intent_input=intent_input,
+        session=mock_chat_session,
+        run=assist_pipeline.pipeline.PipelineRun(
+            hass,
+            context=Context(),
+            pipeline=async_get_pipeline(hass),
+            start_stage=assist_pipeline.PipelineStage.INTENT,
+            end_stage=assist_pipeline.PipelineStage.TTS,
+            event_callback=events.append,
+        ),
+    )
+    await pipeline_input.validate()
+    await pipeline_input.execute()
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert events[1].data == {
+        "code": "stt-no-text-recognized",
+        "message": "No text recognized",
+    }
+
+
+@pytest.mark.usefixtures("init_components")
+@pytest.mark.parametrize("transcript", ["", " \n"])
+async def test_blank_transcript(
+    hass: HomeAssistant,
+    mock_chat_session: chat_session.ChatSession,
+    mock_stt_provider_entity: MockSTTProviderEntity,
+    transcript: str,
+) -> None:
+    """Test a blank transcript does not reach the conversation agent."""
+    events: list[assist_pipeline.PipelineEvent] = []
+    mock_stt_provider_entity.text = transcript
+    pipeline_input = _stt_to_intent_input(
+        hass,
+        mock_chat_session,
+        async_get_pipeline(hass),
+        event_callback=events.append,
+    )
+    await pipeline_input.validate()
+    await pipeline_input.execute()
+
+    assert [event.type for event in events] == [
+        PipelineEventType.RUN_START,
+        PipelineEventType.STT_START,
+        PipelineEventType.ERROR,
+        PipelineEventType.RUN_END,
+    ]
+    assert events[2].data == {
+        "code": "stt-no-text-recognized",
+        "message": "No text recognized",
+    }

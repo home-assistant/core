@@ -3863,6 +3863,37 @@ async def test_removing_deleted_disabled_component_keeps_replacement(
     assert hass.states.get("sensor.bla_enabled") is not None
 
 
+async def test_removed_disabled_entity_stops_tracking_its_entity_id(
+    hass: HomeAssistant,
+    mqtt_mock_entry: MqttMockHAClientGenerator,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removing another entity with the entity ID of a removed entity."""
+    mqtt_mock = await mqtt_mock_entry()
+    config = {
+        "name": "Disabled",
+        "state_topic": "test-topic",
+        "unique_id": "very_unique",
+        "enabled_by_default": False,
+    }
+    async_fire_mqtt_message(hass, "homeassistant/sensor/bla/config", json.dumps(config))
+    await hass.async_block_till_done()
+    entity_registry.async_remove("sensor.disabled")
+    await hass.async_block_till_done()
+    mqtt_mock.async_publish.assert_called_once_with(
+        "homeassistant/sensor/bla/config", None, 0, True, message_expiry_interval=None
+    )
+    mqtt_mock.async_publish.reset_mock()
+
+    replacement = entity_registry.async_get_or_create(
+        "sensor", "test", "other", suggested_object_id="disabled"
+    )
+    assert replacement.entity_id == "sensor.disabled"
+    entity_registry.async_remove(replacement.entity_id)
+    await hass.async_block_till_done()
+    mqtt_mock.async_publish.assert_not_called()
+
+
 async def test_rollback_re_enabled_device_component(
     hass: HomeAssistant,
     mqtt_mock_entry: MqttMockHAClientGenerator,

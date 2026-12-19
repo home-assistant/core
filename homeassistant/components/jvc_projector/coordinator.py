@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, override
 from jvcprojector import (
     JvcProjector,
     JvcProjectorCommandError,
+    JvcProjectorConnectionError,
     JvcProjectorTimeoutError,
     command as cmd,
 )
@@ -15,7 +16,11 @@ from jvcprojector import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, NAME
 
@@ -96,6 +101,8 @@ class JvcProjectorDataUpdateCoordinator(DataUpdateCoordinator[dict[str, str]]):
             try:
                 new_state = await self._get_device_state(commands)
                 break
+            except JvcProjectorConnectionError as err:
+                raise UpdateFailedUnreachable(str(err)) from err
             except JvcProjectorTimeoutError as err:
                 # Timeouts are expected when the projector
                 # loses signal and ignores commands briefly.

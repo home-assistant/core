@@ -785,8 +785,19 @@ async def test_brightness_not_supported(hass: HomeAssistant) -> None:
     assert state.attributes[ATTR_SUPPORTED_FEATURES] == 0
 
 
-async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
-    """Tests turning on a dimmable light delegates to API and parses brightness."""
+@pytest.mark.parametrize(
+    ("brightness", "bond_brightness"),
+    [
+        pytest.param(1, 1, id="min_rounds_to_zero"),
+        pytest.param(2, 1, id="low"),
+        pytest.param(128, 50, id="mid"),
+        pytest.param(255, 100, id="max"),
+    ],
+)
+async def test_turn_on_light_with_brightness_in_bond_range(
+    hass: HomeAssistant, brightness: int, bond_brightness: int
+) -> None:
+    """Tests a nonzero brightness is sent within Bond's 1-100 range."""
     await setup_platform(
         hass,
         LIGHT_DOMAIN,
@@ -798,13 +809,16 @@ async def test_turn_on_light_with_brightness(hass: HomeAssistant) -> None:
         await hass.services.async_call(
             LIGHT_DOMAIN,
             LightService.TURN_ON,
-            {TargetKey.ENTITY_ID: "light.name_1", LightServiceArgument.BRIGHTNESS: 128},
+            {
+                TargetKey.ENTITY_ID: "light.name_1",
+                LightServiceArgument.BRIGHTNESS: brightness,
+            },
             blocking=True,
         )
         await hass.async_block_till_done()
 
     mock_set_brightness.assert_called_once_with(
-        "test-device-id", Action(Action.SET_BRIGHTNESS, 50)
+        "test-device-id", Action(Action.SET_BRIGHTNESS, bond_brightness)
     )
 
 

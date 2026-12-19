@@ -535,7 +535,7 @@ class _DefaultPipelineProcessor:
                 message="speech-to-text failed",
             )
 
-        if not result.text:
+        if not result.text or not result.text.strip():
             raise SpeechToTextError(
                 code="stt-no-text-recognized", message="No text recognized"
             )

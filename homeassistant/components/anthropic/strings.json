@@ -228,6 +228,9 @@
   "issues": {
     "model_deprecated": {
       "fix_flow": {
+        "abort": {
+          "entry_not_loaded": "Try again once the Anthropic integration has loaded."
+        },
         "error": {
           "api_error": "[%key:component::anthropic::config_subentries::conversation::error::api_error%]",
           "model_not_active": "Select an active model."

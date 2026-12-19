@@ -21,6 +21,7 @@ from homeassistant.components.homeassistant_hardware.helpers import (
 )
 from homeassistant.components.usb import (
     async_find_moved_serial_port,
+    has_unique_serial_number,
     usb_device_from_path,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -158,7 +159,13 @@ async def async_setup_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> N
     device_path = config_entry.data[CONF_DEVICE][CONF_DEVICE_PATH]
     usb_device = await hass.async_add_executor_job(usb_device_from_path, device_path)
 
-    if usb_device is not None and device_path != usb_device.device:
+    if (
+        usb_device is not None
+        and device_path != usb_device.device
+        # Identical adapters without a unique serial number share one by-id link, which
+        # can point to either of them, so their path is kept as configured
+        and has_unique_serial_number(usb_device)
+    ):
         _LOGGER.info(
             "Migrating ZHA device path from %s to %s", device_path, usb_device.device
         )

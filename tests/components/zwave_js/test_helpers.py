@@ -320,39 +320,38 @@ async def test_endpoint_device_for_late_value(
     assert endpoint_device_for_late_value(group_node, {}, total_value) is None
 
 
+@pytest.mark.parametrize(
+    ("identifiers", "expected"),
+    [
+        # A node identifier resolves to the node.
+        ({"3245146787-7"}, ("3245146787", 7)),
+        # An endpoint child identifier resolves to its node.
+        ({"3245146787-7-2"}, ("3245146787", 7)),
+        # An endpoint group child identifier resolves to its node.
+        ({"3245146787-7-g1"}, ("3245146787", 7)),
+        # A node device with both the node and the hardware identifier resolves to
+        # the node.
+        ({"3245146787-7", "3245146787-7-134:3:100"}, ("3245146787", 7)),
+        # A device kept after a node replace only has the hardware identifier, and
+        # must not resolve to the node that now has its node ID.
+        ({"3245146787-7-134:3:100"}, None),
+        # A SmartStart placeholder resolves to no node.
+        ({"provision_3245146787-7"}, None),
+    ],
+)
 async def test_get_home_and_node_id_from_device_entry(
-    hass: HomeAssistant,
-    client: MagicMock,
     device_registry: dr.DeviceRegistry,
     integration: MockConfigEntry,
+    identifiers: set[str],
+    expected: tuple[str, int] | None,
 ) -> None:
-    """Test get_home_and_node_id_from_device_entry with node and endpoint identifiers."""
-    driver = client.driver
-    home_id = driver.controller.home_id
-
-    # 2-segment node identifier resolves to (home_id, node_id).
-    node_device = device_registry.async_get_or_create(
+    """Test get_home_and_node_id_from_device_entry."""
+    device = device_registry.async_get_or_create(
         config_entry_id=integration.entry_id,
-        identifiers={(DOMAIN, f"{home_id}-7")},
+        identifiers={(DOMAIN, identifier) for identifier in identifiers},
     )
-    result = get_home_and_node_id_from_device_entry(node_device)
-    assert result == (str(home_id), 7)
 
-    # 3-segment endpoint identifier resolves to the same (home_id, node_id); the
-    # endpoint segment is ignored so services targeting a child device resolve to the
-    # node.
-    endpoint_device = device_registry.async_get_or_create(
-        config_entry_id=integration.entry_id,
-        identifiers={(DOMAIN, f"{home_id}-7-2")},
-    )
-    assert get_home_and_node_id_from_device_entry(endpoint_device) == (str(home_id), 7)
-
-    # A provision_ identifier resolves to None.
-    provision_device = device_registry.async_get_or_create(
-        config_entry_id=integration.entry_id,
-        identifiers={(DOMAIN, f"provision_{home_id}-7")},
-    )
-    assert get_home_and_node_id_from_device_entry(provision_device) is None
+    assert get_home_and_node_id_from_device_entry(device) == expected
 
 
 def test_format_home_id_for_display() -> None:

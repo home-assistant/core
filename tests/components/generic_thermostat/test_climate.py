@@ -32,6 +32,7 @@ from homeassistant.components.climate import (
     PRESET_HOME,
     PRESET_NONE,
     PRESET_SLEEP,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.generic_thermostat.const import DOMAIN
@@ -1950,6 +1951,48 @@ async def test_no_restore_state(hass: HomeAssistant) -> None:
     state = hass.states.get("climate.test_thermostat")
     assert state.attributes[ATTR_TEMPERATURE] == 22
     assert state.state == HVACMode.OFF
+
+
+async def test_restore_preset_with_configured_target_temp(hass: HomeAssistant) -> None:
+    """Ensure a restored preset sets its temperature over the configured one."""
+    mock_restore_cache(
+        hass,
+        (
+            State(
+                "climate.test_thermostat",
+                HVACMode.HEAT,
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMPERATURE: "14",
+                    ClimateEntityStateAttribute.PRESET_MODE: PRESET_AWAY,
+                },
+            ),
+        ),
+    )
+
+    hass.set_state(CoreState.starting)
+
+    await async_setup_component(
+        hass,
+        CLIMATE_DOMAIN,
+        {
+            "climate": {
+                "platform": "generic_thermostat",
+                "name": "test_thermostat",
+                "heater": ENT_SWITCH,
+                "target_sensor": ENT_SENSOR,
+                "target_temp": 22,
+                "away_temp": 14,
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get("climate.test_thermostat")
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 14
+
+    await common.async_set_preset_mode(hass, PRESET_NONE)
+    state = hass.states.get("climate.test_thermostat")
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
 
 
 async def test_initial_hvac_off_force_heater_off(hass: HomeAssistant) -> None:
