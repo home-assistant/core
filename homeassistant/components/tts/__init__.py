@@ -550,6 +550,16 @@ class ResultStream:
 
         self.last_used = monotonic()
 
+    async def async_wait_for_result(self) -> None:
+        """Wait until the result has been fully generated.
+
+        The result is kept in memory, and only stored on disk if the file cache
+        is used.
+        """
+        async for _ in self.async_stream_result():
+            pass
+        self._async_mark_used()
+
     def async_override_result(self, media_path: str | Path) -> None:
         """Override the TTS stream with a different media path."""
         self._async_mark_used()
@@ -1509,6 +1519,7 @@ class TextToSpeechUrlView(HomeAssistantView):
         engine = data.get("engine_id") or data[ATTR_PLATFORM]
         message = data["message"]
         use_file_cache = data.get("cache")
+        pregenerate = data.get("pregenerate", False)
         language = data.get("language")
         options = data.get("options")
 
@@ -1524,6 +1535,15 @@ class TextToSpeechUrlView(HomeAssistantView):
             return self.json({"error": err}, HTTPStatus.BAD_REQUEST)
 
         stream.async_set_message(message)
+
+        if pregenerate:
+            try:
+                await stream.async_wait_for_result()
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.error("Error generating tts: %s", err)
+                return self.json_message(
+                    "Error generating audio", HTTPStatus.INTERNAL_SERVER_ERROR
+                )
 
         base = get_url(self.manager.hass)
         url = base + stream.url
