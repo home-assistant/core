@@ -1,6 +1,6 @@
 """Repairs for the Home Assistant Yellow integration."""
 
-from typing import cast
+from typing import cast, override
 
 from homeassistant.components.homeassistant_hardware.repair_helpers import (
     ISSUE_MULTI_PAN_MIGRATION,
@@ -11,9 +11,9 @@ from homeassistant.components.repairs import (
     RepairsFlow,
     RepairsFlowResult,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from . import HomeAssistantYellowConfigEntry
 from .config_flow import HomeAssistantYellowMultiPanOptionsFlowHandler
 
 
@@ -22,11 +22,14 @@ class YellowMultiPanMigrationRepairFlow(
 ):
     """Multi-PAN migration repair flow for Home Assistant Yellow."""
 
-    def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry) -> None:
+    def __init__(
+        self, hass: HomeAssistant, config_entry: HomeAssistantYellowConfigEntry
+    ) -> None:
         """Initialize the repair flow."""
         HomeAssistantYellowMultiPanOptionsFlowHandler.__init__(self, hass, config_entry)
         self._repair_config_entry = config_entry
 
+    @override
     async def async_step_main_menu(  # type: ignore[override]
         self, _: None = None
     ) -> RepairsFlowResult:

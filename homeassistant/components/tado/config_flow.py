@@ -3,22 +3,21 @@
 import asyncio
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
+import probatio
 from PyTado.exceptions import TadoException
 from PyTado.http import DeviceActivationStatus
 from PyTado.interface import Tado
-import voluptuous as vol
 from yarl import URL
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import (
@@ -58,6 +57,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return await self.async_step_user()
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -140,6 +140,8 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_homes")
 
         home = tado_me["homes"][0]
+        if home.get("generation", "").lower() == "line_x":
+            return self.async_abort(reason="tado_x_unsupported")
         unique_id = str(home["id"])
         name = home["name"]
 
@@ -167,9 +169,11 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_show_form(
                 step_id="timeout",
             )
-        del self.login_task
+        self.login_task = None
+        self.tado = None
         return await self.async_step_user()
 
+    @override
     async def async_step_homekit(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
@@ -188,6 +192,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @callback
+    @override
     def async_get_options_flow(
         config_entry: TadoConfigEntry,
     ) -> OptionsFlowHandler:
@@ -195,7 +200,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
         return OptionsFlowHandler()
 
 
-class OptionsFlowHandler(OptionsFlow):
+class OptionsFlowHandler(OptionsFlowWithReload):
     """Handle an option flow for Tado."""
 
     async def async_step_init(
@@ -203,26 +208,24 @@ class OptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle options flow."""
         if user_input:
-            result = self.async_create_entry(data=user_input)
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
-            return result
+            return self.async_create_entry(data=user_input)
 
-        data_schema = vol.Schema(
+        data_schema = probatio.Schema(
             {
-                vol.Optional(
+                probatio.Optional(
                     CONF_FALLBACK,
                     default=self.config_entry.options.get(
                         CONF_FALLBACK, CONST_OVERLAY_TADO_DEFAULT
                     ),
-                ): vol.In(CONST_OVERLAY_TADO_OPTIONS),
+                ): probatio.In(CONST_OVERLAY_TADO_OPTIONS),
             }
         )
         return self.async_show_form(step_id="init", data_schema=data_schema)
 
 
-class CannotConnect(HomeAssistantError):
+class CannotConnect(Exception):
     """Error to indicate we cannot connect."""
 
 
-class TadoRateLimitExceeded(HomeAssistantError):
+class TadoRateLimitExceeded(Exception):
     """Error to indicate Tado API rate limit exceeded."""

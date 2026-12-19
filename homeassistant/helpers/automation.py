@@ -1,17 +1,18 @@
 """Helpers for automation."""
 
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Self
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.const import CONF_OPTIONS
 from homeassistant.core import HomeAssistant, split_entity_id
 
 from .entity import get_device_class_or_undefined
-from .typing import UNDEFINED, ConfigType, UndefinedType
+from .typing import ConfigType, Undefined
 
 CONF_UNIT: Final = "unit"
 
@@ -32,7 +33,7 @@ class DomainSpec:
     Used by triggers and conditions.
     """
 
-    device_class: str | None | AnyDeviceClassType = ANY_DEVICE_CLASS
+    device_class: str | AnyDeviceClassType | None = ANY_DEVICE_CLASS
     value_source: str | None = None
     """Attribute name to extract the value from, or None for state.state."""
 
@@ -78,7 +79,7 @@ def get_relative_description_key(domain: str, key: str) -> str:
 
 
 def move_top_level_schema_fields_to_options(
-    config: ConfigType, options_schema_dict: dict[vol.Marker, Any]
+    config: ConfigType, options_schema_dict: dict[probatio.Marker, Any]
 ) -> ConfigType:
     """Move top-level fields to options.
 
@@ -101,8 +102,16 @@ def move_top_level_schema_fields_to_options(
     return config
 
 
+def _base_schema_keys(base_schema: probatio.Schema) -> set[Any]:
+    """Return the keys of a base schema."""
+    return {
+        key.schema if isinstance(key, probatio.Marker) else key
+        for key in base_schema.schema
+    }
+
+
 def move_options_fields_to_top_level(
-    config: ConfigType, base_schema: vol.Schema
+    config: ConfigType, base_schema: probatio.Schema
 ) -> ConfigType:
     """Move options fields to top-level.
 
@@ -112,11 +121,12 @@ def move_options_fields_to_top_level(
     The config is returned as-is, if any of the following is true:
     - options is not present
     - options is not a dict
-    - the config with options field removed fails the base_schema validation (most
-    likely due to additional keys being present)
+    - the config has a key other than options which is not a key of the base_schema
 
     Those conditions are checked to make it so that only configs that have the structure
     of the new-style are modified, whereas valid old-style configs are preserved.
+
+    The base fields are returned as written for the caller to validate.
     """
     options = config.get(CONF_OPTIONS)
 
@@ -126,14 +136,96 @@ def move_options_fields_to_top_level(
     new_config: ConfigType = config.copy()
     new_config.pop(CONF_OPTIONS)
 
-    try:
-        new_config = base_schema(new_config)
-    except vol.Invalid:
+    base_keys = _base_schema_keys(base_schema)
+    if any(key not in base_keys for key in new_config):
         return config
 
     new_config.update(options)
 
     return new_config
+
+
+def _iter_errors(err: probatio.Invalid) -> Generator[probatio.Invalid]:
+    """Iterate over the errors of a validation error."""
+    if not isinstance(err, probatio.MultipleInvalid):
+        yield err
+        return
+    for sub_err in err.errors:
+        yield from _iter_errors(sub_err)
+
+
+@contextmanager
+def validate_top_level_schema_fields_in_options(
+    config: ConfigType, options_schema_dict: dict[probatio.Marker, Any]
+) -> Generator[ConfigType]:
+    """Move top-level fields to options for validation.
+
+    Yields the config returned by move_top_level_schema_fields_to_options. Errors
+    raised in the context about options are reported at the top-level, unless
+    options was set in the config.
+    """
+    moved_config = move_top_level_schema_fields_to_options(config, options_schema_dict)
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        if moved_config is not config:
+            for sub_err in _iter_errors(err):
+                path = sub_err.path
+                if path and path[0] == CONF_OPTIONS:
+                    del path[0]
+        raise
+
+
+@contextmanager
+def validate_options_fields_at_top_level(
+    config: ConfigType, base_schema: probatio.Schema
+) -> Generator[ConfigType]:
+    """Move options fields to top-level for validation.
+
+    Yields the config returned by move_options_fields_to_top_level. Errors raised
+    in the context about a field are reported in options, unless the field was
+    set at the top-level.
+
+    The fields of the base schema are not valid in options: they are not moved,
+    and an error is raised for each of them when the context exits.
+    """
+    moved_config = move_options_fields_to_top_level(config, base_schema)
+    if moved_config is config:
+        yield moved_config
+        return
+
+    options = config[CONF_OPTIONS]
+    base_keys = _base_schema_keys(base_schema)
+    base_key_errors: list[probatio.Invalid] = []
+    for key in options:
+        if key not in base_keys:
+            continue
+        if key in config:
+            moved_config[key] = config[key]
+        else:
+            del moved_config[key]
+        base_key_errors.append(
+            probatio.ExtraKeysInvalid(
+                path=[CONF_OPTIONS, key], translation_key="not_a_valid_option"
+            )
+        )
+
+    try:
+        yield moved_config
+    except probatio.Invalid as err:
+        for sub_err in _iter_errors(err):
+            path = sub_err.path
+            if (
+                path
+                and path[0] not in base_keys
+                and (path[0] in options or path[0] not in config)
+            ):
+                sub_err.prepend([CONF_OPTIONS])
+        if not base_key_errors:
+            raise
+        raise probatio.MultipleInvalid([*_iter_errors(err), *base_key_errors]) from err
+    if base_key_errors:
+        raise probatio.MultipleInvalid(base_key_errors)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -143,7 +235,7 @@ class ThresholdConfig:
     numerical: bool
     entity: str | None
     number: float | None
-    unit: str | None | UndefinedType
+    unit: str | Undefined | None
 
     @classmethod
     def from_config(cls, config: dict[str, Any] | None) -> Self | None:
@@ -153,11 +245,11 @@ class ThresholdConfig:
 
         entity: str | None = None
         number: float | None = None
-        unit: str | None | UndefinedType = UNDEFINED
+        unit: str | Undefined | None = Undefined
         numerical = "number" in config
         if numerical:
             number = config["number"]
-            unit = config.get("unit_of_measurement", UNDEFINED)
+            unit = config.get("unit_of_measurement", Undefined)
         else:
             entity = config["entity"]
 

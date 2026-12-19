@@ -8,9 +8,15 @@ rules:
   config-flow-test-coverage: done
   dependency-transparency: done
   docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: This integration does not have any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: This integration does not have any triggers.
   entity-event-setup: done
   entity-unique-id: done
   has-entity-name: todo
@@ -70,7 +76,11 @@ rules:
   icon-translations:
     status: exempt
     comment: No entity icons are used.
-  reconfiguration-flow: todo
+  reconfiguration-flow:
+    status: todo
+    comment: |
+      Only the subentries support reconfiguration. The config entry itself
+      cannot be reconfigured yet.
   repair-issues: done
   stale-devices: todo
 

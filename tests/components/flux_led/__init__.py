@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import contextmanager
-import datetime
+import datetime as dt
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from flux_led import DeviceType
@@ -21,6 +21,7 @@ from flux_led.protocol import (
     RemoteConfig,
 )
 from flux_led.scanner import FluxLEDDiscovery
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.flux_led.const import DOMAIN
 from homeassistant.config_entries import ConfigEntry
@@ -28,8 +29,6 @@ from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
-
-from tests.common import MockConfigEntry
 
 MODULE = "homeassistant.components.flux_led"
 MODULE_CONFIG_FLOW = "homeassistant.components.flux_led.config_flow"
@@ -68,7 +67,7 @@ FLUX_DISCOVERY = FluxLEDDiscovery(
     id=FLUX_MAC_ADDRESS,
     model_num=MODEL_NUM,
     version_num=0x04,
-    firmware_date=datetime.date(2021, 5, 5),
+    firmware_date=dt.date(2021, 5, 5),
     model_info=MODEL,
     model_description=MODEL_DESCRIPTION,
     remote_access_enabled=True,
@@ -94,6 +93,7 @@ def _mocked_bulb() -> AIOWifiLedBulb:
         bulb.data_receive_callback = callback
 
     bulb.device_type = DeviceType.Bulb
+    bulb.ipaddr = IP_ADDRESS
     bulb.requires_turn_on = True
     bulb.async_setup = AsyncMock(side_effect=_save_setup_callback)
     bulb.effect_list = ["some_effect"]

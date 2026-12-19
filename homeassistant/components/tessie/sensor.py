@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import chain
-from typing import cast
+from typing import cast, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -63,6 +63,7 @@ class TessieSensorEntityDescription(SensorEntityDescription):
     data_key: str | None = None
     value_fn: Callable[[StateType], StateType | datetime] = lambda x: x
     available_fn: Callable[[StateType], bool] = lambda _: True
+    ignored_variance: timedelta | None = None
 
 
 DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
@@ -330,10 +331,8 @@ DESCRIPTIONS: tuple[TessieSensorEntityDescription, ...] = (
     TessieSensorEntityDescription(
         key="drive_state_active_route_minutes_to_arrival",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=ignore_variance(
-            lambda value: dt_util.now() + timedelta(minutes=cast(float, value)),
-            timedelta(seconds=30),
-        ),
+        value_fn=lambda value: dt_util.now() + timedelta(minutes=cast(float, value)),
+        ignored_variance=timedelta(seconds=30),
         available_fn=lambda x: x is not None,
     ),
     TessieSensorEntityDescription(
@@ -540,14 +539,24 @@ class TessieVehicleSensorEntity(TessieEntity, SensorEntity):
     ) -> None:
         """Initialize the sensor."""
         self.entity_description = description
+        self._ignore_variance: Callable[[datetime], datetime] | None = None
+        if description.ignored_variance is not None:
+            self._ignore_variance = ignore_variance(
+                lambda value: value, description.ignored_variance
+            )
         super().__init__(vehicle, description.key, description.data_key)
 
     @property
+    @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
-        return self.entity_description.value_fn(self.get())
+        value = self.entity_description.value_fn(self.get())
+        if self._ignore_variance is not None:
+            return self._ignore_variance(cast(datetime, value))
+        return value
 
     @property
+    @override
     def available(self) -> bool:
         """Return if sensor is available."""
         return super().available and self.entity_description.available_fn(self.get())
@@ -568,6 +577,7 @@ class TessieEnergyLiveSensorEntity(TessieEnergyEntity, SensorEntity):
         assert data.live_coordinator is not None
         super().__init__(data, data.live_coordinator, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the sensor."""
         self._attr_native_value = self.entity_description.value_fn(self._value)
@@ -587,6 +597,7 @@ class TessieEnergyInfoSensorEntity(TessieEnergyEntity, SensorEntity):
         self.entity_description = description
         super().__init__(data, data.info_coordinator, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the sensor."""
         self._attr_available = self._value is not None
@@ -612,6 +623,7 @@ class TessieWallConnectorSensorEntity(TessieWallConnectorEntity, SensorEntity):
             description.key,
         )
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the sensor."""
         self._attr_available = self._value is not None
@@ -632,6 +644,7 @@ class TessieEnergyHistorySensorEntity(TessieEnergyHistoryEntity, SensorEntity):
         self.entity_description = description
         super().__init__(data, description.key)
 
+    @override
     def _async_update_attrs(self) -> None:
         """Update the attributes of the sensor."""
         self._attr_available = self._value is not None

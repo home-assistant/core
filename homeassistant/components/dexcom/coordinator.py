@@ -2,12 +2,15 @@
 
 from datetime import timedelta
 import logging
+from typing import override
 
 from pydexcom import Dexcom, GlucoseReading
+from pydexcom.errors import AccountError, SessionError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
 
@@ -37,8 +40,20 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         )
         self.dexcom = dexcom
 
+    @override
     async def _async_update_data(self) -> GlucoseReading | None:
         """Fetch data from API endpoint."""
-        return await self.hass.async_add_executor_job(
-            self.dexcom.get_current_glucose_reading
-        )
+        try:
+            return await self.hass.async_add_executor_job(
+                self.dexcom.get_current_glucose_reading
+            )
+        except AccountError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="account_error",
+            ) from error
+        except SessionError as error:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="session_error",
+            ) from error

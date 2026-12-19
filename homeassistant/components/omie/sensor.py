@@ -1,5 +1,7 @@
 """Sensor for the OMIE - Spain and Portugal electricity prices integration."""
 
+from typing import override
+
 from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
@@ -36,7 +38,6 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
     """OMIE price sensor."""
 
     _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_attribution = _ATTRIBUTION
 
     def __init__(
@@ -52,12 +53,14 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
         self._attr_unique_id = pyomie_series_name
         self._pyomie_series_name = pyomie_series_name
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Call when entity is added to hass."""
         await super().async_added_to_hass()
         self._handle_coordinator_update()
 
     @callback
+    @override
     def _handle_coordinator_update(self) -> None:
         """Update this sensor's state from the coordinator results."""
         value = self._get_current_quarter_hour_value()
@@ -66,6 +69,7 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
         super()._handle_coordinator_update()
 
     @property
+    @override
     def available(self) -> bool:
         """Return if entity is available."""
         return super().available and self._attr_available
@@ -75,12 +79,14 @@ class OMIEPriceSensor(CoordinatorEntity[OMIECoordinator], SensorEntity):
         current_quarter_hour_cet = util.current_quarter_hour_cet(dt_util.now())
 
         pyomie_results = self.coordinator.data
-        pyomie_quarter_hours = util.pick_series_cet(
+        pyomie_quarter_hours = util.pick_series_utc(
             pyomie_results, self._pyomie_series_name
         )
 
         # Convert to €/kWh
-        value_mwh = pyomie_quarter_hours.get(current_quarter_hour_cet)
+        value_mwh = pyomie_quarter_hours.get(
+            current_quarter_hour_cet.astimezone(dt_util.UTC)
+        )
         return value_mwh / 1000 if value_mwh is not None else None
 
 

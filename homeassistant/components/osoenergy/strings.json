@@ -1,8 +1,7 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
     },
     "error": {
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
@@ -13,7 +12,7 @@
           "api_key": "[%key:common::config_flow::data::api_key%]"
         },
         "description": "Enter a new 'Subscription key' for your account generated at {portal_url}",
-        "title": "OSO Energy auth"
+        "title": "[%key:component::osoenergy::config::step::user::title%]"
       },
       "user": {
         "data": {

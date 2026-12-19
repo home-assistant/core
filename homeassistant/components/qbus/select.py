@@ -1,8 +1,10 @@
 """Support for Qbus select."""
 
-from qbusmqttapi.const import KEY_PROPERTIES_VALUE
+from typing import override
+
 from qbusmqttapi.discovery import QbusMqttOutput
-from qbusmqttapi.state import QbusMqttStepperState, StateType
+from qbusmqttapi.state import StateType
+from qbusmqttapi.state.stepper import QbusMqttStepperState, StepperStateProperty
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
@@ -53,7 +55,9 @@ class QbusStepper(QbusEntity, SelectEntity):
 
         self._attr_name = mqtt_output.name.title()
 
-        value_settings: dict = mqtt_output.properties.get(KEY_PROPERTIES_VALUE, {})
+        value_settings: dict = mqtt_output.properties.get(
+            StepperStateProperty.VALUE, {}
+        )
         value_list: list[dict] = value_settings.get("valueList", [])
 
         self._name_to_value: dict[str, int] = {
@@ -64,6 +68,7 @@ class QbusStepper(QbusEntity, SelectEntity):
         }
         self._attr_options = [item["name"] for item in value_list]
 
+    @override
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         value = self._name_to_value.get(option)
@@ -83,6 +88,7 @@ class QbusStepper(QbusEntity, SelectEntity):
 
         await self._async_publish_output_state(state)
 
+    @override
     async def _handle_state_received(self, state: QbusMqttStepperState) -> None:
         """Update the state from a received Qbus state."""
         value = state.read_value()

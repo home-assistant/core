@@ -1,24 +1,25 @@
 """Tests for the Opower sensor platform."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from opower import CostRead
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.opower.const import DOMAIN
 from homeassistant.components.recorder import Recorder
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfEnergy, UnitOfVolume
+from homeassistant.const import EntityStateAttribute, UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
-
-from tests.common import MockConfigEntry
 
 
 async def test_sensors(
     recorder_mock: Recorder,
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
 ) -> None:
@@ -39,8 +40,6 @@ async def test_sensors(
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
-    entity_registry = er.async_get(hass)
-
     # Check electric sensors
     entry = entity_registry.async_get(
         "sensor.elec_account_111111_current_bill_electric_usage_to_date"
@@ -51,7 +50,10 @@ async def test_sensors(
         "sensor.elec_account_111111_current_bill_electric_usage_to_date"
     )
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
     assert state.state == "100"
 
     entry = entity_registry.async_get(
@@ -63,7 +65,7 @@ async def test_sensors(
         "sensor.elec_account_111111_current_bill_electric_cost_to_date"
     )
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "USD"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "USD"
     assert state.state == "20.0"
 
     entry = entity_registry.async_get("sensor.elec_account_111111_last_changed")
@@ -88,7 +90,10 @@ async def test_sensors(
     assert entry.unique_id == "pge_222222_gas_usage_to_date"
     state = hass.states.get("sensor.gas_account_222222_current_bill_gas_usage_to_date")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfVolume.CUBIC_METERS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfVolume.CUBIC_METERS
+    )
     # Convert 50 CCF to m³
     assert float(state.state) == pytest.approx(50 * 2.83168, abs=1e-3)
 
@@ -99,7 +104,7 @@ async def test_sensors(
     assert entry.unique_id == "pge_222222_gas_cost_to_date"
     state = hass.states.get("sensor.gas_account_222222_current_bill_gas_cost_to_date")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "USD"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "USD"
     assert state.state == "15.0"
 
     entry = entity_registry.async_get("sensor.gas_account_222222_last_changed")
@@ -124,6 +129,7 @@ async def test_dynamic_and_stale_devices(
     mock_opower_api: AsyncMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test the dynamic addition and removal of Opower devices."""
     original_accounts = mock_opower_api.async_get_accounts.return_value
@@ -148,9 +154,9 @@ async def test_dynamic_and_stale_devices(
     mock_opower_api.async_get_accounts.return_value = [original_accounts[0]]
     mock_opower_api.async_get_forecast.return_value = [original_forecasts[0]]
 
-    coordinator = mock_config_entry.runtime_data
-    await coordinator.async_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(hours=12))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     devices = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id
@@ -171,8 +177,9 @@ async def test_dynamic_and_stale_devices(
     mock_opower_api.async_get_accounts.return_value = original_accounts
     mock_opower_api.async_get_forecast.return_value = original_forecasts
 
-    await coordinator.async_refresh()
-    await hass.async_block_till_done()
+    freezer.tick(timedelta(hours=12))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     devices = dr.async_entries_for_config_entry(
         device_registry, mock_config_entry.entry_id

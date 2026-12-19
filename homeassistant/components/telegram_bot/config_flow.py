@@ -4,11 +4,11 @@ from collections.abc import Mapping
 from ipaddress import AddressValueError, IPv4Network
 import logging
 from types import MappingProxyType
-from typing import Any
+from typing import Any, override
 
+import probatio
 from telegram import Bot, ChatFullInfo
 from telegram.error import BadRequest, InvalidToken, TelegramError
-import voluptuous as vol
 
 from homeassistant.config_entries import (
     SOURCE_RECONFIGURE,
@@ -32,29 +32,24 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from . import initialize_bot
-from .bot import TelegramBotConfigEntry, TelegramNotificationService
+from .bot import TelegramBotConfigEntry, TelegramNotificationService, initialize_bot
 from .const import (
     ATTR_PARSER,
-    BOT_NAME,
     CONF_API_ENDPOINT,
     CONF_CHAT_ID,
+    CONF_MESSAGE_THREAD_ID,
     CONF_PROXY_URL,
     CONF_TRUSTED_NETWORKS,
     DEFAULT_API_ENDPOINT,
     DEFAULT_TRUSTED_NETWORKS,
     DOMAIN,
-    ERROR_FIELD,
     ERROR_MESSAGE,
-    PARSER_HTML,
-    PARSER_MD,
-    PARSER_MD2,
-    PARSER_PLAIN_TEXT,
     PLATFORM_BROADCAST,
     PLATFORM_POLLING,
     PLATFORM_WEBHOOKS,
-    SECTION_ADVANCED_SETTINGS,
+    SECTION_ADDITIONAL_SETTINGS,
     SUBENTRY_TYPE_ALLOWED_CHAT_IDS,
+    TelegramBotParseMode,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -62,16 +57,19 @@ _LOGGER = logging.getLogger(__name__)
 DESCRIPTION_PLACEHOLDERS: dict[str, str] = {
     "botfather_username": "@BotFather",
     "botfather_url": "https://t.me/botfather",
-    "id_bot_username": "@id_bot",
-    "id_bot_url": "https://t.me/id_bot",
     "socks_url": "socks5://username:password@proxy_ip:proxy_port",
-    # used in advanced settings section
+    # used in additional settings section
     "default_api_endpoint": DEFAULT_API_ENDPOINT,
 }
 
-STEP_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
+SUBENTRY_DESCRIPTION_PLACEHOLDERS: dict[str, str] = {
+    "id_bot_username": "@id_bot",
+    "id_bot_url": "https://t.me/id_bot",
+}
+
+STEP_USER_DATA_SCHEMA: probatio.Schema = probatio.Schema(
     {
-        vol.Required(CONF_PLATFORM): SelectSelector(
+        probatio.Required(CONF_PLATFORM): SelectSelector(
             SelectSelectorConfig(
                 options=[
                     PLATFORM_BROADCAST,
@@ -81,22 +79,22 @@ STEP_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
                 translation_key="platforms",
             )
         ),
-        vol.Required(CONF_API_KEY): TextSelector(
+        probatio.Required(probatio.Secret(CONF_API_KEY)): TextSelector(
             TextSelectorConfig(
                 type=TextSelectorType.PASSWORD,
                 autocomplete="current-password",
             )
         ),
-        vol.Required(SECTION_ADVANCED_SETTINGS): section(
-            vol.Schema(
+        probatio.Required(SECTION_ADDITIONAL_SETTINGS): section(
+            probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_API_ENDPOINT,
                         default=DEFAULT_API_ENDPOINT,
                     ): TextSelector(
                         config=TextSelectorConfig(type=TextSelectorType.URL)
                     ),
-                    vol.Optional(CONF_PROXY_URL): TextSelector(
+                    probatio.Optional(CONF_PROXY_URL): TextSelector(
                         config=TextSelectorConfig(type=TextSelectorType.URL)
                     ),
                 },
@@ -105,9 +103,9 @@ STEP_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
         ),
     }
 )
-STEP_RECONFIGURE_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
+STEP_RECONFIGURE_USER_DATA_SCHEMA: probatio.Schema = probatio.Schema(
     {
-        vol.Required(CONF_PLATFORM): SelectSelector(
+        probatio.Required(CONF_PLATFORM): SelectSelector(
             SelectSelectorConfig(
                 options=[
                     PLATFORM_BROADCAST,
@@ -117,16 +115,16 @@ STEP_RECONFIGURE_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
                 translation_key="platforms",
             )
         ),
-        vol.Required(SECTION_ADVANCED_SETTINGS): section(
-            vol.Schema(
+        probatio.Required(SECTION_ADDITIONAL_SETTINGS): section(
+            probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_API_ENDPOINT,
                         default=DEFAULT_API_ENDPOINT,
                     ): TextSelector(
                         config=TextSelectorConfig(type=TextSelectorType.URL)
                     ),
-                    vol.Optional(CONF_PROXY_URL): TextSelector(
+                    probatio.Optional(CONF_PROXY_URL): TextSelector(
                         config=TextSelectorConfig(type=TextSelectorType.URL)
                     ),
                 },
@@ -135,9 +133,9 @@ STEP_RECONFIGURE_USER_DATA_SCHEMA: vol.Schema = vol.Schema(
         ),
     }
 )
-STEP_REAUTH_DATA_SCHEMA: vol.Schema = vol.Schema(
+STEP_REAUTH_DATA_SCHEMA: probatio.Schema = probatio.Schema(
     {
-        vol.Required(CONF_API_KEY): TextSelector(
+        probatio.Required(probatio.Secret(CONF_API_KEY)): TextSelector(
             TextSelectorConfig(
                 type=TextSelectorType.PASSWORD,
                 autocomplete="current-password",
@@ -145,22 +143,34 @@ STEP_REAUTH_DATA_SCHEMA: vol.Schema = vol.Schema(
         )
     }
 )
-STEP_WEBHOOKS_DATA_SCHEMA: vol.Schema = vol.Schema(
+STEP_WEBHOOKS_DATA_SCHEMA: probatio.Schema = probatio.Schema(
     {
-        vol.Optional(CONF_URL): TextSelector(
+        probatio.Optional(CONF_URL): TextSelector(
             config=TextSelectorConfig(type=TextSelectorType.URL)
         ),
-        vol.Required(CONF_TRUSTED_NETWORKS): vol.Coerce(str),
+        probatio.Required(CONF_TRUSTED_NETWORKS): probatio.Coerce(str),
     }
 )
-SUBENTRY_SCHEMA: vol.Schema = vol.Schema({vol.Required(CONF_CHAT_ID): vol.Coerce(int)})
-OPTIONS_SCHEMA: vol.Schema = vol.Schema(
+SUBENTRY_SCHEMA: probatio.Schema = probatio.Schema(
     {
-        vol.Required(
+        probatio.Required(CONF_CHAT_ID): probatio.Coerce(int),
+        probatio.Optional(CONF_MESSAGE_THREAD_ID): probatio.Any(
+            None, probatio.All(probatio.Coerce(int), probatio.Range(min=1))
+        ),
+    }
+)
+OPTIONS_SCHEMA: probatio.Schema = probatio.Schema(
+    {
+        probatio.Required(
             ATTR_PARSER,
         ): SelectSelector(
             SelectSelectorConfig(
-                options=[PARSER_MD, PARSER_MD2, PARSER_HTML, PARSER_PLAIN_TEXT],
+                options=[
+                    TelegramBotParseMode.MARKDOWN,
+                    TelegramBotParseMode.MARKDOWN_V2,
+                    TelegramBotParseMode.HTML,
+                    TelegramBotParseMode.PLAIN_TEXT,
+                ],
                 translation_key="parse_mode",
             )
         ),
@@ -192,10 +202,11 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Telegram."""
 
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 4
 
     @staticmethod
     @callback
+    @override
     def async_get_options_flow(
         config_entry: TelegramBotConfigEntry,
     ) -> OptionsFlowHandler:
@@ -204,6 +215,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @classmethod
     @callback
+    @override
     def async_get_supported_subentry_types(
         cls, config_entry: TelegramBotConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
@@ -219,6 +231,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
         # for passing data between steps
         self._step_user_data: dict[str, Any] = {}
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -238,10 +251,10 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
 
         # validate connection to Telegram API
         errors: dict[str, str] = {}
-        user_input[CONF_API_ENDPOINT] = user_input[SECTION_ADVANCED_SETTINGS][
+        user_input[CONF_API_ENDPOINT] = user_input[SECTION_ADDITIONAL_SETTINGS][
             CONF_API_ENDPOINT
         ]
-        user_input[CONF_PROXY_URL] = user_input[SECTION_ADVANCED_SETTINGS].get(
+        user_input[CONF_PROXY_URL] = user_input[SECTION_ADDITIONAL_SETTINGS].get(
             CONF_PROXY_URL
         )
         bot_name = await self._validate_bot(
@@ -267,11 +280,9 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_PLATFORM: user_input[CONF_PLATFORM],
                     CONF_API_ENDPOINT: user_input[CONF_API_ENDPOINT],
                     CONF_API_KEY: user_input[CONF_API_KEY],
-                    CONF_PROXY_URL: user_input[SECTION_ADVANCED_SETTINGS].get(
-                        CONF_PROXY_URL
-                    ),
+                    CONF_PROXY_URL: user_input[CONF_PROXY_URL],
                 },
-                options={ATTR_PARSER: PARSER_MD},
+                options={ATTR_PARSER: TelegramBotParseMode.MARKDOWN},
                 description_placeholders=description_placeholders,
             )
 
@@ -301,14 +312,12 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
         except InvalidToken as err:
             _LOGGER.warning("Invalid API token")
             errors["base"] = "invalid_api_key"
-            placeholders[ERROR_FIELD] = "API key"
             placeholders[ERROR_MESSAGE] = str(err)
             return "Unknown bot"
         except ValueError as err:
             _LOGGER.warning("Invalid proxy")
             errors["base"] = "invalid_proxy_url"
             placeholders["proxy_url_error"] = str(err)
-            placeholders[ERROR_FIELD] = "proxy url"
             placeholders[ERROR_MESSAGE] = str(err)
             return "Unknown bot"
         except TelegramError as err:
@@ -352,7 +361,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         errors: dict[str, str] = {}
-        description_placeholders: dict[str, str] = {BOT_NAME: self._bot_name}
+        description_placeholders: dict[str, str] = {}
         self._validate_webhooks(user_input, errors, description_placeholders)
         if errors:
             return self.async_show_form(
@@ -380,16 +389,20 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             data={
                 CONF_PLATFORM: self._step_user_data[CONF_PLATFORM],
                 CONF_API_KEY: self._step_user_data[CONF_API_KEY],
-                CONF_API_ENDPOINT: self._step_user_data[SECTION_ADVANCED_SETTINGS][
+                CONF_API_ENDPOINT: self._step_user_data[SECTION_ADDITIONAL_SETTINGS][
                     CONF_API_ENDPOINT
                 ],
-                CONF_PROXY_URL: self._step_user_data[SECTION_ADVANCED_SETTINGS].get(
+                CONF_PROXY_URL: self._step_user_data[SECTION_ADDITIONAL_SETTINGS].get(
                     CONF_PROXY_URL
                 ),
                 CONF_URL: user_input.get(CONF_URL),
                 CONF_TRUSTED_NETWORKS: user_input[CONF_TRUSTED_NETWORKS],
             },
-            options={ATTR_PARSER: self._step_user_data.get(ATTR_PARSER, PARSER_MD)},
+            options={
+                ATTR_PARSER: self._step_user_data.get(
+                    ATTR_PARSER, TelegramBotParseMode.MARKDOWN
+                )
+            },
             description_placeholders=description_placeholders,
         )
 
@@ -406,7 +419,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 get_url(self.hass, require_ssl=True, allow_internal=False)
             except NoURLAvailableError:
                 errors["base"] = "no_url_available"
-                description_placeholders[ERROR_FIELD] = "URL"
                 description_placeholders[ERROR_MESSAGE] = (
                     "URL is required since you have not"
                     " configured an external URL"
@@ -418,7 +430,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
             and self._step_user_data[CONF_API_ENDPOINT] == DEFAULT_API_ENDPOINT
         ):
             errors["base"] = "invalid_url"
-            description_placeholders[ERROR_FIELD] = "URL"
             description_placeholders[ERROR_MESSAGE] = "URL must start with https"
             return
 
@@ -433,7 +444,6 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 IPv4Network(formatted_trusted_network)
             except (AddressValueError, ValueError) as err:
                 errors["base"] = "invalid_trusted_networks"
-                description_placeholders[ERROR_FIELD] = "trusted networks"
                 description_placeholders[ERROR_MESSAGE] = str(err)
                 return
             else:
@@ -458,7 +468,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                     STEP_RECONFIGURE_USER_DATA_SCHEMA,
                     {
                         **self._get_reconfigure_entry().data,
-                        SECTION_ADVANCED_SETTINGS: {
+                        SECTION_ADDITIONAL_SETTINGS: {
                             CONF_API_ENDPOINT: self._get_reconfigure_entry().data[
                                 CONF_API_ENDPOINT
                             ],
@@ -470,11 +480,11 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                 ),
                 description_placeholders=DESCRIPTION_PLACEHOLDERS,
             )
-        user_input[CONF_PROXY_URL] = user_input[SECTION_ADVANCED_SETTINGS].get(
+        user_input[CONF_PROXY_URL] = user_input[SECTION_ADDITIONAL_SETTINGS].get(
             CONF_PROXY_URL
         )
 
-        user_input[CONF_API_ENDPOINT] = user_input[SECTION_ADVANCED_SETTINGS][
+        user_input[CONF_API_ENDPOINT] = user_input[SECTION_ADDITIONAL_SETTINGS][
             CONF_API_ENDPOINT
         ]
 
@@ -525,7 +535,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
                     STEP_RECONFIGURE_USER_DATA_SCHEMA,
                     {
                         **user_input,
-                        SECTION_ADVANCED_SETTINGS: {
+                        SECTION_ADDITIONAL_SETTINGS: {
                             CONF_API_ENDPOINT: user_input[CONF_API_ENDPOINT],
                             CONF_PROXY_URL: user_input.get(CONF_PROXY_URL),
                         },
@@ -591,6 +601,47 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
 class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
     """Handle a subentry flow for creating chat ID."""
 
+    async def _async_validate_chat(
+        self,
+        user_input: dict[str, Any],
+        errors: dict[str, str],
+        description_placeholders: dict[str, str],
+    ) -> ChatFullInfo | None:
+        """Validate the chat ID and return chat information."""
+        config_entry: TelegramBotConfigEntry = self._get_entry()
+        bot = config_entry.runtime_data.bot
+
+        chat_id: int = user_input[CONF_CHAT_ID]
+        try:
+            return await bot.get_chat(chat_id)
+        except BadRequest:
+            errors["base"] = "chat_not_found"
+        except TelegramError as err:
+            errors["base"] = "telegram_error"
+            description_placeholders[ERROR_MESSAGE] = str(err)
+        return None
+
+    def _entry_data(self, user_input: dict[str, Any]) -> dict[str, int]:
+        """Return subentry data."""
+        data = {CONF_CHAT_ID: user_input[CONF_CHAT_ID]}
+        if (message_thread_id := user_input.get(CONF_MESSAGE_THREAD_ID)) is not None:
+            data[CONF_MESSAGE_THREAD_ID] = message_thread_id
+        return data
+
+    def _unique_id(self, user_input: dict[str, Any]) -> str:
+        """Return subentry unique ID."""
+        chat_id = user_input[CONF_CHAT_ID]
+        if (message_thread_id := user_input.get(CONF_MESSAGE_THREAD_ID)) is None:
+            return str(chat_id)
+        return f"{chat_id}:{message_thread_id}"
+
+    def _title(self, chat_info: ChatFullInfo, user_input: dict[str, Any]) -> str:
+        """Return subentry title."""
+        title = chat_info.effective_name or str(user_input[CONF_CHAT_ID])
+        if (message_thread_id := user_input.get(CONF_MESSAGE_THREAD_ID)) is not None:
+            return f"{title} #{message_thread_id}"
+        return title
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -603,27 +654,18 @@ class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
             )
 
         errors: dict[str, str] = {}
-        description_placeholders = DESCRIPTION_PLACEHOLDERS.copy()
+        description_placeholders = SUBENTRY_DESCRIPTION_PLACEHOLDERS.copy()
 
         if user_input is not None:
-            config_entry: TelegramBotConfigEntry = self._get_entry()
-            bot = config_entry.runtime_data.bot
-
-            # validate chat id
-            chat_id: int = user_input[CONF_CHAT_ID]
-            try:
-                chat_info: ChatFullInfo = await bot.get_chat(chat_id)
-            except BadRequest:
-                errors["base"] = "chat_not_found"
-            except TelegramError as err:
-                errors["base"] = "telegram_error"
-                description_placeholders[ERROR_MESSAGE] = str(err)
-
-            if not errors:
+            if (
+                chat_info := await self._async_validate_chat(
+                    user_input, errors, description_placeholders
+                )
+            ) is not None:
                 return self.async_create_entry(
-                    title=chat_info.effective_name or str(chat_id),
-                    data={CONF_CHAT_ID: chat_id},
-                    unique_id=str(chat_id),
+                    title=self._title(chat_info, user_input),
+                    data=self._entry_data(user_input),
+                    unique_id=self._unique_id(user_input),
                 )
 
         service: TelegramNotificationService = self._get_entry().runtime_data
@@ -652,6 +694,44 @@ class AllowedChatIdsSubEntryFlowHandler(ConfigSubentryFlow):
             data_schema=self.add_suggested_values_to_schema(
                 SUBENTRY_SCHEMA,
                 suggested_values,
+            ),
+            description_placeholders=description_placeholders,
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Reconfigure allowed chat ID."""
+
+        if self._get_entry().state is not ConfigEntryState.LOADED:
+            return self.async_abort(
+                reason="entry_not_loaded",
+                description_placeholders={"telegram_bot": self._get_entry().title},
+            )
+
+        errors: dict[str, str] = {}
+        description_placeholders = SUBENTRY_DESCRIPTION_PLACEHOLDERS.copy()
+
+        if user_input is not None:
+            if (
+                chat_info := await self._async_validate_chat(
+                    user_input, errors, description_placeholders
+                )
+            ) is not None:
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    self._get_reconfigure_subentry(),
+                    title=self._title(chat_info, user_input),
+                    data=self._entry_data(user_input),
+                    unique_id=self._unique_id(user_input),
+                )
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                SUBENTRY_SCHEMA,
+                user_input or self._get_reconfigure_subentry().data,
             ),
             description_placeholders=description_placeholders,
             errors=errors,

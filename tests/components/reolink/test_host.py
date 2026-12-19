@@ -7,17 +7,22 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiohttp import ClientResponseError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 from reolink_aio.enums import ConnectionEnum, SubType
 from reolink_aio.exceptions import NotSupportedError, ReolinkError, SubscriptionError
 
 from homeassistant.components.reolink.const import CONF_BC_CONNECT, DOMAIN
 from homeassistant.components.reolink.coordinator import DEVICE_UPDATE_INTERVAL_MIN
 from homeassistant.components.reolink.host import (
+    BC,
     FIRST_ONVIF_LONG_POLL_TIMEOUT,
     FIRST_ONVIF_TIMEOUT,
     FIRST_TCP_PUSH_TIMEOUT,
     LONG_POLL_COOLDOWN,
     LONG_POLL_ERROR_COOLDOWN,
+    ONVIF,
     POLL_INTERVAL_NO_PUSH,
 )
 from homeassistant.components.webhook import async_handle_webhook
@@ -33,6 +38,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.network import NoURLAvailableError
@@ -56,10 +62,6 @@ from .conftest import (
     TEST_USERNAME,
 )
 
-from tests.common import MockConfigEntry, async_fire_time_changed
-from tests.components.diagnostics import get_diagnostics_for_config_entry
-from tests.typing import ClientSessionGenerator
-
 
 async def test_setup_with_tcp_push(
     hass: HomeAssistant,
@@ -80,6 +82,55 @@ async def test_setup_with_tcp_push(
 
     # ONVIF push subscription not called
     assert not reolink_host.subscribe.called
+
+
+async def test_tcp_push_clears_webhook_issues(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test all webhook related issues are deleted once TCP push works."""
+    translation_keys = ("webhook_url", "https_webhook", "ssl")
+    for translation_key in translation_keys:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{translation_key}_{config_entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=translation_key,
+            translation_placeholders=dict.fromkeys(
+                (
+                    "base_url",
+                    "example_ip",
+                    "example_url",
+                    "name",
+                    "network_link",
+                    "nginx_link",
+                    "ssl_link",
+                ),
+                "test",
+            ),
+            config_entry_id=config_entry.entry_id,
+        )
+    reolink_host.baichuan.events_active = True
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.BINARY_SENSOR]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=FIRST_TCP_PUSH_TIMEOUT))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    for translation_key in translation_keys:
+        assert (
+            issue_registry.async_get_issue(
+                DOMAIN, f"{translation_key}_{config_entry.entry_id}"
+            )
+            is None
+        )
 
 
 async def test_unloading_with_tcp_push(
@@ -118,7 +169,7 @@ async def test_webhook_callback(
     assert config_entry.state is ConfigEntryState.LOADED
 
     entity_id = f"{Platform.BINARY_SENSOR}.{TEST_CAM_NAME}_motion"
-    webhook_id = config_entry.runtime_data.host.webhook_id
+    webhook_id = config_entry.runtime_data.host._webhook_ids[ONVIF]
     unique_id = config_entry.runtime_data.host.unique_id
 
     signal_all = MagicMock()
@@ -139,10 +190,6 @@ async def test_webhook_callback(
     signal_all.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_ON
 
-    freezer.tick(timedelta(seconds=FIRST_ONVIF_TIMEOUT))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
-
     # test webhook callback all channels with failure to read motion_state
     signal_all.reset_mock()
     reolink_host.get_motion_state_all_ch.return_value = False
@@ -155,15 +202,19 @@ async def test_webhook_callback(
     # test webhook callback success single channel
     reolink_host.motion_detected.return_value = False
     reolink_host.ONVIF_event_callback.return_value = [0]
-    await client.post(f"/api/webhook/{webhook_id}", data="test_data")
+    await client.post(f"/api/webhook/{webhook_id}", data=b"test_data")
     await hass.async_block_till_done()
     signal_ch.assert_called_once()
     assert hass.states.get(entity_id).state == STATE_OFF
 
+    freezer.tick(timedelta(seconds=FIRST_ONVIF_TIMEOUT))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     # test webhook callback single channel with error in event callback
     signal_ch.reset_mock()
     reolink_host.ONVIF_event_callback.side_effect = Exception("Test error")
-    await client.post(f"/api/webhook/{webhook_id}", data="test_data")
+    await client.post(f"/api/webhook/{webhook_id}", data=b"test_data")
     await hass.async_block_till_done()
     signal_ch.assert_not_called()
 
@@ -186,6 +237,27 @@ async def test_webhook_callback(
     with pytest.raises(CancelledError):
         await async_handle_webhook(hass, webhook_id, request)
     signal_all.assert_not_called()
+
+
+async def test_bc_webhook_callback(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+) -> None:
+    """Test BC webhook callback for battery camera."""
+    with patch("homeassistant.components.reolink.PLATFORMS", [Platform.BINARY_SENSOR]):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    webhook_id = config_entry.runtime_data.host._webhook_ids[BC]
+    client = await hass_client_no_auth()
+
+    reolink_host.baichuan.webhook_push_callback.assert_not_called()
+    await client.post(f"/api/webhook/{webhook_id}", data=b"test_data")
+    await hass.async_block_till_done()
+    reolink_host.baichuan.webhook_push_callback.assert_called_once()
 
 
 async def test_no_mac(
@@ -266,7 +338,7 @@ async def test_initial_ONVIF_not_supported(
 ) -> None:
     """Test setup when initial ONVIF is not supported."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "initial_ONVIF_state":
             return False
@@ -286,7 +358,7 @@ async def test_ONVIF_not_supported(
 ) -> None:
     """Test setup is not blocked when ONVIF API returns NotSupportedError."""
 
-    def test_supported(ch, key):
+    def test_supported(ch, key, sub_channel=None):
         """Test supported function."""
         if key == "initial_ONVIF_state":
             return False
@@ -299,6 +371,54 @@ async def test_ONVIF_not_supported(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_immediate_fast_polling_ONVIF_not_supported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    reolink_host: MagicMock,
+) -> None:
+    """Test immediate fast polling if ONVIF not supported."""
+
+    def test_supported(ch, key, sub_channel=None):
+        """Test supported function."""
+        if key == "ONVIF":
+            return False
+        return True
+
+    reolink_host.supported = test_supported
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    freezer.tick(timedelta(seconds=FIRST_TCP_PUSH_TIMEOUT))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    # ONVIF push and long poll subscription not called
+    assert not reolink_host.subscribe.called
+    # Fast polling called
+    assert reolink_host.get_motion_state_all_ch.called
+
+    # test fast polling paused when privacy mode activated
+    reolink_host.baichuan.privacy_mode.return_value = True
+    reolink_host.get_motion_state_all_ch.reset_mock()
+    assert not reolink_host.get_motion_state_all_ch.called
+    freezer.tick(timedelta(seconds=POLL_INTERVAL_NO_PUSH))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert not reolink_host.get_motion_state_all_ch.called
+
+    # test fast polling resumes when privacy mode deactivated
+    reolink_host.baichuan.privacy_mode.return_value = False
+    freezer.tick(timedelta(seconds=POLL_INTERVAL_NO_PUSH))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert reolink_host.get_motion_state_all_ch.called
 
 
 async def test_renew(
@@ -366,7 +486,7 @@ async def test_register_webhook_errors(
 ) -> None:
     """Test errors while registering the webhook."""
     with patch(
-        "homeassistant.components.reolink.host.get_url",
+        "homeassistant.components.reolink.host.webhook.async_generate_url",
         side_effect=NoURLAvailableError("Test error"),
     ):
         assert await hass.config_entries.async_setup(config_entry.entry_id) is False
@@ -394,8 +514,8 @@ async def test_long_poll_stop_when_push(
     # simulate ONVIF push callback
     client = await hass_client_no_auth()
     reolink_host.ONVIF_event_callback.return_value = None
-    webhook_id = config_entry.runtime_data.host.webhook_id
-    await client.post(f"/api/webhook/{webhook_id}")
+    webhook_id = config_entry.runtime_data.host._webhook_ids[ONVIF]
+    await client.post(f"/api/webhook/{webhook_id}", data=b"test_data")
 
     freezer.tick(DEVICE_UPDATE_INTERVAL_MIN)
     async_fire_time_changed(hass)
@@ -497,13 +617,20 @@ async def test_diagnostics_event_connection(
     # simulate ONVIF push callback
     client = await hass_client_no_auth()
     reolink_host.ONVIF_event_callback.return_value = None
-    webhook_id = config_entry.runtime_data.host.webhook_id
-    await client.post(f"/api/webhook/{webhook_id}")
+    webhook_id = config_entry.runtime_data.host._webhook_ids[ONVIF]
+    await client.post(f"/api/webhook/{webhook_id}", data=b"test_data")
 
     diag = await get_diagnostics_for_config_entry(hass, hass_client, config_entry)
     assert diag["event connection"] == "ONVIF push"
 
     # set TCP push as active
     reolink_host.baichuan.events_active = True
+    reolink_host.baichuan.webhook_subscribed = False
     diag = await get_diagnostics_for_config_entry(hass, hass_client, config_entry)
     assert diag["event connection"] == "TCP push"
+
+    # set Webhook push as active
+    reolink_host.baichuan.events_active = True
+    reolink_host.baichuan.webhook_subscribed = True
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, config_entry)
+    assert diag["event connection"] == "Webhook push"

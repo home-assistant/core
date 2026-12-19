@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 import logging
-from typing import Any
+from typing import Any, override
 
 from growattServer import GrowattV1ApiError
 
@@ -115,6 +115,7 @@ class GrowattSwitch(CoordinatorEntity[GrowattCoordinator], SwitchEntity):
         )
 
     @property
+    @override
     def is_on(self) -> bool | None:
         """Return true if the switch is on."""
         value = self.coordinator.data.get(self.entity_description.api_key)
@@ -124,10 +125,12 @@ class GrowattSwitch(CoordinatorEntity[GrowattCoordinator], SwitchEntity):
         # API returns integer 1 for enabled, 0 for disabled
         return bool(value)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         await self._async_set_state(True)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         await self._async_set_state(False)
@@ -151,8 +154,11 @@ class GrowattSwitch(CoordinatorEntity[GrowattCoordinator], SwitchEntity):
         except GrowattV1ApiError as e:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="api_error",
-                translation_placeholders={"error": str(e)},
+                translation_key="api_error_with_code",
+                translation_placeholders={
+                    "error": e.error_msg or str(e),
+                    "code": str(e.error_code),
+                },
             ) from e
 
         # If no exception was raised, the write was successful

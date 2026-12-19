@@ -1,13 +1,17 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]",
-      "could_not_register": "Could not register integration with GitHub"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_service%]"
     },
-    "progress": {
-      "wait_for_device": "Open {url}, and paste the following code to authorize the integration: \n```\n{code}\n```"
-    },
-    "step": {}
+    "step": {
+      "pick_implementation": {
+        "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
+      },
+      "reauth_confirm": {
+        "description": "The GitHub integration needs to re-authenticate your account.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      }
+    }
   },
   "config_subentries": {
     "repository": {
@@ -36,6 +40,14 @@
         "name": "Discussions",
         "unit_of_measurement": "discussions"
       },
+      "followers": {
+        "name": "Followers",
+        "unit_of_measurement": "followers"
+      },
+      "following": {
+        "name": "Following",
+        "unit_of_measurement": "users"
+      },
       "forks_count": {
         "name": "Forks",
         "unit_of_measurement": "forks"
@@ -59,12 +71,24 @@
       "latest_release": {
         "name": "Latest release"
       },
+      "latest_release_downloads": {
+        "name": "Latest release downloads",
+        "unit_of_measurement": "downloads"
+      },
       "latest_tag": {
         "name": "Latest tag"
       },
       "merged_pulls_count": {
         "name": "Merged pull requests",
         "unit_of_measurement": "pull requests"
+      },
+      "public_gists": {
+        "name": "Public gists",
+        "unit_of_measurement": "gists"
+      },
+      "public_repos": {
+        "name": "Public repositories",
+        "unit_of_measurement": "repositories"
       },
       "pulls_count": {
         "name": "Pull requests",
@@ -78,6 +102,11 @@
         "name": "Watchers",
         "unit_of_measurement": "watchers"
       }
+    }
+  },
+  "exceptions": {
+    "authentication_failed": {
+      "message": "Authentication with GitHub failed. Please re-authenticate your account."
     }
   }
 }

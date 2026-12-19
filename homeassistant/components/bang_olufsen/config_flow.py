@@ -1,12 +1,18 @@
 """Config flow for the Bang & Olufsen integration."""
 
 from ipaddress import AddressValueError, IPv4Address
-from typing import Any, TypedDict
+from typing import Any, TypedDict, override
 
 from aiohttp.client_exceptions import ClientConnectorError
+from mozart_api.const import (
+    MDNS_FRIENDLY_NAME,
+    MDNS_ITEM_NUMBER,
+    MDNS_SERIAL_NUMBER,
+    MDNS_TYPE_NUMBER,
+)
 from mozart_api.exceptions import ApiException
 from mozart_api.mozart_client import MozartClient
-import voluptuous as vol
+import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_MODEL
@@ -14,16 +20,7 @@ from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from homeassistant.util.ssl import get_default_context
 
-from .const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_ITEM_NUMBER,
-    ATTR_SERIAL_NUMBER,
-    ATTR_TYPE_NUMBER,
-    CONF_SERIAL_NUMBER,
-    DEFAULT_MODEL,
-    DOMAIN,
-    SELECTABLE_MODELS,
-)
+from .const import DEFAULT_MODEL, DOMAIN, SELECTABLE_MODELS
 from .util import get_serial_number_from_jid
 
 
@@ -61,14 +58,15 @@ class BeoConfigFlowHandler(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        data_schema = vol.Schema(
+        data_schema = probatio.Schema(
             {
-                vol.Required(CONF_HOST): str,
-                vol.Required(CONF_MODEL, default=DEFAULT_MODEL): SelectSelector(
+                probatio.Required(CONF_HOST): str,
+                probatio.Required(CONF_MODEL, default=DEFAULT_MODEL): SelectSelector(
                     SelectSelectorConfig(options=SELECTABLE_MODELS)
                 ),
             }
@@ -123,13 +121,14 @@ class BeoConfigFlowHandler(ConfigFlow, domain=DOMAIN):
             data_schema=data_schema,
         )
 
+    @override
     async def async_step_zeroconf(
         self, discovery_info: ZeroconfServiceInfo
     ) -> ConfigFlowResult:
         """Handle discovery using Zeroconf."""
 
         # Check if the discovered device is a Mozart device
-        if ATTR_FRIENDLY_NAME not in discovery_info.properties:
+        if MDNS_FRIENDLY_NAME.decode() not in discovery_info.properties:
             return self.async_abort(reason="not_mozart_device")
 
         # Ensure that an IPv4 address is received
@@ -149,10 +148,10 @@ class BeoConfigFlowHandler(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="invalid_address")
 
         self._model = discovery_info.hostname[:-16].replace("-", " ")
-        self._friendly_name = discovery_info.properties[ATTR_FRIENDLY_NAME]
-        self._serial_number = discovery_info.properties[ATTR_SERIAL_NUMBER]
-        type_number = discovery_info.properties[ATTR_TYPE_NUMBER]
-        item_number = discovery_info.properties[ATTR_ITEM_NUMBER]
+        self._friendly_name = discovery_info.properties[MDNS_FRIENDLY_NAME.decode()]
+        self._serial_number = discovery_info.properties[MDNS_SERIAL_NUMBER.decode()]
+        type_number = discovery_info.properties[MDNS_TYPE_NUMBER.decode()]
+        item_number = discovery_info.properties[MDNS_ITEM_NUMBER.decode()]
         self._beolink_jid = (
             f"{type_number}.{item_number}"
             f".{self._serial_number}@products.bang-olufsen.com"
@@ -163,7 +162,7 @@ class BeoConfigFlowHandler(ConfigFlow, domain=DOMAIN):
 
         # Set the discovered device title
         self.context["title_placeholders"] = {
-            "name": discovery_info.properties[ATTR_FRIENDLY_NAME]
+            "name": discovery_info.properties[MDNS_FRIENDLY_NAME.decode()]
         }
 
         return await self.async_step_zeroconf_confirm()
@@ -187,14 +186,12 @@ class BeoConfigFlowHandler(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             return await self._create_entry()
 
-        self._set_confirm_only()
-
         return self.async_show_form(
             step_id="zeroconf_confirm",
             description_placeholders={
-                CONF_HOST: self._host,
-                CONF_MODEL: self._model,
-                CONF_SERIAL_NUMBER: self._serial_number,
+                "host": self._host,
+                "model": self._model,
+                "serial_number": self._serial_number,
             },
             last_step=True,
         )

@@ -4,10 +4,11 @@ from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from bosch_alarm_mode2.const import PANEL_FAMILY, PanelModel
+from bosch_alarm_mode2.const import PANEL_FAMILY, PanelFeature, PanelModel
 from bosch_alarm_mode2.panel import Area, Door, Output, Point
 from bosch_alarm_mode2.utils import Observable
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bosch_alarm.const import (
     CONF_INSTALLER_CODE,
@@ -22,8 +23,6 @@ from homeassistant.const import (
     CONF_PORT,
 )
 from homeassistant.helpers.device_registry import format_mac
-
-from tests.common import MockConfigEntry
 
 
 @pytest.fixture(
@@ -70,8 +69,16 @@ def panel_model(model: str) -> PanelModel | None:
     return {
         "solution_3000": PanelModel("Solution 3000", PANEL_FAMILY.SOLUTION),
         "amax_3000": PanelModel("AMAX 3000", PANEL_FAMILY.AMAX),
-        "b5512": PanelModel("B5512 (US1B)", PANEL_FAMILY.BG_SERIES),
+        "b5512": PanelModel("B5512 (US1B)", PANEL_FAMILY.B_SERIES),
     }.get(model)
+
+
+@pytest.fixture
+def supported_features(model: str) -> PanelFeature:
+    """Return the features supported by the panel."""
+    if model == "b5512":
+        return PanelFeature.PART_ARM_INSTANT | PanelFeature.POINT_BYPASS
+    return PanelFeature.PANIC_ALARM | PanelFeature.POINT_BYPASS
 
 
 @pytest.fixture
@@ -87,7 +94,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.bosch_alarm.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -111,6 +118,9 @@ def points() -> Generator[dict[int, Point]]:
         mock.status_observer = AsyncMock(spec=Observable)
         mock.is_open.return_value = False
         mock.is_normal.return_value = True
+        mock.is_bypassed.return_value = False
+        # Only the first point can be bypassed by the configured user.
+        mock.is_bypassable.return_value = i == 0
         points[i] = mock
     return points
 
@@ -169,6 +179,7 @@ def mock_panel(
     points: dict[int, AsyncMock],
     panel_model: str,
     serial_number: str | None,
+    supported_features: PanelFeature,
 ) -> Generator[AsyncMock]:
     """Define a fixture to set up Bosch Alarm."""
     with (
@@ -183,6 +194,7 @@ def mock_panel(
         client.outputs = {1: output}
         client.points = points
         client.model = panel_model
+        client.supported_features = supported_features
         client.faults = []
         client.events = []
         client.panel_faults_ids = []

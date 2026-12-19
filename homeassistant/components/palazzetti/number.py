@@ -1,9 +1,11 @@
 """Number platform for Palazzetti settings."""
 
+from typing import override
+
 from pypalazzetti.exceptions import CommunicationError, ValidationError
 from pypalazzetti.fan import FanType
 
-from homeassistant.components.number import NumberDeviceClass, NumberEntity
+from homeassistant.components.number import NumberEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -11,6 +13,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import DOMAIN
 from .coordinator import PalazzettiConfigEntry, PalazzettiDataUpdateCoordinator
 from .entity import PalazzettiEntity
+
+PARALLEL_UPDATES = 1
 
 
 async def async_setup_entry(
@@ -37,7 +41,6 @@ class PalazzettiCombustionPowerEntity(PalazzettiEntity, NumberEntity):
     """Representation of Palazzetti number entity for Combustion power."""
 
     _attr_translation_key = "combustion_power"
-    _attr_device_class = NumberDeviceClass.POWER_FACTOR
     _attr_native_min_value = 1
     _attr_native_max_value = 5
     _attr_native_step = 1
@@ -51,10 +54,12 @@ class PalazzettiCombustionPowerEntity(PalazzettiEntity, NumberEntity):
         self._attr_unique_id = f"{coordinator.config_entry.unique_id}-combustion_power"
 
     @property
+    @override
     def native_value(self) -> float:
         """Return the state of the setting entity."""
         return self.coordinator.client.power_mode
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Update the setting."""
         try:
@@ -78,7 +83,6 @@ class PalazzettiCombustionPowerEntity(PalazzettiEntity, NumberEntity):
 class PalazzettiFanEntity(PalazzettiEntity, NumberEntity):
     """Representation of Palazzetti number entity for Combustion power."""
 
-    _attr_device_class = NumberDeviceClass.WIND_SPEED
     _attr_native_step = 1
 
     def __init__(
@@ -96,10 +100,12 @@ class PalazzettiFanEntity(PalazzettiEntity, NumberEntity):
         )
 
     @property
+    @override
     def native_value(self) -> float:
         """Return the state of the setting entity."""
         return self.coordinator.client.current_fan_speed(self.fan)
 
+    @override
     async def async_set_native_value(self, value: float) -> None:
         """Update the setting."""
         try:

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import logging
 import os
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from psutil import Process
 from psutil._ntuples import sbattery, sdiskusage, shwtemp, snetio, snicaddr, sswap
@@ -17,11 +17,10 @@ from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordina
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_PROCESS, PROCESS_ERRORS
-from .util import get_all_pressure_info
+from .util import get_all_pressure_info, read_fan_speed
 
 if TYPE_CHECKING:
     from . import SystemMonitorConfigEntry
-from .util import read_fan_speed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 class SensorData:
     """Sensor data."""
 
-    addresses: dict[str, list[snicaddr]]
+    addresses: dict[str, list[snicaddr]] | None
     battery: sbattery | None
     boot_time: datetime
     cpu_percent: float | None
@@ -119,8 +118,10 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
         self._psutil = psutil_wrapper.psutil
         self._arguments = arguments
         self.boot_time: datetime | None = None
+        self.battery_missing = False
 
         self._initial_update: bool = True
+        self.has_pending_network: bool = False
         self.update_subscribers: dict[tuple[str, str], set[str]] = (
             self.set_subscribers_tuples(arguments)
         )
@@ -148,6 +149,7 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             ("temperatures", ""): set(),
         }
 
+    @override
     async def _async_update_data(self) -> SensorData:
         """Fetch data."""
         _LOGGER.debug("Update list is: %s", self.update_subscribers)
@@ -165,6 +167,9 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             _LOGGER.debug("cpu_percent: %s", cpu_percent)
 
         self._initial_update = False
+        # Throughput is a rate over time: when the network counters did not
+        # change, the listeners still have to run so the rate drops to 0
+        self.always_update = bool(self.update_subscribers[("io_counters", "")])
         return SensorData(
             addresses=_data["addresses"],
             battery=_data["battery"],
@@ -213,12 +218,20 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             )
 
         io_counters: dict[str, snetio] | None = None
-        if self.update_subscribers[("io_counters", "")] or self._initial_update:
+        if (
+            self.update_subscribers[("io_counters", "")]
+            or self.has_pending_network
+            or self._initial_update
+        ):
             io_counters = self._psutil.net_io_counters(pernic=True)
             _LOGGER.debug("io_counters: %s", io_counters)
 
         addresses: dict[str, list[snicaddr]] | None = None
-        if self.update_subscribers[("addresses", "")] or self._initial_update:
+        if (
+            self.update_subscribers[("addresses", "")]
+            or self.has_pending_network
+            or self._initial_update
+        ):
             addresses = self._psutil.net_if_addrs()
             _LOGGER.debug("ip_addresses: %s", addresses)
 
@@ -287,10 +300,14 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             try:
                 battery = self._psutil.sensors_battery()
                 _LOGGER.debug("battery: %s", battery)
-            except (FileNotFoundError, PermissionError) as err:
+                self.battery_missing = battery is None
+            except PermissionError as err:
                 _LOGGER.debug("OS error when accessing battery sensors: %s", err)
-            except AttributeError:
-                _LOGGER.debug("OS does not provide battery sensors")
+            except (FileNotFoundError, AttributeError) as err:
+                # Without the power supply class in the kernel, or without battery
+                # support in psutil, no battery can appear
+                _LOGGER.debug("OS does not provide battery sensors: %s", err)
+                self.battery_missing = True
 
         pressure: dict[str, Any] = {}
         if self.update_subscribers[("pressure", "")] or self._initial_update:

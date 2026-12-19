@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any
+from typing import Any, override
 
 from laundrify_aio import LaundrifyAPI
 from laundrify_aio.exceptions import (
@@ -10,9 +10,9 @@ from laundrify_aio.exceptions import (
     InvalidFormat,
     UnknownAuthCode,
 )
-from voluptuous import Required, Schema
+from probatio import Required, Schema
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ACCESS_TOKEN, CONF_CODE
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -29,6 +29,7 @@ class LaundrifyConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
 
+    @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -64,6 +65,13 @@ class LaundrifyConfigFlow(ConfigFlow, domain=DOMAIN):
             entry_data = {CONF_ACCESS_TOKEN: access_token}
 
             await self.async_set_unique_id(str(account_id))
+
+            if self.source == SOURCE_REAUTH:
+                self._abort_if_unique_id_mismatch(reason="wrong_account")
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), data_updates=entry_data
+                )
+
             self._abort_if_unique_id_configured()
 
             # Create a new entry if it doesn't exist

@@ -1,6 +1,6 @@
 """Repairs for the Home Assistant SkyConnect integration."""
 
-from typing import Any, cast
+from typing import Any, cast, override
 
 from homeassistant.components.homeassistant_hardware.repair_helpers import (
     ISSUE_MULTI_PAN_MIGRATION,
@@ -11,9 +11,9 @@ from homeassistant.components.repairs import (
     RepairsFlow,
     RepairsFlowResult,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from . import HomeAssistantSkyConnectConfigEntry
 from .config_flow import HomeAssistantSkyConnectMultiPanOptionsFlowHandler
 
 
@@ -22,11 +22,12 @@ class SkyConnectMultiPanMigrationRepairFlow(
 ):
     """Multi-PAN migration repair flow for Home Assistant SkyConnect."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
+    def __init__(self, config_entry: HomeAssistantSkyConnectConfigEntry) -> None:
         """Initialize the repair flow."""
         HomeAssistantSkyConnectMultiPanOptionsFlowHandler.__init__(self, config_entry)
         self._repair_config_entry = config_entry
 
+    @override
     async def async_step_init(  # type: ignore[override]
         self, user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:

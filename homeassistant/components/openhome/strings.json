@@ -1,4 +1,12 @@
 {
+  "exceptions": {
+    "communication_error": {
+      "message": "An error occurred while communicating with the OpenHome device"
+    },
+    "pins_not_supported": {
+      "message": "This device does not support pins"
+    }
+  },
   "services": {
     "invoke_pin": {
       "description": "Starts playing content pinned on the specified device.",

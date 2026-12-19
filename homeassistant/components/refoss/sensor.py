@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from refoss_ha.controller.electricity import ElectricityXMix
 
@@ -22,8 +23,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .bridge import RefossConfigEntry, RefossDataUpdateCoordinator
-from .const import _LOGGER, CHANNEL_DISPLAY_NAME, DISPATCH_DEVICE_DISCOVERED, SENSOR_EM
+from .bridge import RefossConfigEntry
+from .const import CHANNEL_DISPLAY_NAME, DISPATCH_DEVICE_DISCOVERED, LOGGER, SENSOR_EM
+from .coordinator import RefossDataUpdateCoordinator
 from .entity import RefossEntity
 
 
@@ -134,7 +136,7 @@ async def async_setup_entry(
             for channel in device.channels
             for description in descriptions
         )
-        _LOGGER.debug("Device %s add sensor entity success", device.dev_name)
+        LOGGER.debug("Device %s add sensor entity success", device.dev_name)
 
     for coordinator in config_entry.runtime_data.coordinators:
         init_device(coordinator)
@@ -164,6 +166,21 @@ class RefossSensor(RefossEntity, SensorEntity):
         self._attr_translation_placeholders = {"channel_name": channel_name}
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return if the device sent a valid reading.
+
+        Right after a reboot the device reports 0 for every value, voltage
+        included. Treat that frame as unavailable, so the monthly energy
+        counter is not read as a reset and counted twice.
+        """
+        device = self.coordinator.device
+        return super().available and any(
+            device.get_value(channel, "voltage") for channel in device.channels
+        )
+
+    @property
+    @override
     def native_value(self) -> StateType:
         """Return the native value."""
         value = self.coordinator.device.get_value(

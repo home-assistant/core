@@ -12,6 +12,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "FC0FE7*",
     },
     {
+        "domain": "aidot",
+        "hostname": "aidot",
+    },
+    {
         "domain": "airobot",
         "hostname": "airobot-thermostat-*",
     },
@@ -99,6 +103,154 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "001527*",
     },
     {
+        "domain": "blebox",
+        "hostname": "rollergate*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "gatebox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "doorbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "shutterbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "switchbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "dimmerbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "dacbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "wlightbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "pixelbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "saunabox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "thermobox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "tempsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "energymeter*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "airsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "humiditysensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "rainsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "floodsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "luxsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "inputsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "opensensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "windsensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "co2sensor*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "simongo*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "sabaj-k-smrt*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "rico*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "smartrollergate*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "darco_ero_32ws_0*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "pergoladc*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "seltsmartscreen*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "seltvenetianblind*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "doorunitbox*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "drutexsmart*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "swingatecontroller*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "windowopener*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "smartawning*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "smartshade*",
+    },
+    {
+        "domain": "blebox",
+        "hostname": "smartshutter*",
+    },
+    {
         "domain": "blink",
         "hostname": "blink*",
         "macaddress": "B85F98*",
@@ -126,6 +278,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "bosch_alarm",
         "macaddress": "000463*",
+    },
+    {
+        "domain": "braviatv",
+        "registered_devices": True,
     },
     {
         "domain": "broadlink",
@@ -174,6 +330,22 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "duco",
         "hostname": "duco_[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]",
+    },
+    {
+        "domain": "earn_e_p1",
+        "hostname": "energiemonitor-*",
+    },
+    {
+        "domain": "earn_e_p1",
+        "hostname": "p1dongle-*",
+    },
+    {
+        "domain": "earn_e_p1",
+        "registered_devices": True,
+    },
+    {
+        "domain": "electrasmart",
+        "hostname": "elrssid*",
     },
     {
         "domain": "elgato",
@@ -289,6 +461,34 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "ismartgate*",
     },
     {
+        "domain": "gree",
+        "macaddress": "0447CA*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "502CC6*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "580D0D*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "7CB8E6*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "9424B8*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "C03937*",
+    },
+    {
+        "domain": "gree",
+        "macaddress": "F4911E*",
+    },
+    {
         "domain": "guardian",
         "hostname": "gvc*",
         "macaddress": "30AEA4*",
@@ -307,6 +507,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "domain": "guntamatic",
         "hostname": "kessel*",
         "macaddress": "0024BD*",
+    },
+    {
+        "domain": "harbor",
+        "hostname": "harborc-*",
     },
     {
         "domain": "home_connect",
@@ -337,8 +541,32 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "002674*",
     },
     {
+        "domain": "hydrawise",
+        "hostname": "hydrawise-*",
+    },
+    {
         "domain": "iaqualink",
         "hostname": "iaqualink-*",
+    },
+    {
+        "domain": "imou",
+        "macaddress": "1C4D89*",
+    },
+    {
+        "domain": "imou",
+        "macaddress": "302450*",
+    },
+    {
+        "domain": "imou",
+        "macaddress": "906A94*",
+    },
+    {
+        "domain": "imou",
+        "macaddress": "A83162*",
+    },
+    {
+        "domain": "imou",
+        "macaddress": "AC3DFA*",
     },
     {
         "domain": "incomfort",
@@ -444,6 +672,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "00D02D*",
     },
     {
+        "domain": "midea",
+        "registered_devices": True,
+    },
+    {
         "domain": "mitsubishi_comfort",
         "registered_devices": True,
     },
@@ -462,6 +694,14 @@ DHCP: Final[list[dict[str, str | bool]]] = [
     {
         "domain": "motion_blinds",
         "hostname": "connector_*",
+    },
+    {
+        "domain": "my_pv",
+        "registered_devices": True,
+    },
+    {
+        "domain": "my_pv",
+        "macaddress": "986D35C*",
     },
     {
         "domain": "mystrom",
@@ -649,6 +889,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "1232100-*",
     },
     {
+        "domain": "powerwall",
+        "hostname": "teslapw_*",
+    },
+    {
         "domain": "prusalink",
         "macaddress": "109C70*",
     },
@@ -757,6 +1001,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "domain": "roomba",
         "hostname": "roomba-*",
         "macaddress": "204EF6*",
+    },
+    {
+        "domain": "roomba",
+        "registered_devices": True,
     },
     {
         "domain": "ruuvi_gateway",
@@ -903,6 +1151,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "001E0C*",
     },
     {
+        "domain": "stiebel_eltron",
+        "hostname": "servicewelt*",
+    },
+    {
         "domain": "sunricher_dali",
         "registered_devices": True,
     },
@@ -945,6 +1197,15 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "domain": "toon",
         "hostname": "eneco-*",
         "macaddress": "74C63B*",
+    },
+    {
+        "domain": "touchline",
+        "hostname": "roth-*",
+        "macaddress": "5CC213*",
+    },
+    {
+        "domain": "touchline",
+        "registered_devices": True,
     },
     {
         "domain": "tplink",
@@ -1311,6 +1572,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "macaddress": "F0A731*",
     },
     {
+        "domain": "trmnl",
+        "hostname": "trmnl-*",
+    },
+    {
         "domain": "tuya",
         "macaddress": "105A17*",
     },
@@ -1416,6 +1681,10 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "levoit-*",
     },
     {
+        "domain": "vesync",
+        "hostname": "cosori-*",
+    },
+    {
         "domain": "vicare",
         "macaddress": "B87424*",
     },
@@ -1424,8 +1693,16 @@ DHCP: Final[list[dict[str, str | bool]]] = [
         "hostname": "sugarwifi",
     },
     {
+        "domain": "whirlpool",
+        "macaddress": "88E712*",
+    },
+    {
         "domain": "withings",
         "macaddress": "0024E4*",
+    },
+    {
+        "domain": "withings",
+        "macaddress": "A47EFA*",
     },
     {
         "domain": "wiz",

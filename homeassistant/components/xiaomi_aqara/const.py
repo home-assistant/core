@@ -2,9 +2,7 @@
 
 DOMAIN = "xiaomi_aqara"
 
-LISTENER_KEY = "listener"
-KEY_UNSUB_STOP = "unsub_stop"
-KEY_SETUP_LOCK = "setup_lock"
+ATTR_BATTERY_LEVEL = "battery_level"
 
 ZEROCONF_GATEWAY = "lumi-gateway"
 ZEROCONF_ACPARTNER = "lumi-acpartner"

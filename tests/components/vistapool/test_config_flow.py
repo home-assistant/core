@@ -4,13 +4,13 @@ These tests run in the Home Assistant Core test environment.
 Run with: pytest tests/components/vistapool/test_config_flow.py
 """
 
-from __future__ import annotations
-
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioaquarite import AquariteError, AuthenticationError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.vistapool.const import DOMAIN
 from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
@@ -19,9 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .conftest import MOCK_PASSWORD, MOCK_POOLS, MOCK_USERNAME
-
-from tests.common import MockConfigEntry
+from .conftest import MOCK_PASSWORD, MOCK_POOLS, MOCK_USER_ID, MOCK_USERNAME
 
 _DHCP_INFO = DhcpServiceInfo(
     ip="1.2.3.4",
@@ -34,7 +32,7 @@ _DHCP_INFO = DhcpServiceInfo(
 def mock_setup_entry() -> Generator[AsyncMock]:
     """Prevent actual setup during config flow tests."""
     with patch(
-        "homeassistant.components.vistapool.async_setup_entry", return_value=True
+        "homeassistant.components.vistapool.async_setup_entry", return_value=None
     ) as mock:
         yield mock
 
@@ -78,6 +76,7 @@ async def test_user_step(
         CONF_USERNAME: MOCK_USERNAME,
         CONF_PASSWORD: MOCK_PASSWORD,
     }
+    assert result["result"].unique_id == MOCK_USER_ID
 
 
 # ── Error Handling (each path also verifies the flow can recover) ─
@@ -262,6 +261,7 @@ async def test_dhcp_discovery_starts_user_flow(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == MOCK_USERNAME
+    assert result["result"].unique_id == MOCK_USER_ID
 
 
 async def test_dhcp_discovery_aborts_when_configured(
@@ -307,42 +307,65 @@ async def test_dhcp_discovery_aborts_when_in_progress(
 
 _NEW_PASSWORD = "new-password"
 
+_FLOW_PARAMS = [
+    pytest.param(
+        MockConfigEntry.start_reauth_flow,
+        "reauth_confirm",
+        "reauth_successful",
+        id="reauth",
+    ),
+    pytest.param(
+        MockConfigEntry.start_reconfigure_flow,
+        "reconfigure",
+        "reconfigure_successful",
+        id="reconfigure",
+    ),
+]
 
-async def test_reconfigure_flow(
+
+@pytest.mark.parametrize(("flow_starter", "step_id", "success_reason"), _FLOW_PARAMS)
+async def test_credential_update_flow(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_setup_entry: AsyncMock,
     mock_vistapool_client: AsyncMock,
+    flow_starter: Any,
+    step_id: str,
+    success_reason: str,
 ) -> None:
-    """Test the reconfigure flow updates the stored password and reloads the entry."""
+    """Test reauth / reconfigure updates the stored password and reloads the entry."""
     mock_config_entry.add_to_hass(hass)
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await flow_starter(mock_config_entry, hass)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
+    assert result["step_id"] == step_id
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
+    assert result["reason"] == success_reason
     assert mock_config_entry.data[CONF_PASSWORD] == _NEW_PASSWORD
     assert mock_setup_entry.call_count == 1
 
 
-async def test_reconfigure_invalid_auth(
+@pytest.mark.parametrize(("flow_starter", "step_id", "success_reason"), _FLOW_PARAMS)
+async def test_credential_update_invalid_auth(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_setup_entry: AsyncMock,
     mock_vistapool_client: AsyncMock,
     mock_vistapool_auth: MagicMock,
+    flow_starter: Any,
+    step_id: str,
+    success_reason: str,
 ) -> None:
-    """Test the reconfigure flow surfaces invalid_auth and recovers on retry."""
+    """Test reauth / reconfigure surfaces invalid_auth and recovers on retry."""
     mock_config_entry.add_to_hass(hass)
     mock_vistapool_auth.authenticate.side_effect = AuthenticationError
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await flow_starter(mock_config_entry, hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
     )
@@ -356,23 +379,27 @@ async def test_reconfigure_invalid_auth(
     )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
+    assert result["reason"] == success_reason
     assert mock_config_entry.data[CONF_PASSWORD] == _NEW_PASSWORD
     assert mock_setup_entry.call_count == 1
 
 
-async def test_reconfigure_account_mismatch(
+@pytest.mark.parametrize(("flow_starter", "step_id", "success_reason"), _FLOW_PARAMS)
+async def test_credential_update_account_mismatch(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_setup_entry: AsyncMock,
     mock_vistapool_client: AsyncMock,
     mock_vistapool_auth: MagicMock,
+    flow_starter: Any,
+    step_id: str,
+    success_reason: str,
 ) -> None:
-    """Test the reconfigure flow aborts when credentials belong to a different account."""
+    """Test reauth / reconfigure aborts when credentials belong to a different account."""
     mock_config_entry.add_to_hass(hass)
     mock_vistapool_auth.user_id = "a-different-firebase-uid"
 
-    result = await mock_config_entry.start_reconfigure_flow(hass)
+    result = await flow_starter(mock_config_entry, hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
     )
@@ -380,3 +407,92 @@ async def test_reconfigure_account_mismatch(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "account_mismatch"
     assert mock_setup_entry.call_count == 0
+
+
+@pytest.mark.parametrize(("flow_starter", "step_id", "success_reason"), _FLOW_PARAMS)
+@pytest.mark.parametrize(
+    ("auth_exception", "expected_error"),
+    [
+        pytest.param(AquariteError("network"), "cannot_connect", id="cannot_connect"),
+        pytest.param(RuntimeError("boom"), "unknown", id="unknown"),
+    ],
+)
+async def test_credential_update_error_paths(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    mock_vistapool_client: AsyncMock,
+    mock_vistapool_auth: MagicMock,
+    flow_starter: Any,
+    step_id: str,
+    success_reason: str,
+    auth_exception: Exception,
+    expected_error: str,
+) -> None:
+    """Test reauth / reconfigure surfaces non-auth errors and recovers on retry."""
+    mock_config_entry.add_to_hass(hass)
+    mock_vistapool_auth.authenticate.side_effect = auth_exception
+
+    result = await flow_starter(mock_config_entry, hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step_id
+    assert result["errors"] == {"base": expected_error}
+
+    mock_vistapool_auth.authenticate.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == success_reason
+    assert mock_setup_entry.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "authenticate_error",
+    [
+        pytest.param(None, id="success"),
+        pytest.param(AuthenticationError, id="invalid_auth"),
+        pytest.param(AquariteError, id="cannot_connect"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_vistapool_client")
+async def test_user_step_closes_firestore_clients(
+    hass: HomeAssistant,
+    mock_vistapool_auth: MagicMock,
+    authenticate_error: type[Exception] | None,
+) -> None:
+    """Test the user step releases the Firestore channels on every outcome."""
+    mock_vistapool_auth.authenticate.side_effect = authenticate_error
+
+    await _configure(hass)
+
+    mock_vistapool_auth.close.assert_called_once()
+
+
+@pytest.mark.parametrize(("flow_starter", "step_id", "success_reason"), _FLOW_PARAMS)
+@pytest.mark.usefixtures("mock_setup_entry", "mock_vistapool_client")
+async def test_credential_update_closes_firestore_clients(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_vistapool_auth: MagicMock,
+    flow_starter: Any,
+    step_id: str,
+    success_reason: str,
+) -> None:
+    """Test reauth and reconfigure release the Firestore channels."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await flow_starter(mock_config_entry, hass)
+    assert result["step_id"] == step_id
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: _NEW_PASSWORD}
+    )
+
+    assert result["reason"] == success_reason
+    mock_vistapool_auth.close.assert_called_once()

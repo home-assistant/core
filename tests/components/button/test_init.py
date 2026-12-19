@@ -2,25 +2,37 @@
 
 from collections.abc import Generator
 from datetime import timedelta
+from types import ModuleType
 from unittest.mock import MagicMock
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockModule,
+    MockPlatform,
+    import_and_test_deprecated_constant_enum,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+    mock_restore_cache,
+)
 
+from homeassistant.components import button
 from homeassistant.components.button import (
     DOMAIN,
-    SERVICE_PRESS,
     ButtonDeviceClass,
     ButtonEntity,
     ButtonEntityDescription,
+    ButtonService,
 )
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_PLATFORM,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -28,16 +40,6 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .const import TEST_DOMAIN
-
-from tests.common import (
-    MockConfigEntry,
-    MockModule,
-    MockPlatform,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-    mock_restore_cache,
-)
 
 
 async def test_button(hass: HomeAssistant) -> None:
@@ -71,8 +73,8 @@ async def test_custom_integration(
     now = dt_util.utcnow()
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_PRESS,
-        {ATTR_ENTITY_ID: "button.button_1"},
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.button_1"},
         blocking=True,
     )
 
@@ -86,8 +88,8 @@ async def test_custom_integration(
     freezer.move_to(new_time)
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_PRESS,
-        {ATTR_ENTITY_ID: "button.button_1"},
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.button_1"},
         blocking=True,
     )
 
@@ -135,12 +137,11 @@ async def test_name(hass: HomeAssistant) -> None:
 
     async def async_setup_entry_init(
         hass: HomeAssistant, config_entry: ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Set up test config entry."""
         await hass.config_entries.async_forward_entry_setups(
             config_entry, [Platform.BUTTON]
         )
-        return True
 
     mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
     mock_integration(
@@ -209,3 +210,14 @@ async def test_name(hass: HomeAssistant) -> None:
     state = hass.states.get(entity4.entity_id)
     assert state
     assert state.attributes == {"device_class": "restart", "friendly_name": "Restart"}
+
+
+@pytest.mark.parametrize("module", [button, button.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, ButtonService.PRESS, "SERVICE_", "2028.2.0"
+    )

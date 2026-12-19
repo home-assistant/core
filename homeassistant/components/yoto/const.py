@@ -1,11 +1,12 @@
 """Constants for the Yoto integration."""
 
 from datetime import timedelta
+from enum import StrEnum
 import logging
 
 DOMAIN = "yoto"
 
-_LOGGER = logging.getLogger(__package__)
+LOGGER = logging.getLogger(__package__)
 
 YOTO_AUDIENCE = "https://api.yotoplay.com"
 
@@ -24,3 +25,10 @@ SCAN_INTERVAL = timedelta(minutes=5)
 STATUS_PUSH_INTERVAL = timedelta(seconds=60)
 
 MANUFACTURER = "Yoto"
+
+
+class SleepTimerMode(StrEnum):
+    """When the sleep timer stops playback."""
+
+    DURATION = "duration"
+    END_OF_TRACK = "end_of_track"

@@ -26,9 +26,15 @@ rules:
     status: exempt
     comment: |
       No custom service actions.
+  docs-conditions:
+    status: exempt
+    comment: This integration does not have any conditions.
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: todo
+  docs-triggers:
+    status: exempt
+    comment: This integration does not have any triggers.
   entity-event-setup:
     status: exempt
     comment: |
@@ -98,11 +104,7 @@ rules:
 
   # Gold
   devices: done
-  diagnostics:
-    status: todo
-    comment: |
-      Add `diagnostics.py` returning the latest coordinator data with
-      sensitive fields redacted.
+  diagnostics: done
   discovery-update-info:
     status: todo
     comment: |

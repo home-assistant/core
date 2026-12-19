@@ -1,21 +1,19 @@
 """Provide functionality to keep track of devices."""
 
-import asyncio
+from collections.abc import Collection
+from dataclasses import dataclass
 import logging
-from typing import TYPE_CHECKING, Any, final
+from typing import TYPE_CHECKING, Any, final, override
 
 from propcache.api import cached_property
 
 from homeassistant.components import zone
-from homeassistant.components.zone import ATTR_PASSIVE, ATTR_RADIUS
+from homeassistant.components.zone import ZoneEntityStateAttribute
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
-    ATTR_GPS_ACCURACY,
-    ATTR_LATITUDE,
-    ATTR_LONGITUDE,
     STATE_HOME,
     STATE_NOT_HOME,
     EntityCategory,
+    EntityStateAttribute,
 )
 from homeassistant.core import (
     CALLBACK_TYPE,
@@ -26,45 +24,46 @@ from homeassistant.core import (
     async_get_hass_or_none,
     callback,
 )
-from homeassistant.helpers import (
-    device_registry as dr,
-    entity_registry as er,
-    issue_registry as ir,
-)
-from homeassistant.helpers.device_registry import (
-    DeviceInfo,
-    EventDeviceRegistryUpdatedData,
-)
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.entity import Entity, EntityDescription
-from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.helpers.entity import CalculatedState, Entity, EntityDescription
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.frame import ReportBehavior, report_usage
 from homeassistant.loader import async_suggest_report_issue
-from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.signal_type import SignalType
 
 from .const import (
-    ATTR_HOST_NAME,
-    ATTR_IN_ZONES,
-    ATTR_IP,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
-    ATTR_TRACKING_TYPE,
     CONF_ASSOCIATED_ZONE,
-    CONNECTED_DEVICE_REGISTERED,
     DOMAIN,
-    LOGGER,
+    DeviceTrackerEntityCapabilityAttribute,
+    DeviceTrackerEntityStateAttribute,
+    ScannerEntityStateAttribute,
     SourceType,
+    TrackerEntityStateAttribute,
     TrackingType,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_KEY: HassKey[dict[str, tuple[str, str]]] = HassKey(f"{DOMAIN}_mac")
+
+@dataclass(frozen=True, slots=True)
+class ConnectedDeviceData:
+    """Data of a connected device registered by a device tracker entity."""
+
+    ip: str
+    mac: str
+    host_name: str | None
+
+
+CONNECTED_DEVICE_REGISTERED = SignalType[ConnectedDeviceData](
+    "device_tracker_connected_device_registered"
+)
 
 
 @callback
 def _async_connected_device_registered(
-    hass: HomeAssistant, mac: str, ip_address: str | None, hostname: str | None
+    hass: HomeAssistant, mac: str, ip_address: str, hostname: str | None
 ) -> None:
     """Register a newly seen connected device.
 
@@ -75,89 +74,8 @@ def _async_connected_device_registered(
     async_dispatcher_send(
         hass,
         CONNECTED_DEVICE_REGISTERED,
-        {
-            ATTR_IP: ip_address,
-            ATTR_MAC: mac,
-            ATTR_HOST_NAME: hostname,
-        },
+        ConnectedDeviceData(ip=ip_address, mac=mac, host_name=hostname),
     )
-
-
-@callback
-def _async_register_mac(
-    hass: HomeAssistant,
-    domain: str,
-    mac: str,
-    unique_id: str,
-) -> None:
-    """Register a mac address with a unique ID."""
-    mac = dr.format_mac(mac)
-    if DATA_KEY in hass.data:
-        hass.data[DATA_KEY][mac] = (domain, unique_id)
-        return
-
-    # Setup listening.
-
-    # dict mapping mac -> partial unique ID
-    data = hass.data[DATA_KEY] = {mac: (domain, unique_id)}
-
-    @callback
-    def handle_device_event(ev: Event[EventDeviceRegistryUpdatedData]) -> None:
-        """Enable the online status entity for the mac of a newly created device."""
-        # Only for new devices
-        if ev.data["action"] != "create":
-            return
-
-        dev_reg = dr.async_get(hass)
-        device_entry = dev_reg.async_get(ev.data["device_id"])
-
-        if device_entry is None:
-            # This should not happen, since the device was just created.
-            return
-
-        # Check if device has a mac
-        mac = None
-        for conn in device_entry.connections:
-            if conn[0] == dr.CONNECTION_NETWORK_MAC:
-                mac = conn[1]
-                break
-
-        if mac is None:
-            return
-
-        # Check if we have an entity for this mac
-        if (unique_id := data.get(mac)) is None:
-            return
-
-        ent_reg = er.async_get(hass)
-
-        if (entity_id := ent_reg.async_get_entity_id(DOMAIN, *unique_id)) is None:
-            return
-
-        entity_entry = ent_reg.entities[entity_id]
-
-        # Make sure entity has a config entry and was disabled by the
-        # default disable logic in the integration and new entities
-        # are allowed to be added.
-        if (
-            entity_entry.config_entry_id is None
-            or (
-                (
-                    config_entry := hass.config_entries.async_get_entry(
-                        entity_entry.config_entry_id
-                    )
-                )
-                is not None
-                and config_entry.pref_disable_new_entities
-            )
-            or entity_entry.disabled_by != er.RegistryEntryDisabler.INTEGRATION
-        ):
-            return
-
-        # Enable entity
-        ent_reg.async_update_entity(entity_id, disabled_by=None)
-
-    hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, handle_device_event)
 
 
 class BaseTrackerEntity(Entity):
@@ -171,6 +89,7 @@ class BaseTrackerEntity(Entity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_source_type: SourceType
 
+    @override
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Post initialisation processing."""
         super().__init_subclass__(**kwargs)
@@ -211,12 +130,15 @@ class BaseTrackerEntity(Entity):
         raise NotImplementedError
 
     @property
+    @override
     def state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
-        attr: dict[str, Any] = {ATTR_SOURCE_TYPE: self.source_type}
+        attr: dict[str, Any] = {
+            DeviceTrackerEntityStateAttribute.SOURCE_TYPE: self.source_type
+        }
 
         if self.battery_level is not None:
-            attr[ATTR_BATTERY_LEVEL] = self.battery_level
+            attr["battery_level"] = self.battery_level
 
         return attr
 
@@ -241,7 +163,7 @@ class TrackerEntity(
 
     entity_description: TrackerEntityDescription
     _attr_capability_attributes: dict[str, Any] = {
-        ATTR_TRACKING_TYPE: TrackingType.POSITION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.POSITION
     }
     _attr_in_zones: list[str] | None = None
     _attr_latitude: float | None = None
@@ -255,7 +177,11 @@ class TrackerEntity(
     # If we reported setting deprecated _attr_location_name
     __deprecated_attr_location_name_reported = False
     __in_zones: list[str] | None = None
+    # Zones the device was last found in, used by improved zone presence
+    # detection to resolve ambiguous locations; survives unavailability
+    __previous_in_zones: Collection[str] = ()
 
+    @override
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Post initialisation processing."""
         super().__init_subclass__(**kwargs)
@@ -279,11 +205,13 @@ class TrackerEntity(
             )
 
     @cached_property
+    @override
     def should_poll(self) -> bool:
         """No polling for entities that have location pushed."""
         return False
 
     @property
+    @override
     def force_update(self) -> bool:
         """All updates need to be written to the state machine if we're not polling."""
         return not self.should_poll
@@ -294,7 +222,8 @@ class TrackerEntity(
 
         The list may be in any order; the base class sorts it by zone radius
         and discards zones which do not exist. Takes precedence over latitude
-        and longitude when set (including when set to an empty list).
+        and longitude when set (including when set to an empty list), with
+        both the default and the improved zone presence detection.
         """
         return self._attr_in_zones
 
@@ -347,7 +276,36 @@ class TrackerEntity(
         return self._attr_longitude
 
     @callback
+    @override
     def _async_write_ha_state(self) -> None:
+        """Calculate active zones and write the state."""
+        self._async_update_zones()
+        super()._async_write_ha_state()
+
+    @callback
+    @override
+    def _async_calculate_state(self) -> CalculatedState:
+        """Calculate active zones for state previews."""
+        self._async_update_zones()
+        return super()._async_calculate_state()
+
+    @final
+    @callback
+    def async_internal_zone_presence_detection_changed(self) -> None:
+        """Recalculate active zones from the current location alone."""
+        self.__previous_in_zones = ()
+        calculated = self._async_calculate_state()
+        # Avoid rewriting the state if it didn't change to avoid person
+        # entities recalculating their source tracker
+        if (
+            (current := self.hass.states.get(self.entity_id)) is None
+            or current.state != calculated.state
+            or current.attributes != calculated.attributes
+        ):
+            self.async_write_ha_state()
+
+    @callback
+    def _async_update_zones(self) -> None:
         """Calculate active zones."""
         if (zones := self.in_zones) is not None:
             zone_states = sorted(
@@ -356,25 +314,36 @@ class TrackerEntity(
                     for entity_id in zones
                     if (zone_state := self.hass.states.get(entity_id)) is not None
                 ),
-                key=lambda z: z.attributes[ATTR_RADIUS],
+                key=lambda z: z.attributes[ZoneEntityStateAttribute.RADIUS],
             )
             self.__active_zone = next(
-                (z for z in zone_states if not z.attributes.get(ATTR_PASSIVE)),
+                (
+                    z
+                    for z in zone_states
+                    if not z.attributes.get(ZoneEntityStateAttribute.PASSIVE)
+                ),
                 None,
             )
-            self.__in_zones = [z.entity_id for z in zone_states]
+            self.__in_zones = self.__previous_in_zones = [
+                z.entity_id for z in zone_states
+            ]
         elif (
             self.available and self.latitude is not None and self.longitude is not None
         ):
             self.__active_zone, self.__in_zones = zone.async_in_zones(
-                self.hass, self.latitude, self.longitude, self.location_accuracy
+                self.hass,
+                self.latitude,
+                self.longitude,
+                self.location_accuracy,
+                self.__previous_in_zones,
             )
+            self.__previous_in_zones = self.__in_zones
         else:
             self.__active_zone = None
             self.__in_zones = None
-        super()._async_write_ha_state()
 
     @property
+    @override
     def state(self) -> str | None:
         """Return the state of the device."""
         if self.location_name is not None:
@@ -396,15 +365,18 @@ class TrackerEntity(
 
     @final
     @property
+    @override
     def state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
-        attr: dict[str, Any] = {ATTR_IN_ZONES: self.__in_zones or []}
+        attr: dict[str, Any] = {
+            DeviceTrackerEntityStateAttribute.IN_ZONES: self.__in_zones or []
+        }
         attr.update(super().state_attributes)
 
         if self.latitude is not None and self.longitude is not None:
-            attr[ATTR_LATITUDE] = self.latitude
-            attr[ATTR_LONGITUDE] = self.longitude
-            attr[ATTR_GPS_ACCURACY] = self.location_accuracy
+            attr[EntityStateAttribute.LATITUDE] = self.latitude
+            attr[EntityStateAttribute.LONGITUDE] = self.longitude
+            attr[TrackerEntityStateAttribute.GPS_ACCURACY] = self.location_accuracy
 
         return attr
 
@@ -417,11 +389,12 @@ class BaseScannerEntity(BaseTrackerEntity):
     """
 
     _attr_capability_attributes: dict[str, Any] = {
-        ATTR_TRACKING_TYPE: TrackingType.CONNECTION
+        DeviceTrackerEntityCapabilityAttribute.TRACKING_TYPE: TrackingType.CONNECTION
     }
     _scanner_option_associated_zone: str = zone.ENTITY_ID_HOME
     _scanner_option_associated_zone_unsub: CALLBACK_TYPE | None = None
 
+    @override
     async def async_internal_added_to_hass(self) -> None:
         """Call when the scanner entity is added to hass."""
         await super().async_internal_added_to_hass()
@@ -429,6 +402,7 @@ class BaseScannerEntity(BaseTrackerEntity):
             return
         self._async_read_entity_options()
 
+    @override
     async def async_internal_will_remove_from_hass(self) -> None:
         """Call when the scanner entity is about to be removed from hass."""
         await super().async_internal_will_remove_from_hass()
@@ -440,6 +414,20 @@ class BaseScannerEntity(BaseTrackerEntity):
         self._async_clear_associated_zone_issue()
 
     @callback
+    @override
+    def async_internal_entity_id_changed(self, old_entity_id: str) -> None:
+        """Refresh the entity_id shown by an open associated-zone repair issue."""
+        super().async_internal_entity_id_changed(old_entity_id)
+        if (
+            ir.async_get(self.hass).async_get_issue(
+                DOMAIN, self._associated_zone_issue_id
+            )
+            is not None
+        ):
+            self._async_create_associated_zone_issue()
+
+    @callback
+    @override
     def async_registry_entry_updated(self) -> None:
         """Run when the entity registry entry has been updated."""
         self._async_read_entity_options()
@@ -520,6 +508,7 @@ class BaseScannerEntity(BaseTrackerEntity):
         return f"associated_zone_missing_{self.registry_entry.id}"
 
     @property
+    @override
     def state(self) -> str | None:
         """Return the state of the device."""
         if self.is_connected is None:
@@ -541,9 +530,10 @@ class BaseScannerEntity(BaseTrackerEntity):
 
     @final
     @property
+    @override
     def state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
-        attr: dict[str, Any] = {ATTR_IN_ZONES: []}
+        attr: dict[str, Any] = {DeviceTrackerEntityStateAttribute.IN_ZONES: []}
         attr.update(super().state_attributes)
 
         if not self.is_connected:
@@ -558,7 +548,7 @@ class BaseScannerEntity(BaseTrackerEntity):
         ):
             return attr
 
-        attr[ATTR_IN_ZONES] = [
+        attr[DeviceTrackerEntityStateAttribute.IN_ZONES] = [
             associated_zone,
             *zone.async_get_enclosing_zones(self.hass, associated_zone),
         ]
@@ -586,6 +576,9 @@ class ScannerEntity(
     _attr_hostname: str | None = None
     _attr_ip_address: str | None = None
     _attr_mac_address: str | None = None
+    _attr_device_info: DeviceInfo | None  # type: ignore[assignment]
+    # Most scanned network clients are not worth tracking
+    _attr_entity_registry_enabled_default = False
     _attr_source_type: SourceType = SourceType.ROUTER
 
     @cached_property
@@ -604,108 +597,99 @@ class ScannerEntity(
         return self._attr_hostname
 
     @property
+    @override
     def unique_id(self) -> str | None:
         """Return unique ID of the entity."""
         return self.mac_address
 
-    @final
-    @property
-    def device_info(self) -> DeviceInfo | None:
-        """Device tracker entities should not create device registry entries."""
-        return None
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        """Return if entity is enabled by default."""
-        # If mac_address is None, we can never find a device entry.
-        return (
-            # Do not disable if we won't activate our attach to device logic
-            self.mac_address is None
-            or self.device_info is not None
-            # Disable if we automatically attach but there is no device
-            or self.find_device_entry() is not None
-        )
-
     @callback
-    def add_to_platform_start(
-        self,
-        hass: HomeAssistant,
-        platform: EntityPlatform,
-        parallel_updates: asyncio.Semaphore | None,
-    ) -> None:
-        """Start adding an entity to a platform."""
-        super().add_to_platform_start(hass, platform, parallel_updates)
-        if self.mac_address and self.unique_id:
-            _async_register_mac(
-                hass,
-                platform.platform_name,
-                self.mac_address,
-                self.unique_id,
-            )
-            if self.is_connected and self.ip_address:
-                _async_connected_device_registered(
-                    hass,
-                    self.mac_address,
-                    self.ip_address,
-                    self.hostname,
-                )
+    def _async_fallback_device_name(
+        self, connections: set[tuple[str, str]]
+    ) -> str | None:
+        """Return the name of the tracked device for its default device info.
 
-    @callback
-    def find_device_entry(self) -> dr.DeviceEntry | None:
-        """Return device entry."""
-        assert self.mac_address is not None
-
-        return dr.async_get(self.hass).async_get_device(
-            connections={(dr.CONNECTION_NETWORK_MAC, self.mac_address)}
-        )
-
-    async def async_internal_added_to_hass(self) -> None:
-        """Handle added to Home Assistant."""
-        # Entities without a unique ID don't have a device
-        if (
-            not self.registry_entry
-            or not self.platform.config_entry
-            or not self.mac_address
-            or (device_entry := self.find_device_entry()) is None
-            # Entities should not have a device info. We opt them out
-            # of this logic if they do.
-            or self.device_info
+        The MAC address only names a new device, so it does not replace a name
+        given by the integration's other entities or before the tracked device
+        went offline.
+        """
+        if self.hostname:
+            return self.hostname
+        if TYPE_CHECKING:
+            assert self.platform.config_entry is not None
+        if dr.async_get(self.hass).async_get_devices(
+            connections=connections,
+            config_entry_id=self.platform.config_entry.entry_id,
         ):
-            if self.device_info:
-                LOGGER.debug("Entity %s unexpectedly has a device info", self.entity_id)
-            await super().async_internal_added_to_hass()
+            return None
+        return self.mac_address
+
+    @callback
+    def _async_set_default_device_info(self) -> None:
+        """Describe the tracked device for an integration which does not.
+
+        To be removed in HA Core 2027.11, integrations should provide device info
+        with the MAC address of the tracked device as a connection, or an empty
+        device info for a tracker without a device.
+        """
+        if TYPE_CHECKING:
+            assert self.mac_address is not None
+        connections = {(dr.CONNECTION_NETWORK_MAC, self.mac_address)}
+        if (name := self._async_fallback_device_name(connections)) is None:
+            self._attr_device_info = DeviceInfo(connections=connections)
+        else:
+            self._attr_device_info = DeviceInfo(connections=connections, name=name)
+        # An integration overriding device_info is not affected
+        if self.device_info is None:
             return
+        report_usage(
+            "does not provide device info for its ScannerEntity device tracker, "
+            "it should provide device info with the MAC address of the tracked "
+            "device in its connections, or an empty DeviceInfo() if the tracker "
+            "should not have a device",
+            breaks_in_ha_version="2027.11.0",
+            core_integration_behavior=ReportBehavior.ERROR,
+            integration_domain=self.platform.platform_name,
+        )
 
-        # Attach entry to device
-        if self.registry_entry.device_id != device_entry.id:
-            self.registry_entry = er.async_get(self.hass).async_update_entity(
-                self.entity_id, device_id=device_entry.id
+    @override
+    async def async_prepare_to_add_to_hass(self) -> None:
+        """Run before the entity is added to hass."""
+        await super().async_prepare_to_add_to_hass()
+        if (
+            self.device_info is None
+            and self.mac_address
+            and self.unique_id
+            and self.platform.config_entry is not None
+        ):
+            self._async_set_default_device_info()
+        if (
+            self.mac_address
+            and self.unique_id
+            and self.is_connected
+            and self.ip_address
+        ):
+            _async_connected_device_registered(
+                self.hass,
+                self.mac_address,
+                self.ip_address,
+                self.hostname,
             )
-
-        # Attach device to config entry
-        if self.platform.config_entry.entry_id not in device_entry.config_entries:
-            dr.async_get(self.hass).async_update_device(
-                device_entry.id,
-                add_config_entry_id=self.platform.config_entry.entry_id,
-            )
-
-        # Do this last or else the entity registry update listener has been installed
-        await super().async_internal_added_to_hass()
 
     # BaseScannerEntity.state_attributes is @final to keep external subclasses
     # from tampering with it; ScannerEntity is an in-tree subclass that
     # intentionally extends it with ip/mac/hostname.
     @final  # type: ignore[misc]
     @property
+    @override
     def state_attributes(self) -> dict[str, Any]:
         """Return the device state attributes."""
         attr = super().state_attributes
 
         if ip_address := self.ip_address:
-            attr[ATTR_IP] = ip_address
+            attr[ScannerEntityStateAttribute.IP] = ip_address
         if (mac_address := self.mac_address) is not None:
-            attr[ATTR_MAC] = mac_address
+            attr[ScannerEntityStateAttribute.MAC] = mac_address
         if (hostname := self.hostname) is not None:
-            attr[ATTR_HOST_NAME] = hostname
+            attr[ScannerEntityStateAttribute.HOST_NAME] = hostname
 
         return attr

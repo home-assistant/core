@@ -1,13 +1,17 @@
 """Base entity for Android TV Remote."""
 
-from typing import Any
+from typing import Any, override
 
 from androidtvremote2 import AndroidTVRemote, ConnectionClosed
 
 from homeassistant.const import CONF_MAC, CONF_NAME
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
+from homeassistant.helpers.device_registry import (
+    CONNECTION_BLUETOOTH,
+    DeviceInfo,
+    format_mac,
+)
 from homeassistant.helpers.entity import Entity
 
 from .const import CONF_APPS, DOMAIN
@@ -33,7 +37,9 @@ class AndroidTVRemoteBaseEntity(Entity):
         assert config_entry.unique_id
         assert device_info
         self._attr_device_info = DeviceInfo(
-            connections={(CONNECTION_NETWORK_MAC, config_entry.data[CONF_MAC])},
+            connections={
+                (CONNECTION_BLUETOOTH, format_mac(config_entry.data[CONF_MAC]).upper())
+            },
             identifiers={(DOMAIN, config_entry.unique_id)},
             name=config_entry.data[CONF_NAME],
             manufacturer=device_info["manufacturer"],
@@ -52,11 +58,13 @@ class AndroidTVRemoteBaseEntity(Entity):
         self._attr_is_on = is_on
         self.async_write_ha_state()
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks."""
         self._api.add_is_available_updated_callback(self._is_available_updated)
         self._api.add_is_on_updated_callback(self._is_on_updated)
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """Remove callbacks."""
         self._api.remove_is_available_updated_callback(self._is_available_updated)

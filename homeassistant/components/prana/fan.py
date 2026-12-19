@@ -3,8 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-import math
-from typing import Any
+from typing import Any, override
 
 from prana_local_api_client.models.prana_state import FanState
 
@@ -95,13 +94,24 @@ class PranaFan(PranaBaseEntity, FanEntity):
     """Representation of a Prana fan entity."""
 
     entity_description: PranaFanEntityDescription
-    _attr_preset_modes = ["night", "boost"]
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED
         | FanEntityFeature.TURN_ON
         | FanEntityFeature.TURN_OFF
         | FanEntityFeature.PRESET_MODE
     )
+
+    def __init__(
+        self,
+        coordinator: PranaCoordinator,
+        description: PranaFanEntityDescription,
+    ) -> None:
+        """Initialize the Prana fan entity."""
+        super().__init__(coordinator, description)
+        # Prana Neo has no boost mode.
+        self._attr_preset_modes = (
+            ["night"] if coordinator.is_neo else ["night", "boost"]
+        )
 
     @property
     def _api_target_key(self) -> str:
@@ -114,6 +124,7 @@ class PranaFan(PranaBaseEntity, FanEntity):
         return self.entity_description.key
 
     @property
+    @override
     def speed_count(self) -> int:
         """Return the number of speeds the fan supports."""
         return int_states_in_range(
@@ -121,24 +132,32 @@ class PranaFan(PranaBaseEntity, FanEntity):
         )
 
     @property
+    @override
     def percentage(self) -> int | None:
         """Return the current fan speed percentage."""
-        current_speed = self.entity_description.value_fn(self.coordinator).speed
-        return ranged_value_to_percentage(
-            self.entity_description.speed_range(self.coordinator), current_speed
+        speed_range = self.entity_description.speed_range(self.coordinator)
+        # Some modes drive a motor one step above its max speed (e.g. Prana Neo
+        # Fresh air), so clamp to keep the percentage within 0-100.
+        current_speed = min(
+            self.entity_description.value_fn(self.coordinator).speed, speed_range[1]
         )
+        return ranged_value_to_percentage(speed_range, current_speed)
 
+    @override
     async def async_set_percentage(self, percentage: int) -> None:
         """Set fan speed (0-100%) by converting to device-specific speed steps."""
         if percentage == 0:
             await self.async_turn_off()
             return
         await self.coordinator.api_client.set_speed(
-            math.ceil(
-                percentage_to_ranged_value(
-                    self.entity_description.speed_range(self.coordinator),
-                    percentage,
-                )
+            max(
+                1,
+                round(
+                    percentage_to_ranged_value(
+                        self.entity_description.speed_range(self.coordinator),
+                        percentage,
+                    )
+                ),
             )
             * PRANA_SPEED_MULTIPLIER,
             self._api_target_key,
@@ -146,10 +165,12 @@ class PranaFan(PranaBaseEntity, FanEntity):
         await self.coordinator.async_refresh()
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return true if the fan is on."""
         return self.entity_description.value_fn(self.coordinator).is_on
 
+    @override
     async def async_turn_on(
         self,
         percentage: int | None = None,
@@ -169,17 +190,20 @@ class PranaFan(PranaBaseEntity, FanEntity):
         if percentage is None and preset_mode is None:
             await self.coordinator.async_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the fan off."""
         await self.coordinator.api_client.set_speed_is_on(False, self._api_target_key)
         await self.coordinator.async_refresh()
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Set the preset mode (e.g., night or boost)."""
         await self.coordinator.api_client.set_switch(preset_mode, True)
         await self.coordinator.async_refresh()
 
     @property
+    @override
     def preset_mode(self) -> str | None:
         """Return the current preset mode."""
         if self.coordinator.data.night:

@@ -6,35 +6,23 @@ from unittest.mock import AsyncMock, PropertyMock
 import blebox_uniapi
 from blebox_uniapi.cover import UnifiedCoverType
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
+    CoverEntityCapabilityAttribute,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
+    CoverService,
+    CoverServiceArgument,
     CoverState,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_CLOSE_COVER,
-    SERVICE_CLOSE_COVER_TILT,
-    SERVICE_OPEN_COVER,
-    SERVICE_OPEN_COVER_TILT,
-    SERVICE_SET_COVER_POSITION,
-    SERVICE_SET_COVER_TILT_POSITION,
-    SERVICE_STOP_COVER,
-    STATE_UNKNOWN,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .conftest import async_setup_config_entry, async_setup_entity, mock_feature
-
-from tests.common import MockConfigEntry
 
 ALL_COVER_FIXTURES = ["gatecontroller", "shutterbox", "gatebox"]
 FIXTURES_SUPPORTING_STOP = ["gatecontroller", "shutterbox"]
@@ -54,15 +42,18 @@ def shutterbox_fixture():
         state=None,
         has_stop=True,
         has_tilt=True,
+        is_calibrated=True,
         is_slider=True,
         is_position_inverted=True,
         cover_type=None,
         tilt_only=False,
+        is_tilt_180=False,
     )
     product = feature.product
     type(product).name = PropertyMock(return_value="My shutter")
     type(product).model = PropertyMock(return_value="shutterBox")
-    return (feature, "cover.my_shutter_shutterbox_position")
+    type(product).product = PropertyMock(return_value="shutterBox")
+    return (feature, "cover.my_shutter")
 
 
 @pytest.fixture(name="gatebox")
@@ -85,7 +76,8 @@ def gatebox_fixture():
     product = feature.product
     type(product).name = PropertyMock(return_value="My gatebox")
     type(product).model = PropertyMock(return_value="gateBox")
-    return (feature, "cover.my_gatebox_gatebox_position")
+    type(product).product = PropertyMock(return_value="gateBox")
+    return (feature, "cover.my_gatebox")
 
 
 @pytest.fixture(name="gatecontroller")
@@ -108,7 +100,8 @@ def gate_fixture():
     product = feature.product
     type(product).name = PropertyMock(return_value="My gate controller")
     type(product).model = PropertyMock(return_value="gateController")
-    return (feature, "cover.my_gate_controller_gatecontroller_position")
+    type(product).product = PropertyMock(return_value="gateController")
+    return (feature, "cover.my_gate_controller")
 
 
 async def test_init_gatecontroller(
@@ -121,16 +114,16 @@ async def test_init_gatecontroller(
     assert entry.unique_id == "BleBox-gateController-2bee34e750b8-position"
 
     state = hass.states.get(entity_id)
-    assert state.name == "My gate controller gateController-position"
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.GATE
+    assert state.name == "My gate controller"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.GATE
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
     assert supported_features & CoverEntityFeature.STOP
 
     assert supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -152,16 +145,16 @@ async def test_init_shutterbox(
     assert entry.unique_id == "BleBox-shutterBox-2bee34e750b8-position"
 
     state = hass.states.get(entity_id)
-    assert state.name == "My shutter shutterBox-position"
+    assert state.name == "My shutter"
     assert entry.original_device_class == CoverDeviceClass.SHUTTER
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
     assert supported_features & CoverEntityFeature.STOP
 
     assert supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -183,10 +176,10 @@ async def test_init_gatebox(
     assert entry.unique_id == "BleBox-gateBox-1afe34db9437-position"
 
     state = hass.states.get(entity_id)
-    assert state.name == "My gatebox gateBox-position"
-    assert state.attributes[ATTR_DEVICE_CLASS] == CoverDeviceClass.DOOR
+    assert state.name == "My gatebox"
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.DOOR
 
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
 
@@ -194,7 +187,7 @@ async def test_init_gatebox(
     assert not supported_features & CoverEntityFeature.STOP
 
     assert not supported_features & CoverEntityFeature.SET_POSITION
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
     assert state.state == STATE_UNKNOWN
 
     device = device_registry.async_get(entry.device_id)
@@ -246,8 +239,9 @@ async def test_device_class_from_unified_cover_type(
     product = feature.product
     type(product).name = PropertyMock(return_value="My shutter")
     type(product).model = PropertyMock(return_value="shutterBox")
+    type(product).product = PropertyMock(return_value="shutterBox")
 
-    entity_id = "cover.my_shutter_shutterbox_position"
+    entity_id = "cover.my_shutter"
     entry = await async_setup_entity(hass, entity_id)
     assert entry.original_device_class == expected_device_class
 
@@ -258,21 +252,16 @@ async def test_open(feature, hass: HomeAssistant) -> None:
 
     feature_mock, entity_id = feature
 
-    feature_mock.state = 3  # manually stopped
     await async_setup_entity(hass, entity_id)
-    assert hass.states.get(entity_id).state == CoverState.CLOSED
 
-    def open_gate():
-        feature_mock.state = 1  # opening
-
-    feature_mock.async_open = AsyncMock(side_effect=open_gate)
     await hass.services.async_call(
         "cover",
-        SERVICE_OPEN_COVER,
+        CoverService.OPEN,
         {"entity_id": entity_id},
         blocking=True,
     )
-    assert hass.states.get(entity_id).state == CoverState.OPENING
+
+    feature_mock.async_open.assert_called_once_with()
 
 
 @pytest.mark.parametrize("feature", ALL_COVER_FIXTURES, indirect=["feature"])
@@ -281,18 +270,13 @@ async def test_close(feature, hass: HomeAssistant) -> None:
 
     feature_mock, entity_id = feature
 
-    feature_mock.state = 4  # open
     await async_setup_entity(hass, entity_id)
-    assert hass.states.get(entity_id).state == CoverState.OPEN
 
-    def close():
-        feature_mock.state = 0  # closing
-
-    feature_mock.async_close = AsyncMock(side_effect=close)
     await hass.services.async_call(
-        "cover", SERVICE_CLOSE_COVER, {"entity_id": entity_id}, blocking=True
+        "cover", CoverService.CLOSE, {"entity_id": entity_id}, blocking=True
     )
-    assert hass.states.get(entity_id).state == CoverState.CLOSING
+
+    feature_mock.async_close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("feature", FIXTURES_SUPPORTING_STOP, indirect=["feature"])
@@ -301,18 +285,13 @@ async def test_stop(feature, hass: HomeAssistant) -> None:
 
     feature_mock, entity_id = feature
 
-    feature_mock.state = 1  # opening
     await async_setup_entity(hass, entity_id)
-    assert hass.states.get(entity_id).state == CoverState.OPENING
 
-    def stop():
-        feature_mock.state = 2  # manually stopped
-
-    feature_mock.async_stop = AsyncMock(side_effect=stop)
     await hass.services.async_call(
-        "cover", SERVICE_STOP_COVER, {"entity_id": entity_id}, blocking=True
+        "cover", CoverService.STOP, {"entity_id": entity_id}, blocking=True
     )
-    assert hass.states.get(entity_id).state == CoverState.OPEN
+
+    feature_mock.async_stop.assert_called_once_with()
 
 
 @pytest.mark.parametrize(
@@ -328,7 +307,9 @@ async def test_update_inverted(feature, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 71  # 100 - 29
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 71
+    )  # 100 - 29
     assert state.state == CoverState.OPEN
 
 
@@ -342,7 +323,7 @@ async def test_update_not_inverted(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_POSITION] == 100
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 100
     assert state.state == CoverState.OPEN
 
 
@@ -354,23 +335,16 @@ async def test_set_position(feature, hass: HomeAssistant) -> None:
 
     feature_mock, entity_id = feature
 
-    feature_mock.state = 3  # closed
     await async_setup_entity(hass, entity_id)
-    assert hass.states.get(entity_id).state == CoverState.CLOSED
 
-    def set_position(position):
-        assert position == 99  # inverted
-        feature_mock.state = 1  # opening
-        # feature_mock.current = position
-
-    feature_mock.async_set_position = AsyncMock(side_effect=set_position)
     await hass.services.async_call(
         "cover",
-        SERVICE_SET_COVER_POSITION,
-        {"entity_id": entity_id, ATTR_POSITION: 1},
+        CoverService.SET_POSITION,
+        {"entity_id": entity_id, CoverServiceArgument.POSITION: 1},
         blocking=True,
     )  # almost closed
-    assert hass.states.get(entity_id).state == CoverState.OPENING
+
+    feature_mock.async_set_position.assert_called_once_with(99)  # inverted
 
 
 async def test_unknown_position(shutterbox, hass: HomeAssistant) -> None:
@@ -384,7 +358,7 @@ async def test_unknown_position(shutterbox, hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == CoverState.OPEN
-    assert ATTR_CURRENT_POSITION not in state.attributes
+    assert CoverEntityStateAttribute.CURRENT_POSITION not in state.attributes
 
 
 async def test_with_stop(gatebox, hass: HomeAssistant) -> None:
@@ -397,7 +371,7 @@ async def test_with_stop(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert supported_features & CoverEntityFeature.STOP
 
 
@@ -411,7 +385,7 @@ async def test_with_no_stop(gatebox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    supported_features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
     assert not supported_features & CoverEntityFeature.STOP
 
 
@@ -423,7 +397,9 @@ async def test_tilt_only_supported_features(shutterbox, hass: HomeAssistant) -> 
 
     await async_setup_entity(hass, entity_id)
 
-    supported_features = hass.states.get(entity_id).attributes[ATTR_SUPPORTED_FEATURES]
+    supported_features = hass.states.get(entity_id).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not supported_features & CoverEntityFeature.OPEN
     assert not supported_features & CoverEntityFeature.CLOSE
     assert not supported_features & CoverEntityFeature.SET_POSITION
@@ -441,7 +417,7 @@ async def test_tilt_with_position_supported_features(
     await async_setup_entity(hass, shutterbox[1])
 
     supported_features = hass.states.get(shutterbox[1]).attributes[
-        ATTR_SUPPORTED_FEATURES
+        EntityStateAttribute.SUPPORTED_FEATURES
     ]
     assert supported_features & CoverEntityFeature.OPEN
     assert supported_features & CoverEntityFeature.CLOSE
@@ -450,6 +426,23 @@ async def test_tilt_with_position_supported_features(
     assert supported_features & CoverEntityFeature.OPEN_TILT
     assert supported_features & CoverEntityFeature.CLOSE_TILT
     assert supported_features & CoverEntityFeature.SET_TILT_POSITION
+
+
+async def test_tilt_not_calibrated_no_set_tilt_position(
+    shutterbox, hass: HomeAssistant
+) -> None:
+    """Test that SET_TILT_POSITION is absent when tilt is present but not calibrated."""
+    feature_mock, entity_id = shutterbox
+    feature_mock.is_calibrated = False
+
+    await async_setup_entity(hass, entity_id)
+
+    supported_features = hass.states.get(entity_id).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
+    assert supported_features & CoverEntityFeature.OPEN_TILT
+    assert supported_features & CoverEntityFeature.CLOSE_TILT
+    assert not supported_features & CoverEntityFeature.SET_TILT_POSITION
 
 
 @pytest.mark.parametrize("feature", ALL_COVER_FIXTURES, indirect=["feature"])
@@ -516,7 +509,7 @@ async def test_tilt_position(shutterbox, hass: HomeAssistant) -> None:
     await async_setup_entity(hass, entity_id)
 
     state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 10
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_TILT_POSITION] == 10
 
 
 async def test_set_tilt_position(shutterbox, hass: HomeAssistant) -> None:
@@ -524,29 +517,23 @@ async def test_set_tilt_position(shutterbox, hass: HomeAssistant) -> None:
 
     feature_mock, entity_id = shutterbox
 
-    feature_mock.state = 3
     await async_setup_entity(hass, entity_id)
-    assert hass.states.get(entity_id).state == CoverState.CLOSED
 
-    def set_tilt(tilt_position):
-        assert tilt_position == 20
-        feature_mock.state = 1
-
-    feature_mock.async_set_tilt_position = AsyncMock(side_effect=set_tilt)
     await hass.services.async_call(
         "cover",
-        SERVICE_SET_COVER_TILT_POSITION,
-        {"entity_id": entity_id, ATTR_TILT_POSITION: 80},
+        CoverService.SET_TILT_POSITION,
+        {"entity_id": entity_id, CoverServiceArgument.TILT_POSITION: 80},
         blocking=True,
     )
-    assert hass.states.get(entity_id).state == CoverState.OPENING
+
+    feature_mock.async_set_tilt_position.assert_called_once_with(20)
 
 
 @pytest.mark.parametrize(
-    ("is_tilt_180", "expected_tilt_position", "expected_tilt_reported"),
+    ("is_tilt_180", "expected_tilt_position"),
     [
-        pytest.param(False, 0, 100, id="tilt_90"),
-        pytest.param(True, 50, 50, id="tilt_180"),
+        pytest.param(False, 0, id="tilt_90"),
+        pytest.param(True, 50, id="tilt_180"),
     ],
 )
 async def test_open_tilt(
@@ -554,7 +541,6 @@ async def test_open_tilt(
     hass: HomeAssistant,
     is_tilt_180: bool,
     expected_tilt_position: int,
-    expected_tilt_reported: int,
 ) -> None:
     """Test opening tilt for 90-degree and 180-degree tilt shutters."""
     feature_mock, entity_id = shutterbox
@@ -562,42 +548,110 @@ async def test_open_tilt(
     feature_mock.tilt_current = 100
     await async_setup_entity(hass, entity_id)
 
-    def set_tilt_position(tilt_position):
-        assert tilt_position == expected_tilt_position
-        feature_mock.tilt_current = tilt_position
-
-    feature_mock.async_set_tilt_position = AsyncMock(side_effect=set_tilt_position)
-
     await hass.services.async_call(
         "cover",
-        SERVICE_OPEN_COVER_TILT,
+        CoverService.OPEN_TILT,
         {"entity_id": entity_id},
         blocking=True,
     )
-    state = hass.states.get(entity_id)
-    assert (
-        state.attributes[ATTR_CURRENT_TILT_POSITION] == expected_tilt_reported
-    )  # inverted
+
+    feature_mock.async_set_tilt_position.assert_called_once_with(expected_tilt_position)
 
 
-async def test_close_tilt(shutterbox, hass: HomeAssistant) -> None:
-    """Test closing tilt."""
+@pytest.mark.parametrize(
+    ("is_tilt_180", "open_tilt_position", "closed_tilt_positions"),
+    [
+        pytest.param(False, 100, [0], id="tilt_90"),
+        pytest.param(True, 50, [0, 100], id="tilt_180"),
+    ],
+)
+async def test_tilt_positions(
+    shutterbox,
+    hass: HomeAssistant,
+    is_tilt_180: bool,
+    open_tilt_position: int,
+    closed_tilt_positions: list[int],
+) -> None:
+    """Test the open and closed tilt positions of 90-degree and 180-degree shutters."""
     feature_mock, entity_id = shutterbox
-
-    feature_mock.tilt_current = 0
+    feature_mock.is_tilt_180 = is_tilt_180
     await async_setup_entity(hass, entity_id)
 
-    def set_tilt_position(tilt_position):
-        assert tilt_position == 100
-        feature_mock.tilt_current = tilt_position
+    state = hass.states.get(entity_id)
+    assert (
+        state.attributes[CoverEntityCapabilityAttribute.OPEN_TILT_POSITION]
+        == open_tilt_position
+    )
+    assert (
+        state.attributes[CoverEntityCapabilityAttribute.CLOSED_TILT_POSITIONS]
+        == closed_tilt_positions
+    )
 
-    feature_mock.async_set_tilt_position = AsyncMock(side_effect=set_tilt_position)
+
+@pytest.mark.parametrize(
+    ("tilt_current", "expected_tilt_position"),
+    [
+        pytest.param(100, 50, id="closed_at_0"),
+        pytest.param(0, 50, id="closed_at_100"),
+        pytest.param(50, 100, id="open"),
+    ],
+)
+async def test_toggle_tilt_180(
+    shutterbox,
+    hass: HomeAssistant,
+    tilt_current: int,
+    expected_tilt_position: int,
+) -> None:
+    """Test toggling the tilt of a 180-degree shutter opens it at both closed ends."""
+    feature_mock, entity_id = shutterbox
+    feature_mock.is_tilt_180 = True
+    feature_mock.tilt_current = tilt_current
+    await async_setup_entity(hass, entity_id)
 
     await hass.services.async_call(
         "cover",
-        SERVICE_CLOSE_COVER_TILT,
+        CoverService.TOGGLE_TILT,
         {"entity_id": entity_id},
         blocking=True,
     )
-    state = hass.states.get(entity_id)
-    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 0  # inverted
+
+    feature_mock.async_set_tilt_position.assert_called_once_with(expected_tilt_position)
+
+
+@pytest.mark.parametrize(
+    ("is_tilt_180", "is_calibrated", "tilt_current", "expected_tilt_position"),
+    [
+        pytest.param(False, True, 20, 100, id="tilt_90"),
+        pytest.param(True, True, None, 100, id="tilt_180_unknown"),
+        pytest.param(True, False, 20, 100, id="tilt_180_not_calibrated"),
+        pytest.param(True, True, 50, 100, id="tilt_180_open"),
+        pytest.param(True, True, 70, 100, id="tilt_180_nearest_tilt_0"),
+        pytest.param(True, True, 100, 100, id="tilt_180_closed_at_tilt_0"),
+        pytest.param(True, True, 30, 0, id="tilt_180_nearest_tilt_100"),
+        pytest.param(True, True, 0, 0, id="tilt_180_closed_at_tilt_100"),
+    ],
+)
+async def test_close_tilt(
+    shutterbox,
+    hass: HomeAssistant,
+    is_tilt_180: bool,
+    is_calibrated: bool,
+    tilt_current: int | None,
+    expected_tilt_position: int,
+) -> None:
+    """Test closing tilt moves 180-degree slats to the nearest closed end."""
+    feature_mock, entity_id = shutterbox
+    feature_mock.is_tilt_180 = is_tilt_180
+    feature_mock.is_calibrated = is_calibrated
+    feature_mock.tilt_current = tilt_current
+
+    await async_setup_entity(hass, entity_id)
+
+    await hass.services.async_call(
+        "cover",
+        CoverService.CLOSE_TILT,
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    feature_mock.async_set_tilt_position.assert_called_once_with(expected_tilt_position)

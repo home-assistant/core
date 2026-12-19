@@ -7,9 +7,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -39,19 +39,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'definition_id': 9876,
-      'definition_name': 'CI',
-      'finish_time': '2021-01-01T00:00:00Z',
-      'friendly_name': 'testproject CI latest build',
-      'id': 5678,
-      'queue_time': '2021-01-01T00:00:00Z',
-      'reason': 'manual',
-      'result': 'succeeded',
-      'source_branch': 'main',
-      'source_version': '123',
-      'start_time': '2021-01-01T00:00:00Z',
-      'status': 'completed',
-      'url': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build',
@@ -69,9 +57,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -101,8 +89,8 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_finish_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build finish time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build finish time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_finish_time',
@@ -120,9 +108,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -152,7 +140,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_id-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build ID',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build ID',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_id',
@@ -170,9 +158,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -202,8 +190,8 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_queue_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build queue time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build queue time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_queue_time',
@@ -221,9 +209,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -253,7 +241,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_reason-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build reason',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build reason',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_reason',
@@ -271,9 +259,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -303,7 +291,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_result-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build result',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build result',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_result',
@@ -321,9 +309,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -353,7 +341,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_source_branch-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build source branch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build source branch',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_source_branch',
@@ -371,9 +359,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -403,7 +391,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_source_version-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build source version',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build source version',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_source_version',
@@ -421,9 +409,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -453,8 +441,8 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_start_time-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build start time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build start time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_start_time',
@@ -472,9 +460,9 @@
     'area_id': None,
     'capabilities': None,
     'config_entry_id': <ANY>,
-    'config_subentry_id': <ANY>,
+    'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ANY>,
+    'device_id': <DeviceEntry identifiers=[('azure_devops', 'testorg', 'testproject')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
@@ -504,7 +492,7 @@
 # name: test_sensors[sensor.testproject_ci_latest_build_url-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build URL',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build URL',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_url',
@@ -517,19 +505,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'definition_id': 9876,
-      'definition_name': 'CI',
-      'finish_time': None,
-      'friendly_name': 'testproject CI latest build',
-      'id': 6789,
-      'queue_time': None,
-      'reason': None,
-      'result': None,
-      'source_branch': None,
-      'source_version': None,
-      'start_time': None,
-      'status': None,
-      'url': None,
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build',
@@ -542,8 +518,8 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_finish_time-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build finish time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build finish time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_finish_time',
@@ -556,7 +532,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_id-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build ID',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build ID',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_id',
@@ -569,8 +545,8 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_queue_time-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build queue time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build queue time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_queue_time',
@@ -583,7 +559,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_reason-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build reason',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build reason',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_reason',
@@ -596,7 +572,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_result-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build result',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build result',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_result',
@@ -609,7 +585,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_source_branch-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build source branch',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build source branch',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_source_branch',
@@ -622,7 +598,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_source_version-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build source version',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build source version',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_source_version',
@@ -635,8 +611,8 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_start_time-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'device_class': 'timestamp',
-      'friendly_name': 'testproject CI latest build start time',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'timestamp',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build start time',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_start_time',
@@ -649,7 +625,7 @@
 # name: test_sensors_missing_data[sensor.testproject_ci_latest_build_url-state-missing-data]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      'friendly_name': 'testproject CI latest build URL',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'testproject CI latest build URL',
     }),
     'context': <ANY>,
     'entity_id': 'sensor.testproject_ci_latest_build_url',

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, override
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant
@@ -33,6 +33,7 @@ class PranaSwitchEntityDescription(SwitchEntityDescription):
 
     key: PranaSwitchType
     value_fn: Callable[[PranaCoordinator], bool]
+    supported_fn: Callable[[PranaCoordinator], bool] = lambda _: True
 
 
 ENTITIES: tuple[PranaSwitchEntityDescription, ...] = (
@@ -45,16 +46,34 @@ ENTITIES: tuple[PranaSwitchEntityDescription, ...] = (
         key=PranaSwitchType.HEATER,
         translation_key="heater",
         value_fn=lambda coord: coord.data.heater,
+        # Prana Neo has no heater.
+        supported_fn=lambda coord: not coord.is_neo,
     ),
     PranaSwitchEntityDescription(
         key=PranaSwitchType.AUTO,
         translation_key="auto",
         value_fn=lambda coord: coord.data.auto,
+        supported_fn=lambda coord: not coord.is_neo,
+    ),
+    # Prana Neo calls the Auto mode "Auto turbo"; same key keeps the unique ID.
+    PranaSwitchEntityDescription(
+        key=PranaSwitchType.AUTO,
+        translation_key="auto_turbo",
+        value_fn=lambda coord: coord.data.auto,
+        supported_fn=lambda coord: coord.is_neo,
     ),
     PranaSwitchEntityDescription(
         key=PranaSwitchType.AUTO_PLUS,
         translation_key="auto_plus",
         value_fn=lambda coord: coord.data.auto_plus,
+        supported_fn=lambda coord: not coord.is_neo,
+    ),
+    # Prana Neo calls the Auto+ mode "Auto comfort"; same key keeps the unique ID.
+    PranaSwitchEntityDescription(
+        key=PranaSwitchType.AUTO_PLUS,
+        translation_key="auto_comfort",
+        value_fn=lambda coord: coord.data.auto_plus,
+        supported_fn=lambda coord: coord.is_neo,
     ),
     PranaSwitchEntityDescription(
         key=PranaSwitchType.WINTER,
@@ -70,9 +89,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Prana switch entities from a config entry."""
+    coordinator = entry.runtime_data
     async_add_entities(
-        PranaSwitch(entry.runtime_data, entity_description)
+        PranaSwitch(coordinator, entity_description)
         for entity_description in ENTITIES
+        if entity_description.supported_fn(coordinator)
     )
 
 
@@ -82,15 +103,18 @@ class PranaSwitch(PranaBaseEntity, SwitchEntity):
     entity_description: PranaSwitchEntityDescription
 
     @property
+    @override
     def is_on(self) -> bool:
         """Return switch on/off state."""
         return self.entity_description.value_fn(self.coordinator)
 
+    @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         await self.coordinator.api_client.set_switch(self.entity_description.key, True)
         await self.coordinator.async_refresh()
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         await self.coordinator.api_client.set_switch(self.entity_description.key, False)

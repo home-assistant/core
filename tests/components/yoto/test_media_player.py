@@ -1,36 +1,30 @@
 """Tests for the Yoto media player platform."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
+import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
-from yoto_api import Chapter, Track, YotoError
+from yoto_api import Chapter, NoTrackPlayingError, Track, YotoError
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PLAY,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_MEDIA_STOP,
-    SERVICE_PLAY_MEDIA,
-    SERVICE_VOLUME_SET,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
     MediaPlayerState,
 )
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from homeassistant.components.yoto.const import DOMAIN
+from homeassistant.components.yoto.services import YotoService, YotoServiceArgument
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
-from tests.typing import WebSocketGenerator
 
 ENTITY_ID = "media_player.nursery_yoto"
 
@@ -68,18 +62,19 @@ async def test_entity_state(
 ) -> None:
     """Snapshot the media player entity state."""
     freezer.move_to("2026-05-08T12:00:00+00:00")
-    await setup_integration(hass, mock_config_entry)
+    with patch("homeassistant.components.yoto.PLATFORMS", [Platform.MEDIA_PLAYER]):
+        await setup_integration(hass, mock_config_entry)
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_MEDIA_PLAY, "resume"),
-        (SERVICE_MEDIA_PAUSE, "pause"),
-        (SERVICE_MEDIA_STOP, "stop"),
-        (SERVICE_MEDIA_NEXT_TRACK, "next_track"),
-        (SERVICE_MEDIA_PREVIOUS_TRACK, "previous_track"),
+        (MediaPlayerService.MEDIA_PLAY, "resume"),
+        (MediaPlayerService.MEDIA_PAUSE, "pause"),
+        (MediaPlayerService.MEDIA_STOP, "stop"),
+        (MediaPlayerService.MEDIA_NEXT_TRACK, "next_track"),
+        (MediaPlayerService.MEDIA_PREVIOUS_TRACK, "previous_track"),
     ],
 )
 async def test_playback_commands(
@@ -95,7 +90,7 @@ async def test_playback_commands(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
 
@@ -112,8 +107,8 @@ async def test_set_volume(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_VOLUME_SET,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_VOLUME_LEVEL: 0.5},
+        MediaPlayerService.VOLUME_SET,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.VOLUME_LEVEL: 0.5},
         blocking=True,
     )
 
@@ -130,8 +125,8 @@ async def test_seek(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_MEDIA_SEEK,
-        {ATTR_ENTITY_ID: ENTITY_ID, ATTR_MEDIA_SEEK_POSITION: 30},
+        MediaPlayerService.MEDIA_SEEK,
+        {TargetKey.ENTITY_ID: ENTITY_ID, MediaPlayerServiceArgument.SEEK_POSITION: 30},
         blocking=True,
     )
 
@@ -145,7 +140,7 @@ async def test_state_unavailable_when_offline(
 ) -> None:
     """When the player reports offline the entity is unavailable."""
     player = next(iter(mock_yoto_client.players.values()))
-    player.status.is_online = False
+    player.is_online = False
 
     await setup_integration(hass, mock_config_entry)
 
@@ -217,9 +212,9 @@ async def test_play_media(
 
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
-        SERVICE_PLAY_MEDIA,
+        MediaPlayerService.PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             "media_content_type": "music",
             "media_content_id": media_content_id,
         },
@@ -240,6 +235,7 @@ async def test_play_media(
         pytest.param("yoto://card/", id="missing_card_id"),
         pytest.param("yoto://card/card-test/01/01-INT/extra", id="too_many_segments"),
         pytest.param("yoto://card/card-test//01-INT", id="empty_segment"),
+        pytest.param("yoto://group/group-test", id="group_uri_not_playable"),
     ],
 )
 async def test_play_media_invalid_uri_raises(
@@ -253,9 +249,9 @@ async def test_play_media_invalid_uri_raises(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 "media_content_type": "music",
                 "media_content_id": media_content_id,
             },
@@ -283,9 +279,9 @@ async def test_play_media_unknown_target_raises(
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 "media_content_type": "music",
                 "media_content_id": media_content_id,
             },
@@ -310,9 +306,9 @@ async def test_play_media_card_detail_failure_raises(
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
-                ATTR_ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 "media_content_type": "music",
                 "media_content_id": "yoto://card/card-test/01",
             },
@@ -323,12 +319,12 @@ async def test_play_media_card_detail_failure_raises(
 
 
 @pytest.mark.usefixtures("mock_yoto_client")
-async def test_browse_media_root_lists_cards(
+async def test_browse_media_root_lists_cards_and_groups(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Browsing without a content id lists every library card."""
+    """Browsing the root lists every library card followed by every group."""
     await setup_integration(hass, mock_config_entry)
     client = await hass_ws_client()
 
@@ -339,11 +335,128 @@ async def test_browse_media_root_lists_cards(
 
     assert response["success"]
     children = response["result"]["children"]
-    assert len(children) == 1
-    assert children[0]["title"] == "Outer Space"
+    assert [c["title"] for c in children] == ["Outer Space", "Bedtime"]
     assert children[0]["media_content_id"] == "yoto://card/card-test"
     assert children[0]["can_play"] is True
-    assert children[0]["can_expand"] is True
+    assert children[0]["thumbnail"] == "https://example.test/cover.jpg"
+    assert children[1]["media_content_id"] == "yoto://group/group-test"
+    assert children[1]["thumbnail"] == "https://example.test/group.jpg"
+    assert children[1]["can_play"] is False
+    assert children[1]["can_expand"] is True
+
+
+async def test_browse_group_lists_cards(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_yoto_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Browsing a group lists its member cards."""
+    mock_yoto_client.groups["group-test"].image_url = None
+    mock_yoto_client.library["card-test"].cover_image_large = None
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client()
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": "music",
+            "media_content_id": "yoto://group/group-test",
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    result = response["result"]
+    assert result["children_media_class"] == "album"
+    assert result["thumbnail"] == "/api/brands/integration/yoto/logo.png"
+    children = result["children"]
+    assert [c["title"] for c in children] == ["Outer Space"]
+    assert children[0]["media_content_id"] == "yoto://card/card-test"
+    assert children[0]["thumbnail"] == "/api/brands/integration/yoto/logo.png"
+
+
+async def test_browse_group_skips_cards_missing_from_library(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_yoto_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """A group may reference cards absent from the library; those are skipped."""
+    mock_yoto_client.groups["group-test"].card_ids = ["card-test", "missing-card"]
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client()
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": "music",
+            "media_content_id": "yoto://group/group-test",
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    children = response["result"]["children"]
+    assert [c["title"] for c in children] == ["Outer Space"]
+
+
+@pytest.mark.usefixtures("mock_yoto_client")
+async def test_browse_unknown_group_raises(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Browsing a group that's not in the library returns a browse error."""
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client()
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": "music",
+            "media_content_id": "yoto://group/does-not-exist",
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"] is False
+
+
+@pytest.mark.usefixtures("mock_yoto_client")
+@pytest.mark.parametrize(
+    "media_content_id",
+    [
+        pytest.param("yoto://group/", id="missing_group_id"),
+        pytest.param("yoto://group/group-test/extra", id="too_many_segments"),
+    ],
+)
+async def test_browse_invalid_group_uri_raises(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    media_content_id: str,
+) -> None:
+    """A malformed yoto://group/ URI returns a browse error."""
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client()
+
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "media_player/browse_media",
+            "entity_id": ENTITY_ID,
+            "media_content_type": "music",
+            "media_content_id": media_content_id,
+        }
+    )
+    response = await client.receive_json()
+    assert response["success"] is False
 
 
 async def test_browse_card_with_multiple_chapters_and_multiple_tracks(
@@ -576,10 +689,10 @@ async def test_browse_media_card_detail_failure_raises(
 @pytest.mark.parametrize(
     ("client_method", "service", "service_data"),
     [
-        pytest.param("pause", SERVICE_MEDIA_PAUSE, {}, id="playback"),
+        pytest.param("pause", MediaPlayerService.MEDIA_PAUSE, {}, id="playback"),
         pytest.param(
             "play_card",
-            SERVICE_PLAY_MEDIA,
+            MediaPlayerService.PLAY_MEDIA,
             {
                 "media_content_type": "music",
                 "media_content_id": "yoto://card/card-test",
@@ -604,6 +717,165 @@ async def test_command_error_raises(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID, **service_data},
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        pytest.param({YotoServiceArgument.DURATION: {"minutes": 30}}, id="duration"),
+        pytest.param(
+            {
+                YotoServiceArgument.MODE: "duration",
+                YotoServiceArgument.DURATION: {"minutes": 30},
+            },
+            id="duration_mode",
+        ),
+    ],
+)
+async def test_set_sleep_timer_duration(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service_data: dict[str, Any],
+) -> None:
+    """Duration mode sends the duration in seconds."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        DOMAIN,
+        YotoService.SET_SLEEP_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+        blocking=True,
+    )
+
+    mock_yoto_client.set_sleep_timer.assert_called_once_with("player-test", 1800)
+
+
+async def test_clear_sleep_timer(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Clearing the sleep timer reaches the client."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        DOMAIN,
+        YotoService.CLEAR_SLEEP_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
+        blocking=True,
+    )
+
+    mock_yoto_client.clear_sleep_timer.assert_called_once_with("player-test")
+
+
+async def test_set_sleep_timer_end_of_track(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """End of track mode lets the library time the current track."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        DOMAIN,
+        YotoService.SET_SLEEP_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, YotoServiceArgument.MODE: "end_of_track"},
+        blocking=True,
+    )
+
+    mock_yoto_client.set_sleep_timer_end_of_track.assert_called_once_with("player-test")
+    mock_yoto_client.set_sleep_timer.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_error"),
+    [
+        pytest.param(
+            NoTrackPlayingError("no track"), ServiceValidationError, id="no_track"
+        ),
+        pytest.param(YotoError("nope"), HomeAssistantError, id="sleep_timer_failed"),
+    ],
+)
+async def test_set_sleep_timer_end_of_track_error(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception,
+    expected_error: type[Exception],
+) -> None:
+    """End of track errors surface as Home Assistant errors."""
+    await setup_integration(hass, mock_config_entry)
+    mock_yoto_client.set_sleep_timer_end_of_track.side_effect = side_effect
+
+    with pytest.raises(expected_error):
+        await hass.services.async_call(
+            DOMAIN,
+            YotoService.SET_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: ENTITY_ID, YotoServiceArgument.MODE: "end_of_track"},
+            blocking=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "service_data",
+    [
+        pytest.param({}, id="missing_duration"),
+        pytest.param(
+            {YotoServiceArgument.MODE: "duration"}, id="duration_mode_without_duration"
+        ),
+        pytest.param(
+            {YotoServiceArgument.DURATION: {"seconds": 0}}, id="zero_duration"
+        ),
+        pytest.param(
+            {
+                YotoServiceArgument.MODE: "end_of_track",
+                YotoServiceArgument.DURATION: {"minutes": 5},
+            },
+            id="end_of_track_with_duration",
+        ),
+        pytest.param({YotoServiceArgument.MODE: "unknown"}, id="unknown_mode"),
+    ],
+)
+async def test_set_sleep_timer_invalid(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service_data: dict[str, Any],
+) -> None:
+    """Invalid sleep timer requests are rejected."""
+    await setup_integration(hass, mock_config_entry)
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(
+            DOMAIN,
+            YotoService.SET_SLEEP_TIMER,
+            {TargetKey.ENTITY_ID: ENTITY_ID, **service_data},
+            blocking=True,
+        )
+
+    mock_yoto_client.set_sleep_timer.assert_not_called()
+
+
+async def test_sleep_timer_command_error(
+    hass: HomeAssistant,
+    mock_yoto_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A failing sleep timer command surfaces as HomeAssistantError."""
+    await setup_integration(hass, mock_config_entry)
+    mock_yoto_client.set_sleep_timer.side_effect = YotoError("nope")
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            DOMAIN,
+            YotoService.SET_SLEEP_TIMER,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                YotoServiceArgument.DURATION: {"minutes": 5},
+            },
             blocking=True,
         )

@@ -1,6 +1,8 @@
 """Cover platform for Fluss+ devices that report an open/closed status."""
 
-from typing import Any
+from typing import Any, override
+
+from fluss_api import FlussApiClientError
 
 from homeassistant.components.cover import (
     CoverDeviceClass,
@@ -12,10 +14,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
-from .coordinator import FlussApiClientError, FlussConfigEntry
+from .coordinator import FlussConfigEntry
 from .entity import FlussEntity
 
-PARALLEL_UPDATES = 0
+PARALLEL_UPDATES = 1
 
 STATUS_OPEN = "Open"
 STATUS_CLOSED = "Closed"
@@ -54,11 +56,13 @@ class FlussCover(FlussEntity, CoverEntity):
     _attr_supported_features = CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
 
     @property
+    @override
     def available(self) -> bool:
-        """Return True only when the device is online."""
-        return super().available and self.device["internetConnected"]
+        """Return True only when the device is known to be online."""
+        return super().available and self.device.get("internetConnected", False)
 
     @property
+    @override
     def is_closed(self) -> bool | None:
         """Return whether the cover is closed."""
         status = self.device.get("openCloseStatus")
@@ -68,6 +72,7 @@ class FlussCover(FlussEntity, CoverEntity):
             return False
         return None
 
+    @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
         try:
@@ -78,6 +83,7 @@ class FlussCover(FlussEntity, CoverEntity):
             ) from err
         await self.coordinator.async_request_refresh()
 
+    @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
         try:

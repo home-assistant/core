@@ -3,11 +3,26 @@
 from collections.abc import Generator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 import math
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    MockEntityPlatform,
+    MockModule,
+    MockPlatform,
+    async_mock_restore_state_shutdown_restart,
+    import_and_test_deprecated_constant_enum,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+    mock_restore_cache_with_extra_data,
+    setup_test_component_platform,
+)
 
 from homeassistant.components import sensor
 from homeassistant.components.number import (
@@ -21,22 +36,25 @@ from homeassistant.components.sensor import (
     DEVICE_CLASS_UNITS,
     DOMAIN,
     NON_NUMERIC_DEVICE_CLASSES,
-    UPTIME_DEFAULT_TOLERANCE_SECONDS,
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityCapabilityAttribute,
     SensorEntityDescription,
+    SensorEntityStateAttribute,
     SensorStateClass,
     async_rounded_state,
     async_update_suggested_units,
 )
-from homeassistant.components.sensor.const import STATE_CLASS_UNITS, UNIT_CONVERTERS
+from homeassistant.components.sensor.const import (
+    STATE_CLASS_UNITS,
+    UNIT_CONVERTERS,
+    UPTIME_DEFAULT_TOLERANCE_SECONDS,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import (
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONCENTRATION_PARTS_PER_MILLION,
-    PERCENTAGE,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
     UnitOfApparentPower,
     UnitOfArea,
@@ -55,6 +73,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfPrecipitationDepth,
     UnitOfPressure,
+    UnitOfRatio,
     UnitOfReactivePower,
     UnitOfSoundPressure,
     UnitOfSpeed,
@@ -70,22 +89,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
+from homeassistant.util.unit_system import (
+    METRIC_SYSTEM,
+    US_CUSTOMARY_SYSTEM,
+    UnitSystem,
+)
 
 from .common import MockRestoreSensor, MockSensor
-
-from tests.common import (
-    MockConfigEntry,
-    MockEntityPlatform,
-    MockModule,
-    MockPlatform,
-    async_mock_restore_state_shutdown_restart,
-    mock_config_flow,
-    mock_integration,
-    mock_platform,
-    mock_restore_cache_with_extra_data,
-    setup_test_component_platform,
-)
 
 TEST_DOMAIN = "test"
 
@@ -141,12 +151,12 @@ async def test_temperature_conversion(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == state_value
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == state_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
 
 
 @pytest.mark.parametrize("device_class", [None, SensorDeviceClass.PRESSURE])
@@ -162,13 +172,16 @@ async def test_temperature_conversion_wrong_device_class(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Check compatible unit is applied
     state = hass.states.get(entity0.entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.FAHRENHEIT
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.FAHRENHEIT
+    )
 
 
 @pytest.mark.parametrize(
@@ -189,13 +202,13 @@ async def test_ambiguous_unit_of_measurement_compat(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Check temperature is not converted
     state = hass.states.get(entity0.entity_id)
     assert state.state == "0.0"
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == normalized_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == normalized_unit
 
 
 def test_ambiguous_units_of_measurement_aligned() -> None:
@@ -218,7 +231,7 @@ async def test_deprecated_last_reset(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -263,7 +276,7 @@ async def test_datetime_conversion(
     ]
     setup_test_component_platform(hass, sensor.DOMAIN, entities)
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entities[0].entity_id)
@@ -296,7 +309,7 @@ async def test_uptime_device_class_auto_normalizes_drift(
     entity._attr_uptime_drift_tolerance = drift_tolerance
     setup_test_component_platform(hass, sensor.DOMAIN, [entity])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(entity.entity_id))
@@ -350,7 +363,7 @@ async def test_a_sensor_with_a_non_numeric_device_class(
     ]
     setup_test_component_platform(hass, sensor.DOMAIN, entities)
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entities[0].entity_id)
@@ -380,7 +393,7 @@ async def test_deprecated_datetime_str(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -402,7 +415,7 @@ async def test_reject_timezoneless_datetime_str(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -500,7 +513,7 @@ async def test_restore_sensor_save_state(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Trigger saving state
@@ -528,7 +541,7 @@ async def test_restore_sensor_save_state_frozen_time_datetime(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Trigger saving state
@@ -556,7 +569,7 @@ async def test_restore_sensor_save_state_frozen_time_date(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Trigger saving state
@@ -622,7 +635,7 @@ async def test_restore_sensor_restore_state(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert hass.states.get(entity0.entity_id)
@@ -634,6 +647,7 @@ async def test_restore_sensor_restore_state(
 
 async def test_translated_unit(
     hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test translated unit."""
 
@@ -656,13 +670,15 @@ async def test_translated_unit(
         setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
         assert await async_setup_component(
-            hass, "sensor", {"sensor": {"platform": "test"}}
+            hass, DOMAIN, {"sensor": {"platform": "test"}}
         )
         await hass.async_block_till_done()
 
         entity_id = entity0.entity_id
         state = hass.states.get(entity_id)
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "Tests"
+        assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "Tests"
+        entry = entity_registry.async_get(entity_id)
+        assert entry.original_unit_of_measurement == "Tests"
 
 
 async def test_translated_unit_with_native_unit_raises(
@@ -690,11 +706,121 @@ async def test_translated_unit_with_native_unit_raises(
         setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
         assert await async_setup_component(
-            hass, "sensor", {"sensor": {"platform": "test"}}
+            hass, DOMAIN, {"sensor": {"platform": "test"}}
         )
         await hass.async_block_till_done()
         # Setup fails so entity_id is None
         assert entity0.entity_id is None
+
+
+@pytest.mark.parametrize(
+    (
+        "unit_system",
+        "device_class",
+        "native_unit",
+        "sensor_options",
+        "state_unit",
+        "original_unit",
+    ),
+    [
+        pytest.param(
+            US_CUSTOMARY_SYSTEM,
+            SensorDeviceClass.TEMPERATURE,
+            UnitOfTemperature.CELSIUS,
+            None,
+            UnitOfTemperature.FAHRENHEIT,
+            UnitOfTemperature.CELSIUS,
+            id="temperature_conversion",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.POWER,
+            UnitOfPower.WATT,
+            {"unit_of_measurement": UnitOfPower.KILO_WATT},
+            UnitOfPower.KILO_WATT,
+            UnitOfPower.WATT,
+            id="user_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.POWER_FACTOR,
+            None,
+            {"unit_of_measurement": UnitOfRatio.PERCENTAGE},
+            UnitOfRatio.PERCENTAGE,
+            None,
+            id="no_native_unit",
+        ),
+        pytest.param(
+            METRIC_SYSTEM,
+            SensorDeviceClass.VOLTAGE,
+            "\u00b5V",
+            None,
+            UnitOfElectricPotential.MICROVOLT,
+            UnitOfElectricPotential.MICROVOLT,
+            id="ambiguous_unit",
+        ),
+    ],
+)
+async def test_original_unit_of_measurement(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    unit_system: UnitSystem,
+    device_class: SensorDeviceClass,
+    native_unit: str | None,
+    sensor_options: dict[str, str] | None,
+    state_unit: str,
+    original_unit: str | None,
+) -> None:
+    """Test the unit before conversion is stored in the entity registry."""
+    hass.config.units = unit_system
+    entry = entity_registry.async_get_or_create("sensor", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", sensor_options
+    )
+
+    entity0 = MockSensor(
+        name="Test",
+        device_class=device_class,
+        native_unit_of_measurement=native_unit,
+        native_value="1",
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.unit_of_measurement == state_unit
+    assert entry.original_unit_of_measurement == original_unit
+
+
+async def test_original_unit_of_measurement_updated(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test the original unit in the entity registry follows the native unit."""
+
+    class LateUnitSensor(MockSensor):
+        async def async_added_to_hass(self) -> None:
+            await super().async_added_to_hass()
+            self._values["native_unit_of_measurement"] = UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0 = LateUnitSensor(name="Test", native_value="1", unique_id="very_unique")
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.KILO_WATT_HOUR
+
+    entity0._values["native_unit_of_measurement"] = UnitOfEnergy.WATT_HOUR
+    entity0.async_write_ha_state()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.original_unit_of_measurement == UnitOfEnergy.WATT_HOUR
 
 
 async def test_unit_translation_key_without_platform_raises(
@@ -728,7 +854,7 @@ async def test_unit_translation_key_without_platform_raises(
         setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
         assert await async_setup_component(
-            hass, "sensor", {"sensor": {"platform": "test"}}
+            hass, DOMAIN, {"sensor": {"platform": "test"}}
         )
         await hass.async_block_till_done()
 
@@ -961,13 +1087,13 @@ async def test_custom_unit(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     entity_id = entity0.entity_id
     state = hass.states.get(entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == state_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == state_unit
 
     assert (
         async_rounded_state(hass, entity_id, hass.states.get(entity_id))
@@ -976,6 +1102,60 @@ async def test_custom_unit(
 
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.options["sensor"]["suggested_display_precision"] == suggested_precision
+
+
+@pytest.mark.parametrize(
+    ("native_unit", "custom_unit", "expected_state"),
+    [
+        pytest.param(
+            UnitOfEnergyDistance.KM_PER_KILO_WATT_HOUR,
+            UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
+            STATE_UNKNOWN,
+            id="km_per_kwh_to_kwh_per_100km",
+        ),
+        pytest.param(
+            UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
+            UnitOfEnergyDistance.MILES_PER_KILO_WATT_HOUR,
+            STATE_UNKNOWN,
+            id="kwh_per_100km_to_mi_per_kwh",
+        ),
+        pytest.param(
+            UnitOfEnergyDistance.KILO_WATT_HOUR_PER_100_KM,
+            UnitOfEnergyDistance.WATT_HOUR_PER_KM,
+            "0.0",
+            id="kwh_per_100km_to_wh_per_km",
+        ),
+    ],
+)
+async def test_custom_unit_zero_between_inverse_units(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    native_unit: str,
+    custom_unit: str,
+    expected_state: str,
+) -> None:
+    """Test a zero value converted between inverse units gives an unknown state."""
+    entry = entity_registry.async_get_or_create("sensor", "test", "very_unique")
+    entity_registry.async_update_entity_options(
+        entry.entity_id, "sensor", {"unit_of_measurement": custom_unit}
+    )
+    await hass.async_block_till_done()
+
+    entity0 = MockSensor(
+        name="Test",
+        native_value="0",
+        native_unit_of_measurement=native_unit,
+        device_class=SensorDeviceClass.ENERGY_DISTANCE,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity0.entity_id)
+    assert state.state == expected_state
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
 
 @pytest.mark.parametrize(
@@ -1076,15 +1256,15 @@ async def test_custom_unit(
         # Power factor
         (
             None,
-            PERCENTAGE,
-            PERCENTAGE,
+            UnitOfRatio.PERCENTAGE,
+            UnitOfRatio.PERCENTAGE,
             1.0,
             1.0,
             100.0,
             SensorDeviceClass.POWER_FACTOR,
         ),
         (
-            PERCENTAGE,
+            UnitOfRatio.PERCENTAGE,
             None,
             None,
             100,
@@ -1256,12 +1436,12 @@ async def test_custom_unit_change(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == native_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == native_unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == native_unit
 
     entity_registry.async_update_entity_options(
         "sensor.test", "sensor", {"unit_of_measurement": custom_unit}
@@ -1270,7 +1450,7 @@ async def test_custom_unit_change(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == state_unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == state_unit
 
     entity_registry.async_update_entity_options(
         "sensor.test", "sensor", {"unit_of_measurement": native_unit}
@@ -1279,14 +1459,14 @@ async def test_custom_unit_change(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == native_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == native_unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == native_unit
 
     entity_registry.async_update_entity_options("sensor.test", "sensor", None)
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == native_state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == native_unit
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == native_unit
 
 
 @pytest.mark.parametrize(
@@ -1392,16 +1572,17 @@ async def test_unit_conversion_priority(
         ],
     )
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Registered entity -> Follow automatic unit conversion
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == automatic_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit
     # Assert the automatic unit conversion is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == automatic_unit
+    assert entry.original_unit_of_measurement == native_unit
     assert (
         entry.options["sensor.private"]["suggested_unit_of_measurement"]
         == automatic_unit
@@ -1410,15 +1591,16 @@ async def test_unit_conversion_priority(
     # Unregistered entity -> Follow native unit
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == native_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == native_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == native_unit
 
     # Registered entity with suggested unit
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity2.entity_id)
     assert entry.unit_of_measurement == suggested_unit
+    assert entry.original_unit_of_measurement == native_unit
     assert (
         entry.options["sensor.private"]["suggested_unit_of_measurement"]
         == suggested_unit
@@ -1427,7 +1609,7 @@ async def test_unit_conversion_priority(
     # Unregistered entity with suggested unit
     state = hass.states.get(entity3.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
 
     # Set a custom unit, this should have priority over the automatic unit conversion
     entity_registry.async_update_entity_options(
@@ -1437,7 +1619,7 @@ async def test_unit_conversion_priority(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     entity_registry.async_update_entity_options(
         entity2.entity_id, "sensor", {"unit_of_measurement": custom_unit}
@@ -1446,7 +1628,7 @@ async def test_unit_conversion_priority(
 
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
 
 @pytest.mark.parametrize(
@@ -1554,13 +1736,13 @@ async def test_unit_conversion_priority_precision(
         ],
     )
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Registered entity -> Follow automatic unit conversion
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(automatic_state)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit
     # Assert the automatic unit conversion is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == automatic_unit
@@ -1575,12 +1757,12 @@ async def test_unit_conversion_priority_precision(
     # Unregistered entity -> Follow native unit
     state = hass.states.get(entity1.entity_id)
     assert state.state == native_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == native_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == native_unit
 
     # Registered entity with suggested unit
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == pytest.approx(suggested_state)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity2.entity_id)
     assert entry.unit_of_measurement == suggested_unit
@@ -1592,7 +1774,7 @@ async def test_unit_conversion_priority_precision(
     # Unregistered entity with suggested unit
     state = hass.states.get(entity3.entity_id)
     assert float(state.state) == pytest.approx(suggested_state)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
 
     # Set a custom unit, this should have priority over the automatic unit conversion
     entity_registry.async_update_entity_options(
@@ -1602,7 +1784,7 @@ async def test_unit_conversion_priority_precision(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(custom_state)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     entity_registry.async_update_entity_options(
         entity2.entity_id, "sensor", {"unit_of_measurement": custom_unit}
@@ -1611,7 +1793,7 @@ async def test_unit_conversion_priority_precision(
 
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == pytest.approx(custom_state)
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     # Set a display_precision, this should have priority over
     # suggested_display_precision
@@ -1641,6 +1823,49 @@ async def test_unit_conversion_priority_precision(
     assert float(async_rounded_state(hass, entity4.entity_id, state)) == pytest.approx(
         round(automatic_state, 4)
     )
+
+
+@pytest.mark.parametrize(
+    ("suggested_precision", "custom_unit", "expected_precision"),
+    [
+        pytest.param(2, UnitOfElectricPotential.MILLIVOLT, 0, id="mV_precision_2"),
+        pytest.param(3, UnitOfElectricPotential.MILLIVOLT, 0, id="mV_precision_3"),
+        pytest.param(4, UnitOfElectricPotential.MILLIVOLT, 1, id="mV_precision_4"),
+        pytest.param(2, UnitOfElectricPotential.KILOVOLT, 5, id="kV_precision_2"),
+    ],
+)
+async def test_custom_unit_adjusted_precision(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    suggested_precision: int,
+    custom_unit: str,
+    expected_precision: int,
+) -> None:
+    """Test suggested precision is scaled by the ratio to a custom unit."""
+    entity0 = MockSensor(
+        name="Test",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.MILLIVOLT,
+        native_value="4150",
+        suggested_display_precision=suggested_precision,
+        suggested_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        unique_id="very_unique",
+    )
+    setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
+
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.options["sensor"]["suggested_display_precision"] == suggested_precision
+
+    entity_registry.async_update_entity_options(
+        entity0.entity_id, "sensor", {"unit_of_measurement": custom_unit}
+    )
+    await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(entity0.entity_id)
+    assert entry.options["sensor"]["suggested_display_precision"] == expected_precision
 
 
 @pytest.mark.parametrize(
@@ -1716,14 +1941,14 @@ async def test_unit_conversion_priority_suggested_unit_change(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0, entity1])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Registered entity -> Follow automatic unit conversion the first
     # time the entity was seen
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(original_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == original_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == original_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == original_unit
@@ -1735,7 +1960,7 @@ async def test_unit_conversion_priority_suggested_unit_change(
     # Registered entity -> Follow suggested unit the first time the entity was seen
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == pytest.approx(float(original_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == original_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == original_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity1.entity_id)
     assert entry.unit_of_measurement == original_unit
@@ -1814,13 +2039,13 @@ async def test_unit_conversion_priority_suggested_unit_change_2(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0, entity1])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Registered entity -> Follow unit in entity registry
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(original_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == native_unit_1
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == native_unit_1
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == native_unit_1
@@ -1832,7 +2057,7 @@ async def test_unit_conversion_priority_suggested_unit_change_2(
     # Registered entity -> Follow unit in entity registry
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == pytest.approx(float(original_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == native_unit_1
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == native_unit_1
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.unit_of_measurement == native_unit_1
@@ -1915,7 +2140,7 @@ async def test_default_precision(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     entry = entity_registry.async_get(entity0.entity_id)
@@ -1980,7 +2205,7 @@ async def test_suggested_precision_option(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Assert the suggested precision is stored in the registry
@@ -2073,7 +2298,7 @@ async def test_suggested_precision_option_update(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Assert the suggested precision is stored in the registry
@@ -2145,12 +2370,12 @@ async def test_unit_conversion_priority_legacy_conversion_removed(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == pytest.approx(float(original_value))
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == original_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == original_unit
 
 
 def test_device_classes_aligned() -> None:
@@ -2184,7 +2409,7 @@ async def test_value_unknown_in_enumeration(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2206,7 +2431,7 @@ async def test_invalid_enumeration_entity_with_device_class(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2227,7 +2452,7 @@ async def test_invalid_enumeration_entity_without_device_class(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2260,7 +2485,7 @@ async def test_non_numeric_device_class_with_unit_of_measurement(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2340,7 +2565,7 @@ async def test_device_classes_with_invalid_unit_of_measurement(
         str(unit) if unit else "no unit of measurement"
         for unit in DEVICE_CLASS_UNITS.get(device_class, set())
     ]
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2371,7 +2596,7 @@ async def test_state_classes_with_invalid_unit_of_measurement(
         str(unit) if unit else "no unit of measurement"
         for unit in STATE_CLASS_UNITS.get(state_class, set())
     }
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -2424,7 +2649,7 @@ async def test_non_numeric_validation_error(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
@@ -2469,7 +2694,7 @@ async def test_non_numeric_validation_raise(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
@@ -2516,7 +2741,7 @@ async def test_numeric_validation(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
@@ -2541,7 +2766,7 @@ async def test_numeric_validation_ignores_custom_device_class(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
@@ -2571,7 +2796,7 @@ async def test_device_classes_with_invalid_state_class(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     classes = DEVICE_CLASS_STATE_CLASSES.get(device_class, set())
@@ -2601,7 +2826,7 @@ async def test_device_classes_with_invalid_state_class(
         ("custom", None, None, None, False),
         (SensorDeviceClass.POWER, None, "V", None, True),
         (None, SensorStateClass.MEASUREMENT, None, None, True),
-        (None, None, PERCENTAGE, None, True),
+        (None, None, UnitOfRatio.PERCENTAGE, None, True),
         (None, None, None, None, False),
     ],
 )
@@ -2625,7 +2850,7 @@ async def test_numeric_state_expected_helper(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     state = hass.states.get(entity0.entity_id)
@@ -2755,7 +2980,9 @@ async def test_unit_conversion_update(
     # Registered entity -> Follow automatic unit conversion
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == automatic_state_1
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit_1
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit_1
+    )
     # Assert the automatic unit conversion is stored in the registry
     entry = entity_registry.async_get(entity0.entity_id)
     assert entry.options["sensor.private"] == {
@@ -2764,7 +2991,9 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == automatic_state_1
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit_1
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit_1
+    )
     # Assert the automatic unit conversion is stored in the registry
     entry = entity_registry.async_get(entity1.entity_id)
     assert entry.options["sensor.private"] == {
@@ -2774,7 +3003,7 @@ async def test_unit_conversion_update(
     # Registered entity with suggested unit
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity2.entity_id)
     assert entry.options["sensor.private"] == {
@@ -2783,7 +3012,7 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity3.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
     # Assert the suggested unit is stored in the registry
     entry = entity_registry.async_get(entity3.entity_id)
     assert entry.options["sensor.private"] == {
@@ -2798,7 +3027,7 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     entity_registry.async_update_entity_options(
         entity2.entity_id, "sensor", {"unit_of_measurement": custom_unit}
@@ -2807,7 +3036,7 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     # Change unit system, states and units should be unchanged
     hass.config.units = unit_system_2
@@ -2815,19 +3044,21 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == automatic_state_1
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit_1
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit_1
+    )
 
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     state = hass.states.get(entity3.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
 
     # Update suggested unit
     async_update_suggested_units(hass)
@@ -2838,19 +3069,21 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity0.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     state = hass.states.get(entity1.entity_id)
     assert float(state.state) == automatic_state_2
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit_2
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit_2
+    )
 
     state = hass.states.get(entity2.entity_id)
     assert float(state.state) == custom_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == custom_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == custom_unit
 
     state = hass.states.get(entity3.entity_id)
     assert float(state.state) == suggested_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
 
     # Entity 4 still has a pending request to refresh entity options
     entry = entity_registry.async_get(entity4_entity_id)
@@ -2864,7 +3097,9 @@ async def test_unit_conversion_update(
 
     state = hass.states.get(entity4_entity_id)
     assert float(state.state) == automatic_state_2
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == automatic_unit_2
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == automatic_unit_2
+    )
 
     entry = entity_registry.async_get(entity4_entity_id)
     assert "sensor.private" not in entry.options
@@ -2888,12 +3123,11 @@ async def test_name(hass: HomeAssistant) -> None:
 
     async def async_setup_entry_init(
         hass: HomeAssistant, config_entry: ConfigEntry
-    ) -> bool:
+    ) -> None:
         """Set up test config entry."""
         await hass.config_entries.async_forward_entry_setups(
             config_entry, [Platform.SENSOR]
         )
-        return True
 
     mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
     mock_integration(
@@ -3015,7 +3249,7 @@ async def test_entity_category_config_raises_error(
     entity0 = MockSensor(name="Test", entity_category=EntityCategory.CONFIG)
     setup_test_component_platform(hass, sensor.DOMAIN, [entity0])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert (
@@ -3057,7 +3291,7 @@ async def test_suggested_unit_guard_invalid_unit(
         unique_id="invalid",
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity])
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     assert not hass.states.get("sensor.invalid")
@@ -3088,9 +3322,9 @@ async def test_suggested_unit_guard_invalid_unit(
         ),
         (
             SensorDeviceClass.CO2,
-            CONCENTRATION_PARTS_PER_MILLION,
+            UnitOfRatio.PARTS_PER_MILLION,
             10,
-            CONCENTRATION_PARTS_PER_MILLION,
+            UnitOfRatio.PARTS_PER_MILLION,
             10,
         ),
     ],
@@ -3119,13 +3353,13 @@ async def test_suggested_unit_guard_valid_unit(
     )
     setup_test_component_platform(hass, sensor.DOMAIN, [entity])
 
-    assert await async_setup_component(hass, "sensor", {"sensor": {"platform": "test"}})
+    assert await async_setup_component(hass, DOMAIN, {"sensor": {"platform": "test"}})
     await hass.async_block_till_done()
 
     # Unit of measurement should set to the suggested unit of measurement
     state = hass.states.get(entity.entity_id)
     assert float(state.state) == expect_value
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == suggested_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == suggested_unit
 
     # Assert the suggested unit of measurement is stored in the registry
     entry = entity_registry.async_get(entity.entity_id)
@@ -3179,3 +3413,31 @@ def test_device_class_converters_are_complete() -> None:
         device_class.value for device_class in SensorDeviceClass
     } - no_converter_device_classes
     assert set(UNIT_CONVERTERS.keys()) == converter_device_classes
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(sensor, id="sensor"),
+        pytest.param(sensor.const, id="sensor.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(SensorEntityStateAttribute.LAST_RESET, id="ATTR_LAST_RESET"),
+        pytest.param(SensorEntityCapabilityAttribute.OPTIONS, id="ATTR_OPTIONS"),
+        pytest.param(
+            SensorEntityCapabilityAttribute.STATE_CLASS, id="ATTR_STATE_CLASS"
+        ),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, "ATTR_", "2028.2.0"
+    )

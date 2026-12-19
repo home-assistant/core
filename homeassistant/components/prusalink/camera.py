@@ -1,8 +1,9 @@
 """Camera entity for PrusaLink."""
 
 from dataclasses import dataclass
+from typing import override
 
-from pyprusalink.types import PrinterState
+from pyprusalink.types import NotFound, PrinterState
 
 from homeassistant.components.camera import Camera, CameraEntityDescription
 from homeassistant.core import HomeAssistant
@@ -50,6 +51,7 @@ class PrusaLinkJobPreviewEntity(PrusaLinkEntity, Camera):
         Camera.__init__(self)
         self._attr_unique_id = f"{self.coordinator.config_entry.entry_id}_job_preview"
 
+    @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
@@ -62,6 +64,9 @@ class PrusaLinkJobPreviewEntity(PrusaLinkEntity, Camera):
         if self.last_path == path:
             return self.last_image
 
-        self.last_image = await self.coordinator.api.get_file(path)
+        try:
+            self.last_image = await self.coordinator.api.get_file(path)
+        except NotFound:
+            return None
         self.last_path = path
         return self.last_image

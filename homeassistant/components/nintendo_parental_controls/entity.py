@@ -1,12 +1,12 @@
 """Base entity definition for Nintendo parental controls."""
 
+from typing import override
+
 from pynintendoparental.device import Device
 
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .coordinator import NintendoUpdateCoordinator
+from .coordinator import NintendoUpdateCoordinator, nintendo_device_info
 
 
 class NintendoDevice(CoordinatorEntity[NintendoUpdateCoordinator]):
@@ -21,21 +21,23 @@ class NintendoDevice(CoordinatorEntity[NintendoUpdateCoordinator]):
         super().__init__(coordinator)
         self._device = device
         self._attr_unique_id = f"{device.device_id}_{key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.device_id)},
-            manufacturer="Nintendo",
-            name=device.name,
-            sw_version=device.extra["firmwareVersion"]["displayedVersion"],
-            model=device.model,
-            model_id=device.generation,
-            serial_number=device.extra["serialNumber"],
+        self._attr_device_info = nintendo_device_info(device)
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the entity is available."""
+        return super().available and self.coordinator.device_available(
+            self._device.device_id
         )
 
+    @override
     async def async_added_to_hass(self) -> None:
         """When entity is loaded."""
         await super().async_added_to_hass()
         self._device.add_device_callback(self.async_write_ha_state)
 
+    @override
     async def async_will_remove_from_hass(self) -> None:
         """When will be removed from HASS."""
         self._device.remove_device_callback(self.async_write_ha_state)

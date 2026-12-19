@@ -1,7 +1,16 @@
 """Constants for the Group integration."""
 
+from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING
 
+from homeassistant.const import Platform
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -18,10 +27,56 @@ DATA_COMPONENT: HassKey[EntityComponent[Group]] = HassKey(DOMAIN)
 REG_KEY: HassKey[GroupIntegrationRegistry] = HassKey(f"{DOMAIN}_registry")
 GROUP_ORDER: HassKey[int] = HassKey("group_order")
 
-ATTR_ADD_ENTITIES = "add_entities"
-ATTR_REMOVE_ENTITIES = "remove_entities"
-ATTR_AUTO = "auto"
-ATTR_ENTITIES = "entities"
-ATTR_OBJECT_ID = "object_id"
-ATTR_ORDER = "order"
-ATTR_ALL = "all"
+CONF_ALL = "all"
+
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.CALENDAR,
+    Platform.COVER,
+    Platform.FAN,
+    Platform.LIGHT,
+    Platform.LOCK,
+    Platform.MEDIA_PLAYER,
+    Platform.NOTIFY,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.VALVE,
+]
+
+
+class GroupService(StrEnum):
+    """Store keys for group services."""
+
+    RELOAD = "reload"
+    REMOVE = "remove"
+    SET = "set"
+
+
+class GroupServiceArgument(StrEnum):
+    """Store keys for group service arguments."""
+
+    ADD_ENTITIES = "add_entities"
+    ALL = "all"
+    ENTITIES = "entities"
+    ICON = "icon"
+    NAME = "name"
+    OBJECT_ID = "object_id"
+    REMOVE_ENTITIES = "remove_entities"
+
+
+class GroupEntityStateAttribute(StrEnum):
+    """State attributes for group entities."""
+
+    AUTO = "auto"
+    ENTITY_ID = "entity_id"
+    ORDER = "order"
+
+
+_DEPRECATED_SERVICE_REMOVE = DeprecatedConstantEnum(GroupService.REMOVE, "2028.2.0")
+_DEPRECATED_SERVICE_SET = DeprecatedConstantEnum(GroupService.SET, "2028.2.0")
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

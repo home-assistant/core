@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import override
 
 from aiolichess.models import LichessStatistics
 
@@ -14,8 +15,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import LichessConfigEntry
-from .coordinator import LichessCoordinator
+from .coordinator import LichessConfigEntry, LichessCoordinator
 from .entity import LichessEntity
 
 
@@ -276,6 +276,7 @@ class LichessPlayerSensor(LichessEntity, SensorEntity):
         self._attr_unique_id = f"{coordinator.config_entry.unique_id}.{description.key}"
 
     @property
+    @override
     def native_value(self) -> int | None:
         """Return the state of the sensor."""
         return self.entity_description.value_fn(self.coordinator.data)

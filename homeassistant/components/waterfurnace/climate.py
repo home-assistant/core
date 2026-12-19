@@ -1,19 +1,17 @@
 """Support for WaterFurnace climate entity."""
 
-from typing import Any
+from typing import Any, override
 
 from waterfurnace.waterfurnace import WFException
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -86,7 +84,7 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_ON
     )
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL]
-    _attr_temperature_unit = UnitOfTemperature.FAHRENHEIT
+    _attr_native_temperature_unit = UnitOfTemperature.FAHRENHEIT
     _attr_min_humidity = 15
     _attr_max_humidity = 95
 
@@ -96,6 +94,7 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         self._attr_unique_id = coordinator.unit
 
     @property
+    @override
     def min_temp(self) -> float:
         """Return the minimum temperature based on current mode."""
         if self.hvac_mode == HVACMode.COOL:
@@ -103,6 +102,7 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         return HEATING_MIN
 
     @property
+    @override
     def max_temp(self) -> float:
         """Return the maximum temperature based on current mode."""
         if self.hvac_mode == HVACMode.HEAT:
@@ -110,27 +110,32 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         return COOLING_MAX
 
     @property
-    def current_temperature(self) -> float | None:
+    @override
+    def native_current_temperature(self) -> float | None:
         """Return the current room temperature."""
         return self.coordinator.data.tstatroomtemp
 
     @property
+    @override
     def current_humidity(self) -> float | None:
         """Return the current humidity."""
         return self.coordinator.data.tstatrelativehumidity
 
     @property
+    @override
     def hvac_mode(self) -> HVACMode | None:
         """Return the current HVAC mode."""
         return ACTIVE_MODE_TO_HVAC.get(self.coordinator.data.activesettings.mode)
 
     @property
+    @override
     def hvac_action(self) -> HVACAction | None:
         """Return the current HVAC action."""
         return FURNACE_MODE_TO_ACTION.get(self.coordinator.data.mode)
 
     @property
-    def target_temperature(self) -> float | None:
+    @override
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature (single setpoint modes)."""
         if self.hvac_mode == HVACMode.COOL:
             return self.coordinator.data.tstatcoolingsetpoint
@@ -139,24 +144,28 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         return None
 
     @property
-    def target_temperature_high(self) -> float | None:
+    @override
+    def native_target_temperature_high(self) -> float | None:
         """Return the upper bound target temperature (Heat/Cool mode)."""
         if self.hvac_mode == HVACMode.HEAT_COOL:
             return self.coordinator.data.tstatcoolingsetpoint
         return None
 
     @property
-    def target_temperature_low(self) -> float | None:
+    @override
+    def native_target_temperature_low(self) -> float | None:
         """Return the lower bound target temperature (Heat/Cool mode)."""
         if self.hvac_mode == HVACMode.HEAT_COOL:
             return self.coordinator.data.tstatheatingsetpoint
         return None
 
     @property
+    @override
     def target_humidity(self) -> float | None:
         """Return the target humidity."""
         return self.coordinator.data.tstathumidsetpoint
 
+    @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set the HVAC mode."""
         try:
@@ -166,14 +175,15 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
         except (WFException, ValueError) as err:
             raise HomeAssistantError(f"Failed to set HVAC mode: {err}") from err
 
+    @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature(s)."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(hvac_mode)
 
-        low = kwargs.get(ATTR_TARGET_TEMP_LOW)
-        high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
-        temp = kwargs.get(ATTR_TEMPERATURE)
+        low = kwargs.get(ClimateServiceArgument.TARGET_TEMP_LOW)
+        high = kwargs.get(ClimateServiceArgument.TARGET_TEMP_HIGH)
+        temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         current_mode = hvac_mode if hvac_mode is not None else self.hvac_mode
         try:
             await self.hass.async_add_executor_job(
@@ -200,6 +210,7 @@ class WaterFurnaceClimate(WaterFurnaceEntity, ClimateEntity):
             else:
                 client.set_heating_setpoint(temp)
 
+    @override
     async def async_set_humidity(self, humidity: int) -> None:
         """Set the target humidity."""
         try:

@@ -1,11 +1,10 @@
 """Lock for Yale Alarm."""
 
-from typing import Any
+from typing import Any, override
 
 from yalesmartalarmclient import YaleLock, YaleLockState
 
-from homeassistant.components.lock import LockEntity, LockState
-from homeassistant.const import ATTR_CODE
+from homeassistant.components.lock import LockEntity, LockServiceArgument, LockState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -54,11 +53,13 @@ class YaleDoorlock(YaleLockEntity, LockEntity):
         super().__init__(coordinator, lock)
         self._attr_code_format = rf"^\d{{{code_format}}}$"
 
+    @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Send unlock command."""
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         return await self.async_set_lock(YaleLockState.UNLOCKED, code)
 
+    @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Send lock command."""
         return await self.async_set_lock(YaleLockState.LOCKED, None)
@@ -95,11 +96,13 @@ class YaleDoorlock(YaleLockEntity, LockEntity):
         )
 
     @property
+    @override
     def is_locked(self) -> bool | None:
         """Return true if the lock is locked."""
         return LOCK_STATE_MAP.get(self.lock_data.state()) == LockState.LOCKED
 
     @property
+    @override
     def is_open(self) -> bool | None:
         """Return true if the lock is open."""
         return LOCK_STATE_MAP.get(self.lock_data.state()) == LockState.OPEN

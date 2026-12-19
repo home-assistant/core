@@ -1,6 +1,6 @@
 """Creates LOQED sensors."""
 
-from typing import Final
+from typing import Final, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,6 +18,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LoqedConfigEntry, LoqedDataCoordinator, StatusMessage
 from .entity import LoqedEntity
+
+PARALLEL_UPDATES = 0
 
 SENSORS: Final[tuple[SensorEntityDescription, ...]] = (
     SensorEntityDescription(
@@ -67,6 +69,7 @@ class LoqedSensor(LoqedEntity, SensorEntity):
         return self.coordinator.lock
 
     @property
+    @override
     def native_value(self) -> int:
         """Return state of sensor."""
         return getattr(self.data, self.entity_description.key)

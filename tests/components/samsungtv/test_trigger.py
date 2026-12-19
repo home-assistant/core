@@ -3,37 +3,46 @@
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import MockEntity, MockEntityPlatform
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
+from homeassistant.components.media_player import MediaPlayerService
+from homeassistant.components.remote import RemoteService
 from homeassistant.components.samsungtv.const import DOMAIN
-from homeassistant.const import SERVICE_RELOAD, SERVICE_TURN_ON
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from . import setup_samsungtv_entry
 from .const import ENTRYDATA_ENCRYPTED_WEBSOCKET
 
-from tests.common import MockEntity, MockEntityPlatform
-
 
 @pytest.mark.usefixtures("remote_encrypted_websocket", "rest_api")
-@pytest.mark.parametrize("entity_domain", ["media_player", "remote"])
+@pytest.mark.parametrize(
+    ("entity_domain", "turn_on_service"),
+    [
+        pytest.param("media_player", MediaPlayerService.TURN_ON, id="media_player"),
+        pytest.param("remote", RemoteService.TURN_ON, id="remote"),
+    ],
+)
 async def test_turn_on_trigger_device_id(
     hass: HomeAssistant,
     service_calls: list[ServiceCall],
     device_registry: dr.DeviceRegistry,
     entity_domain: str,
+    turn_on_service: str,
 ) -> None:
     """Test for turn_on triggers by device_id firing."""
-    await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
+    entry = await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
 
     entity_id = f"{entity_domain}.mock_title"
 
-    device = device_registry.async_get_device(
-        identifiers={(DOMAIN, "be9554b9-c9fb-41f4-8920-22da015376a4")}
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "be9554b9-c9fb-41f4-8920-22da015376a4"), entry.entry_id
     )
-    assert device, repr(device_registry.devices)
+    assert device, repr(device_registry._devices)
 
     assert await async_setup_component(
         hass,
@@ -58,7 +67,7 @@ async def test_turn_on_trigger_device_id(
     )
 
     await hass.services.async_call(
-        entity_domain, SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
+        entity_domain, turn_on_service, {"entity_id": entity_id}, blocking=True
     )
     await hass.async_block_till_done()
 
@@ -67,27 +76,36 @@ async def test_turn_on_trigger_device_id(
     assert service_calls[1].data["id"] == 0
 
     with patch("homeassistant.config.load_yaml_dict", return_value={}):
-        await hass.services.async_call(automation.DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
 
     service_calls.clear()
 
-    # Ensure WOL backup is called when trigger not present
-    with patch(
-        "homeassistant.components.samsungtv.entity.send_magic_packet"
-    ) as mock_send_magic_packet:
+    # Turn on fails when trigger not present
+    with pytest.raises(HomeAssistantError):
         await hass.services.async_call(
-            entity_domain, SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
+            entity_domain, turn_on_service, {"entity_id": entity_id}, blocking=True
         )
-        await hass.async_block_till_done()
+    await hass.async_block_till_done()
 
+    # Only the turn_on call itself was recorded, the automation did not fire
     assert len(service_calls) == 1
-    mock_send_magic_packet.assert_called()
 
 
 @pytest.mark.usefixtures("remote_encrypted_websocket", "rest_api")
-@pytest.mark.parametrize("entity_domain", ["media_player", "remote"])
+@pytest.mark.parametrize(
+    ("entity_domain", "turn_on_service"),
+    [
+        pytest.param("media_player", MediaPlayerService.TURN_ON, id="media_player"),
+        pytest.param("remote", RemoteService.TURN_ON, id="remote"),
+    ],
+)
 async def test_turn_on_trigger_entity_id(
-    hass: HomeAssistant, service_calls: list[ServiceCall], entity_domain: str
+    hass: HomeAssistant,
+    service_calls: list[ServiceCall],
+    entity_domain: str,
+    turn_on_service: str,
 ) -> None:
     """Test for turn_on triggers by entity_id firing."""
     await setup_samsungtv_entry(hass, ENTRYDATA_ENCRYPTED_WEBSOCKET)
@@ -117,7 +135,7 @@ async def test_turn_on_trigger_entity_id(
     )
 
     await hass.services.async_call(
-        entity_domain, SERVICE_TURN_ON, {"entity_id": entity_id}, blocking=True
+        entity_domain, turn_on_service, {"entity_id": entity_id}, blocking=True
     )
     await hass.async_block_till_done()
 

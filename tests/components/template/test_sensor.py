@@ -2,26 +2,42 @@
 
 from asyncio import Event
 from datetime import datetime
+from itertools import chain
+from typing import Any
 from unittest.mock import ANY, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    assert_setup_component,
+    async_capture_events,
+)
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.bootstrap import async_from_config_dict
 from homeassistant.components import sensor, template
+from homeassistant.components.sensor import (
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
+)
+from homeassistant.components.template import DOMAIN
+from homeassistant.components.template.const import SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     EVENT_COMPONENT_LOADED,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
-from homeassistant.core import Context, CoreState, HomeAssistant, State, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import Context, CoreState, HomeAssistant, callback
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.template import Template
@@ -30,31 +46,33 @@ from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
+    RESTORE_STATE_SAVED_ATTRIBUTES,
+    RESTORE_STATE_UPDATED_ATTRIBUTES,
     ConfigurationStyle,
     TemplatePlatformSetup,
+    assert_attributes_template,
+    assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
+    get_issues_with_prefix,
     make_test_trigger,
     setup_and_test_nested_unique_id,
     setup_and_test_unique_id,
     setup_entity,
+    setup_mock_template_entity_restore_state,
+    setup_restore_template_entity,
 )
-
-from tests.common import (
-    MockConfigEntry,
-    assert_setup_component,
-    async_capture_events,
-    mock_restore_cache_with_extra_data,
-)
-from tests.conftest import WebSocketGenerator
 
 TEST_STATE_SENSOR = "sensor.test_state"
+TEST_ATTRIBUTE_ENTITY_ID = "sensor.test_attribute"
 TEST_AVAILABILITY_SENSOR = "sensor.availability_sensor"
 
 TEST_SENSOR = TemplatePlatformSetup(
     sensor.DOMAIN,
     "test_template_sensor",
-    make_test_trigger(TEST_STATE_SENSOR, TEST_AVAILABILITY_SENSOR),
+    make_test_trigger(
+        TEST_STATE_SENSOR, TEST_AVAILABILITY_SENSOR, TEST_ATTRIBUTE_ENTITY_ID
+    ),
 )
 
 
@@ -836,7 +854,7 @@ async def test_this_variable_early_hass_running(
 
 @pytest.mark.parametrize(
     ("count", "config", "state_template"),
-    [(1, {}, "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}")],
+    [(1, {}, "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}")],
 )
 @pytest.mark.parametrize(
     "style",
@@ -863,36 +881,36 @@ async def test_self_referencing_sensor_loop(
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
             },
-            ((ATTR_ICON, "mdi:greater"),),
+            ((EntityStateAttribute.ICON, "mdi:greater"),),
             3,
         ),
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) > 3 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) > 3 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
                 "picture": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}bigpic"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}bigpic"
                     "{% else %}smallpic{% endif %}"
                 ),
             },
             (
-                (ATTR_ICON, "mdi:less"),
-                (ATTR_ENTITY_PICTURE, "bigpic"),
+                (EntityStateAttribute.ICON, "mdi:less"),
+                (EntityStateAttribute.ENTITY_PICTURE, "bigpic"),
             ),
             4,
         ),
@@ -912,8 +930,9 @@ async def test_self_referencing_sensor_loop(
                 ),
             },
             (
-                (ATTR_ENTITY_PICTURE, "3"),
-                (ATTR_FRIENDLY_NAME, "3"),
+                # Rendered once when the entity is created, before the loop starts
+                (EntityStateAttribute.ENTITY_PICTURE, "4"),
+                (EntityStateAttribute.FRIENDLY_NAME, "4"),
             ),
             1,
         ),
@@ -1020,11 +1039,11 @@ async def test_self_referencing_icon_with_no_loop(
 
     state = hass.states.get("sensor.heartworm_risk")
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
 
     await hass.async_block_till_done()
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
     assert "Template loop detected" not in caplog.text
 
 
@@ -1226,7 +1245,7 @@ async def test_numeric_trigger_entity_set_unknown(
     """Test trigger entity state parsing with numeric sensors."""
     assert await async_setup_component(
         hass,
-        "template",
+        DOMAIN,
         {
             "template": [
                 {
@@ -1264,7 +1283,7 @@ async def test_trigger_attribute_order(
     """Test trigger entity attributes order."""
     assert await async_setup_component(
         hass,
-        "template",
+        DOMAIN,
         {
             "template": [
                 {
@@ -1347,7 +1366,7 @@ async def test_entity_last_reset_total_increasing(
     with patch("homeassistant.util.dt.now", return_value=now):
         assert await async_setup_component(
             hass,
-            "template",
+            DOMAIN,
             {
                 "template": [
                     {
@@ -1504,93 +1523,147 @@ async def test_sensor_date_device_class(
     assert state.state == expected_state
 
 
-@pytest.mark.parametrize(("count", "domain"), [(1, "template")])
+@pytest.mark.parametrize("bad_state", [STATE_UNKNOWN, STATE_UNAVAILABLE])
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
 @pytest.mark.parametrize(
     "config",
     [
         {
-            "template": {
-                "trigger": {"platform": "event", "event_type": "test_event"},
-                "sensor": {
-                    "name": "test",
-                    "state": "{{ trigger.event.data.beer }}",
-                    "picture": "{{ '/local/dogs.png' }}",
-                    "icon": "{{ 'mdi:pirate' }}",
-                    "attributes": {
-                        "plus_one": "{{ trigger.event.data.beer + 1 }}",
-                        "another": "{{ trigger.event.data.uno_mas or 1 }}",
-                    },
-                },
+            "state": "{{ states('sensor.test_state') }}",
+            "device_class": "humidity",
+            "unit_of_measurement": "%",
+            "attributes": {
+                "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
+                "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
             },
         },
     ],
 )
-@pytest.mark.parametrize(
-    ("restored_state", "restored_native_value", "initial_state", "initial_attributes"),
-    [
-        # the native value should be used, not the state
-        ("dog", 10, "10", ["entity_picture", "icon", "plus_one"]),
-        (STATE_UNAVAILABLE, 10, STATE_UNKNOWN, []),
-        (STATE_UNKNOWN, 10, STATE_UNKNOWN, []),
-    ],
-)
-async def test_trigger_entity_restore_state(
-    hass: HomeAssistant,
-    count,
-    domain,
-    config,
-    restored_state,
-    restored_native_value,
-    initial_state,
-    initial_attributes,
+async def test_entity_restore_bad_states(
+    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType, bad_state: str
 ) -> None:
-    """Test restoring trigger template binary sensor."""
+    """Test restoring template sensor with bad states."""
+    # Ensure the initial state is None so that restore data is honored
+    await async_trigger(hass, TEST_STATE_SENSOR, None)
 
     restored_attributes = {
-        "entity_picture": "/local/cats.png",
-        "icon": "mdi:ship",
         "plus_one": 55,
     }
-
-    fake_state = State(
-        "sensor.test",
-        restored_state,
-        restored_attributes,
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SENSOR,
+        bad_state,
+        saved_extra_data={
+            "native_value": 44,
+            "native_unit_of_measurement": None,
+        },
+        saved_attributes=restored_attributes,
     )
-    fake_extra_data = {
-        "native_value": restored_native_value,
-        "native_unit_of_measurement": None,
-    }
-    mock_restore_cache_with_extra_data(hass, ((fake_state, fake_extra_data),))
-    with assert_setup_component(count, domain):
-        assert await async_setup_component(
-            hass,
-            domain,
-            config,
-        )
+    await setup_restore_template_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        config,
+        "is_state('sensor.test_attribute', '2')",
+    )
 
-        await hass.async_block_till_done()
-        await hass.async_start()
-        await hass.async_block_till_done()
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        STATE_UNKNOWN,
+    )
 
-    state = hass.states.get("sensor.test")
-    assert state.state == initial_state
-    for attr, value in restored_attributes.items():
-        if attr in initial_attributes:
-            assert state.attributes[attr] == value
-        else:
-            assert attr not in state.attributes
-    assert "another" not in state.attributes
-
-    hass.bus.async_fire("test_event", {"beer": 2})
+    await hass.async_start()
     await hass.async_block_till_done()
 
-    state = hass.states.get("sensor.test")
-    assert state.state == "2"
-    assert state.attributes["icon"] == "mdi:pirate"
-    assert state.attributes["entity_picture"] == "/local/dogs.png"
-    assert state.attributes["plus_one"] == 3
-    assert state.attributes["another"] == 1
+    next_state = "2"
+    await async_trigger(hass, TEST_STATE_SENSOR, next_state)
+    await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, next_state)
+
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        next_state,
+        expected_attributes={
+            "plus_one": 3,
+            "plus_two": 4,
+            **RESTORE_STATE_UPDATED_ATTRIBUTES,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.parametrize(
+    "config",
+    [
+        {
+            "state": "{{ states('sensor.test_state') }}",
+            "device_class": "humidity",
+            "unit_of_measurement": "%",
+            "attributes": {
+                "plus_one": "{{ states('sensor.test_attribute') | int(0) + 1 }}",
+                "plus_two": "{{ states('sensor.test_attribute') | int(0) + 2 }}",
+            },
+        },
+    ],
+)
+async def test_restore_state(
+    hass: HomeAssistant, style: ConfigurationStyle, config: ConfigType
+) -> None:
+    """Test restoring template sensors."""
+    # Ensure the initial state is None so that restore data is honored
+    await async_trigger(hass, TEST_STATE_SENSOR, None)
+
+    restored_attributes = {
+        "plus_one": 55,
+    }
+    setup_mock_template_entity_restore_state(
+        hass,
+        TEST_SENSOR,
+        "not 44",
+        saved_extra_data={
+            "native_value": 44,
+            "native_unit_of_measurement": None,
+        },
+        saved_attributes=restored_attributes,
+    )
+    await setup_restore_template_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        config,
+        "is_state('sensor.test_attribute', '2')",
+    )
+
+    state = assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        "44",
+        {**restored_attributes, **RESTORE_STATE_SAVED_ATTRIBUTES},
+    )
+    assert "plus_two" not in state.attributes
+
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+    next_state = "2"
+    await async_trigger(hass, TEST_STATE_SENSOR, next_state)
+    await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, next_state)
+
+    assert_state_and_attributes(
+        hass,
+        TEST_SENSOR,
+        next_state,
+        expected_attributes={
+            "plus_one": 3,
+            "plus_two": 4,
+            **RESTORE_STATE_UPDATED_ATTRIBUTES,
+        },
+    )
 
 
 @pytest.mark.parametrize(("count", "domain"), [(1, "template")])
@@ -1784,7 +1857,7 @@ async def test_device_id(
     assert await hass.config_entries.async_setup(template_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    template_entity = entity_registry.async_get("sensor.my_template")
+    template_entity = entity_registry.async_get("sensor.mock_title_my_template")
     assert template_entity is not None
     assert template_entity.device_id == device_entry.id
 
@@ -1884,3 +1957,190 @@ async def test_numeric_sensor_int_float(
     """Test sensor properly stores int or float for state."""
     await async_trigger(hass, TEST_STATE_SENSOR, "anything")
     assert hass.states.get(TEST_SENSOR.entity_id).state == expected_state
+
+
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test attributes as a single template."""
+    await assert_attributes_template(
+        hass, TEST_SENSOR, style, {"state": "{{ 'x' }}"}, caplog
+    )
+
+
+@pytest.mark.parametrize(
+    "attribute",
+    [
+        *list(
+            chain(
+                set(SensorEntityCapabilityAttribute)
+                - {SensorEntityCapabilityAttribute.OPTIONS},
+                SensorEntityStateAttribute,
+            )
+        ),
+        "device_class",
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_blocked_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        1,
+        {
+            "state": "{{ 'x' }}",
+            "attributes": f"{{{{ dict({attribute}='does not matter') }}}}",
+        },
+    )
+
+    await async_trigger(hass, "sensor.test_extra_attributes", "anything")
+
+    error = f"Unsupported attribute(s) found for {TEST_SENSOR.entity_id}: {attribute}"
+    assert error in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("attribute", "set_state", "expected"),
+    [(SensorEntityCapabilityAttribute.OPTIONS, ["a"], ["a"])],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+async def test_attributes_template_with_allowed_attributes(
+    hass: HomeAssistant,
+    style: ConfigurationStyle,
+    attribute: str,
+    set_state: Any,
+    expected: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test blocked attributes for a single attributes template."""
+    await setup_entity(
+        hass,
+        TEST_SENSOR,
+        style,
+        1,
+        {
+            "state": "{{ 'x' }}",
+            "attributes": f"{{{{ dict({attribute}=state_attr('{TEST_ATTRIBUTE_ENTITY_ID}', '{attribute}')) }}}}",
+        },
+    )
+
+    await async_trigger(
+        hass, TEST_ATTRIBUTE_ENTITY_ID, "anything", {attribute: set_state}
+    )
+
+    state = hass.states.get(TEST_SENSOR.entity_id)
+    assert state.state == "x"
+    assert state.attributes[attribute] == expected
+
+    error = f"Unsupported attribute(s) found for {TEST_SENSOR.entity_id}: {attribute}"
+    assert error not in caplog.text
+
+
+def get_deprecated_attributes_issues(
+    issue_registry: ir.IssueRegistry,
+) -> list[ir.IssueEntry]:
+    """Return the deprecated attributes issues."""
+    return get_issues_with_prefix(
+        issue_registry, SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "config", "options"),
+    [
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"device_class": "energy"}},
+            "- `attributes: device_class` → `device_class`",
+            id="device_class",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"state_class": "total"}},
+            "- `attributes: state_class` → `state_class`",
+            id="state_class",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"last_reset": "{{ now() }}"}},
+            "- `attributes: last_reset` → `last_reset`",
+            id="last_reset",
+        ),
+        pytest.param(
+            1,
+            {
+                "state": "{{ 1 }}",
+                "attributes": {"device_class": "energy", "options": "{{ ['a'] }}"},
+            },
+            "- `attributes: device_class` → `device_class`",
+            id="with_allowed_attribute",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_sensor")
+async def test_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, options: str
+) -> None:
+    """Test a repair issue is created for attributes that have a dedicated option."""
+    issues = get_deprecated_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].breaks_in_ha_version == "2027.6.0"
+    assert issues[0].is_fixable is False
+    assert issues[0].severity == ir.IssueSeverity.WARNING
+    assert issues[0].learn_more_url == (
+        "https://www.home-assistant.io/integrations/template/#sensor"
+    )
+    assert issues[0].translation_key == SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    assert issues[0].translation_placeholders == {
+        "identifier": f"name: {TEST_SENSOR.object_id}",
+        "options": options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [
+        pytest.param(
+            1,
+            {
+                "state": "{{ 1 }}",
+                "device_class": "energy",
+                "attributes": {"options": "{{ ['a'] }}", "other": "{{ 1 }}"},
+            },
+            id="dedicated_option",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": "{{ {'device_class': 'energy'} }}"},
+            id="attributes_template",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_sensor")
+async def test_no_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created for dedicated options or allowed attributes."""
+    assert get_deprecated_attributes_issues(issue_registry) == []

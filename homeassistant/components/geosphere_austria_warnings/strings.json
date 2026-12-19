@@ -1,0 +1,144 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_location%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "municipality_not_found": "No Austrian municipality was found at the selected location.",
+      "unknown": "[%key:common::config_flow::error::unknown%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "location": "[%key:common::config_flow::data::location%]"
+        },
+        "data_description": {
+          "location": "Warnings are provided for the Austrian municipality at this location."
+        },
+        "description": "Select the location to monitor for official GeoSphere Austria weather warnings."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_warning_level": {
+        "name": "Active warning level",
+        "state": {
+          "none": "No warning",
+          "orange": "Orange",
+          "red": "Red",
+          "yellow": "Yellow"
+        },
+        "state_attributes": {
+          "end": {
+            "name": "End"
+          },
+          "level": {
+            "name": "Level",
+            "state": {
+              "orange": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::orange%]",
+              "red": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::red%]",
+              "yellow": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::yellow%]"
+            }
+          },
+          "start": {
+            "name": "Start"
+          },
+          "type": {
+            "name": "Type",
+            "state": {
+              "black_ice": "Black ice",
+              "cold": "Cold",
+              "heat": "Heat",
+              "rain": "Rain",
+              "snow": "Snow",
+              "storm": "Storm",
+              "thunderstorm": "Thunderstorm"
+            }
+          },
+          "warning_id": {
+            "name": "Warning ID"
+          }
+        }
+      },
+      "active_warnings": {
+        "name": "Active warnings",
+        "unit_of_measurement": "warnings"
+      },
+      "advance_warning_level": {
+        "name": "Advance warning level",
+        "state": {
+          "none": "No warning",
+          "orange": "Orange",
+          "red": "Red",
+          "yellow": "Yellow"
+        },
+        "state_attributes": {
+          "end": {
+            "name": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::end::name%]"
+          },
+          "level": {
+            "name": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::level::name%]",
+            "state": {
+              "orange": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::orange%]",
+              "red": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::red%]",
+              "yellow": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state::yellow%]"
+            }
+          },
+          "start": {
+            "name": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::start::name%]"
+          },
+          "type": {
+            "name": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::name%]",
+            "state": {
+              "black_ice": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::black_ice%]",
+              "cold": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::cold%]",
+              "heat": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::heat%]",
+              "rain": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::rain%]",
+              "snow": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::snow%]",
+              "storm": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::storm%]",
+              "thunderstorm": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::type::state::thunderstorm%]"
+            }
+          },
+          "warning_id": {
+            "name": "[%key:component::geosphere_austria_warnings::entity::sensor::active_warning_level::state_attributes::warning_id::name%]"
+          }
+        }
+      },
+      "advance_warnings": {
+        "name": "Advance warnings",
+        "unit_of_measurement": "warnings"
+      }
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "The GeoSphere Austria Warn API returned an unexpected response: {error}"
+    },
+    "connection_error": {
+      "message": "Error communicating with the GeoSphere Austria Warn API: {error}"
+    },
+    "entity_migration_conflict": {
+      "message": "Cannot migrate the warning-level sensor: unique ID {new_unique_id} is already used by entity {conflicting_entity_id}."
+    },
+    "municipality_not_found": {
+      "message": "No Austrian municipality was found for the configured location"
+    },
+    "warnings_unavailable": {
+      "message": "Weather warnings are unavailable because the last update failed."
+    }
+  },
+  "services": {
+    "get_warnings": {
+      "description": "Retrieves the active and advance weather warnings for a location.",
+      "fields": {
+        "config_entry_id": {
+          "description": "The GeoSphere Austria Warnings configuration entry to query.",
+          "name": "Location"
+        }
+      },
+      "name": "Get warnings"
+    }
+  }
+}

@@ -31,7 +31,34 @@
     "nightStatus": "off",
     "oscillation": "on",
     "verticalOscillation": "on",
-    "fanSpeed": 3
+    "fanSpeed": 3,
+    "battery": 22
+  },
+  {
+    "deviceId": "A1C3E5F7D9B0",
+    "deviceType": "Battery Circulator Fan 2 Pro",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "mode": "direct",
+    "version": "V6.3",
+    "power": "on",
+    "nightStatus": "off",
+    "oscillation": "on",
+    "verticalOscillation": "on",
+    "fanSpeed": 3,
+    "battery": 22
+  },
+  {
+    "deviceId": "A1C3E5F7D9B0",
+    "deviceType": "Battery Circulator Fan 2 Pro",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "mode": "direct",
+    "version": "V6.3",
+    "power": "on",
+    "nightStatus": "off",
+    "oscillation": "on",
+    "verticalOscillation": "on",
+    "fanSpeed": 3,
+    "battery": 22
   },
   {
     "deviceId": "9B0D2F4A6C8E",
@@ -163,6 +190,25 @@
     "calibrate": true
   },
   {
+    "deviceId": "9072B4D84512",
+    "deviceType": "Smart Lock Nano",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlocked",
+    "calibrate": true
+  },
+  {
+    "deviceId": "9072B4D84516",
+    "deviceType": "Smart SwitchBot UWB Lock",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlocked",
+    "calibrate": true,
+    "doorState": "opened"
+  },
+  {
     "deviceId": "8F61D3B597A0",
     "deviceType": "Smart Lock Pro",
     "hubDeviceId": "FFFFFFFFFFF",
@@ -176,6 +222,16 @@
     "deviceId": "7E50C3A19F8D",
     "deviceType": "Smart Lock Ultra",
     "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 100,
+    "version": "V6.3",
+    "lockState": "unlock",
+    "doorState": "open",
+    "calibrate": true
+  },
+  {
+    "deviceId": "7E50C3AEE222",
+    "deviceType": "Smart Lock Ultra Max",
+    "hubDeviceId": "FFFFFFFEEFF",
     "battery": 100,
     "version": "V6.3",
     "lockState": "unlock",
@@ -238,6 +294,27 @@
     "onlineStatus": "online"
   },
   {
+    "deviceId": "5A3C1E9F7D0B",
+    "deviceType": "Keypad Touch",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 84,
+    "version": "V3.1"
+  },
+  {
+    "deviceId": "4F2B0D8E6C1A",
+    "deviceType": "Keypad Vision",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 76,
+    "version": "V2.5"
+  },
+  {
+    "deviceId": "3E1A9C7D5B0F",
+    "deviceType": "Keypad Vision Pro",
+    "hubDeviceId": "FFFFFFFFFFF",
+    "battery": 92,
+    "version": "V3.0"
+  },
+  {
     "deviceId": "18F7D5B3A10C",
     "deviceType": "Curtain",
     "hubDeviceId": "BBBBBBBBBB",
@@ -258,6 +335,17 @@
     "battery": 100,
     "version": "V6.3",
     "slidePosition": 50
+  },
+  {
+    "deviceId": "07E6C4A290F2",
+    "deviceType": "Curtain4",
+    "hubDeviceId": "BBBBBBBBBB",
+    "calibrate": false,
+    "group": false,
+    "moving": false,
+    "battery": 100,
+    "version": "V6.3",
+    "slidePosition": 49
   },
   {
     "deviceId": "F6D5B3A190E2",
@@ -389,6 +477,14 @@
     "humidity": 28
   },
   {
+    "deviceId": "AABBCCDDEEFF",
+    "deviceType": "Robot Vacuum Cleaner K11 Plus Pro",
+    "battery": 88,
+    "onlineStatus": "online",
+    "taskType": "cleanRoom",
+    "workingStatus": "ChargeDone"
+  },
+  {
     "deviceId": "5C742A0F8E6D",
     "deviceType": "Relay Switch 2PM",
     "online": true,
@@ -413,5 +509,16 @@
     "doorState": 1,
     "online": true,
     "version": "V3.1-6.3"
+  },
+  {
+    "version": "V0.5-0.3",
+    "temperature": 24.4,
+    "lightLevel": 10,
+    "humidity": 53,
+    "moveDetected": true,
+    "onlineStatus": "online",
+    "deviceId": "B0E9FE582974",
+    "deviceType": "Hub 4",
+    "hubDeviceId": "B0E9FE582974"
   }
 ]

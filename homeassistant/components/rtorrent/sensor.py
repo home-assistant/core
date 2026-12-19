@@ -4,7 +4,7 @@ import logging
 from typing import cast
 import xmlrpc.client
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
@@ -85,10 +85,10 @@ SENSOR_KEYS: list[str] = [desc.key for desc in SENSOR_TYPES]
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
-        vol.Required(CONF_URL): cv.url,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_MONITORED_VARIABLES, default=SENSOR_KEYS): vol.All(
-            cv.ensure_list, [vol.In(SENSOR_KEYS)]
+        probatio.Required(CONF_URL): cv.url,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_MONITORED_VARIABLES, default=SENSOR_KEYS): probatio.All(
+            probatio.EnsureList(), [probatio.In(SENSOR_KEYS)]
         ),
     }
 )
@@ -156,7 +156,14 @@ class RTorrentSensor(SensorEntity):
         try:
             self.data = cast(RTorrentData, multicall())
             self._attr_available = True
-        except (xmlrpc.client.ProtocolError, OSError) as ex:
+        except xmlrpc.client.ProtocolError as ex:
+            # The exception's repr carries the URL, including any credentials
+            _LOGGER.error(
+                "Connection to rtorrent failed (HTTP %s %s)", ex.errcode, ex.errmsg
+            )
+            self._attr_available = False
+            return
+        except OSError as ex:
             _LOGGER.error("Connection to rtorrent failed (%s)", ex)
             self._attr_available = False
             return

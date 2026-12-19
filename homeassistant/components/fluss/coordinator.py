@@ -1,7 +1,7 @@
 """DataUpdateCoordinator for Fluss+ integration."""
 
 import asyncio
-from typing import Any
+from typing import Any, override
 
 from fluss_api import (
     FlussApiClient,
@@ -12,7 +12,7 @@ from fluss_api import (
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -31,6 +31,7 @@ class FlussDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
     ) -> None:
         """Initialize the coordinator."""
         self.api = FlussApiClient(api_key, session=async_get_clientsession(hass))
+        self._status_errors: set[str] = set()
         super().__init__(
             hass,
             LOGGER,
@@ -51,16 +52,28 @@ class FlussDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]
             response = await self.api.async_get_device_status(device_id)
         except FlussDeviceOfflineError:
             return {"internetConnected": False}
+        except FlussApiClientAuthenticationError as err:
+            raise ConfigEntryAuthFailed(f"Authentication failed: {err}") from err
         except FlussApiClientError as err:
-            raise UpdateFailed(f"Error fetching Fluss device status: {err}") from err
-        return response["status"]
+            # Best effort: the trigger buttons work without status, and the API can
+            # refuse reads for account-level reasons (e.g. an exhausted quota).
+            if device_id not in self._status_errors:
+                self._status_errors.add(device_id)
+                LOGGER.info("Error fetching status for %s: %s", device_id, err)
+            return {}
+        if device_id in self._status_errors:
+            self._status_errors.discard(device_id)
+            LOGGER.info("Status for %s is available again", device_id)
+        status: dict[str, Any] = response["status"]
+        return status
 
+    @override
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
         """Fetch Fluss+ devices and merge per-device status."""
         try:
             devices = await self.api.async_get_devices()
         except FlussApiClientAuthenticationError as err:
-            raise ConfigEntryError(f"Authentication failed: {err}") from err
+            raise ConfigEntryAuthFailed(f"Authentication failed: {err}") from err
         except FlussApiClientError as err:
             raise UpdateFailed(f"Error fetching Fluss devices: {err}") from err
 

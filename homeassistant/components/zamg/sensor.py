@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -48,7 +49,7 @@ SENSOR_TYPES: tuple[ZamgSensorEntityDescription, ...] = (
         key="pressure",
         name="Pressure",
         native_unit_of_measurement=UnitOfPressure.HPA,
-        device_class=SensorDeviceClass.PRESSURE,
+        device_class=SensorDeviceClass.ATMOSPHERIC_PRESSURE,
         state_class=SensorStateClass.MEASUREMENT,
         para_name="P",
     ),
@@ -56,7 +57,7 @@ SENSOR_TYPES: tuple[ZamgSensorEntityDescription, ...] = (
         key="pressure_sealevel",
         name="Pressure at Sea Level",
         native_unit_of_measurement=UnitOfPressure.HPA,
-        device_class=SensorDeviceClass.PRESSURE,
+        device_class=SensorDeviceClass.ATMOSPHERIC_PRESSURE,
         state_class=SensorStateClass.MEASUREMENT,
         para_name="PRED",
     ),
@@ -183,7 +184,7 @@ async def async_setup_entry(
     )
 
 
-class ZamgSensor(CoordinatorEntity, SensorEntity):
+class ZamgSensor(CoordinatorEntity[ZamgDataUpdateCoordinator], SensorEntity):
     """Implementation of a ZAMG sensor."""
 
     _attr_attribution = ATTRIBUTION
@@ -212,6 +213,7 @@ class ZamgSensor(CoordinatorEntity, SensorEntity):
         coordinator.api_fields = API_FIELDS
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
         try:
@@ -222,6 +224,7 @@ class ZamgSensor(CoordinatorEntity, SensorEntity):
             return None
 
     @property
+    @override
     def extra_state_attributes(self) -> Mapping[str, str]:
         """Return the state attributes."""
         if (update_time := self.coordinator.data["last_update"]) is not None:

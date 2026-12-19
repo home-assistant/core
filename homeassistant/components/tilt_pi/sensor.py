@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, override
 
 from tiltpi import TiltHydrometerData
 
@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -22,8 +22,6 @@ from .entity import TiltEntity
 
 # Coordinator is used to centralize the data updates
 PARALLEL_UPDATES = 0
-
-ATTR_GRAVITY = "gravity"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -35,14 +33,14 @@ class TiltEntityDescription(SensorEntityDescription):
 
 SENSOR_TYPES: Final[list[TiltEntityDescription]] = [
     TiltEntityDescription(
-        key=ATTR_TEMPERATURE,
+        key="temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda data: data.temperature,
     ),
     TiltEntityDescription(
-        key=ATTR_GRAVITY,
+        key="gravity",
         translation_key="gravity",
         native_unit_of_measurement="SG",
         state_class=SensorStateClass.MEASUREMENT,
@@ -87,6 +85,7 @@ class TiltSensor(TiltEntity, SensorEntity):
         self._attr_unique_id = f"{hydrometer.mac_id}_{description.key}"
 
     @property
+    @override
     def native_value(self) -> StateType:
         """Return the sensor value."""
         return self.entity_description.value_fn(self.current_hydrometer)

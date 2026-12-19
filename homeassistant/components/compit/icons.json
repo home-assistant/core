@@ -13,11 +13,20 @@
       "dust_alert": {
         "default": "mdi:alert"
       },
+      "ground_heat_exchanger_attached": {
+        "default": "mdi:heat-pump"
+      },
+      "mixer_pump_status": {
+        "default": "mdi:pump"
+      },
       "pump_status": {
         "default": "mdi:pump"
       },
       "temperature_alert": {
         "default": "mdi:alert"
+      },
+      "ventilation_filter_dirty": {
+        "default": "mdi:air-filter"
       }
     },
     "fan": {
@@ -108,7 +117,6 @@
       "mixer_mode": {
         "default": "mdi:valve",
         "state": {
-          "disabled": "mdi:cancel",
           "nano_nr_1": "mdi:thermostat-box",
           "nano_nr_2": "mdi:thermostat-box",
           "nano_nr_3": "mdi:thermostat-box",
@@ -221,9 +229,6 @@
       },
       "fuel_level": {
         "default": "mdi:gauge"
-      },
-      "humidity": {
-        "default": "mdi:water-percent"
       },
       "mixer_temperature": {
         "default": "mdi:thermometer"

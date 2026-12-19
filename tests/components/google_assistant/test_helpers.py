@@ -5,8 +5,20 @@ from http import HTTPStatus
 from unittest.mock import Mock, call, patch
 
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_mock_service,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
-from homeassistant.components.google_assistant import helpers
+from homeassistant.components.camera import (
+    Camera,
+    CameraCapabilities,
+    CameraEntityFeature,
+    StreamType,
+)
+from homeassistant.components.google_assistant import helpers, trait
 from homeassistant.components.google_assistant.const import (
     EVENT_COMMAND_RECEIVED,
     NOT_EXPOSE_LOCAL,
@@ -17,14 +29,16 @@ from homeassistant.components.google_assistant.const import (
 from homeassistant.components.matter import MatterDeviceInfo
 from homeassistant.core import HomeAssistant, State
 from homeassistant.core_config import async_process_ha_core_config
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from . import MockConfig
-
-from tests.common import MockConfigEntry, async_capture_events, async_mock_service
-from tests.typing import ClientSessionGenerator
 
 
 async def test_google_entity_sync_serialize_with_local_sdk(hass: HomeAssistant) -> None:
@@ -120,6 +134,101 @@ async def test_google_entity_sync_serialize_with_matter(
     assert serialized["matterUniqueId"] == "mock-unique-id"
     assert serialized["matterOriginalVendorId"] == "mock-vendor-id"
     assert serialized["matterOriginalProductId"] == "mock-product-id"
+
+
+@pytest.mark.parametrize(
+    ("attributes", "entity_config"),
+    [
+        pytest.param({}, {}, id="no_friendly_name"),
+        pytest.param({"friendly_name": "  "}, {}, id="blank_friendly_name"),
+        pytest.param(
+            {},
+            {"light.ceiling_lights": {"name": " ", "aliases": ["", " "]}},
+            id="blank_config_name_and_aliases",
+        ),
+    ],
+)
+async def test_google_entity_sync_serialize_empty_name(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    attributes: dict[str, str],
+    entity_config: dict[str, dict[str, str | list[str]]],
+) -> None:
+    """Test an entity with an empty name gets a fallback name and no empty nicknames."""
+    entity_entry = entity_registry.async_get_or_create(
+        "light", "test", "1235", suggested_object_id="ceiling_lights"
+    )
+    entity_registry.async_update_entity(
+        entity_entry.entity_id, name="", aliases=[er.COMPUTED_NAME, " ", "Lamp"]
+    )
+    hass.states.async_set("light.ceiling_lights", "off", attributes)
+
+    entity = helpers.GoogleEntity(
+        hass,
+        MockConfig(hass=hass, entity_config=entity_config),
+        hass.states.get("light.ceiling_lights"),
+    )
+    serialized = entity.sync_serialize(None, "mock-uuid")
+
+    # Google rejects the whole SYNC response if any device has an empty name
+    assert serialized["name"] == {
+        "name": "ceiling lights",
+        "nicknames": ["ceiling lights", "Lamp"],
+    }
+
+
+async def test_google_entity_sync_serialize_child_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+) -> None:
+    """Test an entity on a child device keeps its device and inherits its area."""
+    entry = MockConfigEntry()
+    entry.add_to_hass(hass)
+    area = area_registry.async_create("Living Room")
+    parent = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("test", "strip")},
+        manufacturer="Someone",
+        model="Some model",
+        sw_version="Some Version",
+        name="Power strip",
+    )
+    device_registry.async_update_device(parent.id, area_id=area.id)
+    child = device_registry.async_get_or_create_child(
+        config_entry_id=entry.entry_id,
+        identifiers={("test", "strip_outlet_1")},
+        parent_device_id=parent.id,
+        name="Outlet 1",
+    )
+    entity_entry = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "1235",
+        suggested_object_id="ceiling_lights",
+        device_id=child.id,
+    )
+    hass.states.async_set("light.ceiling_lights", "off")
+
+    # The child device is resolved (async_get finds children, unlike the mains-only
+    # devices dict) and inherits the parent device's area.
+    _, device_entry, area_reg_entry = helpers._get_registry_entries(
+        hass, entity_entry.entity_id
+    )
+    assert device_entry is not None
+    assert device_entry.id == child.id
+    assert area_reg_entry is not None
+    assert area_reg_entry.id == area.id
+
+    entity = helpers.GoogleEntity(
+        hass, MockConfig(hass=hass), hass.states.get("light.ceiling_lights")
+    )
+    serialized = entity.sync_serialize(None, "mock-uuid")
+
+    assert serialized["roomHint"] == "Living Room"
+    # A child device carries no hardware/firmware fields
+    assert "deviceInfo" not in serialized
 
 
 async def test_config_local_sdk(
@@ -505,3 +614,108 @@ def test_async_get_entities_cached(hass: HomeAssistant) -> None:
         "light.ceiling_lights": (None, True),
         "not_supported.not_supported": (None, False),
     }
+
+
+def _mock_camera(
+    hass: HomeAssistant, stream_types: set[StreamType], *, is_on: bool = True
+) -> Mock:
+    """Add a camera entity with the given stream types, on or off."""
+    camera_entity = Mock(
+        spec=Camera,
+        camera_capabilities=CameraCapabilities(stream_types),
+        is_on=is_on,
+    )
+    hass.data.setdefault(DATA_INSTANCES, {})["camera"] = Mock(
+        get_entity=Mock(return_value=camera_entity)
+    )
+    return camera_entity
+
+
+@pytest.mark.parametrize("is_on", [True, False])
+@pytest.mark.parametrize(
+    ("stream_types", "expected"),
+    [
+        pytest.param({StreamType.HLS}, True, id="hls"),
+        pytest.param({StreamType.HLS, StreamType.WEB_RTC}, True, id="hls_and_webrtc"),
+        pytest.param({StreamType.WEB_RTC}, False, id="webrtc_only"),
+        pytest.param(set(), False, id="none"),
+    ],
+)
+async def test_camera_stream_trait_needs_hls(
+    hass: HomeAssistant, stream_types: set[StreamType], expected: bool, is_on: bool
+) -> None:
+    """Test cameras get the camera stream trait only when they can play HLS.
+
+    Whether the camera is on doesn't matter.
+    """
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    _mock_camera(hass, stream_types, is_on=is_on)
+
+    entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
+
+    assert (trait.TRAIT_CAMERA_STREAM in [t.name for t in entity.traits()]) is expected
+
+
+async def test_camera_stream_trait_without_camera_entity(hass: HomeAssistant) -> None:
+    """Test a camera state without a camera entity gets no camera stream trait."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+
+    entity = helpers.GoogleEntity(hass, MockConfig(), hass.states.get("camera.office"))
+
+    assert trait.TRAIT_CAMERA_STREAM not in [t.name for t in entity.traits()]
+
+
+async def test_camera_without_hls_not_cached_as_unsupported(
+    hass: HomeAssistant,
+) -> None:
+    """Test a camera without HLS is supported once it has HLS, with the same features."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    state = hass.states.get("camera.office")
+    config = MockConfig()
+    camera_entity = _mock_camera(hass, {StreamType.WEB_RTC})
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state) is None
+    )
+
+    camera_entity.camera_capabilities = CameraCapabilities({StreamType.HLS})
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state)
+        is not None
+    )
+
+
+async def test_camera_supported_then_removed_not_cached(hass: HomeAssistant) -> None:
+    """Test a camera that loses its camera entity is left out, with the same features."""
+    hass.states.async_set(
+        "camera.office", "idle", {"supported_features": CameraEntityFeature.STREAM}
+    )
+    state = hass.states.get("camera.office")
+    config = MockConfig()
+    _mock_camera(hass, {StreamType.HLS})
+
+    assert helpers.async_get_google_entity_if_supported_cached(hass, config, state)
+    assert [
+        entity.entity_id for entity in helpers.async_get_entities(hass, config)
+    ] == ["camera.office"]
+
+    # E.g. the camera's integration is unloaded and its state is unavailable
+    hass.data[DATA_INSTANCES].pop("camera")
+    hass.states.async_set(
+        "camera.office",
+        "unavailable",
+        {"supported_features": CameraEntityFeature.STREAM},
+    )
+    state = hass.states.get("camera.office")
+
+    assert (
+        helpers.async_get_google_entity_if_supported_cached(hass, config, state) is None
+    )
+    assert helpers.async_get_entities(hass, config) == []
