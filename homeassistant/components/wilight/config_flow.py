@@ -108,9 +108,6 @@ class WiLightFlowHandler(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="confirm",
-            description_placeholders={
-                "name": self._title,
-                "components": self._components_text,
-            },
+            description_placeholders={"components": self._components_text},
             errors={},
         )
