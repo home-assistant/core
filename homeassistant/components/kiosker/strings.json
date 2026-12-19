@@ -180,8 +180,8 @@
           "name": "Button text"
         },
         "device_id": {
-          "description": "The Kiosker device to control",
-          "name": "Device"
+          "description": "[%key:component::kiosker::services::navigate_url::fields::device_id::description%]",
+          "name": "[%key:component::kiosker::services::navigate_url::fields::device_id::name%]"
         },
         "dismissible": {
           "description": "Whether the blackout can be dismissed by user interaction",

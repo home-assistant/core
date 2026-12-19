@@ -29,9 +29,6 @@
       "extract_air_fan_output": {
         "default": "mdi:fan"
       },
-      "extract_air_fan_speed": {
-        "default": "mdi:fan"
-      },
       "fine_dust_filter_operating_hours": {
         "default": "mdi:air-filter"
       },
@@ -51,9 +48,6 @@
         "default": "mdi:fan"
       },
       "supply_air_fan_output": {
-        "default": "mdi:fan"
-      },
-      "supply_air_fan_speed": {
         "default": "mdi:fan"
       }
     }

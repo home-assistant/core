@@ -35,6 +35,7 @@ class DuotecnoEntity(Entity):
     async def async_added_to_hass(self) -> None:
         """When added to hass."""
         self._unit.on_status_update(self._on_update)
+        self.async_on_remove(lambda: self._unit.remove_status_update(self._on_update))
 
     async def _on_update(self) -> None:
         """When a unit has an update."""
