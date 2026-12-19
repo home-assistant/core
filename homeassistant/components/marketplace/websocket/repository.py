@@ -97,12 +97,15 @@ async def marketplace_repository_info(
         return
 
     if not repository.updated_info:
-        async with marketplace.filesystem_lock:
+        async with repository.info_lock:
             # Another visit may have refreshed it while this one waited
             if not repository.updated_info:
                 refreshed = True
                 try:
-                    await repository.update_repository(ignore_issues=True, force=True)
+                    async with marketplace.filesystem_lock:
+                        await repository.update_repository(
+                            ignore_issues=True, force=True
+                        )
                 except GitHubAnonymousRateLimitError:
                     # Show what is known, the next visit tries again
                     repository.logger.debug("%s Rate limited", repository.string)
@@ -111,12 +114,15 @@ async def marketplace_repository_info(
                     repository.logger.error("%s %s", repository.string, exception)
                 # A refresh that stopped without the tree did not read it. Read
                 # before the page counts as refreshed, or a visit that waited
-                # would show no README.
-                if not repository.additional_info:
-                    repository.additional_info = (
-                        await repository.async_get_readme_contents()
-                    )
-                repository.updated_info = refreshed
+                # would show no README. Installs need not wait for it, but one
+                # that ends meanwhile makes it the README of the old version.
+                cleared = repository.readme_cleared
+                readme = repository.additional_info or (
+                    await repository.async_get_readme_contents()
+                )
+                if repository.readme_cleared == cleared:
+                    repository.additional_info = readme
+                    repository.updated_info = refreshed
 
     if repository.data.new:
         repository.data.new = False

@@ -399,8 +399,8 @@ _REFRESHED_DATA = (
     "releases",
     "selected_tag",
 )
-# Of those, what a catalog entry also sets, it can take one over meanwhile
-_CATALOG_DATA = ("downloads", "etag_repository", "last_version", "prerelease")
+# What a newer catalog entry can set of those, with its time
+CATALOG_DATA = (*_REFRESHED_DATA, "last_fetched")
 
 _REPOSITORY_DATA_FIELDS = frozenset(
     data_field.name for data_field in fields(RepositoryData)
@@ -519,6 +519,13 @@ class Repository:
         )
         self.repository_object: GitHubRepositoryModel | None = None
         self.updated_info = False
+        # One page refresh at a time, without holding up installs for the README
+        self.info_lock = asyncio.Lock()
+        # Counts the README cache clears, a README read across one is stale
+        self.readme_cleared = 0
+        # What the catalog wrote during the running refresh, a failed refresh
+        # keeps it
+        self.catalog_values: dict[str, Any] = {}
         self.force_branch = False
         self.integration_manifest: dict[str, Any] = {}
         self.repository_manifest = RepositoryManifest.from_dict({})
@@ -1330,6 +1337,7 @@ class Repository:
         """
         self.additional_info = ""
         self.updated_info = False
+        self.readme_cleared += 1
 
     async def async_post_installation(self) -> None:
         """Run post install steps."""
@@ -1642,7 +1650,7 @@ class Repository:
         # A new version with the tree of the old one would install the wrong files
         known = {key: getattr(self.data, key) for key in _REFRESHED_DATA}
         known_releases, known_ref = self.releases.objects, self.ref
-        written: dict[str, Any] = {}
+        self.catalog_values = {}
 
         if not await self._async_update_repository_object(
             ignore_issues=ignore_issues, force=force
@@ -1659,21 +1667,16 @@ class Repository:
                 self.ref = self.version_to_install()
             self._update_download_count()
 
-            written = {key: getattr(self.data, key) for key in _CATALOG_DATA}
-            written_at = self.data.last_fetched
             fetched = await self._async_update_tree(ignore_issues=ignore_issues)
         finally:
             if not fetched:
-                # A newer catalog entry is taken over with its time, even when
-                # its values match the ones this refresh wrote
-                taken_over = bool(written) and self.data.last_fetched != written_at
                 for key, value in known.items():
-                    # Unless the catalog took it over while the tree was asked for
-                    if key in written and (
-                        taken_over or getattr(self.data, key) != written[key]
-                    ):
-                        continue
                     setattr(self.data, key, value)
+                # What the catalog wrote meanwhile stays, it is newer than both
+                for key, value in self.catalog_values.items():
+                    setattr(self.data, key, value)
+                # The next refresh asks for the tree again, not a 304
+                self.data.etag_repository = None
                 self.releases.objects, self.ref = known_releases, known_ref
         return fetched
 
@@ -1821,7 +1824,9 @@ class Repository:
                     self.ref,
                 )
                 await self._async_fetch_tree()
-                self._update_download_count()
+                # A newer catalog count written meanwhile stays
+                if "downloads" not in self.catalog_values:
+                    self._update_download_count()
         except GitHubAnonymousRateLimitError:
             raise
         except MarketplaceError as exception:

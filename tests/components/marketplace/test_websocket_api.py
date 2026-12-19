@@ -1155,7 +1155,10 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
     marketplace: MarketplaceManager,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """Test visits waiting for an install refresh once and both show the README."""
+    """Test visits waiting for an install refresh once and both show the README.
+
+    Installs need not wait for the README, it is read without the install lock.
+    """
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
     repository.updated_info = False
     # A refresh that stops without the tree leaves the README to the page
@@ -1166,19 +1169,26 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
         "repository_id": REPOSITORY_INTEGRATION_ID,
     }
 
+    install_lock_held: list[bool] = []
+
+    async def readme() -> str:
+        install_lock_held.append(lock.locked())
+        return "The README"
+
     client = await hass_ws_client(hass)
     with (
         patch.object(repository, "update_repository") as update,
         patch.object(
-            repository, "async_get_readme_contents", return_value="The README"
-        ) as readme,
+            repository, "async_get_readme_contents", side_effect=readme
+        ) as read,
         patch.object(repository, "async_get_translated_readme", return_value=""),
     ):
         async with lock:
             await client.send_json_auto_id(message)
             await client.send_json_auto_id(message)
+            # One visit waits for the install, the other for that visit
             async with asyncio.timeout(5):
-                while len(lock._waiters or ()) < 2:
+                while not (lock._waiters and repository.info_lock._waiters):
                     await asyncio.sleep(0)
 
         for _ in range(2):
@@ -1187,7 +1197,45 @@ async def test_repository_info_refreshes_once_for_visits_at_once(
             assert response["result"]["additional_info"] == "The README"
 
     update.assert_called_once()
-    readme.assert_called_once()
+    read.assert_called_once()
+    assert install_lock_held == [False]
+
+
+async def test_repository_info_drops_a_readme_an_install_made_stale(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a README read while an install ended is not kept for the next visit."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = False
+    repository.additional_info = ""
+
+    async def readme_while_an_install_ends() -> str:
+        repository._clear_readme_cache()
+        return "The README of the old version"
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository"),
+        patch.object(
+            repository,
+            "async_get_readme_contents",
+            side_effect=readme_while_an_install_ends,
+        ),
+        patch.object(repository, "async_get_translated_readme", return_value=""),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+            }
+        )
+        assert (await client.receive_json())["success"]
+
+    # The next visit reads the README of the version installed now
+    assert repository.updated_info is False
+    assert repository.additional_info == ""
 
 
 async def test_repository_info_reads_the_readme_of_an_incomplete_refresh(
