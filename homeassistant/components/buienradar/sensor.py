@@ -47,7 +47,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import STATE_CONDITION_CODES, STATE_CONDITIONS, STATE_DETAILED_CONDITIONS
+from .const import (
+    DOMAIN,
+    STATE_CONDITION_CODES,
+    STATE_CONDITIONS,
+    STATE_DETAILED_CONDITIONS,
+)
 from .coordinator import BuienRadarConfigEntry, BuienradarCoordinator
 
 _LOGGER = logging.getLogger(__name__)

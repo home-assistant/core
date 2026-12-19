@@ -11,7 +11,8 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
-    load_fixture,
+    async_load_fixture,
+    async_load_json_object_fixture,
     snapshot_platform,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -74,7 +75,7 @@ async def test_sensors_not_created_for_unmeasured_quantities(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Test sensors are not created for quantities the station never measures."""
-    feed = json.loads(load_fixture("feed.json", DOMAIN))
+    feed = await async_load_json_object_fixture(hass, "feed.json", DOMAIN)
     for station in feed["actual"]["stationmeasurements"]:
         if station["stationid"] == 6370:
             station.pop("airpressure", None)
@@ -82,7 +83,7 @@ async def test_sensors_not_created_for_unmeasured_quantities(
     aioclient_mock.get(JSON_FEED_URL, text=json.dumps(feed))
     aioclient_mock.get(
         json_precipitation_forecast_url(TEST_LATITUDE, TEST_LONGITUDE),
-        text=load_fixture("rain.txt", DOMAIN),
+        text=await async_load_fixture(hass, "rain.txt", DOMAIN),
     )
 
     # Simulate an existing install: the skipped sensors are already in the
