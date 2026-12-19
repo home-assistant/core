@@ -16,9 +16,11 @@ from togrill_bluetooth.packets import (
     PacketA0Notify,
     PacketA1Notify,
     PacketA8Notify,
+    PacketACNotify,
+    WirelessProbe,
 )
 
-from homeassistant.const import STATE_UNKNOWN, Platform
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -266,6 +268,39 @@ async def test_cook_phase(
     state = hass.states.get("sensor.pro_05_probe_2_cook_phase")
     assert state
     assert state.state == STATE_UNKNOWN
+
+
+async def test_wireless_temperature(
+    hass: HomeAssistant,
+    mock_entry: MockConfigEntry,
+    mock_client: Mock,
+) -> None:
+    """Test probe temperatures from a wireless base."""
+    inject_bluetooth_service_info(hass, TOGRILL_SERVICE_INFO)
+    await setup_entry(hass, mock_entry, [Platform.SENSOR])
+
+    mock_client.mocked_notify(
+        PacketACNotify(
+            probes=[
+                WirelessProbe(
+                    probe=1,
+                    temperature=28.0,
+                    ambient=None,
+                    battery=96,
+                    chip_temperature=30,
+                )
+            ]
+        )
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.pro_05_probe_1_temperature")
+    assert state
+    assert state.state == "28.0"
+
+    state = hass.states.get("sensor.pro_05_probe_2_temperature")
+    assert state
+    assert state.state == STATE_UNAVAILABLE
 
 
 async def test_cook_phase_collecting(
