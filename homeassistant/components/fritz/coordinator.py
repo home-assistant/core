@@ -8,12 +8,14 @@ from functools import partial
 from typing import Any, TypedDict, cast, override
 from xml.etree.ElementTree import ParseError
 
+import aiohttp
 from fritzconnection import FritzConnection
 from fritzconnection.core.exceptions import FritzActionError, FritzConnectionException
 from fritzconnection.lib.fritzcall import FritzCall
 from fritzconnection.lib.fritzhosts import FritzHosts
 from fritzconnection.lib.fritzstatus import FritzStatus
 from fritzconnection.lib.fritzwlan import FritzGuestWLAN
+from requests.exceptions import RequestException
 import xmltodict
 
 from homeassistant.components.device_tracker import (
@@ -23,7 +25,12 @@ from homeassistant.components.device_tracker import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import StateType
@@ -56,6 +63,15 @@ from .models import (
     Interface,
     LinkInfo,
 )
+from .profile import (
+    DEFAULT_PROFILE_NAMES,
+    DEFAULT_PROFILE_UID,
+    GUEST_PROFILE_UID,
+    FritzProfileBlockedError,
+    FritzProfileClient,
+    FritzProfileData,
+    FritzProfileUnsupportedError,
+)
 
 FRITZ_DATA_KEY: HassKey[FritzData] = HassKey(DOMAIN)
 
@@ -69,6 +85,7 @@ class FritzData:
     link_sensors: dict[str, dict[str, set[str]]] = field(default_factory=dict)
     tracked: dict[str, set[str]] = field(default_factory=dict)
     profile_switches: dict[str, set[str]] = field(default_factory=dict)
+    profile_selects: dict[str, set[str]] = field(default_factory=dict)
     wol_buttons: dict[str, set[str]] = field(default_factory=dict)
 
 
@@ -88,6 +105,189 @@ class UpdateCoordinatorDataType(TypedDict):
     wifi_networks: dict[int, dict[str, Any]]
     guest_wifi: int | None
     port_mappings: dict[int, dict[str, Any]]
+
+
+def _empty_profile_data() -> FritzProfileData:
+    """Return an empty profile data structure."""
+    return {
+        "profiles": {},
+        "mac_to_landevice": {},
+        "mac_to_profile": {},
+        "guest_macs": set(),
+    }
+
+
+class FritzProfileCoordinator(DataUpdateCoordinator[FritzProfileData]):
+    """Coordinator for optional FRITZ!Box REST access profile polling."""
+
+    config_entry: FritzConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: FritzConfigEntry,
+        avm_wrapper: FritzBoxTools,
+        client: FritzProfileClient,
+    ) -> None:
+        """Initialize the profile coordinator."""
+        super().__init__(
+            hass=hass,
+            logger=LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}-{avm_wrapper.host}-profile-coordinator",
+            update_interval=timedelta(seconds=SCAN_INTERVAL),
+        )
+        self._avm_wrapper = avm_wrapper
+        self._client = client
+        self._op_lock = asyncio.Lock()
+        self._profiles_supported = True
+        self._auth_failed = False
+        self.data = _empty_profile_data()
+
+    @property
+    def profiles_supported(self) -> bool:
+        """Return whether the FRITZ!Box supports the profile REST API."""
+        return self._profiles_supported
+
+    @property
+    def _auth_issue_id(self) -> str:
+        """Return repair issue ID for REST profile authentication errors."""
+        return f"profile_auth_failed_{self.config_entry.entry_id}"
+
+    def _create_auth_issue(self) -> None:
+        """Create an error repair issue when REST profile authentication fails."""
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._auth_issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="profile_auth_failed",
+            translation_placeholders={"host": self._avm_wrapper.host},
+        )
+
+    def _delete_auth_issue(self) -> None:
+        """Delete the REST profile authentication repair issue if present."""
+        ir.async_delete_issue(self.hass, DOMAIN, self._auth_issue_id)
+
+    @override
+    async def _async_update_data(self) -> FritzProfileData:
+        """Fetch access profiles and per-device assignments via REST API."""
+        if (
+            not self._avm_wrapper.device_discovery_enabled
+            or "X_AVM-DE_HostFilter1" not in self._avm_wrapper.connection.services
+        ):
+            self._profiles_supported = False
+            self.update_interval = None
+            return _empty_profile_data()
+
+        if not self._profiles_supported:
+            return _empty_profile_data()
+
+        if self._avm_wrapper.mesh_role is MeshRoles.SLAVE:
+            return _empty_profile_data()
+
+        if self._auth_failed:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="profile_auth_failed",
+                translation_placeholders={"host": self._avm_wrapper.host},
+            )
+
+        async with self._op_lock:
+            try:
+                profile_data = await self._client.async_load_device_profiles()
+            except FritzProfileUnsupportedError as ex:
+                LOGGER.debug(
+                    "Access profiles REST API is not supported by %s: %s",
+                    self._avm_wrapper.host,
+                    ex,
+                )
+                self._profiles_supported = False
+                self.update_interval = None
+                return _empty_profile_data()
+            except PermissionError as ex:
+                self._auth_failed = True
+                self.update_interval = None
+                self._create_auth_issue()
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="profile_auth_failed",
+                    translation_placeholders={"host": self._avm_wrapper.host},
+                ) from ex
+            except (
+                FritzProfileBlockedError,
+                aiohttp.ClientError,
+                TimeoutError,
+                OSError,
+                TypeError,
+                ValueError,
+                ParseError,
+            ) as ex:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="profile_update_failed",
+                    translation_placeholders={"error": str(ex)},
+                ) from ex
+
+            self._delete_auth_issue()
+            return {
+                "profiles": profile_data["profiles"],
+                "mac_to_profile": {
+                    dr.format_mac(mac): uid
+                    for mac, uid in profile_data["mac_to_profile"].items()
+                },
+                "mac_to_landevice": {
+                    dr.format_mac(mac): uid
+                    for mac, uid in profile_data["mac_to_landevice"].items()
+                },
+                "guest_macs": {
+                    dr.format_mac(mac) for mac in profile_data["guest_macs"]
+                },
+            }
+
+    async def async_set_device_profile(
+        self, formatted_mac: str, landevice_uid: str, profile_id: str
+    ) -> None:
+        """Set device access profile via REST API and update local state."""
+        async with self._op_lock:
+            try:
+                await self._client.async_set_device_profile(landevice_uid, profile_id)
+            except PermissionError as ex:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="error_set_device_profile_auth",
+                ) from ex
+            except (
+                FritzProfileBlockedError,
+                aiohttp.ClientError,
+                TimeoutError,
+                OSError,
+                TypeError,
+                ValueError,
+                ParseError,
+            ) as ex:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="error_set_device_profile",
+                ) from ex
+
+            updated_profiles = dict(self.data["mac_to_profile"])
+            updated_profiles[formatted_mac] = profile_id
+            self.async_set_updated_data(
+                {
+                    **self.data,
+                    "mac_to_profile": updated_profiles,
+                }
+            )
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Stop polling, drain pending operations, delete issue, and log out SID."""
+        await super().async_shutdown()
+        async with self._op_lock:
+            self._delete_auth_issue()
+            await self._client.async_close()
 
 
 class FritzConnectionCached(FritzConnection):  # type: ignore[misc]
@@ -190,16 +390,52 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._port_mapping_indexes: set[int] = set()
         self._mesh_topology_raw: JsonObjectType | None = None
         self._hosts_attributes_raw: JsonArrayType | None = None
+        self._profile_coordinator: FritzProfileCoordinator | None = None
+        self._guest_wlan_macs: set[str] = set()
+
+    async def _async_resolve_https_port(self) -> int:
+        """Resolve the FRITZ!Box HTTPS web UI port via TR-064."""
+        if "X_AVM-DE_RemoteAccess1" in self.connection.services:
+            try:
+                remote_info = await self.hass.async_add_executor_job(
+                    partial(
+                        self.connection.call_action,
+                        "X_AVM-DE_RemoteAccess:1",
+                        "GetInfo",
+                    )
+                )
+                if remote_port := int(remote_info.get("NewPort") or 0):
+                    return remote_port
+            except (*FRITZ_EXCEPTIONS, RequestException, ValueError, TypeError):
+                LOGGER.debug("Using default HTTPS port 443 for profile REST API")
+        return 443
 
     async def async_setup(self, options: Mapping[str, Any] | None = None) -> None:
         """Wrap up FritzboxTools class setup."""
         self._options = options
         await self.hass.async_add_executor_job(self.setup)
 
+        https_port = await self._async_resolve_https_port()
+        profile_client = FritzProfileClient(
+            host=self.host,
+            port=https_port,
+            username=self.username,
+            password=self.password,
+            session=async_get_clientsession(self.hass, verify_ssl=False),
+            ssl_context=False,
+        )
+        self._profile_coordinator = FritzProfileCoordinator(
+            hass=self.hass,
+            config_entry=self.config_entry,
+            avm_wrapper=self,
+            client=profile_client,
+        )
+
         fritz_data = self.hass.data[FRITZ_DATA_KEY]
         fritz_data.link_sensors[self.unique_id] = {}
         fritz_data.tracked[self.unique_id] = set()
         fritz_data.profile_switches[self.unique_id] = set()
+        fritz_data.profile_selects[self.unique_id] = set()
         fritz_data.wol_buttons[self.unique_id] = set()
 
         device_registry = dr.async_get(self.hass)
@@ -531,6 +767,63 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         return self._devices
 
     @property
+    def profile_coordinator(self) -> FritzProfileCoordinator | None:
+        """Return the optional REST access profile coordinator."""
+        return self._profile_coordinator
+
+    @property
+    def profiles(self) -> dict[str, str]:
+        """Return profile UID to name mapping."""
+        if self._profile_coordinator is None:
+            return {}
+        return self._profile_coordinator.data["profiles"]
+
+    @property
+    def device_profiles(self) -> dict[str, str]:
+        """Return MAC to profile UID mapping."""
+        if self._profile_coordinator is None:
+            return {}
+        return self._profile_coordinator.data["mac_to_profile"]
+
+    @property
+    def device_landevice(self) -> dict[str, str]:
+        """Return MAC to landeviceUID mapping."""
+        if self._profile_coordinator is None:
+            return {}
+        return self._profile_coordinator.data["mac_to_landevice"]
+
+    @property
+    def guest_wlan_macs(self) -> set[str]:
+        """Return MAC addresses of devices on guest network."""
+        rest_guests = (
+            self._profile_coordinator.data["guest_macs"]
+            if self._profile_coordinator is not None
+            else set()
+        )
+        return self._guest_wlan_macs | rest_guests
+
+    def get_device_profile_name(self, mac: str) -> str | None:
+        """Return the effective profile name for a device MAC."""
+        formatted_mac = dr.format_mac(mac)
+        is_guest = formatted_mac in self.guest_wlan_macs
+        profile_id = self.device_profiles.get(formatted_mac)
+        if profile_id is None or (is_guest and profile_id == DEFAULT_PROFILE_UID):
+            if is_guest and self.profiles:
+                return self.profiles.get(
+                    GUEST_PROFILE_UID, DEFAULT_PROFILE_NAMES[GUEST_PROFILE_UID]
+                )
+            return None
+        return self.profiles.get(profile_id)
+
+    @property
+    def profiles_supported(self) -> bool:
+        """Return whether the FRITZ!Box supports the profile REST API."""
+        return (
+            self._profile_coordinator is not None
+            and self._profile_coordinator.profiles_supported
+        )
+
+    @property
     def signal_device_new(self) -> str:
         """Event specific per FRITZ!Box entry to signal new device."""
         return f"{DOMAIN}-device-new-{self._unique_id}"
@@ -590,6 +883,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             ) from ex
 
         hosts: dict[str, Device] = {}
+        self._guest_wlan_macs.clear()
         if hosts_attributes:
             for attributes in hosts_attributes:
                 if not attributes.get("MACAddress"):
@@ -602,6 +896,10 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                         wan_access_result = True
                     elif "denied" in wan_access:
                         wan_access_result = False
+
+                # Track devices on guest WLAN (auto-assigned "Gast" profile)
+                if attributes.get("X_AVM-DE_Guest"):
+                    self._guest_wlan_macs.add(dr.format_mac(attributes["MACAddress"]))
 
                 hosts[attributes["MACAddress"]] = Device(
                     name=attributes["HostName"],
@@ -931,6 +1229,13 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 continue
             LOGGER.debug("Removing orphan mac address %s from profile switches", mac)
             profile_switches.remove(mac)
+
+        profile_selects = fritz_data.profile_selects.get(self.unique_id, set())
+        for mac in profile_selects.copy():
+            if mac in device_hosts:
+                continue
+            LOGGER.debug("Removing orphan mac address %s from profile selects", mac)
+            profile_selects.remove(mac)
 
         wol_buttons = fritz_data.wol_buttons.get(self.unique_id, set())
         for mac in wol_buttons.copy():
