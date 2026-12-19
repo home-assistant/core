@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from chip.clusters.Objects import NullValue
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
@@ -815,3 +816,58 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("switch.aqara_led_strip_t2_music_sync")
     assert state
     assert state.state == "off"
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+@pytest.mark.parametrize(
+    ("entity_id", "attribute"),
+    [
+        pytest.param(
+            "switch.smsw6_top_left_power_lock",
+            custom_clusters.ZimiSwitchCluster.Attributes.PowerLockEnable,
+            id="power_lock",
+        ),
+        pytest.param(
+            "switch.smsw6_top_left_auto_off",
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffEnable,
+            id="auto_off",
+        ),
+    ],
+)
+async def test_zimi_switches(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    attribute: type[ClusterAttributeDescriptor],
+) -> None:
+    """Test switch entities on the Zimi Smarter Switch."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "off"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=attribute,
+        ),
+        value=True,
+    )
+
+    set_node_attribute(
+        matter_node, 1, attribute.cluster_id, attribute.attribute_id, True
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "on"
