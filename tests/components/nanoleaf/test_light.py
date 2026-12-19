@@ -140,7 +140,7 @@ async def _call(hass: HomeAssistant, service: str, **data: object) -> None:
 @pytest.mark.parametrize("error", NANOLEAF_ERRORS)
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(LightService.TURN_ON, "turn_on"), (LightService.TURN_OFF, "turn_off")],
+    [(LightService.TURN_ON, "set_state"), (LightService.TURN_OFF, "turn_off")],
 )
 async def test_service_maps_nanoleaf_errors(
     hass: HomeAssistant,
@@ -168,7 +168,7 @@ async def test_service_maps_nanoleaf_errors(
 @pytest.mark.parametrize("error", AUTH_ERRORS)
 @pytest.mark.parametrize(
     ("service", "method"),
-    [(LightService.TURN_ON, "turn_on"), (LightService.TURN_OFF, "turn_off")],
+    [(LightService.TURN_ON, "set_state"), (LightService.TURN_OFF, "turn_off")],
 )
 async def test_service_auth_error_starts_reauth(
     hass: HomeAssistant,
@@ -240,6 +240,105 @@ async def test_turn_on_known_effect(
     await _call(hass, LightService.TURN_ON, **{LightServiceArgument.EFFECT: "Sunset"})
 
     mock_nanoleaf.set_effect.assert_awaited_once_with("Sunset")
+
+
+@pytest.mark.parametrize(
+    ("data", "expected_state"),
+    [
+        pytest.param(
+            {},
+            {"on": True},
+            id="on",
+        ),
+        pytest.param(
+            {LightServiceArgument.BRIGHTNESS: 255},
+            {"on": True, "brightness": 100},
+            id="brightness",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.BRIGHTNESS: 51,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2700,
+            },
+            {"on": True, "brightness": 20, "color_temperature": 2700},
+            id="color_temp",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.BRIGHTNESS: 51,
+                LightServiceArgument.HS_COLOR: (240.5, 80.4),
+            },
+            {"on": True, "brightness": 20, "hue": 240, "saturation": 80},
+            id="hs_color",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.BRIGHTNESS: 51,
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2700,
+                LightServiceArgument.TRANSITION: 5,
+            },
+            {
+                "brightness": 20,
+                "brightness_transition": 5,
+                "color_temperature": 2700,
+            },
+            id="transition",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.COLOR_TEMP_KELVIN: 2700,
+                LightServiceArgument.TRANSITION: 5,
+            },
+            {
+                "brightness": 100,
+                "brightness_transition": 5,
+                "color_temperature": 2700,
+            },
+            id="transition_without_brightness",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.BRIGHTNESS: 51,
+                LightServiceArgument.TRANSITION: 0.5,
+            },
+            {"brightness": 20, "brightness_transition": 0},
+            id="short_transition",
+        ),
+        pytest.param(
+            {
+                LightServiceArgument.EFFECT: "Sunset",
+                LightServiceArgument.BRIGHTNESS: 51,
+            },
+            {"on": True, "brightness": 20},
+            id="effect",
+        ),
+    ],
+)
+async def test_turn_on_sends_one_state_request(
+    hass: HomeAssistant,
+    mock_nanoleaf: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    data: dict[str, object],
+    expected_state: dict[str, object],
+) -> None:
+    """Test turning on sends power, brightness and color in one request."""
+    await setup_integration(hass, mock_config_entry)
+
+    await _call(hass, LightService.TURN_ON, **data)
+
+    mock_nanoleaf.set_state.assert_awaited_once_with(
+        **{
+            "on": None,
+            "brightness": None,
+            "brightness_transition": None,
+            "color_temperature": None,
+            "hue": None,
+            "saturation": None,
+            **expected_state,
+        }
+    )
+    mock_nanoleaf.turn_on.assert_not_called()
+    mock_nanoleaf.set_brightness.assert_not_called()
 
 
 EMERSION_MODES = ["1D", "2D", "3D", "4D"]
