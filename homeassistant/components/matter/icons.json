@@ -261,6 +261,9 @@
       "evse_charging_switch": {
         "default": "mdi:ev-station"
       },
+      "evse_discharging_switch": {
+        "default": "mdi:home-lightning-bolt"
+      },
       "music_sync": {
         "default": "mdi:music",
         "state": {
