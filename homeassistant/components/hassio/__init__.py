@@ -131,6 +131,7 @@ __all__ = [
     "HassioNotReadyError",
     "SupervisorError",
     "YellowOptions",
+    "async_check_core_updates",
     "async_update_diagnostics",
     "get_addons_info",
     "get_addons_list",
@@ -168,6 +169,17 @@ DEPRECATION_URL = (
     "https://www.home-assistant.io/blog/2025/05/22/"
     "deprecating-core-and-supervised-installation-methods-and-32-bit-systems/"
 )
+
+
+@callback
+def async_check_core_updates(hass: HomeAssistant) -> bool:
+    """Schedule an update check if Supervisor is ready."""
+    if (coordinator := hass.data.get(MAIN_COORDINATOR)) is None:
+        return False
+    coordinator.config_entry.async_create_background_task(
+        hass, coordinator.async_refresh(), "Check for Core updates"
+    )
+    return True
 
 
 def _is_32_bit() -> bool:
