@@ -111,8 +111,8 @@ async def test_alerts_fetch_failure_retries_setup(
     ("alert_changes", "raw_value"),
     [
         pytest.param(
-            {"type": TclAlertType.UNKNOWN, "type_raw": "Perturbation majeure inopinée"},
-            "Perturbation majeure inopinée",
+            {"type": TclAlertType.UNKNOWN, "type_raw": "Nouveau type de perturbation"},
+            "Nouveau type de perturbation",
             id="unknown_type",
         ),
         pytest.param(

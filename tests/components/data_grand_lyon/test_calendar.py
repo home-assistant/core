@@ -73,7 +73,7 @@ async def test_unknown_alert_type_shows_raw_name(
         replace(
             MOCK_TCL_ALERTS[0],
             type=TclAlertType.UNKNOWN,
-            type_raw="Perturbation majeure inopinée",
+            type_raw="Nouveau type de perturbation",
         )
     ]
     mock_line_config_entry.add_to_hass(hass)
@@ -82,7 +82,7 @@ async def test_unknown_alert_type_shows_raw_name(
 
     state = hass.states.get(ENTITY_ID)
     assert state is not None
-    assert "Type: Perturbation majeure inopinée" in state.attributes["description"]
+    assert "Type: Nouveau type de perturbation" in state.attributes["description"]
 
 
 async def test_state_off_without_alert(
