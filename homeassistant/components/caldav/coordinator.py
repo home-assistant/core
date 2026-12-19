@@ -218,8 +218,7 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         """Refresh the search window only when the collection or time requires it."""
         self.always_update = True
         token = None
-        now = dt_util.now()
-        window = (now.date(), now.utcoffset())
+        changed = True
         if self._check_sync:
             try:
                 changed, token = await self.hass.async_add_executor_job(
@@ -228,7 +227,6 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
             except RateLimitError:
                 raise
             except FETCH_ERRORS as err:
-                changed = True
                 if isinstance(err, DAVError) and (
                     err.status in (405, 501)
                     or dav.SupportedReport.tag in err.preconditions
@@ -236,18 +234,22 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
                     self._check_sync = False
             else:
                 self._check_sync = bool(token)
-            if (
-                not changed
-                and monotonic() < self._refresh_at
-                and self.last_update_success
-                and self._window == window
-                and (
-                    self.data is None
-                    or self.data.end_datetime_local.timestamp() > now.timestamp()
-                )
-            ):
-                self.always_update = False
-                return self.data
+
+        now = dt_util.now()
+        window = (now.date(), now.utcoffset())
+        if (
+            not changed
+            and monotonic() < self._refresh_at
+            and self.last_update_success
+            and self._window == window
+            and (
+                self.data is None
+                or self.data.end_datetime_local.timestamp() > now.timestamp()
+            )
+        ):
+            self.always_update = False
+            return self.data
+
         start_of_today = dt_util.start_of_local_day(now.date())
         start_of_tomorrow = start_of_today + timedelta(days=self.days)
 

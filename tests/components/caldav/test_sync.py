@@ -191,12 +191,13 @@ async def test_event_transitions(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     calendars: list[Mock],
+    requests_mock: Mocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A quiet collection must still advance to the following event."""
+    """Advance even when the first event ends during an unchanged sync report."""
     calendars[0].search.return_value = [
-        _event("first", "05T121500", "05T123000"),
-        _event("second", "05T123000", "05T130000"),
+        _event("first", "05T121500", "05T123001"),
+        _event("second", "05T123001", "05T130000"),
     ]
     config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
@@ -204,6 +205,16 @@ async def test_event_transitions(
     await _tick(hass, freezer)
     assert hass.states.get(ENTITY_ID).state == STATE_ON
     assert calendars[0].search.call_count == 1
+
+    def slow_report(request: object, context: object) -> str:
+        freezer.tick(timedelta(seconds=1))
+        return (
+            f'<multistatus xmlns="DAV:"><sync-token>{TOKEN}</sync-token></multistatus>'
+        )
+
+    requests_mock.register_uri(
+        "REPORT", URL, status_code=207, headers=HEADERS, text=slow_report
+    )
     await _tick(hass, freezer)
     assert hass.states.get(ENTITY_ID).attributes["message"] == "second"
     assert hass.states.get(ENTITY_ID).state == STATE_ON
