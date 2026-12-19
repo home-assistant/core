@@ -20,7 +20,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -218,6 +218,52 @@ async def test_smart_home_mode_pending(
     }
     await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "home"
+
+
+async def test_smart_home_mode_confirmed(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    setup_platform: None,
+) -> None:
+    """Test that the reported mode is shown again once the API confirms a change."""
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: SMART_HOME_MODE_ENTITY_ID,
+            SelectServiceArgument.OPTION: "away",
+        },
+        blocking=True,
+    )
+    mock_myuplink_client.async_get_smart_home_mode.return_value = {
+        "smartHomeMode": "Away"
+    }
+    await _async_next_update(hass, freezer)
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "away"
+
+    # Well within the 30 minutes, a later report is shown as it is.
+    mock_myuplink_client.async_get_smart_home_mode.return_value = {
+        "smartHomeMode": "Vacation"
+    }
+    await _async_next_update(hass, freezer)
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "vacation"
+
+
+async def test_smart_home_mode_read_fails(
+    hass: HomeAssistant,
+    mock_myuplink_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+    setup_platform: None,
+) -> None:
+    """Test that the select is unavailable while its mode can't be read."""
+    mock_myuplink_client.async_get_smart_home_mode.side_effect = ClientError
+    await _async_next_update(hass, freezer)
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_myuplink_client.async_get_smart_home_mode.side_effect = None
+    await _async_next_update(hass, freezer)
+    assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
 
 
 async def test_smart_home_mode_set_error(

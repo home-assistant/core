@@ -49,9 +49,7 @@ async def async_setup_entry(
 
     async_add_device_entities(config_entry, async_add_entities, _entities_for_devices)
 
-    # System bound smart home mode select, for systems that report a mode. It
-    # has its own listener rather than going through the new-device check, so a
-    # mode that couldn't be read at setup still gets its select once it can.
+    # Own listener, so a mode that couldn't be read at setup gets its select later.
     known_systems: set[str] = set()
 
     @callback
@@ -170,6 +168,15 @@ class MyUplinkSmartHomeModeSelect(MyUplinkSystemEntity, SelectEntity):
             unique_id_suffix=unique_id_suffix,
         )
         self._pending: tuple[str, datetime] | None = None
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the smart home mode could be read."""
+        return (
+            super().available
+            and self.coordinator.data.smart_home_modes.get(self.system_id) is not None
+        )
 
     @property
     @override

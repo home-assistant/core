@@ -15,8 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
-# Seconds allowed for reading one system's smart home mode.
-SMART_HOME_MODE_TIMEOUT = 10
+SMART_HOME_MODE_TIMEOUT = 10  # seconds
 
 
 @dataclass
@@ -75,10 +74,7 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
 
                 points[device_id] = point_info
 
-        # Smart home mode is per system and optional. It is read outside the
-        # timeout above, each read with its own, so a system that doesn't
-        # support it, a failed request or a slow one leaves that mode unknown
-        # instead of failing the whole update.
+        # Optional per system: a failed or slow read mustn't fail the update.
         smart_home_modes: dict[str, str | None] = {}
         for system in systems:
             try:
