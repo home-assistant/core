@@ -16,10 +16,12 @@ from evohomeasync2.const import (
 )
 
 from homeassistant.core import callback
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import NEXT_SP_FROM, THIS_SP_FROM
+from .const import DOMAIN, MANUFACTURER, NEXT_SP_FROM, THIS_SP_FROM
 from .coordinator import EvoLocationCoordinator
+from .helpers import as_camel_case
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,8 +58,42 @@ def unique_zone_id(evo_device: evo.Zone) -> str:
     return evo_device.id
 
 
+def evo_device_info(
+    coordinator: EvoLocationCoordinator,
+    evo_device: evo.ControlSystem | evo.HotWater | evo.Zone,
+) -> DeviceInfo:
+    """Return the device info of a controller (TCS), or of one of its children.
+
+    The coordinator registers the controller's device, and its zones and DHW are
+    children of it, as in the TCC model.
+    """
+
+    if isinstance(evo_device, evo.ControlSystem):
+        return DeviceInfo(identifiers={(DOMAIN, evo_device.id)})
+
+    if isinstance(evo_device, evo.Zone):
+        return DeviceInfo(
+            identifiers={(DOMAIN, unique_zone_id(evo_device))},
+            manufacturer=MANUFACTURER,
+            model=as_camel_case(evo_device.model),
+            name=evo_device.name,
+            via_device_id=coordinator.device_id,
+        )
+
+    return DeviceInfo(
+        identifiers={(DOMAIN, evo_device.id)},
+        manufacturer=MANUFACTURER,
+        model=evo_device.type,
+        name=evo_device.name,
+        via_device_id=coordinator.device_id,
+    )
+
+
 class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
     """Base for Evohome's Climate & WaterHeater entities."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
 
     _evo_device: evo.ControlSystem | evo.HotWater | evo.Zone
     _evo_id_attr: str
@@ -72,6 +108,7 @@ class EvoEntity(CoordinatorEntity[EvoLocationCoordinator]):
         super().__init__(coordinator, context=evo_device.id)
         self._evo_device = evo_device
 
+        self._attr_device_info = evo_device_info(coordinator, evo_device)
         self._device_state_attrs: dict[str, Any] = {}
 
     @property

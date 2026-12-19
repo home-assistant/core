@@ -26,8 +26,9 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import PRECISION_TENTHS, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -190,11 +191,15 @@ class EvoZone(EvoChild, EvoClimateEntity):
             self._evo_device.set_temperature(temperature, until=until)
         )
 
-    @property
+    @callback
     @override
-    def name(self) -> str:
-        """Return the name of the evohome entity."""
-        return self._evo_device.name  # zones can be renamed
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator, including a zone's rename."""
+        if (device := self.device_entry) and device.name != self._evo_device.name:
+            dr.async_get(self.hass).async_update_device(
+                device.id, name=self._evo_device.name
+            )
+        super()._handle_coordinator_update()
 
     @property
     @override
@@ -330,7 +335,6 @@ class EvoController(EvoClimateEntity):
         super().__init__(coordinator, evo_device)
 
         self._attr_unique_id = evo_device.id
-        self._attr_name = evo_device.location.name
 
         self._attr_preset_modes = [
             TCS_PRESET_TO_HA[mode]
