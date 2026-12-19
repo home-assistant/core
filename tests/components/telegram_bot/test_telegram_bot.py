@@ -50,7 +50,6 @@ from telegram.error import (
 from homeassistant.components.telegram_bot import bot as telegram_bot
 from homeassistant.components.telegram_bot.bot import (
     ALLOWED_UPDATES,
-    GuardedBot,
     _read_file_as_bytesio,
 )
 from homeassistant.components.telegram_bot.const import (
@@ -1073,14 +1072,39 @@ async def test_polling_invalid_token_starts_reauth(
     assert "Traceback" not in caplog.text
 
 
-async def test_guarded_bot_raises_invalid_token_without_callback() -> None:
-    """Test the bot raises an invalid token when no callback is set."""
-    bot = GuardedBot(token="123:abc")
-    with (
-        patch("telegram.Bot.get_updates", side_effect=InvalidToken("Unauthorized")),
-        pytest.raises(InvalidToken),
-    ):
-        await bot.get_updates()
+@pytest.mark.usefixtures("mock_external_calls")
+async def test_polling_invalid_token_found_on_stop(
+    hass: HomeAssistant,
+    mock_polling_config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an invalid token found by the last call on stop does not block unload."""
+    calls = 0
+
+    async def get_updates(*args: Any, **kwargs: Any) -> tuple[Update, ...]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # The long poll is still open when polling stops.
+            await asyncio.Event().wait()
+        raise InvalidToken("Unauthorized")
+
+    with patch("telegram.Bot.get_updates", side_effect=get_updates):
+        mock_polling_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_polling_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert mock_polling_config_entry.state is ConfigEntryState.LOADED
+
+        assert await hass.config_entries.async_unload(
+            mock_polling_config_entry.entry_id
+        )
+        await hass.async_block_till_done()
+
+    assert mock_polling_config_entry.state is ConfigEntryState.NOT_LOADED
+    assert calls == 2
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert "Traceback" not in caplog.text
 
 
 async def test_webhook_endpoint_unauthorized_update_doesnt_generate_telegram_text_event(

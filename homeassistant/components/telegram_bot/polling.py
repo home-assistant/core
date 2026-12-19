@@ -106,6 +106,7 @@ class PollBot(BaseTelegramBot):
 
     async def stop_polling(self) -> None:
         """Stop the polling task."""
+        self.bot.set_polling_stopping()
         if self.application.updater:
             await self.application.updater.stop()
         await self.application.stop()

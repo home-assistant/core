@@ -1150,11 +1150,16 @@ class GuardedBot(Bot):
     """
 
     _invalid_token_callback: Callable[[], None] | None = None
+    _polling_stopping = False
     _token_invalid = False
 
     def set_invalid_token_callback(self, callback: Callable[[], None]) -> None:
         """Set the callback to call when polling finds an invalid token."""
         self._invalid_token_callback = callback
+
+    def set_polling_stopping(self) -> None:
+        """Mark that polling stops, so that no call waits to be cancelled."""
+        self._polling_stopping = True
 
     @override
     async def get_updates(
@@ -1177,6 +1182,9 @@ class GuardedBot(Bot):
             if self._invalid_token_callback is None:
                 raise
             self._token_invalid = True
+            if self._polling_stopping:
+                # Nothing cancels the last call that polling makes on stop.
+                return ()
             self._invalid_token_callback()
         # Wait until polling stops and cancels this call.
         never_done: asyncio.Future[tuple[Update, ...]] = (
