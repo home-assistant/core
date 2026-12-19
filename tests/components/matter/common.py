@@ -29,6 +29,7 @@ FIXTURES = [
     "aqara_motion_p2",
     "aqara_multi_state_p100",
     "aqara_presence_fp300",
+    "aqara_presence_fp400",
     "aqara_sensor_w100",
     "aqara_shutter_switch_h2",
     "aqara_thermostat_hub_w200",
@@ -153,6 +154,8 @@ FIXTURES = [
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
 
 

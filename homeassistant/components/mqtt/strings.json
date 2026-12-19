@@ -310,7 +310,7 @@
               "name": "Other settings"
             }
           },
-          "title": "Configure MQTT device \"{mqtt_device}\""
+          "title": "[%key:component::mqtt::config_subentries::device::step::entity::title%]"
         },
         "export": {
           "description": "An export allows you to migrate the MQTT device configuration to YAML-based configuration or MQTT discovery. The configuration export can also be helpful for troubleshooting.",
@@ -885,8 +885,8 @@
             "lock_payload_settings": {
               "data": {
                 "payload_lock": "Payload \"lock\"",
-                "payload_open": "Payload \"open\"",
-                "payload_reset": "Payload \"reset\"",
+                "payload_open": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::payload_open%]",
+                "payload_reset": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::data::payload_reset%]",
                 "payload_unlock": "Payload \"unlock\"",
                 "state_jammed": "State \"jammed\"",
                 "state_locked": "State \"locked\"",
@@ -932,7 +932,7 @@
             },
             "siren_other_settings": {
               "data": {
-                "command_off_template": "Command \"off\" template"
+                "command_off_template": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::data::command_off_template%]"
               },
               "data_description": {
                 "command_off_template": "The [template]({command_templating_url}) for \"off\" state changes. By default the \"[Command template]({url}#command_template)\" will be used. [Learn more.]({url}#command_off_template)"
@@ -1016,22 +1016,22 @@
             },
             "valve_payload_settings": {
               "data": {
-                "payload_close": "Payload \"close\"",
-                "payload_open": "Payload \"open\"",
-                "payload_stop": "Payload \"stop\"",
-                "state_closed": "State \"closed\"",
-                "state_closing": "State \"closing\"",
-                "state_open": "State \"open\"",
-                "state_opening": "State \"opening\""
+                "payload_close": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::payload_close%]",
+                "payload_open": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::payload_open%]",
+                "payload_stop": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::payload_stop%]",
+                "state_closed": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::state_closed%]",
+                "state_closing": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::state_closing%]",
+                "state_open": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::state_open%]",
+                "state_opening": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data::state_opening%]"
               },
               "data_description": {
-                "payload_close": "The payload sent when a \"close\" command is issued.",
-                "payload_open": "The payload sent when an \"open\" command is issued.",
+                "payload_close": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::payload_close%]",
+                "payload_open": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::payload_open%]",
                 "payload_stop": "The payload sent when a \"stop\" command is issued. Set this payload only if your valve supports the \"stop\" action.",
-                "state_closed": "The payload received at the state topic that represents the \"closed\" state.",
-                "state_closing": "The payload received at the state topic that represents the \"closing\" state.",
-                "state_open": "The payload received at the state topic that represents the \"open\" state.",
-                "state_opening": "The payload received at the state topic that represents the \"opening\" state."
+                "state_closed": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::state_closed%]",
+                "state_closing": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::state_closing%]",
+                "state_open": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::state_open%]",
+                "state_opening": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::cover_payload_settings::data_description::state_opening%]"
               },
               "name": "Valve payload settings"
             },
@@ -1048,10 +1048,10 @@
                 "power_command_template": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::climate_power_settings::data_description::power_command_template%]",
                 "power_command_topic": "The MQTT topic to publish commands to change the water heater power state. Sends the payload configured with payload \"on\" or payload \"off\". [Learn more.]({url}#power_command_topic)"
               },
-              "name": "Power settings"
+              "name": "[%key:component::mqtt::config_subentries::device::step::mqtt_platform_config::sections::climate_power_settings::name%]"
             }
           },
-          "title": "Configure MQTT device \"{mqtt_device}\""
+          "title": "[%key:component::mqtt::config_subentries::device::step::entity::title%]"
         },
         "summary_menu": {
           "description": "Entities set up:\n{mqtt_items}\n\nDecide what to do next:",
@@ -1068,7 +1068,7 @@
         },
         "update_entity": {
           "data": {
-            "component": "Entity"
+            "component": "[%key:component::mqtt::config_subentries::device::step::delete_entity::data::component%]"
           },
           "data_description": {
             "component": "Select the entity you want to update."

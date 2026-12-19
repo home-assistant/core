@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from aiobambulab import BambuLabClient, PrinterFeature, PrinterState
+from aiobambulab import Ams, AmsFeature, BambuLabClient, PrinterFeature, PrinterState
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -13,10 +13,12 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BambuLabConfigEntry
-from .entity import BambuLabEntity
+from .const import DOMAIN
+from .entity import BambuLabAmsEntity, BambuLabEntity
 
 # The printer pushes its state, there is nothing to limit.
 PARALLEL_UPDATES = 0
@@ -57,11 +59,21 @@ async def async_setup_entry(
     """Set up the binary sensors of a Bambu Lab printer."""
     client = entry.runtime_data
 
-    async_add_entities(
+    printer_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, client.serial), config_entry_id=entry.entry_id
+    )
+
+    entities: list[BinarySensorEntity] = [
         BambuLabBinarySensor(client, description)
         for description in BINARY_SENSORS
         if description.feature in client.features
+    ]
+    entities += (
+        BambuLabAmsDryingBinarySensor(client, printer_device_id, ams)
+        for ams in client.state.ams.values()
+        if AmsFeature.DRYING in client.ams_features(ams.id)
     )
+    async_add_entities(entities)
 
 
 class BambuLabBinarySensor(BambuLabEntity, BinarySensorEntity):
@@ -84,3 +96,23 @@ class BambuLabBinarySensor(BambuLabEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         """Return whether the binary sensor is on."""
         return self.entity_description.is_on_fn(self._client.state)
+
+
+class BambuLabAmsDryingBinarySensor(BambuLabAmsEntity, BinarySensorEntity):
+    """Whether an AMS dries its filament."""
+
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_translation_key = "drying"
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(client, printer_device_id, ams)
+        self._attr_unique_id = f"{self._ams_key}_drying"
+
+    @override
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the AMS dries its filament."""
+        return self._ams.drying
