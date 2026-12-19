@@ -451,40 +451,27 @@ async def test_event_listener_error(
 
 
 @pytest.mark.parametrize(
-    ("exception", "expected_state"),
+    "exception",
     [
         pytest.param(
             HomeConnectApiError(
                 "unknown", "Unknown HTTP error (Status code: 503): envoy overloaded"
             ),
-            ConfigEntryState.SETUP_RETRY,
             id="unknown_api_error",
         ),
         pytest.param(
             InternalServerError("error.key", "error description"),
-            ConfigEntryState.SETUP_RETRY,
             id="internal_server_error",
         ),
         pytest.param(
             TooManyRequestsError("error.key", "error description"),
-            ConfigEntryState.SETUP_RETRY,
             id="too_many_requests",
         ),
         pytest.param(
             HomeConnectRequestError("error description"),
-            ConfigEntryState.SETUP_RETRY,
             id="request_error",
         ),
-        pytest.param(
-            TimeoutError(),
-            ConfigEntryState.SETUP_RETRY,
-            id="timeout",
-        ),
-        pytest.param(
-            UnauthorizedError("error.key", "error description"),
-            ConfigEntryState.SETUP_ERROR,
-            id="unauthorized",
-        ),
+        pytest.param(TimeoutError(), id="timeout"),
     ],
 )
 async def test_event_stream_connection_error(
@@ -494,9 +481,8 @@ async def test_event_stream_connection_error(
     integration_setup: Callable[[MagicMock], Awaitable[bool]],
     platforms: list[Platform],
     exception: Exception,
-    expected_state: ConfigEntryState,
 ) -> None:
-    """Test the config entry setup fails if the event stream can't connect."""
+    """Test the config entry setup retries if the event stream can't connect."""
     working_stream = client.stream_all_events
     client.stream_all_events = MagicMock(side_effect=exception)
     stop_listeners = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
@@ -508,7 +494,7 @@ async def test_event_stream_connection_error(
         assert not await integration_setup(client)
         await hass.async_block_till_done()
 
-        assert config_entry.state is expected_state
+        assert config_entry.state is ConfigEntryState.SETUP_RETRY
         client.stream_all_events.assert_called_once()
         mock_schedule_reload.assert_not_called()
         assert not config_entry._background_tasks
@@ -518,13 +504,6 @@ async def test_event_stream_connection_error(
             hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
             == stop_listeners
         )
-
-    if expected_state is ConfigEntryState.SETUP_ERROR:
-        assert any(
-            flow["context"]["source"] == SOURCE_REAUTH
-            for flow in hass.config_entries.flow.async_progress()
-        )
-        return
 
     # The next setup attempt works when the event stream connects again
     client.stream_all_events = MagicMock(side_effect=working_stream)
@@ -540,6 +519,41 @@ async def test_event_stream_connection_error(
 
     assert config_entry.state is ConfigEntryState.LOADED
     client.stream_all_events.assert_called_once()
+
+
+async def test_event_stream_connection_auth_error(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: MockConfigEntry,
+    integration_setup: Callable[[MagicMock], Awaitable[bool]],
+) -> None:
+    """Test the config entry setup starts reauth if the event stream is unauthorized."""
+    client.stream_all_events = MagicMock(
+        side_effect=UnauthorizedError("error.key", "error description")
+    )
+    stop_listeners = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+
+    with patch.object(
+        ConfigEntries,
+        "async_schedule_reload",
+    ) as mock_schedule_reload:
+        assert not await integration_setup(client)
+        await hass.async_block_till_done()
+
+        assert config_entry.state is ConfigEntryState.SETUP_ERROR
+        client.stream_all_events.assert_called_once()
+        mock_schedule_reload.assert_not_called()
+        assert not config_entry._background_tasks
+        assert not hass.states.async_all()
+        # The appliance coordinators are shut down
+        assert (
+            hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STOP, 0)
+            == stop_listeners
+        )
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
 
 
 @pytest.mark.parametrize(
