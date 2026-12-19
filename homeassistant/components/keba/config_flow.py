@@ -49,20 +49,17 @@ OPTIONS_SCHEMA = probatio.Schema(
     {
         probatio.Required(CONF_RFID): selector.TextSelector(),
         probatio.Required(CONF_FS): selector.BooleanSelector(),
-        probatio.Required(CONF_FS_TIMEOUT): probatio.All(
-            selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=10,
-                    max=600,
-                    step=1,
-                    mode=selector.NumberSelectorMode.BOX,
-                    unit_of_measurement=UnitOfTime.SECONDS,
-                )
-            ),
-            probatio.Coerce(int),
+        # The two numbers are not coerced to int here: 0.5 A would become 0,
+        # which stops charging. The step refuses a fraction.
+        probatio.Required(CONF_FS_TIMEOUT): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=10,
+                max=600,
+                step=1,
+                mode=selector.NumberSelectorMode.BOX,
+                unit_of_measurement=UnitOfTime.SECONDS,
+            )
         ),
-        # Not coerced to int here: 0.5 A would become 0, which stops charging.
-        # The step refuses a fraction.
         probatio.Required(CONF_FS_FALLBACK): selector.NumberSelector(
             selector.NumberSelectorConfig(
                 min=0,
@@ -172,6 +169,9 @@ class KebaOptionsFlow(OptionsFlowWithReload):
                 char not in string.hexdigits for char in rfid
             ):
                 errors[CONF_RFID] = "invalid_rfid"
+            timeout: float = user_input[CONF_FS_TIMEOUT]
+            if timeout % 1:
+                errors[CONF_FS_TIMEOUT] = "invalid_timeout"
             fallback: float = user_input[CONF_FS_FALLBACK]
             if 0 < fallback < 6 or fallback % 1:
                 errors[CONF_FS_FALLBACK] = "invalid_fallback"
@@ -180,6 +180,7 @@ class KebaOptionsFlow(OptionsFlowWithReload):
                     data={
                         **user_input,
                         CONF_RFID: rfid,
+                        CONF_FS_TIMEOUT: int(timeout),
                         CONF_FS_FALLBACK: int(fallback),
                     }
                 )

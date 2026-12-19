@@ -286,6 +286,7 @@ async def test_options_flow_shows_imported_options(
         ({"failsafe_fallback": 0.5}, {"failsafe_fallback": "invalid_fallback"}),
         ({"failsafe_fallback": 6.5}, {"failsafe_fallback": "invalid_fallback"}),
         ({"failsafe_fallback": 5}, {"failsafe_fallback": "invalid_fallback"}),
+        ({"failsafe_timeout": 30.5}, {"failsafe_timeout": "invalid_timeout"}),
         (
             {"rfid": "xyz", "failsafe_fallback": 5},
             {"rfid": "invalid_rfid", "failsafe_fallback": "invalid_fallback"},

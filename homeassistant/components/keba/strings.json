@@ -41,7 +41,8 @@
   "options": {
     "error": {
       "invalid_fallback": "The fallback current must be 0, or a whole number between 6 and 63 A.",
-      "invalid_rfid": "The RFID tag must be 1 to 16 hexadecimal characters."
+      "invalid_rfid": "The RFID tag must be 1 to 16 hexadecimal characters.",
+      "invalid_timeout": "The failsafe timeout must be a whole number of seconds."
     },
     "step": {
       "init": {
