@@ -226,14 +226,14 @@
       "name": "Restore"
     },
     "set_sleep_timer": {
-      "description": "Sets a Sonos timer.",
+      "description": "Sets a sleep timer that gradually fades out a Sonos speaker.",
       "fields": {
         "sleep_time": {
           "description": "Number of seconds to set the timer.",
-          "name": "Sleep Time"
+          "name": "Sleep time"
         }
       },
-      "name": "Set timer"
+      "name": "Set sleep timer"
     },
     "snapshot": {
       "description": "Takes a snapshot of a media player.",
