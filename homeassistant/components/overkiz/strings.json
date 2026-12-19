@@ -252,7 +252,7 @@
   },
   "exceptions": {
     "time_program_not_reported": {
-      "message": "The device has not reported all days of time program {program}. Set all days or try again later."
+      "message": "The device has not reported all days of time program {program}. Set all days to change it."
     },
     "time_program_period_end_before_start": {
       "message": "A period on {day} ends before or when it starts."

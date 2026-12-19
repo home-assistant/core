@@ -25,6 +25,9 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.overkiz.climate.atlantic_pass_apc_zone_control import (
+    TIME_PROGRAM_REPORT_TIMEOUT,
+)
 from homeassistant.components.overkiz.const import (
     DOMAIN,
     TIME_PROGRAM_DAYS,
@@ -1744,16 +1747,19 @@ async def test_set_time_program_after_failed_change(
     setup_overkiz_integration: SetupOverkizIntegration,
     mock_client: MockOverkizClient,
 ) -> None:
-    """Test a change that is never reported does not block the program for good."""
+    """Test a failed change does not hold back the next change of the program."""
     await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
-    monday = {
+    tuesday = {
         TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
         OverkizServiceArgument.PROGRAM: 3,
-        OverkizServiceArgument.SCHEDULE: {"monday": []},
+        OverkizServiceArgument.SCHEDULE: {"tuesday": []},
     }
 
     await hass.services.async_call(
-        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {**tuesday, OverkizServiceArgument.SCHEDULE: {"monday": []}},
+        blocking=True,
     )
     await async_deliver_events(
         hass,
@@ -1767,16 +1773,82 @@ async def test_set_time_program_after_failed_change(
             )
         ],
     )
+    mock_client.execute_action_group.reset_mock()
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+    )
+
+    # Nothing was changed on Monday, its reported periods are kept
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            (
+                "setTimeProgramById",
+                ["3", _time_program_3_state(without=("tuesday",))["value"]],
+            ),
+            ("refreshTimeProgramById", ["3"]),
+        ],
+    )
+
+
+async def test_set_time_program_after_change_that_is_not_reported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test days are not taken from a program whose last change was not reported."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    data = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.PROGRAM: 3,
+    }
+    monday = {**data, OverkizServiceArgument.SCHEDULE: {"monday": []}}
+    tuesday = {**data, OverkizServiceArgument.SCHEDULE: {"tuesday": []}}
+
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+    )
+
+    # The time to report the change starts when its execution ends
+    freezer.tick(TIME_PROGRAM_REPORT_TIMEOUT)
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.COMPLETED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    mock_client.execute_action_group.reset_mock()
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
-            DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
         )
     assert exc_info.value.translation_key == "time_program_update_in_progress"
 
-    freezer.tick(timedelta(seconds=90))
-    mock_client.execute_action_group.reset_mock()
+    # Without a report the periods of Monday are not known
+    freezer.tick(TIME_PROGRAM_REPORT_TIMEOUT)
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN, OverkizService.SET_TIME_PROGRAM, tuesday, blocking=True
+        )
+    assert exc_info.value.translation_key == "time_program_not_reported"
+    assert mock_client.execute_action_group.await_count == 0
+
     await hass.services.async_call(
-        DOMAIN, OverkizService.SET_TIME_PROGRAM, monday, blocking=True
+        DOMAIN,
+        OverkizService.SET_TIME_PROGRAM,
+        {
+            **data,
+            OverkizServiceArgument.SCHEDULE: {day: [] for day in TIME_PROGRAM_DAYS},
+        },
+        blocking=True,
     )
     assert mock_client.execute_action_group.await_count == 1
 
