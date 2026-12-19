@@ -1,6 +1,7 @@
 """Test HTML5 notify platform."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Awaitable, Callable, Generator
 from http import HTTPStatus
 import json
 from typing import Any
@@ -9,6 +10,7 @@ import warnings
 
 from aiohttp import ClientError
 from aiohttp.hdrs import AUTHORIZATION
+from aiohttp.test_utils import TestClient
 import jwt.warnings
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -17,7 +19,7 @@ from pywebpush import WebPushException
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.html5 import DOMAIN, notify as html5
-from homeassistant.components.html5.const import ATTR_TAG
+from homeassistant.components.html5.const import ATTR_TAG, DATA_REGISTRATIONS
 from homeassistant.components.html5.http import ATTR_ACTION
 from homeassistant.components.html5.notify import ATTR_DISMISS, DEFAULT_TTL
 from homeassistant.components.html5.services import HTML5Service, HTML5ServiceArgument
@@ -901,3 +903,248 @@ def test_add_jwt_no_insecure_key_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", jwt.warnings.InsecureKeyLengthWarning)
         html5.add_jwt(1234567890, "device", "tag", short_key)
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_new_registration_kept_when_other_channel_expires(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test an expired channel doesn't drop a registration made since setup."""
+    load_config.side_effect = lambda _: {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    resp = await client.post(
+        REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-laptop"})
+    )
+    assert resp.status == HTTPStatus.OK
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+
+    assert mock_save.mock_calls[-1][1][1] == {"my-laptop": SUBSCRIPTION_2}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_registering_again_after_channel_expired(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a browser can register again under its name after its channel expired."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+
+    client = await hass_client()
+    resp = await client.post(
+        REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-desktop"})
+    )
+    assert resp.status == HTTPStatus.OK
+    assert mock_save.mock_calls[-1][1][1] == {"my-desktop": SUBSCRIPTION_2}
+
+    webpush_async.side_effect = None
+    webpush_async.reset_mock()
+    await hass.services.async_call(
+        NOTIFY_DOMAIN,
+        NotifyService.SEND_MESSAGE,
+        {
+            TargetKey.ENTITY_ID: "notify.my_desktop",
+            NotifyServiceArgument.MESSAGE: "World",
+        },
+        blocking=True,
+    )
+    assert webpush_async.call_args[0][0] == SUBSCRIPTION_2["subscription"]
+
+
+async def _setup_and_expire_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    during_push: Callable[[TestClient], Awaitable[Any]],
+) -> None:
+    """Send a push that gets a 410 after `during_push` has run."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+
+    async def push(*args: Any, **kwargs: Any) -> None:
+        await during_push(client)
+        raise WebPushException("", response=Mock(status=HTTPStatus.GONE))
+
+    webpush_async.side_effect = push
+    with pytest.raises(HomeAssistantError) as e:
+        await hass.services.async_call(
+            NOTIFY_DOMAIN,
+            NotifyService.SEND_MESSAGE,
+            {
+                TargetKey.ENTITY_ID: "notify.my_desktop",
+                NotifyServiceArgument.MESSAGE: "World",
+            },
+            blocking=True,
+        )
+    assert e.value.translation_key == "channel_expired"
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_expired_channel_keeps_registration_replaced_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a 410 doesn't remove a registration made while the push was sent."""
+
+    async def register_again(client: TestClient) -> None:
+        await client.delete(
+            REGISTER_URL,
+            data=json.dumps({"subscription": SUBSCRIPTION_1["subscription"]}),
+        )
+        await client.post(
+            REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-desktop"})
+        )
+
+    await _setup_and_expire_during_push(
+        hass, hass_client, config_entry, webpush_async, load_config, register_again
+    )
+
+    assert hass.data[DATA_REGISTRATIONS] == {"my-desktop": SUBSCRIPTION_2}
+    assert mock_save.mock_calls[-1][1][1] == {"my-desktop": SUBSCRIPTION_2}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid", "mock_save")
+async def test_expired_channel_after_unregistering_during_push(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+) -> None:
+    """Test a 410 after the browser unregistered during the push is handled."""
+
+    async def unregister(client: TestClient) -> None:
+        await client.delete(
+            REGISTER_URL,
+            data=json.dumps({"subscription": SUBSCRIPTION_1["subscription"]}),
+        )
+
+    await _setup_and_expire_during_push(
+        hass, hass_client, config_entry, webpush_async, load_config, unregister
+    )
+
+    assert hass.data[DATA_REGISTRATIONS] == {}
+
+
+@pytest.mark.usefixtures("mock_jwt", "mock_uuid")
+async def test_registration_saves_are_serialized(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config_entry: MockConfigEntry,
+    webpush_async: AsyncMock,
+    load_config: MagicMock,
+    mock_save: MagicMock,
+) -> None:
+    """Test a slow save can't overwrite a newer one."""
+    load_config.return_value = {"my-desktop": SUBSCRIPTION_1}
+    await async_setup_component(hass, "http", {})
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_client()
+
+    # Like save_json, take the data when called and write it when done
+    release_first_save = asyncio.Event()
+    written: list[dict[str, Any]] = []
+    saves_started = 0
+    add_executor_job = hass.async_add_executor_job
+
+    def delayed_save(target: Any, *args: Any) -> Any:
+        if target is not mock_save:
+            return add_executor_job(target, *args)
+        nonlocal saves_started
+        saves_started += 1
+        is_first = saves_started == 1
+        snapshot = dict(args[1])
+
+        async def save() -> None:
+            if is_first:
+                await release_first_save.wait()
+            written.append(snapshot)
+
+        return hass.async_create_task(save())
+
+    webpush_async.side_effect = (
+        WebPushException("", response=Mock(status=HTTPStatus.GONE)),
+    )
+
+    async def expire() -> None:
+        with pytest.raises(HomeAssistantError):
+            await hass.services.async_call(
+                NOTIFY_DOMAIN,
+                NotifyService.SEND_MESSAGE,
+                {
+                    TargetKey.ENTITY_ID: "notify.my_desktop",
+                    NotifyServiceArgument.MESSAGE: "World",
+                },
+                blocking=True,
+            )
+
+    with patch.object(hass, "async_add_executor_job", delayed_save):
+        expiring = hass.async_create_task(expire())
+        await asyncio.sleep(0.05)
+        registering = hass.async_create_task(
+            client.post(
+                REGISTER_URL, data=json.dumps({**SUBSCRIPTION_2, "name": "my-laptop"})
+            )
+        )
+        await asyncio.sleep(0.1)
+        release_first_save.set()
+        await expiring
+        assert (await registering).status == HTTPStatus.OK
+
+    assert written == [{}, {"my-laptop": SUBSCRIPTION_2}]
