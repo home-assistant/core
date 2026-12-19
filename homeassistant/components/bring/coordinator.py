@@ -19,12 +19,17 @@ from bring_api import (
 from mashumaro.mixins.orjson import DataClassORJSONMixin
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN
+from .const import (
+    ACTIVITY_POLLING_INTERVAL,
+    DOMAIN,
+    POLLING_INTERVAL,
+    PUSH_SAFETY_POLLING_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,12 +65,30 @@ class BringBaseCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
 
     config_entry: BringConfigEntry
     lists: list[BringList]
+    polling_interval: timedelta
+
+    @callback
+    def async_set_push_connected(self, connected: bool) -> None:
+        """Poll only as a safety net while push is connected."""
+        self.update_interval = (
+            PUSH_SAFETY_POLLING_INTERVAL if connected else self.polling_interval
+        )
+        if self._listeners:
+            self._schedule_refresh()
+
+    @property
+    def retry_after(self) -> float | None:
+        """Retry a failed refresh at the polling interval while push is connected."""
+        if self.update_interval == self.polling_interval:
+            return None
+        return self.polling_interval.total_seconds()
 
 
 class BringDataUpdateCoordinator(BringBaseCoordinator[dict[str, BringData]]):
     """A Bring Data Update Coordinator."""
 
     user_settings: BringUserSettingsResponse
+    polling_interval = POLLING_INTERVAL
 
     def __init__(
         self, hass: HomeAssistant, config_entry: BringConfigEntry, bring: Bring
@@ -76,7 +99,7 @@ class BringDataUpdateCoordinator(BringBaseCoordinator[dict[str, BringData]]):
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=90),
+            update_interval=POLLING_INTERVAL,
         )
         self.bring = bring
         self.previous_lists: set[str] = set()
@@ -91,11 +114,13 @@ class BringDataUpdateCoordinator(BringBaseCoordinator[dict[str, BringData]]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="setup_request_exception",
+                retry_after=self.retry_after,
             ) from e
         except BringParseException as e:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="setup_parse_exception",
+                retry_after=self.retry_after,
             ) from e
         except BringAuthException as e:
             raise ConfigEntryAuthFailed(
@@ -125,16 +150,40 @@ class BringDataUpdateCoordinator(BringBaseCoordinator[dict[str, BringData]]):
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="setup_request_exception",
+                    retry_after=self.retry_after,
                 ) from e
             except BringParseException as e:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="setup_parse_exception",
+                    retry_after=self.retry_after,
                 ) from e
             else:
                 list_dict[lst.listUuid] = BringData(lst, items)
 
         return list_dict
+
+    async def async_refresh_list(self, list_uuid: str) -> None:
+        """Fetch the items of a single list instead of all lists.
+
+        Refreshes everything for an unknown list, after errors and while the last
+        refresh failed, so that errors are handled as usual.
+        """
+        if not self.last_update_success or list_uuid not in {
+            lst.listUuid for lst in self.lists
+        }:
+            await self.async_refresh()
+            return
+        if (bring_data := self.data.get(list_uuid)) is None:
+            return
+        try:
+            content = await self.bring.get_list(list_uuid)
+        except BringRequestException, BringParseException, BringAuthException:
+            await self.async_refresh()
+            return
+        # Not async_set_updated_data, which would postpone the next safety poll
+        self.data = {**self.data, list_uuid: BringData(bring_data.lst, content)}
+        self.async_update_listeners()
 
     @override
     async def _async_setup(self) -> None:
@@ -182,6 +231,7 @@ class BringActivityCoordinator(BringBaseCoordinator[dict[str, BringActivityData]
     """A Bring Activity Data Update Coordinator."""
 
     user_settings: BringUserSettingsResponse
+    polling_interval = ACTIVITY_POLLING_INTERVAL
 
     def __init__(
         self,
@@ -195,7 +245,7 @@ class BringActivityCoordinator(BringBaseCoordinator[dict[str, BringActivityData]
             _LOGGER,
             config_entry=config_entry,
             name=DOMAIN,
-            update_interval=timedelta(minutes=10),
+            update_interval=ACTIVITY_POLLING_INTERVAL,
         )
 
         self.coordinator = coordinator
@@ -225,13 +275,42 @@ class BringActivityCoordinator(BringBaseCoordinator[dict[str, BringActivityData]
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="setup_request_exception",
+                    retry_after=self.retry_after,
                 ) from e
             except BringParseException as e:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="setup_parse_exception",
+                    retry_after=self.retry_after,
                 ) from e
             else:
                 list_dict[lst.listUuid] = BringActivityData(activity, users)
 
         return list_dict
+
+    async def async_refresh_list(self, list_uuid: str) -> None:
+        """Fetch the activity of a single list, and its users if it is new.
+
+        Refreshes everything after errors and while the last refresh failed,
+        so that errors are handled as usual.
+        """
+        if list_uuid not in self.coordinator.data:
+            return
+        if not self.last_update_success:
+            await self.async_refresh()
+            return
+        bring = self.coordinator.bring
+        try:
+            activity = await bring.get_activity(list_uuid)
+            users = (
+                current.users
+                if (current := self.data.get(list_uuid))
+                else await bring.get_list_users(list_uuid)
+            )
+        except BringRequestException, BringParseException, BringAuthException:
+            await self.async_refresh()
+            return
+        self.lists = self.coordinator.lists
+        # Not async_set_updated_data, which would postpone the next safety poll
+        self.data = {**self.data, list_uuid: BringActivityData(activity, users)}
+        self.async_update_listeners()

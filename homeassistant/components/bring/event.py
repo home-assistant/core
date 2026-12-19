@@ -4,13 +4,24 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import override
 
-from bring_api import ActivityType, BringList
+from bring_api import (
+    ActivityType,
+    BringList,
+    BringNotificationType,
+    BringUserNotificationMessage,
+)
 
 from homeassistant.components.event import EventEntity
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import BringActivityCoordinator, BringConfigEntry
+from .const import SIGNAL_NOTIFICATION
+from .coordinator import (
+    BringActivityCoordinator,
+    BringConfigEntry,
+    BringDataUpdateCoordinator,
+)
 from .entity import BringBaseEntity
 
 PARALLEL_UPDATES = 0
@@ -32,12 +43,13 @@ async def async_setup_entry(
 
         if new_lists := {lst.listUuid for lst in coordinator.data.lists} - lists_added:
             async_add_entities(
-                BringEventEntity(
-                    coordinator.activity,
-                    bring_list,
-                )
+                entity
                 for bring_list in coordinator.data.lists
                 if bring_list.listUuid in new_lists
+                for entity in (
+                    BringEventEntity(coordinator.activity, bring_list),
+                    BringNotificationEventEntity(coordinator.data, bring_list),
+                )
             )
             lists_added |= new_lists
 
@@ -113,3 +125,53 @@ class BringEventEntity(BringBaseEntity, EventEntity):
     def _handle_coordinator_update(self) -> None:
         self._async_handle_event()
         return super()._handle_coordinator_update()
+
+
+class BringNotificationEventEntity(BringBaseEntity, EventEntity):
+    """Notifications list members send, received by push."""
+
+    _attr_translation_key = "notifications"
+    _attr_event_types = [
+        notification_type.name.lower()
+        for notification_type in BringNotificationType
+        if notification_type is not BringNotificationType.LIST_ACTIVITY_STREAM_REACTION
+    ]
+
+    def __init__(
+        self,
+        coordinator: BringDataUpdateCoordinator,
+        bring_list: BringList,
+    ) -> None:
+        """Initialize the entity."""
+        super().__init__(coordinator, bring_list)
+        self._attr_unique_id = (
+            f"{coordinator.config_entry.unique_id}_{self._list_uuid}_notifications"
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to notifications."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_NOTIFICATION.format(self.coordinator.config_entry.entry_id),
+                self._async_handle_notification,
+            )
+        )
+
+    @callback
+    def _async_handle_notification(self, message: BringUserNotificationMessage) -> None:
+        """Trigger an event for a notification on this list."""
+        event_type = message.notificationType.name.lower()
+        if message.listUuid != self._list_uuid or event_type not in self.event_types:
+            return
+        self._trigger_event(
+            event_type,
+            {
+                "sender_name": message.senderName,
+                "sender_public_uuid": message.senderPublicUuid,
+                "items": message.arguments,
+            },
+        )
+        self.async_write_ha_state()
