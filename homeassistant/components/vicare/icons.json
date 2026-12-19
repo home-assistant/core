@@ -173,6 +173,9 @@
       "heating_rod_starts": {
         "default": "mdi:counter"
       },
+      "noise_reduction_level": {
+        "default": "mdi:volume-low"
+      },
       "pcc_energy_consumption": {
         "default": "mdi:transmission-tower-export"
       },

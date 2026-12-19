@@ -89,6 +89,12 @@ VICARE_UNIT_TO_HA_UNIT = {
     VICARE_WH: UnitOfEnergy.WATT_HOUR,
 }
 
+NOISE_REDUCTION_LEVEL_API_TO_HA = {
+    "notReduced": "not_reduced",
+    "slightlyReduced": "slightly_reduced",
+    "maxReduced": "max_reduced",
+}
+
 
 @dataclass(frozen=True)
 class ViCareSensorEntityDescription(SensorEntityDescription, ViCareRequiredKeysMixin):
@@ -1156,6 +1162,15 @@ GLOBAL_SENSORS: tuple[ViCareSensorEntityDescription, ...] = (
         value_getter=lambda api: api.getHeatingRodRuntimeLevelTwo(),
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    ViCareSensorEntityDescription(
+        key="noise_reduction_level",
+        translation_key="noise_reduction_level",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(NOISE_REDUCTION_LEVEL_API_TO_HA.values()),
+        value_getter=lambda api: NOISE_REDUCTION_LEVEL_API_TO_HA[
+            api.getNoiseReductionLevel()
+        ],
     ),
     ViCareSensorEntityDescription(
         key="spf_total",
