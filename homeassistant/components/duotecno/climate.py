@@ -8,21 +8,21 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateServiceArgument,
+    HVACAction,
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from . import DuotecnoConfigEntry
 from .entity import DuotecnoEntity, api_call
 
-HVACMODE: Final = {
-    0: HVACMode.OFF,
-    1: HVACMode.HEAT,
-    2: HVACMode.COOL,
-}
-HVACMODE_REVERSE: Final = {value: key for key, value in HVACMODE.items()}
+# What the thermostat is doing right now (SensUnit state).
+STATE_HEATING: Final = 1
+STATE_COOLING: Final = 2
+ACTIVE_MODES: Final = {STATE_HEATING: HVACMode.HEAT, STATE_COOLING: HVACMode.COOL}
 
 PRESETMODES: Final = {"sun": 0, "half_sun": 1, "moon": 2, "half_moon": 3}
 PRESETMODES_REVERSE: Final = {value: key for key, value in PRESETMODES.items()}
@@ -40,7 +40,7 @@ async def async_setup_entry(
     )
 
 
-class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
+class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     """Representation of a Duotecno climate entity."""
 
     _unit: SensUnit
@@ -51,9 +51,47 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_ON
     )
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_modes = list(HVACMODE_REVERSE)
     _attr_preset_modes = list(PRESETMODES)
     _attr_translation_key = "duotecno"
+
+    # A thermostat only offers cooling once it has shown that it cools.
+    _can_cool = False
+    # Mode shown while switched on but idle: the last active one.
+    _last_active_mode = HVACMode.HEAT
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Restore what an idle thermostat can't tell after a restart."""
+        if (extra_data := await self.async_get_last_extra_data()) is not None:
+            data = extra_data.as_dict()
+            self._can_cool = data["can_cool"]
+            self._last_active_mode = HVACMode(data["last_active_mode"])
+        self._remember_mode()
+        await super().async_added_to_hass()
+
+    @override
+    async def _on_update(self) -> None:
+        """Remember the mode before the new state is written."""
+        self._remember_mode()
+        await super()._on_update()
+
+    def _remember_mode(self) -> None:
+        """Remember whether the unit cools, and its last heat or cool mode."""
+        states = (self._unit.get_state(), self._working_mode())
+        if STATE_COOLING in states:
+            self._can_cool = True
+        for state in states:
+            if state in ACTIVE_MODES:
+                self._last_active_mode = ACTIVE_MODES[state]
+                break
+
+    @property
+    @override
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Return whether the thermostat cools and its last active mode."""
+        return RestoredExtraData(
+            {"can_cool": self._can_cool, "last_active_mode": self._last_active_mode}
+        )
 
     @property
     @override
@@ -69,15 +107,40 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
 
     @property
     @override
-    def hvac_mode(self) -> HVACMode:
-        """Get the current hvac_mode."""
-        return HVACMODE[self._unit.get_state()]
+    def hvac_modes(self) -> list[HVACMode]:
+        """Return off and heat, and cool once the unit has shown it cools."""
+        if self._can_cool:
+            return [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL]
+        return [HVACMode.OFF, HVACMode.HEAT]
 
     @property
     @override
-    def preset_mode(self) -> str:
+    def hvac_mode(self) -> HVACMode:
+        """Return off only when switched off, not while the thermostat idles."""
+        if not self._unit.is_control_on():
+            return HVACMode.OFF
+        return self._last_active_mode
+
+    def _working_mode(self) -> int:
+        """Return whether the thermostat is set to heat (1) or cool (2), if known."""
+        return int(self._unit.get_working_mode() or 0)
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction:
+        """Return what the thermostat is doing right now."""
+        if not self._unit.is_control_on():
+            return HVACAction.OFF
+        return {
+            STATE_HEATING: HVACAction.HEATING,
+            STATE_COOLING: HVACAction.COOLING,
+        }.get(self._unit.get_state(), HVACAction.IDLE)
+
+    @property
+    @override
+    def preset_mode(self) -> str | None:
         """Get the preset mode."""
-        return PRESETMODES_REVERSE[self._unit.get_preset()]
+        return PRESETMODES_REVERSE.get(self._unit.get_preset())
 
     @api_call
     @override
@@ -96,7 +159,7 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
     @api_call
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """Duotecno does not support setting this, we can only display it."""
+        """Switch the thermostat on or off; heat or cool follows the unit."""
         if hvac_mode == HVACMode.OFF:
             await self._unit.turn_off()
         else:
