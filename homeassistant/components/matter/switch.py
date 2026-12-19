@@ -31,7 +31,17 @@ EVSE_SUPPLY_STATE_MAP = {
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabled: False,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kChargingEnabled: True,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledError: False,
     clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kEnabled: True,
+}
+EVSE_DISCHARGE_SUPPLY_STATE_MAP = {
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabled: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kChargingEnabled: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kDischargingEnabled: True,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledError: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kDisabledDiagnostics: False,
+    clusters.EnergyEvse.Enums.SupplyStateEnum.kEnabled: True,
 }
 # lowest current a J1772 / IEC 61851 pilot can advertise
 EVSE_MINIMUM_CHARGE_CURRENT = 6000
@@ -151,27 +161,54 @@ class MatterGenericCommandSwitch(MatterSwitch):
         self._attr_is_on = value
 
 
-class MatterEvseChargingSwitch(MatterGenericCommandSwitch):
+class MatterEvseSwitch(MatterGenericCommandSwitch):
+    """Base class for Matter EVSE switches enabling a power flow direction."""
+
+    def _get_circuit_capacity(self, translation_key: str) -> int:
+        """Return the circuit capacity, which also caps the discharge current."""
+        circuit_capacity: int | None = self.get_matter_attribute_value(
+            clusters.EnergyEvse.Attributes.CircuitCapacity
+        )
+        if not circuit_capacity:
+            # a maximum current of 0 would enable the EVSE without
+            # letting any current through
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=translation_key,
+            )
+        return circuit_capacity
+
+
+class MatterEvseChargingSwitch(MatterEvseSwitch):
     """Representation of a Matter EVSE charging switch."""
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable charging up to the circuit capacity of the EVSE."""
-        circuit_capacity = self.get_matter_attribute_value(
-            clusters.EnergyEvse.Attributes.CircuitCapacity
-        )
-        if not circuit_capacity:
-            # a maximum charge current of 0 would enable charging without
-            # letting any current through
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="evse_circuit_capacity_unknown",
-            )
+        circuit_capacity = self._get_circuit_capacity("evse_circuit_capacity_unknown")
         await self.send_device_command(
             clusters.EnergyEvse.Commands.EnableCharging(
                 chargingEnabledUntil=NullValue,
                 minimumChargeCurrent=min(EVSE_MINIMUM_CHARGE_CURRENT, circuit_capacity),
                 maximumChargeCurrent=circuit_capacity,
+            ),
+            timed_request_timeout_ms=self.entity_description.command_timeout,
+        )
+
+
+class MatterEvseDischargingSwitch(MatterEvseSwitch):
+    """Representation of a Matter EVSE discharging (V2X) switch."""
+
+    @override
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable discharging up to the circuit capacity of the EVSE."""
+        circuit_capacity = self._get_circuit_capacity(
+            "evse_discharge_circuit_capacity_unknown"
+        )
+        await self.send_device_command(
+            clusters.EnergyEvse.Commands.EnableDischarging(
+                dischargingEnabledUntil=NullValue,
+                maximumDischargeCurrent=circuit_capacity,
             ),
             timed_request_timeout_ms=self.entity_description.command_timeout,
         )
@@ -523,6 +560,25 @@ DISCOVERY_SCHEMAS = [
         ),
         optional_attributes=(clusters.EnergyEvse.Attributes.CircuitCapacity,),
         value_contains=clusters.EnergyEvse.Commands.EnableCharging.command_id,
+        allow_multi=True,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterGenericCommandSwitchEntityDescription(
+            key="EnergyEvseDischargingSwitch",
+            translation_key="evse_discharging_switch",
+            off_command=clusters.EnergyEvse.Commands.Disable,
+            command_timeout=3000,
+            device_to_ha=EVSE_DISCHARGE_SUPPLY_STATE_MAP.get,
+        ),
+        entity_class=MatterEvseDischargingSwitch,
+        required_attributes=(
+            clusters.EnergyEvse.Attributes.SupplyState,
+            clusters.EnergyEvse.Attributes.AcceptedCommandList,
+        ),
+        optional_attributes=(clusters.EnergyEvse.Attributes.CircuitCapacity,),
+        featuremap_contains=clusters.EnergyEvse.Bitmaps.Feature.kV2x,
+        secondary_value_contains=clusters.EnergyEvse.Commands.EnableDischarging.command_id,
         allow_multi=True,
     ),
     MatterDiscoverySchema(

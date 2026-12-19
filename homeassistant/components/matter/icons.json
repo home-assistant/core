@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "evse_discharging_status": {
+        "default": "mdi:home-battery-outline",
+        "state": {
+          "on": "mdi:home-battery"
+        }
+      },
       "muted": {
         "default": "mdi:bell-off"
       }
@@ -290,6 +296,9 @@
       },
       "evse_charging_switch": {
         "default": "mdi:ev-station"
+      },
+      "evse_discharging_switch": {
+        "default": "mdi:home-lightning-bolt"
       },
       "led_proximity_dimming": {
         "default": "mdi:motion-sensor"
