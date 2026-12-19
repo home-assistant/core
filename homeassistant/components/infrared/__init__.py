@@ -12,6 +12,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
+from . import websocket_api
 from .config_flow_helpers import InfraredConsumerConfigFlow
 from .const import DATA_COMPONENT, DOMAIN
 from .entity import (
@@ -68,6 +69,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         InfraredEmitterEntity | InfraredReceiverEntity
     ](_LOGGER, DOMAIN, hass, SCAN_INTERVAL)
     await component.async_setup(config)
+
+    websocket_api.async_setup(hass)
 
     return True
 
