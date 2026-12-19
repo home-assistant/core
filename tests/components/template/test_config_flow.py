@@ -10,6 +10,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
 from homeassistant import config_entries
+from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.config_flow import (
     OPTIONS_FLOW,
@@ -192,13 +193,15 @@ NUMBER_OPTIONS = {
             {},
             {
                 "device_class": "garage",
-                "set_cover_position": [
-                    {
-                        "action": "input_number.set_value",
-                        "target": {"entity_id": "input_number.test"},
-                        "data": {"position": "{{ position }}"},
-                    }
-                ],
+                "position_options": {
+                    "set_cover_position": [
+                        {
+                            "action": "input_number.set_value",
+                            "target": {"entity_id": "input_number.test"},
+                            "data": {"position": "{{ position }}"},
+                        }
+                    ],
+                },
             },
             {
                 "device_class": "garage",
@@ -220,13 +223,15 @@ NUMBER_OPTIONS = {
             {},
             {
                 "device_class": "garage",
-                "set_cover_position": [
-                    {
-                        "action": "input_number.set_value",
-                        "target": {"entity_id": "input_number.test"},
-                        "data": {"position": "{{ position }}"},
-                    }
-                ],
+                "position_options": {
+                    "set_cover_position": [
+                        {
+                            "action": "input_number.set_value",
+                            "target": {"entity_id": "input_number.test"},
+                            "data": {"position": "{{ position }}"},
+                        }
+                    ],
+                },
             },
             {
                 "device_class": "garage",
@@ -678,7 +683,7 @@ async def test_config_flow_sensor_unit_of_measurement_context(
         (
             "cover",
             {"state": "{{ 'open' }}"},
-            {"set_cover_position": []},
+            {"position_options": {"set_cover_position": []}},
             {"set_cover_position": []},
         ),
         (
@@ -947,8 +952,8 @@ async def test_config_flow_device(
             {"state": "{{ states('cover.two') }}"},
             ["open", "closed"],
             {"one": "open", "two": "closed"},
-            {"set_cover_position": []},
-            {"set_cover_position": []},
+            {"open_cover": [], "close_cover": []},
+            {"open_cover": [], "close_cover": []},
             "state",
             None,
         ),
@@ -1586,6 +1591,61 @@ async def test_options_climate_temperature_limits_migrated(
     assert state.attributes["max_temp"] == 25.0
 
 
+async def test_options_cover_supported_speeds(hass: HomeAssistant) -> None:
+    """Test the cover speeds are shown in the position section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "set_cover_position": [],
+            "supported_speeds": ["slow", "fast"],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    position_section = result["data_schema"].schema["position_options"]
+    assert get_schema_suggested_value(
+        position_section.schema.schema, "supported_speeds"
+    ) == ["slow", "fast"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "position_options": {
+                "set_cover_position": [],
+                "supported_speeds": ["slow", "medium", "fast"],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "set_cover_position": [],
+        "supported_speeds": ["slow", "medium", "fast"],
+    }
+    await hass.async_block_till_done()
+
+    # The entry is reloaded with the edited speeds
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["supported_speeds"] == ["slow", "medium", "fast"]
+
+
 LIGHT_OPTIONS = {
     "name": "My template",
     "template_type": "light",
@@ -1598,6 +1658,97 @@ LIGHT_OPTIONS = {
 def _get_schema_key(data_schema: probatio.Schema, key: str) -> probatio.Marker | None:
     """Return the marker of a key in a schema."""
     return next((marker for marker in data_schema.schema if marker == key), None)
+
+
+async def test_options_cover_sections(hass: HomeAssistant) -> None:
+    """Test the cover position options are grouped in a section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position": "{{ 50 }}",
+            "set_cover_position": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["current_position"] == 50
+    assert state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    position_section = result["data_schema"].schema["position_options"]
+    assert position_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(position_section.schema.schema, "position")
+        == "{{ 50 }}"
+    )
+    assert (
+        get_schema_suggested_value(position_section.schema.schema, "set_cover_position")
+        == []
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position_options": {
+                "position": "{{ 75 }}",
+                "set_cover_position": [],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "open_cover": [],
+        "close_cover": [],
+        "position": "{{ 75 }}",
+        "set_cover_position": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["current_position"] == 75
+
+    # Clearing the section removes both position options
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "open_cover": [],
+        "close_cover": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert not state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
 
 
 async def test_options_update_sections(hass: HomeAssistant) -> None:
@@ -2975,7 +3126,7 @@ async def test_option_flow_sensor_preview_config_entry_removed(
         (
             "cover",
             {"state": "{{ states('cover.one') }}"},
-            {"set_cover_position": []},
+            {"position_options": {"set_cover_position": []}},
             {"set_cover_position": []},
         ),
         (
