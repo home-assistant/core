@@ -614,3 +614,37 @@ async def test_config_flow_waits_for_running_test(
     assert blocking_run.max_running == 1
     # Download and upload of the host, then the connection test.
     assert mock_client.run.call_count == 3
+
+
+async def test_config_flow_frees_client_after_error(hass: HomeAssistant) -> None:
+    """Test that the config flow frees its client after an unexpected error.
+
+    The logged traceback would otherwise keep the client alive, and deleting it
+    calls into libiperf, past the end of the connection test.
+    """
+    alive = 0
+
+    class FakeClient:
+        """iperf3 client whose test fails unexpectedly."""
+
+        def __init__(self) -> None:
+            nonlocal alive
+            alive += 1
+
+        def __del__(self) -> None:
+            nonlocal alive
+            alive -= 1
+
+        def run(self) -> None:
+            raise KeyError("end")
+
+    with patch("homeassistant.components.iperf3.config_flow.Client", FakeClient):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST_1, CONF_PORT: DEFAULT_PORT}
+        )
+
+    assert result["errors"] == {"base": "unknown"}
+    assert alive == 0
