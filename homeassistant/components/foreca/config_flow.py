@@ -17,6 +17,7 @@ from pyforeca import (
 from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentry,
     ConfigSubentryData,
     ConfigSubentryFlow,
     SubentryFlowResult,
@@ -29,14 +30,29 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import LocationSelector
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    LocationSelector,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .const import DOMAIN, SUBENTRY_TYPE_LOCATION
+from .const import (
+    CONF_STATION,
+    CONF_TRACK_HOME,
+    DOMAIN,
+    HOME_UNIQUE_ID,
+    STATION_CHOICES,
+    SUBENTRY_TYPE_LOCATION,
+)
 from .coordinator import ForecaConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
 
 SIGNUP_URL = "https://business.foreca.com/weather-api/free-weather-api"
+STATION_NEAREST = "nearest"
 
 
 async def _async_check_location(
@@ -159,8 +175,22 @@ class ForecaConfigFlow(ConfigFlow, domain=DOMAIN):
         return {SUBENTRY_TYPE_LOCATION: LocationSubentryFlowHandler}
 
 
+def _has_location(
+    entry: ForecaConfigEntry, subentry: ConfigSubentry, unique_id: str
+) -> bool:
+    """Return whether another location of the entry has the unique ID."""
+    return any(
+        other.unique_id == unique_id
+        for other in entry.get_subentries_of_type(SUBENTRY_TYPE_LOCATION)
+        if other.subentry_id != subentry.subentry_id
+    )
+
+
 class LocationSubentryFlowHandler(ConfigSubentryFlow):
-    """Handle adding a location to an existing Foreca entry."""
+    """Handle adding a location to an existing Foreca entry, and changing one."""
+
+    _stations: dict[str, str | None] | None = None
+    _coordinates: tuple[float, float] | None = None
 
     async def async_step_location(
         self, user_input: dict[str, Any] | None = None
@@ -205,3 +235,118 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         )
 
     async_step_user = async_step_location
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Ask which station to read, and whether the location follows home."""
+        entry = self._get_entry()
+        subentry = self._get_reconfigure_subentry()
+        follows_home = subentry.data.get(CONF_TRACK_HOME, False)
+        # A home can move while the form is open. The place stays where the
+        # stations were listed, so a chosen station is one near it.
+        if self._coordinates is None:
+            if follows_home:
+                self._coordinates = (
+                    self.hass.config.latitude,
+                    self.hass.config.longitude,
+                )
+            else:
+                self._coordinates = (
+                    subentry.data[CONF_LATITUDE],
+                    subentry.data[CONF_LONGITUDE],
+                )
+        latitude, longitude = self._coordinates
+
+        if self._stations is None:
+            client = ForecaApiClient(
+                entry.data[CONF_API_KEY], session=async_get_clientsession(self.hass)
+            )
+            try:
+                observations = await client.observations_latest(
+                    format_location(lon=longitude, lat=latitude),
+                    stations=STATION_CHOICES,
+                )
+            except ForecaAuthError, ForecaProductUnavailableError:
+                return self.async_abort(reason="invalid_auth")
+            except ForecaError:
+                return self.async_abort(reason="cannot_connect")
+            self._stations = {
+                observation.station: observation.distance
+                for observation in observations
+                if observation.station
+            }
+
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            station = user_input[CONF_STATION]
+            if user_input[CONF_TRACK_HOME]:
+                if station != STATION_NEAREST:
+                    errors[CONF_STATION] = "station_with_track_home"
+                elif _has_location(entry, subentry, HOME_UNIQUE_ID):
+                    errors[CONF_TRACK_HOME] = "already_tracking_home"
+                else:
+                    return self.async_update_and_abort(
+                        entry,
+                        subentry,
+                        data={CONF_TRACK_HOME: True},
+                        title=self.hass.config.location_name,
+                        unique_id=HOME_UNIQUE_ID,
+                    )
+            else:
+                data: dict[str, Any] = {
+                    CONF_LATITUDE: latitude,
+                    CONF_LONGITUDE: longitude,
+                }
+                if station != STATION_NEAREST:
+                    data[CONF_STATION] = station
+                if not follows_home:
+                    return self.async_update_and_abort(entry, subentry, data=data)
+                unique = f"{latitude}-{longitude}"
+                if _has_location(entry, subentry, unique):
+                    return self.async_abort(reason="already_configured")
+                errors, info = await _async_check_location(
+                    self.hass, entry.data[CONF_API_KEY], latitude, longitude
+                )
+                if not errors:
+                    return self.async_update_and_abort(
+                        entry,
+                        subentry,
+                        data=data,
+                        title=(info.name if info else None) or "Foreca Weather",
+                        unique_id=unique,
+                    )
+
+        chosen = subentry.data.get(CONF_STATION)
+        options = [SelectOptionDict(value=STATION_NEAREST, label="Nearest station")]
+        options.extend(
+            SelectOptionDict(
+                value=station, label=f"{station} ({distance})" if distance else station
+            )
+            for station, distance in self._stations.items()
+        )
+        if chosen is not None and chosen not in self._stations:
+            options.append(SelectOptionDict(value=chosen, label=chosen))
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(
+                    {
+                        probatio.Required(CONF_TRACK_HOME): BooleanSelector(),
+                        probatio.Required(CONF_STATION): SelectSelector(
+                            SelectSelectorConfig(
+                                options=options,
+                                mode=SelectSelectorMode.DROPDOWN,
+                                translation_key=CONF_STATION,
+                            )
+                        ),
+                    }
+                ),
+                user_input
+                or {
+                    CONF_TRACK_HOME: follows_home,
+                    CONF_STATION: chosen or STATION_NEAREST,
+                },
+            ),
+            errors=errors,
+        )

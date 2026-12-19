@@ -33,15 +33,20 @@
   "config_subentries": {
     "location": {
       "abort": {
-        "already_configured": "[%key:common::config_flow::abort::already_configured_location%]"
+        "already_configured": "[%key:common::config_flow::abort::already_configured_location%]",
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]"
       },
       "entry_type": "Location",
       "error": {
+        "already_tracking_home": "Another location already follows the home location",
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+        "station_with_track_home": "A location that follows the home location always uses the nearest station",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
       "initiate_flow": {
+        "reconfigure": "Reconfigure location",
         "user": "Add location"
       },
       "step": {
@@ -51,6 +56,16 @@
           },
           "data_description": {
             "location": "The location to get the weather forecast for"
+          }
+        },
+        "reconfigure": {
+          "data": {
+            "station": "Observation station",
+            "track_home": "Follow the home location"
+          },
+          "data_description": {
+            "station": "The weather station the observation sensors read. The list has the stations reporting near the location.",
+            "track_home": "Use the home location of Home Assistant, and move with it when it changes. A location that follows home always uses the nearest station."
           }
         }
       }
@@ -187,6 +202,9 @@
     "minute_forecast_error": {
       "message": "Error fetching the minute forecast."
     },
+    "station_not_reporting": {
+      "message": "The observation station {station} is not among the stations reporting near the location."
+    },
     "three_hour_forecast_error": {
       "message": "Error fetching the 3-hour forecast."
     }
@@ -196,6 +214,11 @@
       "options": {
         "daily": "Daily",
         "hourly": "Hourly"
+      }
+    },
+    "station": {
+      "options": {
+        "nearest": "Nearest station"
       }
     }
   },
