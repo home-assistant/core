@@ -51,6 +51,10 @@ get_travel_times:
       required: false
       selector:
         boolean:
+    avoid_highways:
+      required: false
+      selector:
+        boolean:
     avoid_subscription_roads:
       required: false
       selector:

@@ -12,10 +12,12 @@ from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    CONF_AVOID_HIGHWAYS,
     CONF_BASE_COORDINATES,
     CONF_EXCL_FILTER,
     CONF_INCL_FILTER,
     CONF_TIME_DELTA,
+    DEFAULT_AVOID_HIGHWAYS,
     DEFAULT_FILTER,
     DEFAULT_TIME_DELTA,
     DOMAIN,
@@ -146,6 +148,23 @@ async def async_migrate_entry(
             ]
         hass.config_entries.async_update_entry(
             config_entry, options=options, minor_version=4
+        )
+        _LOGGER.debug(
+            "Migration to version %s.%s successful",
+            config_entry.version,
+            config_entry.minor_version,
+        )
+
+    if config_entry.version == 2 and config_entry.minor_version == 4:
+        _LOGGER.debug(
+            "Migrating from version %s.%s",
+            config_entry.version,
+            config_entry.minor_version,
+        )
+        options = dict(config_entry.options)
+        options.setdefault(CONF_AVOID_HIGHWAYS, DEFAULT_AVOID_HIGHWAYS)
+        hass.config_entries.async_update_entry(
+            config_entry, options=options, minor_version=5
         )
         _LOGGER.debug(
             "Migration to version %s.%s successful",

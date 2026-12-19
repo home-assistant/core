@@ -1,5 +1,7 @@
 """Test Waze Travel Time sensors."""
 
+from unittest.mock import MagicMock
+
 import httpx2
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -8,6 +10,7 @@ from pywaze.route_calculator import WRCError
 from homeassistant.components.waze_travel_time.config_flow import WazeConfigFlow
 from homeassistant.components.waze_travel_time.const import (
     CONF_AVOID_FERRIES,
+    CONF_AVOID_HIGHWAYS,
     CONF_AVOID_SUBSCRIPTION_ROADS,
     CONF_AVOID_TOLL_ROADS,
     CONF_EXCL_FILTER,
@@ -75,6 +78,7 @@ async def test_sensor(hass: HomeAssistant) -> None:
                 CONF_AVOID_TOLL_ROADS: True,
                 CONF_AVOID_SUBSCRIPTION_ROADS: True,
                 CONF_AVOID_FERRIES: True,
+                CONF_AVOID_HIGHWAYS: True,
                 CONF_INCL_FILTER: [""],
                 CONF_EXCL_FILTER: [""],
                 CONF_TIME_DELTA: {"minutes": 0},
@@ -102,6 +106,7 @@ async def test_imperial(hass: HomeAssistant) -> None:
                 CONF_AVOID_TOLL_ROADS: True,
                 CONF_AVOID_SUBSCRIPTION_ROADS: True,
                 CONF_AVOID_FERRIES: True,
+                CONF_AVOID_HIGHWAYS: True,
                 CONF_INCL_FILTER: ["IncludeThis"],
                 CONF_EXCL_FILTER: [""],
                 CONF_TIME_DELTA: {"minutes": 0},
@@ -129,6 +134,7 @@ async def test_incl_filter(hass: HomeAssistant) -> None:
                 CONF_AVOID_TOLL_ROADS: True,
                 CONF_AVOID_SUBSCRIPTION_ROADS: True,
                 CONF_AVOID_FERRIES: True,
+                CONF_AVOID_HIGHWAYS: True,
                 CONF_INCL_FILTER: [""],
                 CONF_EXCL_FILTER: ["ExcludeThis"],
                 CONF_TIME_DELTA: {"minutes": 0},
@@ -142,6 +148,17 @@ async def test_excl_filter(hass: HomeAssistant) -> None:
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.attributes["distance"] == 300
+
+
+@pytest.mark.parametrize(
+    ("data", "options"),
+    [(MOCK_CONFIG, {**DEFAULT_OPTIONS, CONF_AVOID_HIGHWAYS: True})],
+)
+@pytest.mark.usefixtures("mock_update", "mock_config")
+async def test_avoid_highways(mock_update: MagicMock) -> None:
+    """Test that the avoid highways option is passed to Waze."""
+
+    assert mock_update.call_args.kwargs["avoid_highways"] is True
 
 
 @pytest.mark.parametrize(
