@@ -88,7 +88,7 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         async with timeout(10):
             return await self._api.get_status(self._device_id)
 
-    async def async_refresh_motion_brightness(self, context: Status) -> None:
+    async def async_refresh_motion_brightness(self, context: dict[str, Any]) -> None:
         """Refresh Motion Sensor brightness and apply it if context is current."""
         try:
             status = await self.async_fetch_status()
@@ -116,13 +116,11 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         """Fetch data from API endpoint."""
         if not self._should_poll:
             return None
+        current = self.data
+        _LOGGER.debug("Refreshing %s", self._device_id)
         try:
-            _LOGGER.debug("Refreshing %s", self._device_id)
             async with timeout(10):
                 status: Status = await self._api.get_status(self._device_id)
-                self._update_last_brightness(status)
-                _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
-                return status
         except SwitchBotAuthenticationError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -133,3 +131,8 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
                 translation_domain=DOMAIN,
                 translation_key="update_connection_error",
             ) from err
+        if self.data is not current:
+            return self.data
+        self._update_last_brightness(status)
+        _LOGGER.debug("Refreshing %s with %s", self._device_id, status)
+        return status

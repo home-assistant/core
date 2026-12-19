@@ -1,6 +1,6 @@
 """SwitchBot via API integration."""
 
-from asyncio import Lock, gather
+from asyncio import CancelledError, Lock, Task, gather, sleep
 from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
@@ -22,11 +22,10 @@ from switchbot_api.vacuum import ROBOT_VACUUM_K11_PRO
 from homeassistant.components import cloud, webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_API_TOKEN, CONF_WEBHOOK_ID, Platform
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import NoURLAvailableError
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
@@ -101,71 +100,60 @@ type SwitchbotCloudConfigEntry = ConfigEntry[SwitchbotCloudData]
 class _MotionBrightnessRefresher:
     """Queue throttled Motion Sensor brightness refreshes for a config entry."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, entry: SwitchbotCloudConfigEntry) -> None:
         """Initialize the refresher."""
         self._hass = hass
+        self._entry = entry
         self._pending: dict[SwitchBotCoordinator, dict[str, Any]] = {}
         self._last_refresh: datetime | None = None
-        self._unsub: CALLBACK_TYPE | None = None
-        self._refreshing = False
+        self._task: Task[None] | None = None
+        self._stopped = False
 
-    async def async_request(
+    def request(
         self, coordinator: SwitchBotCoordinator, context: dict[str, Any]
     ) -> None:
         """Queue a brightness refresh for a coordinator."""
+        if self._stopped:
+            return
         self._pending[coordinator] = context
-        if self._refreshing or self._unsub is not None:
-            return
-        if (
-            self._last_refresh is not None
-            and dt_util.utcnow() - self._last_refresh
-            < MOTION_BRIGHTNESS_REFRESH_INTERVAL
-        ):
-            self._schedule_next()
-            return
-        await self._async_refresh_next()
-
-    async def _async_handle_scheduled_refresh(self, _now: datetime) -> None:
-        """Handle a scheduled brightness refresh."""
-        self._unsub = None
-        await self._async_refresh_next()
-
-    async def _async_refresh_next(self) -> None:
-        """Refresh the least recently queued coordinator."""
-        if self._refreshing or not self._pending:
-            return
-        self._refreshing = True
-        coordinator, context = next(iter(self._pending.items()))
-        del self._pending[coordinator]
-        self._last_refresh = dt_util.utcnow()
-        try:
-            await coordinator.async_refresh_motion_brightness(context)
-        finally:
-            self._refreshing = False
-            self._schedule_next()
-
-    def _schedule_next(self) -> None:
-        """Schedule the next queued refresh once the rate limit allows it."""
-        if self._refreshing or self._unsub is not None or not self._pending:
-            return
-        delay = 0.0
-        if self._last_refresh is not None:
-            remaining = (
-                self._last_refresh
-                + MOTION_BRIGHTNESS_REFRESH_INTERVAL
-                - dt_util.utcnow()
+        if self._task is None or self._task.done():
+            self._task = self._entry.async_create_background_task(
+                self._hass,
+                self._async_process(),
+                f"{DOMAIN} motion brightness refresh",
+                eager_start=False,
             )
-            delay = max(0.0, remaining.total_seconds())
-        self._unsub = async_call_later(
-            self._hass, delay, self._async_handle_scheduled_refresh
-        )
+
+    async def _async_process(self) -> None:
+        """Refresh queued coordinators while respecting the rate limit."""
+        try:
+            while self._pending:
+                if self._last_refresh is not None:
+                    remaining = (
+                        self._last_refresh
+                        + MOTION_BRIGHTNESS_REFRESH_INTERVAL
+                        - dt_util.utcnow()
+                    )
+                    if remaining.total_seconds() > 0:
+                        await sleep(remaining.total_seconds())
+                if not self._pending:
+                    return
+                coordinator, context = next(iter(self._pending.items()))
+                del self._pending[coordinator]
+                self._last_refresh = dt_util.utcnow()
+                await coordinator.async_refresh_motion_brightness(context)
+        except CancelledError:
+            self._pending.clear()
+            raise
+        finally:
+            self._task = None
 
     def async_stop(self) -> None:
-        """Cancel scheduled refreshes and clear pending work."""
-        if self._unsub is not None:
-            self._unsub()
-            self._unsub = None
+        """Cancel pending refreshes."""
+        self._stopped = True
         self._pending.clear()
+        if self._task is not None:
+            self._task.cancel()
 
 
 async def coordinator_for_device(
@@ -352,7 +340,7 @@ async def async_setup_entry(
     )
     entry.runtime_data = SwitchbotCloudData(api=api, devices=switchbot_devices)
 
-    motion_brightness_refresher = _MotionBrightnessRefresher(hass)
+    motion_brightness_refresher = _MotionBrightnessRefresher(hass, entry)
     entry.async_on_unload(motion_brightness_refresher.async_stop)
 
     # One at a time, so the cloud connecting cannot register a webhook next to
@@ -595,7 +583,7 @@ def _create_handle_webhook(
             if coordinator.last_brightness is not None:
                 context = context | {"brightness": coordinator.last_brightness}
             coordinator.async_set_updated_data(context)
-            await motion_brightness_refresher.async_request(coordinator, context)
+            motion_brightness_refresher.request(coordinator, context)
             return
         coordinator.async_set_updated_data(context)
 
