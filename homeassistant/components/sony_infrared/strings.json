@@ -29,9 +29,77 @@
       }
     }
   },
+  "entity": {
+    "button": {
+      "audio": {
+        "name": "Audio"
+      },
+      "blue": {
+        "name": "Blue"
+      },
+      "display": {
+        "name": "Display"
+      },
+      "down": {
+        "name": "[%key:common::entity::button::down::name%]"
+      },
+      "eject": {
+        "name": "Eject"
+      },
+      "fast_forward": {
+        "name": "Fast forward"
+      },
+      "green": {
+        "name": "Green"
+      },
+      "home": {
+        "name": "[%key:common::entity::button::home::name%]"
+      },
+      "left": {
+        "name": "[%key:common::entity::button::left::name%]"
+      },
+      "ok": {
+        "name": "[%key:common::entity::button::ok::name%]"
+      },
+      "options": {
+        "name": "Options"
+      },
+      "pop_up_menu": {
+        "name": "Pop-up/Menu"
+      },
+      "power": {
+        "name": "[%key:common::entity::button::power::name%]"
+      },
+      "red": {
+        "name": "Red"
+      },
+      "return": {
+        "name": "Return"
+      },
+      "rewind": {
+        "name": "Rewind"
+      },
+      "right": {
+        "name": "[%key:common::entity::button::right::name%]"
+      },
+      "subtitle": {
+        "name": "Subtitle"
+      },
+      "top_menu": {
+        "name": "Top menu"
+      },
+      "up": {
+        "name": "[%key:common::entity::button::up::name%]"
+      },
+      "yellow": {
+        "name": "Yellow"
+      }
+    }
+  },
   "selector": {
     "device_type": {
       "options": {
+        "bluray": "Blu-ray",
         "tv": "[%key:common::generic::tv%]"
       }
     }

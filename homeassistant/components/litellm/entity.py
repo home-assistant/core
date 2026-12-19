@@ -27,7 +27,7 @@ from homeassistant.helpers import device_registry as dr, llm
 from homeassistant.helpers.json import json_dumps
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_REASONING_EFFORT, DOMAIN, LOGGER
+from .const import CONF_REASONING_EFFORT, CONF_WEB_SEARCH, DOMAIN, LOGGER
 from .coordinator import LiteLLMConfigEntry, LiteLLMDataUpdateCoordinator
 
 MAX_TOOL_ITERATIONS = 10
@@ -156,12 +156,18 @@ class LiteLLMEntity(CoordinatorEntity[LiteLLMDataUpdateCoordinator]):
         if reasoning_effort := self.subentry.data.get(CONF_REASONING_EFFORT):
             model_args["reasoning_effort"] = reasoning_effort
 
-        tools: list[ChatCompletionFunctionToolParam] | None = None
+        tools: list[ChatCompletionFunctionToolParam | dict[str, Any]] | None = None
         if chat_log.llm_api:
             tools = [
                 _format_tool(tool, chat_log.llm_api.custom_serializer)
                 for tool in chat_log.llm_api.tools
             ]
+
+        if self.subentry.data.get(CONF_WEB_SEARCH):
+            tools = tools or []
+            # LiteLLM runs this tool server-side through `websearch_interception`.
+            # It has no `function` key, so it is not a `ChatCompletionFunctionToolParam`.
+            tools.append({"type": "web_search"})
 
         if tools:
             model_args["tools"] = tools

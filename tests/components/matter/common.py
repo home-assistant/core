@@ -29,6 +29,7 @@ FIXTURES = [
     "aqara_motion_p2",
     "aqara_multi_state_p100",
     "aqara_presence_fp300",
+    "aqara_presence_fp400",
     "aqara_sensor_w100",
     "aqara_shutter_switch_h2",
     "aqara_thermostat_hub_w200",
@@ -59,6 +60,7 @@ FIXTURES = [
     "heiman_smoke_detector",
     "ikea_air_quality_monitor",
     "ikea_bilresa_dual_button",
+    "ikea_liljebagge_radiator_thermostat",
     "ikea_scroll_wheel",
     "inovelli_vtm30",
     "inovelli_vtm31",
@@ -85,6 +87,7 @@ FIXTURES = [
     "mock_door_lock",
     "mock_door_lock_with_unbolt",
     "mock_doorbell",
+    "mock_electrical_grid_conditions",
     "mock_electrical_utility_meter",
     "mock_extractor_hood",
     "mock_fan",
@@ -96,6 +99,7 @@ FIXTURES = [
     "mock_leak_sensor",
     "mock_light_sensor",
     "mock_lock",
+    "mock_meter_identification",
     "mock_microwave_oven",
     "mock_mounted_dimmable_load_control_fixture",
     "mock_occupancy_sensor",
@@ -150,6 +154,8 @@ FIXTURES = [
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
 
 

@@ -21,11 +21,8 @@ from pytest_homeassistant.components.common import (
     target_entities,
 )
 
-from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    MediaPlayerEntityStateAttribute,
-)
-from homeassistant.components.media_player.condition import CONDITIONS
+from homeassistant.components.media_player import MediaPlayerEntityStateAttribute
+from homeassistant.components.media_player.condition import CONDITIONS, CONF_SOURCE
 from homeassistant.components.media_player.const import MediaPlayerState
 from homeassistant.const import CONF_OPTIONS, CONF_TARGET, TargetKey
 from homeassistant.core import HomeAssistant
@@ -141,7 +138,7 @@ _CONDITION_TARGET_SUPPORT: dict[str, TargetSupport] = {
         ("media_player.is_not_playing", {}, True, True),
         ("media_player.is_paused", {}, True, True),
         ("media_player.is_playing", {}, True, True),
-        ("media_player.is_current_source", {ATTR_INPUT_SOURCE: ["HDMI 1"]}, True, True),
+        ("media_player.is_current_source", {CONF_SOURCE: ["HDMI 1"]}, True, True),
         ("media_player.is_unmuted", {}, True, True),
         ("media_player.is_volume", _IS_VOLUME_THRESHOLD, True, True),
     ],
@@ -217,7 +214,7 @@ def test_condition_target_support() -> None:
         ),
         *parametrize_condition_states_any(
             condition="media_player.is_current_source",
-            condition_options={ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            condition_options={CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             target_states=[
                 (
                     MediaPlayerState.PLAYING,
@@ -324,7 +321,7 @@ async def test_media_player_state_condition_behavior_any(
         ),
         *parametrize_condition_states_all(
             condition="media_player.is_current_source",
-            condition_options={ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            condition_options={CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             target_states=[
                 (
                     MediaPlayerState.PLAYING,
@@ -388,19 +385,19 @@ async def test_media_player_state_condition_behavior_all(
         # Valid configurations
         (
             "media_player.is_current_source",
-            {ATTR_INPUT_SOURCE: ["HDMI 1", "HDMI 2"]},
+            {CONF_SOURCE: ["HDMI 1", "HDMI 2"]},
             does_not_raise(),
         ),
         (
             "media_player.is_current_source",
-            {ATTR_INPUT_SOURCE: "HDMI 1"},
+            {CONF_SOURCE: "HDMI 1"},
             does_not_raise(),
         ),
         # Invalid configurations
         (
             "media_player.is_current_source",
             # Empty source list
-            {ATTR_INPUT_SOURCE: []},
+            {CONF_SOURCE: []},
             pytest.raises(probatio.Invalid),
         ),
         (

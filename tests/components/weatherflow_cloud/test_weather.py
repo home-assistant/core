@@ -1,5 +1,6 @@
 """Tests for the WeatherFlow Cloud weather platform."""
 
+from copy import deepcopy
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -12,7 +13,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -77,3 +78,26 @@ async def test_forecast_subscription_survives_a_missing_station(
     msg = await client.receive_json()
     assert msg["id"] == subscription_id
     assert msg["event"]["forecast"] is None
+
+
+async def test_weather_missing_current_conditions_icon(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_rest_api: AsyncMock,
+    mock_get_stations: AsyncMock,
+    mock_websocket_api: AsyncMock,
+) -> None:
+    """Test weather entity handles missing icon in current conditions."""
+    patched_data = deepcopy(mock_rest_api.get_all_data.return_value)
+    # Frozen dataclass — bypass __setattr__ to set icon to None
+    object.__setattr__(patched_data[24432].weather.current_conditions, "icon", None)
+    mock_rest_api.get_all_data.return_value = patched_data
+
+    with patch(
+        "homeassistant.components.weatherflow_cloud.PLATFORMS", [Platform.WEATHER]
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("weather.my_home_station")
+    assert state is not None
+    assert state.state == STATE_UNKNOWN

@@ -4,7 +4,7 @@ import logging
 
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.issue_registry import (
@@ -22,6 +22,19 @@ from .coordinator import AlertUpdateCoordinator
 _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
+
+UPDATES_URL = "homeassistant://config/updates"
+
+
+@callback
+def _async_core_update_url(hass: HomeAssistant) -> str:
+    """Return a link to the place where the user can update Home Assistant Core."""
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "update", "hassio", "home_assistant_core_version_latest"
+    )
+    if entity_id is None or hass.states.get(entity_id) is None:
+        return UPDATES_URL
+    return f"{UPDATES_URL}?more-info-entity-id={entity_id}"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -64,6 +77,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                     issue_id,
                     is_fixable=False,
                     issue_domain=alert.integration,
+                    # Only the Supervisor can update Home Assistant Core
+                    learn_more_url=(
+                        _async_core_update_url(hass)
+                        if coordinator.supervisor and alert.resolved_by_core_update
+                        else None
+                    ),
                     severity=IssueSeverity.WARNING,
                     translation_key="alert",
                     translation_placeholders={
