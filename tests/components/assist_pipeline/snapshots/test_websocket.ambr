@@ -655,6 +655,101 @@
     'message': 'Timeout running pipeline',
   })
 # ---
+# name: test_pipeline_audio_support[audio_conversation_entity]
+  dict({
+    'conversation_engine': 'conversation.audio_agent',
+    'conversation_language': 'en',
+    'id': 'conversation.audio_agent',
+    'language': 'en',
+    'name': 'Audio Agent',
+    'prefer_local_intents': False,
+    'stt_engine': None,
+    'stt_language': None,
+    'supports_audio_input': True,
+    'supports_audio_output': True,
+    'tts_engine': None,
+    'tts_language': None,
+    'tts_voice': None,
+    'wake_word_entity': None,
+    'wake_word_id': None,
+  })
+# ---
+# name: test_pipeline_audio_support[no_stt]
+  dict({
+    'conversation_engine': 'conversation.home_assistant',
+    'conversation_language': 'en',
+    'id': 'no_stt',
+    'language': 'en',
+    'name': 'Text-to-speech only',
+    'prefer_local_intents': False,
+    'stt_engine': None,
+    'stt_language': None,
+    'supports_audio_input': False,
+    'supports_audio_output': True,
+    'tts_engine': 'tts.test',
+    'tts_language': 'en_US',
+    'tts_voice': None,
+    'wake_word_entity': None,
+    'wake_word_id': None,
+  })
+# ---
+# name: test_pipeline_audio_support[stored_audio_agent]
+  dict({
+    'conversation_engine': 'conversation.audio_agent',
+    'conversation_language': 'en',
+    'id': 'audio_agent',
+    'language': 'en',
+    'name': 'Audio agent without engines',
+    'prefer_local_intents': False,
+    'stt_engine': None,
+    'stt_language': None,
+    'supports_audio_input': True,
+    'supports_audio_output': True,
+    'tts_engine': None,
+    'tts_language': None,
+    'tts_voice': None,
+    'wake_word_entity': None,
+    'wake_word_id': None,
+  })
+# ---
+# name: test_pipeline_audio_support[stored_audio_agent_with_stt]
+  dict({
+    'conversation_engine': 'conversation.audio_agent',
+    'conversation_language': 'en',
+    'id': 'audio_agent_with_stt',
+    'language': 'en',
+    'name': 'Audio agent with speech-to-text',
+    'prefer_local_intents': False,
+    'stt_engine': 'stt.mock_stt',
+    'stt_language': 'en-US',
+    'supports_audio_input': True,
+    'supports_audio_output': False,
+    'tts_engine': None,
+    'tts_language': None,
+    'tts_voice': None,
+    'wake_word_entity': None,
+    'wake_word_id': None,
+  })
+# ---
+# name: test_pipeline_audio_support[stt_and_tts]
+  dict({
+    'conversation_engine': 'conversation.home_assistant',
+    'conversation_language': 'en',
+    'id': 'stt_and_tts',
+    'language': 'en',
+    'name': 'Speech-to-text and text-to-speech',
+    'prefer_local_intents': False,
+    'stt_engine': 'stt.mock_stt',
+    'stt_language': 'en-US',
+    'supports_audio_input': True,
+    'supports_audio_output': True,
+    'tts_engine': 'tts.test',
+    'tts_language': 'en_US',
+    'tts_voice': None,
+    'wake_word_entity': None,
+    'wake_word_id': None,
+  })
+# ---
 # name: test_pipeline_empty_tts_output
   dict({
     'conversation_id': 'mock-ulid',
