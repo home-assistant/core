@@ -80,8 +80,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeConnectConfigEntry) 
     # fails and retries with back-off if the event stream can't connect
     try:
         await entry.runtime_data.async_start_event_listener()
-    except Exception:
-        # The coordinators are only shut down on unload, which a failed setup skips
+    except BaseException:
+        # The coordinators are only shut down on unload, which a failed
+        # or cancelled setup skips
         for appliance_coordinator in runtime_data.appliance_coordinators.values():
             await appliance_coordinator.async_shutdown()
         raise
