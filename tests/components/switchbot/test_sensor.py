@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import (
+    generate_advertisement_data,
+    generate_ble_device,
     inject_advertisement,
     inject_bluetooth_service_info,
 )
@@ -1374,3 +1376,66 @@ async def test_weather_station_sensor(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("charging", [False, True])
+async def test_frame_battery_and_charging_advertisements(
+    hass: HomeAssistant, charging: bool
+) -> None:
+    """Update battery and charging entities from subsequent advertisements."""
+    info = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
+        generate_ble_device("AA:BB:CC:DD:EE:FF", "Frame"),
+        generate_advertisement_data(
+            service_data={
+                "0000fd3d-0000-1000-8000-00805f9b34fb": bytes.fromhex("000036001295d0")
+            },
+            manufacturer_data={
+                2409: bytes.fromhex("aabbccddeeff01")
+                + bytes([54 | (charging << 7)])
+                + bytes.fromhex("34125e")
+            },
+        ),
+        source="local",
+        connectable=True,
+        time=0,
+    )
+    inject_bluetooth_service_info(hass, info)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_ADDRESS: "AA:BB:CC:DD:EE:FF",
+            CONF_NAME: "Frame",
+            CONF_SENSOR_TYPE: "ai_memory_frame",
+            CONF_KEY_ID: "ff",
+            CONF_ENCRYPTION_KEY: "ff" * 16,
+        },
+        unique_id="aabbccddeeff",
+    )
+    entry.add_to_hass(hass)
+    with patch("switchbot.SwitchbotEInkPhotoMagnet.update", return_value=None):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("sensor.frame_battery").state == "54"
+        assert hass.states.get("binary_sensor.frame_charging").state == (
+            STATE_ON if charging else STATE_OFF
+        )
+        updated = BluetoothServiceInfoBleak.from_device_and_advertisement_data(
+            info.device,
+            generate_advertisement_data(
+                service_data=info.service_data,
+                manufacturer_data={
+                    2409: bytes.fromhex("aabbccddeeff02")
+                    + bytes([33 | ((not charging) << 7)])
+                    + bytes.fromhex("34125e")
+                },
+            ),
+            source="local",
+            connectable=True,
+            time=1,
+        )
+        inject_bluetooth_service_info(hass, updated)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get("sensor.frame_battery").state == "33"
+        assert hass.states.get("binary_sensor.frame_charging").state == (
+            STATE_OFF if charging else STATE_ON
+        )
