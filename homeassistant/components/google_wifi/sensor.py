@@ -47,6 +47,10 @@ from .coordinator import GoogleWifiCoordinator
 
 PARALLEL_UPDATES = 0  # Coordinator fetches the data
 
+# Speakers report groupRole "none" and have no WAN address. Root and leaf
+# radios keep the local IP sensor even when the address is temporarily missing.
+_WAN_CAPABLE_ROLES = frozenset({"leaf", "root"})
+
 
 @dataclass(frozen=True, kw_only=True)
 class GoogleWifiSensorEntityDescription(SensorEntityDescription):
@@ -54,6 +58,7 @@ class GoogleWifiSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[GoogleWifiStatus], bool | datetime | float | str | None]
     name: str
+    supported_fn: Callable[[GoogleWifiStatus], bool] = lambda _: True
 
 
 SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
@@ -92,8 +97,11 @@ SENSOR_TYPES: tuple[GoogleWifiSensorEntityDescription, ...] = (
         name="Local IP",
         icon="mdi:access-point-network",
         value_fn=lambda status: (
-            str(status.wan.local_ip_address) if status.wan.online else None
+            str(status.wan.local_ip_address)
+            if status.wan.online and status.wan.local_ip_address is not None
+            else None
         ),
+        supported_fn=lambda status: status.system.group_role in _WAN_CAPABLE_ROLES,
     ),
     GoogleWifiSensorEntityDescription(
         key=ATTR_STATUS,
@@ -122,7 +130,9 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
 
     async_add_entities(
-        GoogleWifiSensor(coordinator, description) for description in SENSOR_TYPES
+        GoogleWifiSensor(coordinator, description)
+        for description in SENSOR_TYPES
+        if description.supported_fn(coordinator.data)
     )
 
 
