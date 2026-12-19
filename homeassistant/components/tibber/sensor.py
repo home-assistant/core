@@ -6,9 +6,13 @@ from datetime import timedelta
 import logging
 from typing import Any, override
 
-from tibber import LiveMeasurement, LiveStreamState, TibberHome
+from tibber import (
+    LiveMeasurement,
+    LiveStreamState,
+    RealTimeConsumptionDisabledError,
+    TibberHome,
+)
 from tibber.data_api import TibberDevice
-from tibber.live_events import graphql_live_measurement
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -17,6 +21,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    CONF_TOKEN,
     EVENT_HOMEASSISTANT_STOP,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS,
@@ -39,7 +44,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MANUFACTURER, TibberConfigEntry
+from .const import DATA_API_METERS_SCOPE, DOMAIN, MANUFACTURER, TibberConfigEntry
 from .coordinator import (
     TibberDataAPICoordinator,
     TibberDataCoordinator,
@@ -644,6 +649,9 @@ async def _async_setup_graphql_sensors(
     coordinator = entry.runtime_data.data_coordinator
     price_coordinator = entry.runtime_data.price_coordinator
     entities: list[TibberSensor] = []
+    scope = entry.data[CONF_TOKEN].get("scope")
+    stream_live_data = scope is None or DATA_API_METERS_SCOPE in scope.split()
+
     for home in tibber_connection.get_homes(only_active=False):
         if price_coordinator is not None and home.has_active_subscription:
             entities.append(TibberSensorElPrice(price_coordinator, home))
@@ -658,7 +666,7 @@ async def _async_setup_graphql_sensors(
                 for entity_description in SENSORS
             )
 
-        if home.has_real_time_consumption:
+        if stream_live_data:
             entity_creator = TibberRtEntityCreator(
                 async_add_entities, home, entity_registry
             )
@@ -670,7 +678,7 @@ async def _async_setup_graphql_sensors(
             )
             await home.subscribe_live_measurements(
                 rt_coordinator.async_set_measurement,
-                on_error=rt_coordinator.async_set_update_error,
+                on_error=rt_coordinator.async_stream_error,
                 on_state_change=rt_coordinator.async_stream_state_changed,
                 # The home's sensors show one meter.
                 max_devices=1,
@@ -963,8 +971,8 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
             # due to hourly corrections.
             # If device is offline, last_reset should be updated when it comes
             # back online if the value has decreased
-            ts_local = dt_util.parse_datetime(live_measurement["timestamp"])
-            if ts_local is not None:
+            if (timestamp := live_measurement.get("timestamp")) is not None:
+                ts_local = dt_util.as_local(timestamp)
                 if self.last_reset is None or (
                     # native_value is float
                     state < 0.5 * self.native_value  # type: ignore[operator]
@@ -1114,9 +1122,36 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
     @callback
     def async_set_measurement(self, measurement: LiveMeasurement) -> None:
         """Update the home's sensors from a measurement of its meter."""
-        payload = graphql_live_measurement(measurement, dt_util.get_default_time_zone())
-        if payload is not None:
-            self.async_set_updated_data(payload)
+        values = {
+            "averagePower": measurement.average_power,
+            "power": measurement.power,
+            "powerProduction": measurement.power_production,
+            "minPower": measurement.min_power,
+            "maxPower": measurement.max_power,
+            "accumulatedConsumption": measurement.accumulated_consumption,
+            "accumulatedConsumptionLastHour": measurement.accumulated_consumption_last_hour,
+            "estimatedHourConsumption": measurement.estimated_hour_consumption,
+            "accumulatedProduction": measurement.accumulated_production,
+            "accumulatedProductionLastHour": measurement.accumulated_production_last_hour,
+            "lastMeterConsumption": measurement.last_meter_consumption,
+            "lastMeterProduction": measurement.last_meter_production,
+            "voltagePhase1": measurement.voltage_l1,
+            "voltagePhase2": measurement.voltage_l2,
+            "voltagePhase3": measurement.voltage_l3,
+            "currentL1": measurement.current_l1,
+            "currentL2": measurement.current_l2,
+            "currentL3": measurement.current_l3,
+            "signalStrength": measurement.signal_strength,
+            "accumulatedReward": measurement.accumulated_reward,
+            "accumulatedCost": measurement.accumulated_cost,
+            "powerFactor": measurement.power_factor,
+        }
+        data: dict[str, Any] = {
+            key: value for key, value in values.items() if value is not None
+        }
+        if data and measurement.timestamp is not None:
+            data["timestamp"] = measurement.timestamp
+        self.async_set_updated_data(data)
 
     @callback
     def async_stream_state_changed(self, state: LiveStreamState) -> None:
@@ -1125,11 +1160,18 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
             self.async_update_listeners()
 
     @callback
+    def async_stream_error(self, error: Exception) -> None:
+        """Handle live errors while the library reconnects."""
+        if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
+            return
+        self.async_set_update_error(error)
+
+    @callback
     def _data_updated(self) -> None:
-        """Triggered when data is updated."""
+        """Add entities for measurements newly reported by this meter."""
         if live_measurement := self.get_live_measurement():
             self._add_sensor_callback(self, live_measurement)
 
     def get_live_measurement(self) -> dict[str, Any] | None:
-        """Get live measurement data."""
+        """Get the latest successful live measurement."""
         return self.data if self.last_update_success else None
