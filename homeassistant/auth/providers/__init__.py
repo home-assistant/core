@@ -96,9 +96,11 @@ class AuthProvider:
     @callback
     def async_create_credentials(self, data: dict[str, str]) -> Credentials:
         """Create credentials."""
-        return Credentials(
+        credentials = Credentials(
             auth_provider_type=self.type, auth_provider_id=self.id, data=data
         )
+        self.store.async_track_new_credentials(credentials)
+        return credentials
 
     # Implement by extending class
 

@@ -1,13 +1,20 @@
 """Tests for the command_line auth provider."""
 
+import asyncio
+from contextlib import AbstractContextManager, nullcontext as does_not_raise
 import os
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 import uuid
 
 import pytest
 
 from homeassistant import data_entry_flow
-from homeassistant.auth import AuthManager, auth_store, models as auth_models
+from homeassistant.auth import (
+    AuthManager,
+    StaleCredentialsError,
+    auth_store,
+    models as auth_models,
+)
 from homeassistant.auth.providers import command_line
 from homeassistant.const import CONF_TYPE
 from homeassistant.core import HomeAssistant
@@ -121,6 +128,64 @@ async def test_good_auth_with_meta(
     assert len(user.groups) == 1
     assert user.groups[0].id == "system-users"
     assert user.local_only
+
+
+async def test_other_sign_in_after_first_removed(
+    manager: AuthManager, provider: command_line.CommandLineAuthProvider
+) -> None:
+    """Test a sign in gets no user once another one's user was removed."""
+    first = await provider.async_get_or_create_credentials({"username": "good-user"})
+    second = await provider.async_get_or_create_credentials({"username": "good-user"})
+    assert second is not first
+
+    await manager.async_remove_user(await manager.async_get_or_create_user(first))
+
+    with pytest.raises(StaleCredentialsError):
+        await manager.async_get_or_create_user(second)
+    assert await manager.async_get_users() == []
+
+
+@pytest.mark.parametrize(
+    ("removed_username", "expectation"),
+    [
+        pytest.param(
+            "good-user", pytest.raises(command_line.InvalidAuthError), id="same_login"
+        ),
+        pytest.param("other-user", does_not_raise(), id="other_login"),
+    ],
+)
+async def test_credentials_removed_while_checked(
+    hass: HomeAssistant,
+    manager: AuthManager,
+    provider: command_line.CommandLineAuthProvider,
+    removed_username: str,
+    expectation: AbstractContextManager[object],
+) -> None:
+    """Test a login whose credentials are removed while the command runs is refused."""
+    credentials = await provider.async_get_or_create_credentials(
+        {"username": removed_username}
+    )
+    await manager.async_get_or_create_user(credentials)
+    running = asyncio.Event()
+    removed = asyncio.Event()
+
+    async def communicate() -> tuple[bytes, bytes]:
+        running.set()
+        await removed.wait()
+        return b"", b""
+
+    with patch(
+        "homeassistant.auth.providers.command_line.asyncio.create_subprocess_exec",
+        return_value=Mock(communicate=communicate, returncode=0),
+    ):
+        validate = hass.async_create_task(
+            provider.async_validate_login("good-user", "good-pass")
+        )
+        await running.wait()
+        await manager.async_remove_credentials(credentials)
+        removed.set()
+        with expectation:
+            await validate
 
 
 async def test_utf_8_username_password(

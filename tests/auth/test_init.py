@@ -229,6 +229,12 @@ async def test_new_credentials_signed_in_twice(hass: HomeAssistant) -> None:
 
     assert await manager.async_get_users() == [user]
 
+    other = await manager.async_create_user("other")
+    with pytest.raises(DuplicateCredentialsError):
+        await manager.async_link_user(other, second)
+
+    assert other.credentials == []
+
 
 async def test_new_credentials_redeemed_concurrently(hass: HomeAssistant) -> None:
     """Test concurrent first sign ins of one account create one user."""
