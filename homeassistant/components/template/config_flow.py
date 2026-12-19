@@ -223,6 +223,10 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
 
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_MEDIA_PLAYER_MUTE_SECTION = "mute_options"
+_MEDIA_PLAYER_PLAYBACK_SECTION = "playback_options"
+_MEDIA_PLAYER_SOURCE_SECTION = "source_options"
+_MEDIA_PLAYER_VOLUME_SECTION = "volume_options"
 _UPDATE_INSTALL_SECTION = "install_options"
 _UPDATE_RELEASE_SECTION = "release_options"
 
@@ -424,22 +428,56 @@ def generate_schema(
             probatio.Optional(CONF_STATE): selector.TemplateSelector(),
             probatio.Optional(CONF_TURN_ON): selector.ActionSelector(),
             probatio.Optional(CONF_TURN_OFF): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_LEVEL): selector.TemplateSelector(),
-            probatio.Optional(CONF_IS_VOLUME_MUTED): selector.TemplateSelector(),
-            probatio.Optional(CONF_VOLUME_SET_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_UP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_DOWN_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_VOLUME_MUTE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_PLAY_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_PAUSE_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_MEDIA_NEXT_TRACK_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_MEDIA_PREVIOUS_TRACK_ACTION
-            ): selector.ActionSelector(),
-            probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
-            probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
-            probatio.Optional(CONF_SELECT_SOURCE_ACTION): selector.ActionSelector(),
+            probatio.Optional(_MEDIA_PLAYER_VOLUME_SECTION): _section(
+                {
+                    probatio.Optional(CONF_VOLUME_LEVEL): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_SET_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_VOLUME_UP_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_DOWN_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_MUTE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_IS_VOLUME_MUTED
+                    ): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_VOLUME_MUTE_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_SOURCE_SECTION): _section(
+                {
+                    probatio.Optional(CONF_SOURCE): selector.TemplateSelector(),
+                    probatio.Optional(CONF_SOURCE_LIST): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_SELECT_SOURCE_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_MEDIA_PLAYER_PLAYBACK_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_MEDIA_PLAY_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_PAUSE_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_STOP_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_NEXT_TRACK_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_MEDIA_PREVIOUS_TRACK_ACTION
+                    ): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.NUMBER:
