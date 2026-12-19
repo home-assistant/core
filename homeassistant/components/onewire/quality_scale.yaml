@@ -18,9 +18,7 @@ rules:
     status: exempt
     comment: entities do not subscribe to events
   dependency-transparency: done
-  action-setup:
-    status: exempt
-    comment: No service actions currently available
+  action-setup: done
   common-modules:
     status: done
     comment: base entity available, but no coordinator
@@ -30,9 +28,7 @@ rules:
   docs-high-level-description: done
   docs-installation-instructions: done
   docs-removal-instructions: done
-  docs-actions:
-    status: exempt
-    comment: No service actions currently available
+  docs-actions: done
   brands: done
 
   ## Silver

@@ -34,6 +34,8 @@ DEVICE_SUPPORT = {
 
 DEVICE_SUPPORT_OPTIONS = ["28"]
 
+SIMULTANEOUS_TEMPERATURE_FAMILIES = {"10", "22", "28", "3B", "42"}
+
 PRECISION_MAPPING_FAMILY_28 = {
     "temperature": "Default",
     "temperature9": "9 Bits",

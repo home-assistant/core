@@ -20,6 +20,7 @@
       'id': 'EF.111111111113',
       'parent_id': None,
       'path': '/EF.111111111113/',
+      'powered': None,
       'type': 'HB_HUB',
     }),
     'entry': dict({
@@ -63,6 +64,7 @@
         'id': 'EF.111111111113',
         'parent_id': None,
         'path': '/EF.111111111113/',
+        'powered': None,
         'type': 'HB_HUB',
       }),
     ]),
