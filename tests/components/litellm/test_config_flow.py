@@ -12,7 +12,11 @@ from openai import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.litellm.config_flow import CannotConnect, InvalidAuth
+from homeassistant.components.litellm.config_flow import (
+    REASONING_EFFORT_UNSET,
+    CannotConnect,
+    InvalidAuth,
+)
 from homeassistant.components.litellm.const import (
     CONF_PROMPT,
     CONF_REASONING_EFFORT,
@@ -22,7 +26,6 @@ from homeassistant.components.litellm.const import (
     CONF_TTS_VOICE,
     CONF_WEB_SEARCH,
     DOMAIN,
-    REASONING_EFFORT_UNSET,
 )
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL, CONF_URL

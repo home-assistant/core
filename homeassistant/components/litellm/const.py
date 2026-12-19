@@ -12,17 +12,6 @@ CONF_STT_KEYWORDS = "keywords"
 CONF_STT_PROMPT = "prompt"
 CONF_TTS_VOICE = "voice"
 CONF_REASONING_EFFORT = "reasoning_effort"
-REASONING_EFFORT_UNSET = "unset"
-
-# Values OpenAI compatible proxies accept for reasoning_effort
-REASONING_EFFORT_OPTIONS = [
-    REASONING_EFFORT_UNSET,
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-]
 CONF_WEB_SEARCH = "web_search"
 
 # LiteLLM proxies may run without authentication. The OpenAI client requires a

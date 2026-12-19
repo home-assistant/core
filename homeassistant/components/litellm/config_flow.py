@@ -47,13 +47,23 @@ from .const import (
     CONF_WEB_SEARCH,
     DOMAIN,
     PLACEHOLDER_API_KEY,
-    REASONING_EFFORT_OPTIONS,
-    REASONING_EFFORT_UNSET,
     RECOMMENDED_CONVERSATION_OPTIONS,
 )
 from .coordinator import LiteLLMConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+REASONING_EFFORT_UNSET = "unset"
+
+# Values OpenAI compatible proxies accept for reasoning_effort
+REASONING_EFFORT_OPTIONS = [
+    REASONING_EFFORT_UNSET,
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+]
 
 OPENAI_VOICES = [
     "alloy",
