@@ -78,12 +78,13 @@ from homeassistant.components.device_automation import (
 )
 from homeassistant.config_entries import (
     DISCOVERY_SOURCES,
+    SOURCE_REAUTH,
     ConfigEntriesFlowManager,
     ConfigSubentryFlowManager,
     FlowResult,
     OptionsFlowManager,
 )
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import CONF_NAME, STATE_OFF, STATE_ON
 from homeassistant.core import (
     Context,
     EntityServiceResponse,
@@ -1004,6 +1005,47 @@ async def _validate_translation(
     )
 
 
+async def _validate_unused_translation_placeholders(
+    hass: HomeAssistant,
+    translation_errors: dict[str, str],
+    ignore_translations_for_mock_domains: set[str],
+    category: str,
+    component: str,
+    key: str,
+    placeholders: Mapping[str, str] | None,
+    *,
+    exempt: frozenset[str] = frozenset(),
+) -> None:
+    """Raise if a placeholder is passed that no translation of the category uses.
+
+    Placeholders are often built once and shared by several steps, errors or
+    issues, so a placeholder counts as used when any text of the category uses it.
+    """
+    if not placeholders or component in ignore_translations_for_mock_domains:
+        return
+    translations = await async_get_translations(hass, "en", category, [component])
+    if not translations:
+        return
+    used = {
+        placeholder
+        for translation in translations.values()
+        for _, placeholder, _, _ in string.Formatter().parse(translation)
+        if placeholder is not None
+    }
+    if not (unused := placeholders.keys() - used - exempt):
+        return
+    full_key = f"component.{component}.{category}.{key}"
+    if (current := translation_errors.get(full_key)) is not None:
+        if current in {"used", "unused"}:
+            # This translation key is in the ignore list, mark it as used
+            translation_errors[full_key] = "used"
+        return
+    translation_errors[full_key] = (
+        f"Placeholder(s) {', '.join(f'`{p}`' for p in sorted(unused))} passed to "
+        f"{full_key}, but no {category} translation of {component} uses them"
+    )
+
+
 async def _validate_abort_translation_not_duplicated(
     hass: HomeAssistant,
     translation_errors: dict[str, str],
@@ -1229,6 +1271,21 @@ async def _check_config_flow_result_translations(
                     f"{key_prefix}error.{error}",
                     description_placeholders,
                 )
+
+        if step_id:
+            await _validate_unused_translation_placeholders(
+                flow.hass,
+                translation_errors,
+                ignore_translations_for_mock_domains,
+                category,
+                integration,
+                f"{key_prefix}step.{step_id}",
+                result.get("description_placeholders"),
+                # ConfigFlow.async_show_form passes the entry title as name
+                exempt=frozenset({CONF_NAME})
+                if flow.source == SOURCE_REAUTH
+                else frozenset(),
+            )
         return
 
     if result["type"] is FlowResultType.ABORT:
@@ -1257,6 +1314,15 @@ async def _check_config_flow_result_translations(
             integration,
             f"{key_prefix}abort.{result['reason']}",
             description_placeholders,
+        )
+        await _validate_unused_translation_placeholders(
+            flow.hass,
+            translation_errors,
+            ignore_translations_for_mock_domains,
+            category,
+            integration,
+            f"{key_prefix}abort.{result['reason']}",
+            result.get("description_placeholders"),
         )
 
 
@@ -1293,6 +1359,18 @@ async def _check_create_issue_translations(
             f"{issue.translation_key}.description",
             issue.translation_placeholders,
         )
+    if issue.translation_key in ir.FRONTEND_HANDLED_ISSUES.get(issue.domain, ()):
+        # The frontend uses the placeholders with its own translations
+        return
+    await _validate_unused_translation_placeholders(
+        issue_registry.hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "issues",
+        issue.domain,
+        issue.translation_key,
+        issue.translation_placeholders,
+    )
 
 
 def _get_request_quality_scale(
@@ -1323,6 +1401,15 @@ async def _check_exception_translation(
             )
         return
     await _validate_translation(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "exceptions",
+        exception.translation_domain,
+        f"{exception.translation_key}.message",
+        exception.translation_placeholders,
+    )
+    await _validate_unused_translation_placeholders(
         hass,
         translation_errors,
         ignore_translations_for_mock_domains,
@@ -1368,6 +1455,15 @@ async def _check_service_registration_translation(
         f"{service_name}.",
         description_placeholders,
     )
+    await _validate_unused_translation_placeholders(
+        hass,
+        translation_errors,
+        ignore_translations_for_mock_domains,
+        "services",
+        domain,
+        service_name,
+        description_placeholders,
+    )
     # Service `name` and `description` should be compulsory
     # unless for specific domains where the services are dynamically created
     if domain not in _DYNAMIC_SERVICE_DOMAINS:
@@ -1398,6 +1494,8 @@ async def check_translations(
       (also for ConfigSubentryFlow)
     - issue registry entries
     - action (service) exceptions
+    - placeholders passed to any of the above that no translation of the
+      integration's category uses
     """
     if not isinstance(ignore_missing_translations, list):
         ignore_missing_translations = [ignore_missing_translations]
