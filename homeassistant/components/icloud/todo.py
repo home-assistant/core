@@ -1,5 +1,6 @@
 """Support for iCloud Reminders."""
 
+import asyncio
 from datetime import date, datetime
 from typing import override
 
@@ -30,8 +31,10 @@ from .coordinator import (
 
 # Every action is a blocking read-modify-write against one shared reminders
 # service, so two concurrent calls could read the same reminder and then
-# overwrite each other.
-PARALLEL_UPDATES = 1
+# overwrite each other. The platform-wide semaphore would also serialize
+# reads such as todo.get_items behind a write's refresh, so writes take the
+# shared lock below instead and the refresh runs after it is released.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -45,6 +48,8 @@ async def async_setup_entry(
 
     known: set[str] = set()
     entity_registry = er.async_get(hass)
+    # One lock for every list of the account: they share a reminders service.
+    write_lock = asyncio.Lock()
 
     @callback
     def _sync_lists() -> None:
@@ -58,7 +63,8 @@ async def async_setup_entry(
         if new := current - known:
             known.update(new)
             async_add_entities(
-                IcloudTodoListEntity(coordinator, entry, list_id) for list_id in new
+                IcloudTodoListEntity(coordinator, entry, list_id, write_lock)
+                for list_id in new
             )
 
         if gone := known - current:
@@ -93,10 +99,12 @@ class IcloudTodoListEntity(
         coordinator: IcloudRemindersCoordinator,
         entry: IcloudConfigEntry,
         list_id: str,
+        write_lock: asyncio.Lock,
     ) -> None:
         """Initialize the reminder list."""
         super().__init__(coordinator)
         self._list_id = list_id
+        self._write_lock = write_lock
         self._attr_unique_id = f"{entry.unique_id}_{list_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry.unique_id}_account")},
@@ -215,13 +223,15 @@ class IcloudTodoListEntity(
     async def _async_call(self, func, *args, **kwargs) -> None:
         """Run a blocking call and refresh the list afterwards."""
         try:
-            await self.hass.async_add_executor_job(lambda: func(*args, **kwargs))
+            async with self._write_lock:
+                await self.hass.async_add_executor_job(lambda: func(*args, **kwargs))
         except REMINDERS_ERRORS as err:
             raise HomeAssistantError(f"Error updating reminders: {err}") from err
         finally:
             # A batch that failed part of the way through still changed things
             # in iCloud, so refresh either way rather than showing reminders
-            # that are already gone until the next poll.
+            # that are already gone until the next poll. Runs outside the lock
+            # so reads are never queued behind the refresh.
             await self.coordinator.async_request_refresh()
 
 
