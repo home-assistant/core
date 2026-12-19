@@ -84,6 +84,7 @@ from .profiles import (
 )
 from .repositories import REPOSITORY_CLASSES
 from .repositories.base import (
+    CATALOG_DATA,
     REPOSITORY_KEYS_TO_EXPORT,
     REPOSITORY_MANIFEST_KEYS_TO_EXPORT,
     RepositoryData,
@@ -1265,6 +1266,13 @@ class MarketplaceManager:
             if repository.data.installed:
                 update.pop("domain", None)
             repository.data.update_data(update)
+            repository.catalog_values.update(
+                {
+                    key: getattr(repository.data, key)
+                    for key in CATALOG_DATA
+                    if key in update
+                }
+            )
             if (manifest := repo_data.get("manifest")) is not None:
                 repository.repository_manifest.update_data(
                     {**dict(REPOSITORY_MANIFEST_KEYS_TO_EXPORT), **manifest}
@@ -1272,6 +1280,7 @@ class MarketplaceManager:
         elif not repository.data.installed:
             # Storage keeps versions for installed repositories only
             repository.data.last_version = repo_data.get("last_version")
+            repository.catalog_values["last_version"] = repository.data.last_version
             repository.data.last_commit = repo_data.get("last_commit")
             if repository.data.last_fetched.timestamp() == repo_data["last_fetched"]:
                 if repository.data.manifest_name is None:
@@ -1444,12 +1453,16 @@ class MarketplaceManager:
 
         repositories_to_update = 0
         repositories_updated = asyncio.Event()
+        # The queue starts them together, one at a time waits for the
+        # filesystem lock, so an install waits for one refresh, not the batch
+        refresh_lock = asyncio.Lock()
 
         async def update_repository(repository: Repository) -> None:
             """Update a repository."""
             nonlocal repositories_to_update
             try:
-                await repository.update_repository(ignore_issues=True)
+                async with refresh_lock, self.filesystem_lock:
+                    await repository.update_repository(ignore_issues=True)
             finally:
                 # A repository that fails still counts, or the wait never ends
                 repositories_to_update -= 1

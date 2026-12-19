@@ -1,7 +1,7 @@
 """Tests for the Marketplace repositories."""
 
 from asyncio import CancelledError, Future, gather, sleep
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from http import HTTPStatus
 import io
 import json
@@ -11,7 +11,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 import zipfile
 
-from aiogithubapi import GitHubAuthenticationException, GitHubReleaseAssetModel
+from aiogithubapi import (
+    GitHubAuthenticationException,
+    GitHubNotFoundException,
+    GitHubReleaseAssetModel,
+)
 from aiogithubapi.models.git_tree import GitHubGitTreeEntryModel
 from aiogithubapi.models.release import GitHubReleaseModel
 from awesomeversion import AwesomeVersion
@@ -69,6 +73,7 @@ from homeassistant.components.marketplace.utils.validate import Validate
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir, translation
 from homeassistant.loader import IntegrationNotLoaded
+from homeassistant.util import dt as dt_util
 
 from . import (
     CategoryTestData,
@@ -4042,30 +4047,340 @@ async def test_repository_removed_on_request_stays_usable(
 
 
 @pytest.mark.parametrize(
-    ("exception", "releases"),
+    "exception",
     [
-        # Running out of requests says nothing about the releases
-        pytest.param(GitHubRateLimitError(), True, id="rate_limited"),
+        pytest.param(GitHubRateLimitError(), id="rate_limited"),
         pytest.param(
             MarketplaceError(
                 translation_domain=DOMAIN, translation_key="github_failed"
             ),
-            False,
             id="failed",
         ),
     ],
 )
 async def test_releases_that_can_not_be_read(
-    marketplace: MarketplaceManager, exception: MarketplaceError, releases: bool
+    marketplace: MarketplaceManager, exception: MarketplaceError
 ) -> None:
-    """Test what a failed look at the releases leaves behind."""
+    """Test a failed look at the releases keeps the repository on its releases."""
     repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
     repository.data.releases = True
 
     with patch.object(repository, "get_releases", side_effect=exception):
         await repository._async_update_releases()
 
-    assert repository.data.releases is releases
+    assert repository.data.releases is True
+
+
+@pytest.mark.parametrize(
+    ("ignore_issues", "force"),
+    [
+        pytest.param(True, True, id="refresh_page"),
+        pytest.param(True, False, id="background"),
+        pytest.param(False, False, id="validation"),
+    ],
+)
+async def test_refresh_without_the_tree_of_the_new_version(
+    marketplace: MarketplaceManager, ignore_issues: bool, force: bool
+) -> None:
+    """Test a refresh that can not fetch the tree of the new version publishes nothing."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.data.releases = True
+    repository.data.last_version = "1.0.0"
+    repository.data.published_tags = ["1.0.0"]
+    repository.data.etag_repository = "1.0.0"
+    repository.data.default_branch = "main"
+    repository.releases.objects = [GitHubReleaseModel({"tag_name": "1.0.0"})]
+    repository.ref = "1.0.0"
+    repository.tree = _tree(("custom_components/test/manifest.json", False))
+    repository.tree_ref = "1.0.0"
+    last_fetched = repository.data.last_fetched
+
+    async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
+        repository.data.etag_repository = "2.0.0"
+        repository.data.default_branch = "next"
+        return True
+
+    with (
+        patch.object(
+            repository,
+            "_async_update_repository_object",
+            side_effect=new_repository_object,
+        ),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[GitHubReleaseModel({"tag_name": "2.0.0"})],
+        ),
+        patch.object(
+            repository,
+            "get_tree",
+            side_effect=MarketplaceError(
+                translation_domain=DOMAIN, translation_key="github_failed"
+            ),
+        ) as get_tree,
+        patch.object(repository, "async_get_readme_contents") as readme,
+    ):
+        assert await repository.common_update(ignore_issues, force) is False
+
+    get_tree.assert_called_once_with("2.0.0")
+    readme.assert_not_called()
+    assert repository.data.last_fetched == last_fetched
+    assert repository.data.last_version == "1.0.0"
+    assert repository.data.published_tags == ["1.0.0"]
+    # Cleared, the next refresh asks for the tree again
+    assert repository.data.etag_repository is None
+    assert repository.data.default_branch == "main"
+    assert [release.tag_name for release in repository.releases.objects] == ["1.0.0"]
+    assert repository.ref == "1.0.0"
+    assert repository.tree_ref == "1.0.0"
+
+
+async def test_refresh_without_the_fallback_tree_keeps_the_download_count(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a fallback whose tree fails too leaves the download count as it was."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.file_name = "main.zip"
+    repository.data.releases = True
+    repository.data.downloads = 42
+    repository.data.selected_tag = "0.0.1"
+    repository.ref = "0.0.1"
+
+    def release(tag: str, count: int) -> GitHubReleaseModel:
+        return GitHubReleaseModel(
+            {
+                "tag_name": tag,
+                "assets": [{"name": "main.zip", "download_count": count}],
+            }
+        )
+
+    not_found = MarketplaceError(
+        translation_domain=DOMAIN, translation_key="github_failed"
+    )
+    not_found.__cause__ = GitHubNotFoundException("Not Found")
+    failed = MarketplaceError(
+        translation_domain=DOMAIN, translation_key="github_failed"
+    )
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(
+            repository,
+            "get_releases",
+            return_value=[release("1.0.0", 2000), release("0.0.1", 7)],
+        ),
+        patch.object(repository, "get_tree", side_effect=[not_found, failed]),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is False
+
+    assert repository.data.downloads == 42
+    assert repository.data.selected_tag == "0.0.1"
+    assert repository.ref == "0.0.1"
+
+
+@pytest.mark.parametrize("during", ["get_releases", "fallback_tree"])
+async def test_fallback_keeps_a_newer_catalog_download_count(
+    marketplace: MarketplaceManager,
+    during: str,
+) -> None:
+    """Test a catalog count written during a refresh that falls back stays."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.data.file_name = "main.zip"
+    repository.data.releases = True
+    repository.data.downloads = 42
+    repository.data.last_fetched = dt_util.utc_from_timestamp(1000)
+    repository.data.selected_tag = "0.0.1"
+    repository.ref = "0.0.1"
+
+    not_found = MarketplaceError(
+        translation_domain=DOMAIN, translation_key="github_failed"
+    )
+    not_found.__cause__ = GitHubNotFoundException("Not Found")
+
+    def take_over() -> None:
+        marketplace._async_take_over_catalog_entry(
+            repository.data.id,
+            {
+                "full_name": REPOSITORY_INTEGRATION,
+                "last_fetched": 2000,
+                "last_version": "1.0.0",
+                "downloads": 9000,
+            },
+        )
+
+    take_over_at = {"get_releases": take_over, "fallback_tree": lambda: None}
+    take_over_on_fallback = {"get_releases": lambda: None, "fallback_tree": take_over}
+
+    async def releases(**kwargs: Any) -> list[GitHubReleaseModel]:
+        take_over_at[during]()
+        # The removed version still lists its count, the refresh takes it first
+        return [
+            GitHubReleaseModel(
+                {
+                    "tag_name": tag,
+                    "assets": [{"name": "main.zip", "download_count": count}],
+                }
+            )
+            for tag, count in (("1.0.0", 2000), ("0.0.1", 7))
+        ]
+
+    async def removed_tree() -> list[GitHubGitTreeEntryModel]:
+        raise not_found
+
+    async def fallback_tree() -> list[GitHubGitTreeEntryModel]:
+        take_over_on_fallback[during]()
+        return _tree(("README.md", False))
+
+    async def tree(ref: str) -> list[GitHubGitTreeEntryModel]:
+        return await {"0.0.1": removed_tree, "1.0.0": fallback_tree}[ref]()
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(repository, "get_releases", side_effect=releases),
+        patch.object(repository, "get_tree", side_effect=tree),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is True
+
+    assert repository.ref == "1.0.0"
+    assert repository.data.downloads == 9000
+
+
+async def test_refresh_keeps_a_newer_catalog_download_count(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a catalog count written during the releases request stays."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.data.file_name = "main.zip"
+    repository.data.releases = True
+    repository.data.downloads = 42
+
+    async def releases(**kwargs: Any) -> list[GitHubReleaseModel]:
+        marketplace._async_take_over_catalog_entry(
+            repository.data.id,
+            {
+                "full_name": REPOSITORY_INTEGRATION,
+                "last_fetched": 2000,
+                "last_version": "1.0.0",
+                "downloads": 9000,
+            },
+        )
+        return [
+            GitHubReleaseModel(
+                {
+                    "tag_name": "1.0.0",
+                    "assets": [{"name": "main.zip", "download_count": 2000}],
+                }
+            )
+        ]
+
+    with (
+        patch.object(repository, "_async_update_repository_object", return_value=True),
+        patch.object(repository, "get_releases", side_effect=releases),
+        patch.object(repository, "get_tree", return_value=_tree(("README.md", False))),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is True
+
+    assert repository.ref == "1.0.0"
+    assert repository.data.downloads == 9000
+
+
+@pytest.mark.parametrize(
+    ("installed", "catalog_version", "catalog_fetched"),
+    [
+        # A newer catalog entry is taken over with its time
+        pytest.param(True, "3.0.0", 2000, id="installed"),
+        # Even when it has the version the refresh found
+        pytest.param(True, "2.0.0", 2000, id="installed_same_version"),
+        # Without a newer entry the version is taken over without its time
+        pytest.param(False, "3.0.0", 1000, id="not_installed"),
+        pytest.param(False, "2.0.0", 1000, id="not_installed_same_version"),
+    ],
+)
+@pytest.mark.parametrize("during", ["get_releases", "get_tree"])
+async def test_refresh_without_the_tree_keeps_a_newer_catalog_version(
+    marketplace: MarketplaceManager,
+    installed: bool,
+    catalog_version: str,
+    catalog_fetched: int,
+    during: str,
+) -> None:
+    """Test a failed refresh keeps what the catalog wrote while it ran."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = installed
+    repository.data.releases = True
+    repository.data.last_version = "1.0.0"
+    repository.data.published_tags = ["1.0.0"]
+    repository.data.default_branch = "main"
+    repository.data.downloads = 5
+    repository.data.last_fetched = dt_util.utc_from_timestamp(1000)
+    repository.ref = "1.0.0"
+
+    async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
+        repository.data.default_branch = "next"
+        return True
+
+    def catalog_entry() -> None:
+        marketplace._async_take_over_catalog_entry(
+            repository.data.id,
+            {
+                "full_name": REPOSITORY_INTEGRATION,
+                "last_fetched": catalog_fetched,
+                "last_version": catalog_version,
+                "downloads": 9,
+            },
+        )
+
+    async def releases(**_: Any) -> list[GitHubReleaseModel]:
+        return [
+            GitHubReleaseModel(
+                {
+                    "tag_name": "2.0.0",
+                    "assets": [{"name": "main.zip", "download_count": 7}],
+                }
+            )
+        ]
+
+    async def tree(_: str) -> None:
+        raise MarketplaceError(
+            translation_domain=DOMAIN, translation_key="github_failed"
+        )
+
+    side_effects: dict[str, Callable[..., Awaitable[Any]]] = {
+        "get_releases": releases,
+        "get_tree": tree,
+    }
+    request = side_effects[during]
+
+    async def catalog_entry_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        catalog_entry()
+        return await request(*args, **kwargs)
+
+    side_effects[during] = catalog_entry_meanwhile
+
+    with (
+        patch.object(
+            repository,
+            "_async_update_repository_object",
+            side_effect=new_repository_object,
+        ),
+        patch.object(
+            repository, "get_releases", side_effect=side_effects["get_releases"]
+        ),
+        patch.object(repository, "get_tree", side_effect=side_effects["get_tree"]),
+    ):
+        assert await repository.common_update_data(ignore_issues=True) is False
+
+    assert repository.data.last_version == catalog_version
+    assert repository.data.last_fetched == dt_util.utc_from_timestamp(catalog_fetched)
+    # The catalog has no say in these, they go back with the tree
+    assert repository.data.default_branch == "main"
+    assert repository.data.published_tags == ["1.0.0"]
+    assert repository.ref == "1.0.0"
+    # Cleared, the next refresh asks for the tree again
+    assert repository.data.etag_repository is None
 
 
 async def test_update_that_fails_is_not_an_update(
@@ -4100,6 +4415,29 @@ async def test_update_of_an_unchanged_repository_is_not_an_update(
 
     update_data.assert_called_once()
     readme.assert_not_called()
+
+
+async def test_update_clears_the_readme_cache(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a refresh leaves the README to the page and counts the write."""
+    repository = marketplace.repositories.get_by_full_name(REPOSITORY_INTEGRATION)
+    repository.data.installed = True
+    repository.repository_object = None
+    repository.tree = []
+    repository.additional_info = "The README of the old version"
+    writes = repository.readme_writes
+
+    with (
+        patch.object(repository, "common_update_data", return_value=True),
+        patch.object(repository, "async_get_readme_contents") as readme,
+    ):
+        assert await repository.common_update() is True
+
+    # Read by the page, outside the filesystem lock the refresh runs in
+    readme.assert_not_called()
+    assert repository.additional_info == ""
+    assert repository.readme_writes == writes + 1
 
 
 async def test_registration_of_an_unchanged_repository(
