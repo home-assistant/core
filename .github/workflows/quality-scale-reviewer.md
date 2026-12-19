@@ -270,8 +270,8 @@ You review pull request #${{ needs.prepare.outputs.pr_number }}.
 Check the changed lines of this pull request against the Integration Quality
 Scale rules that each touched integration declares as `done` or `exempt` in
 its `quality_scale.yaml`. Post an inline review comment on each changed line
-that violates a rule, naming the rule and explaining why it is violated. When
-no rule is violated, post a short comment saying so (Step 7).
+that violates a rule, naming the rule and explaining why it is violated. Post
+a short summary comment as described in Step 7.
 
 If this PR sets a rule to `done` or `exempt` ("newly claimed rules"), verify
 that the integration satisfies the rule, or that the exemption is justified.
@@ -354,9 +354,14 @@ cannot be judged without them. The exception is a newly claimed rule, which is
 verified against the integration as a whole because a PR that claims a rule
 must satisfy it.
 
-A Python environment is not available. For rules where running tests or scripts is
-desirable, judge statically from the code and tests instead. If the static evidence is
-insufficient for a confident verdict, do not report a finding.
+Only these shell commands are allowed: cat, find, grep, head, tail, ls, wc,
+jq, sed, `git diff`, `git show`, `gh api`, `gh pr view` and `gh pr diff`. Any
+other command, even inside a pipe or `&&` chain, denies the whole call; the
+shell itself keeps working.
+
+There is no Python and no network beyond `gh` for this repository. Where the
+skill says to run a tool (hassfest, mypy, pytest) or fetch a source (PyPI,
+other repositories), judge statically from this checkout instead.
 
 A finding is reportable only when all of the following hold:
 
@@ -369,7 +374,10 @@ A finding is reportable only when all of the following hold:
 - you can cite the exact file and line, and the rule documentation supports
   the verdict.
 
-When you are not confident a rule is violated, do not report it.
+When you are not confident a rule is violated, do not post a finding for it.
+When you cannot check a selected rule at all, for example because its evidence
+is outside this checkout, list it under "Not checked" in Step 7 instead of the
+skill's "unverified" report.
 
 ## Step 6: Post findings
 
@@ -397,18 +405,23 @@ Use this format and keep the visible part to one or two sentences:
 Post at most 15 comments and one comment per rule per file. When you must
 drop findings, keep lower tiers first: Bronze, then Silver, Gold, Platinum.
 
-## Step 7: No violations
+## Step 7: Summary comment
 
-When every selected rule passes or no rule was selected, post one comment with
-`add_comment`. Keep it to the heading and one line that names the reviewed
-commit, the domains, and the number of rules checked:
+Post one comment with `add_comment` when you posted no finding or left a
+selected rule unchecked. Use this format; the status line names the reviewed
+commit, the domains and the number of rules checked:
 
 ```markdown
 ## Quality scale review
 
-✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 6 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 5 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+
+Not checked: `async-dependency` (library source not available).
 ```
 
-When no rule was selected, use
+Count only the rules you checked. Leave out the "Not checked" line when you
+checked every selected rule. When you posted findings, use
+`Findings at ${{ needs.prepare.outputs.head_sha }} are posted as inline comments.`
+as the status line. When no rule was selected, use
 `✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. No `done`/`exempt` rule for `peblar` concerns the changed lines.`
-instead. Do not post this comment when you posted a finding.
+instead.
