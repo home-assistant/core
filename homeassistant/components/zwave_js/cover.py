@@ -502,6 +502,20 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
                     assert self._attr_supported_features
                     self._attr_supported_features ^= set_position_feature
 
+        # Slats without position support have a read-only target value and can
+        # only be moved with level changes, so open and close them with those
+        self._tilt_up_value: ZwaveValue | None = None
+        self._tilt_down_value: ZwaveValue | None = None
+        if tilt_value and tilt_value.property_key in NO_POSITION_PROPERTY_KEYS:
+            self._tilt_up_value = self.get_zwave_value(
+                WINDOW_COVERING_LEVEL_CHANGE_UP_PROPERTY,
+                value_property_key=tilt_value.property_key,
+            )
+            self._tilt_down_value = self.get_zwave_value(
+                WINDOW_COVERING_LEVEL_CHANGE_DOWN_PROPERTY,
+                value_property_key=tilt_value.property_key,
+            )
+
         additional_info: list[str] = [
             value.property_key_name.removesuffix(f" {NO_POSITION_SUFFIX}")
             for value in (self._current_position_value, self._current_tilt_value)
@@ -536,6 +550,22 @@ class ZWaveWindowCovering(CoverPositionMixin, CoverTiltMixin):
     def _tilt_range(self) -> int:
         """Return range of valid tilt positions."""
         return abs(SlatStates.CLOSED_2 - SlatStates.CLOSED_1)
+
+    @override
+    async def async_open_cover_tilt(self, **kwargs: Any) -> None:
+        """Open the cover tilt."""
+        if self._tilt_up_value is None:
+            await super().async_open_cover_tilt(**kwargs)
+            return
+        await self._async_set_value(self._tilt_up_value, True)
+
+    @override
+    async def async_close_cover_tilt(self, **kwargs: Any) -> None:
+        """Close the cover tilt."""
+        if self._tilt_down_value is None:
+            await super().async_close_cover_tilt(**kwargs)
+            return
+        await self._async_set_value(self._tilt_down_value, True)
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
