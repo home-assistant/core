@@ -38,6 +38,8 @@ class TibberServiceArgument(StrEnum):
     END = "end"
 
 
+MAX_PRICE_RANGE: Final = dt.timedelta(days=31)
+
 SERVICE_SCHEMA: Final = probatio.Schema(
     {
         probatio.Optional(TibberServiceArgument.START): str,
@@ -60,6 +62,12 @@ async def __get_prices(call: ServiceCall) -> ServiceResponse:
 
     if start >= end:
         end = start + dt.timedelta(days=1)
+    if end - start > MAX_PRICE_RANGE:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="price_range_too_long",
+            translation_placeholders={"days": str(MAX_PRICE_RANGE.days)},
+        )
 
     tibber_prices: dict[str, Any] = {}
     for tibber_home in tibber_connection.get_homes(only_active=True):
@@ -95,7 +103,7 @@ async def __get_prices(call: ServiceCall) -> ServiceResponse:
 
         tibber_prices[tibber_home.name] = [
             {
-                "start_time": interval.start.isoformat(),
+                "start_time": dt_util.as_local(interval.start).isoformat(),
                 "price": interval.consumption.price,
             }
             for interval in intervals

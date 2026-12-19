@@ -244,6 +244,9 @@
     },
     "no_config_entry": {
       "message": "No Tibber integration configured"
+    },
+    "price_range_too_long": {
+      "message": "The requested period is longer than {days} days"
     }
   },
   "services": {

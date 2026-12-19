@@ -13,6 +13,7 @@ from homeassistant.components.tibber.const import DOMAIN
 from homeassistant.components.tibber.services import TibberService
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.util import dt as dt_util
 
 START_TIME = dt.datetime.fromtimestamp(1615766400).replace(tzinfo=dt.UTC)
 
@@ -75,21 +76,25 @@ async def test_get_prices(
         "prices": {
             "first_home": [
                 {
-                    "start_time": START_TIME.isoformat(),
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
                     "price": 0.36914,
                 },
                 {
-                    "start_time": (START_TIME + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        START_TIME + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.36914,
                 },
             ],
             "second_home": [
                 {
-                    "start_time": START_TIME.isoformat(),
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
                     "price": 0.36914,
                 },
                 {
-                    "start_time": (START_TIME + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        START_TIME + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.36914,
                 },
             ],
@@ -121,21 +126,25 @@ async def test_get_prices_start_tomorrow(
         "prices": {
             "first_home": [
                 {
-                    "start_time": tomorrow.isoformat(),
+                    "start_time": dt_util.as_local(tomorrow).isoformat(),
                     "price": 0.46914,
                 },
                 {
-                    "start_time": (tomorrow + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        tomorrow + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.46914,
                 },
             ],
             "second_home": [
                 {
-                    "start_time": tomorrow.isoformat(),
+                    "start_time": dt_util.as_local(tomorrow).isoformat(),
                     "price": 0.46914,
                 },
                 {
-                    "start_time": (tomorrow + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        tomorrow + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.46914,
                 },
             ],
@@ -176,21 +185,25 @@ async def test_get_prices_with_timezones(
         "prices": {
             "first_home": [
                 {
-                    "start_time": START_TIME.isoformat(),
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
                     "price": 0.36914,
                 },
                 {
-                    "start_time": (START_TIME + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        START_TIME + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.36914,
                 },
             ],
             "second_home": [
                 {
-                    "start_time": START_TIME.isoformat(),
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
                     "price": 0.36914,
                 },
                 {
-                    "start_time": (START_TIME + dt.timedelta(hours=1)).isoformat(),
+                    "start_time": dt_util.as_local(
+                        START_TIME + dt.timedelta(hours=1)
+                    ).isoformat(),
                     "price": 0.36914,
                 },
             ],
@@ -308,8 +321,18 @@ async def test_get_prices_for_past_range(
     homes[0].get_prices.assert_awaited_once_with(START_TIME, end)
     assert result == {
         "prices": {
-            "first_home": [{"start_time": START_TIME.isoformat(), "price": 0.36914}],
-            "second_home": [{"start_time": START_TIME.isoformat(), "price": 0.36914}],
+            "first_home": [
+                {
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
+                    "price": 0.36914,
+                }
+            ],
+            "second_home": [
+                {
+                    "start_time": dt_util.as_local(START_TIME).isoformat(),
+                    "price": 0.36914,
+                }
+            ],
         }
     }
 
@@ -337,3 +360,57 @@ async def test_get_prices_home_without_prices(
     )
 
     assert result == {"prices": {"home": []}}
+
+
+async def test_get_prices_start_time_is_local(
+    mock_tibber_setup: MagicMock,
+    hass: HomeAssistant,
+) -> None:
+    """Test start times are in Home Assistant's time zone, whatever offset Tibber sends."""
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    start = dt.datetime(2026, 1, 1, 12, tzinfo=dt.UTC)
+    mock_home = MagicMock()
+    mock_home.name = "home"
+    mock_home.get_prices = AsyncMock(
+        return_value=[PriceInterval(start=start, consumption=PriceDetails(price=1.0))]
+    )
+    mock_tibber_setup.get_homes.return_value = [mock_home]
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        TibberService.GET_PRICES,
+        {
+            "start": start.isoformat(),
+            "end": (start + dt.timedelta(hours=1)).isoformat(),
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    assert result == {
+        "prices": {"home": [{"start_time": "2026-01-01T13:00:00+01:00", "price": 1.0}]}
+    }
+
+
+async def test_get_prices_rejects_a_too_long_range(
+    mock_tibber_setup: MagicMock,
+    hass: HomeAssistant,
+) -> None:
+    """Test get_prices rejects a range that would take many requests to fetch."""
+    mock_home = _mock_home("home")
+    mock_tibber_setup.get_homes.return_value = [mock_home]
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            TibberService.GET_PRICES,
+            {
+                "start": START_TIME.isoformat(),
+                "end": (START_TIME + dt.timedelta(days=32)).isoformat(),
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+    assert exc_info.value.translation_key == "price_range_too_long"
+    mock_home.get_prices.assert_not_awaited()
