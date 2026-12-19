@@ -83,6 +83,33 @@ def mock_use_sqlite(request: pytest.FixtureRequest) -> Generator[None]:
         yield
 
 
+async def test_purge_spanning_unrecorded_updates(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Keep the original row while its reports span the retention boundary."""
+    now = dt_util.utcnow()
+    for days in (12, 1):
+        hass.states.async_set(
+            "sensor.test",
+            "on",
+            {"last_seen": days},
+            state_info={"unrecorded_attributes": frozenset({"last_seen"})},
+            timestamp=(now - timedelta(days=days)).timestamp(),
+        )
+        await async_wait_recording_done(hass)
+
+    purge_old_data(recorder_mock, now - timedelta(days=10), repack=False)
+    with session_scope(hass=hass, read_only=True) as session:
+        assert (
+            session.query(States).one().last_updated_ts
+            == (now - timedelta(days=12)).timestamp()
+        )
+
+    purge_old_data(recorder_mock, now, repack=False)
+    with session_scope(hass=hass, read_only=True) as session:
+        assert session.query(States).count() == 0
+
+
 async def test_purge_big_database(hass: HomeAssistant, recorder_mock: Recorder) -> None:
     """Test deleting 2/3 old states from a big database."""
     for _ in range(12):

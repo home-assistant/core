@@ -41,7 +41,7 @@ from homeassistant.const import (
     MAX_LENGTH_STATE_STATE,
     EntityStateAttribute,
 )
-from homeassistant.core import Event, EventStateChangedData, State
+from homeassistant.core import Event, EventStateChangedData
 from homeassistant.helpers.json import JSON_DUMP, json_bytes, json_bytes_strip_null
 from homeassistant.util import dt as dt_util
 
@@ -557,8 +557,14 @@ class StateAttributes(Base):
         )
 
     @staticmethod
-    def recorded_attributes(state: State) -> dict[str, Any]:
-        """Return the attributes retained in history."""
+    def shared_attrs_bytes_from_event(
+        event: Event[EventStateChangedData],
+        dialect: SupportedDialect | None,
+    ) -> bytes:
+        """Create shared_attrs from a state_changed event."""
+        # None state means the state was removed from the state machine
+        if (state := event.data["new_state"]) is None:
+            return b"{}"
         if (state_info := state.state_info) and (
             unrecorded_attributes := state_info["unrecorded_attributes"]
         ):
@@ -577,19 +583,10 @@ class StateAttributes(Base):
                 exclude_attrs -= _MATCH_ALL_KEEP
         else:
             exclude_attrs = ALL_DOMAIN_EXCLUDE_ATTRS
-        return {k: v for k, v in state.attributes.items() if k not in exclude_attrs}
-
-    @staticmethod
-    def shared_attrs_bytes_from_event(
-        event: Event[EventStateChangedData],
-        dialect: SupportedDialect | None,
-    ) -> bytes:
-        """Create shared_attrs from a state_changed event."""
-        # None state means the state was removed from the state machine
-        if (state := event.data["new_state"]) is None:
-            return b"{}"
         encoder = json_bytes_strip_null if dialect == PSQL_DIALECT else json_bytes
-        bytes_result = encoder(StateAttributes.recorded_attributes(state))
+        bytes_result = encoder(
+            {k: v for k, v in state.attributes.items() if k not in exclude_attrs}
+        )
         if len(bytes_result) > MAX_STATE_ATTRS_BYTES:
             _LOGGER.warning(
                 "State attributes for %s exceed maximum size of %s bytes. "

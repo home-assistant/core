@@ -2724,20 +2724,33 @@ async def test_unrecorded_attribute_changes(
             state_info={"unrecorded_attributes": frozenset({excluded})},
         )
 
-    report("1", 1, "First")
-    report("1", 2, "First")
+    report("on", 1, "First")
+    report("on", 2, "First")
     await async_wait_recording_done(hass)
-    report("1", 3, "First")
+    with session_scope(hass=hass, read_only=True) as session:
+        assert (
+            session.query(States).one().last_reported_ts
+            == hass.states.get(entity_id).last_reported_timestamp
+        )
+
+    report("on", 3, "First")
     last_report = hass.states.get(entity_id)
     assert last_report.attributes["last_seen"] == 3
-    report("1", 4, "Second")
-    report("1", 5, "Second", force=True)
-    report("2", 6, "Second")
+    await async_wait_recording_done(hass)
+    with session_scope(hass=hass, read_only=True) as session:
+        assert (
+            session.query(States).one().last_reported_ts
+            == last_report.last_reported_timestamp
+        )
+
+    report("on", 4, "Second")
+    report("on", 5, "Second", force=True)
+    report("off", 6, "Second")
     await async_wait_recording_done(hass)
 
     with session_scope(hass=hass, read_only=True) as session:
         rows = session.query(States).order_by(States.state_id).all()
-        assert [row.state for row in rows] == ["1", "1", "1", "2"]
+        assert [row.state for row in rows] == ["on", "on", "on", "off"]
         assert rows[0].last_reported_ts == last_report.last_reported_timestamp
         assert [row.old_state_id for row in rows[1:]] == [
             row.state_id for row in rows[:-1]
@@ -2758,18 +2771,36 @@ async def test_unrecorded_attribute_after_recording_gap(
             state_info={"unrecorded_attributes": frozenset({"last_seen"})},
         )
 
-    report("1", 1)
+    report("on", 1)
     await async_wait_recording_done(hass)
     await hass.services.async_call(DOMAIN, RecorderService.DISABLE, blocking=True)
-    report("2", 2)
+    report("off", 2)
     await async_wait_recording_done(hass)
     await hass.services.async_call(DOMAIN, RecorderService.ENABLE, blocking=True)
-    report("2", 3)
+    report("off", 3)
     await async_wait_recording_done(hass)
 
     with session_scope(hass=hass, read_only=True) as session:
         rows = session.query(States).order_by(States.state_id).all()
-        assert [row.state for row in rows] == ["1", "2"]
+        assert [row.state for row in rows] == ["on", "off"]
+
+
+async def test_recorded_attribute_type_change(
+    hass: HomeAssistant, setup_recorder: None
+) -> None:
+    """Preserve distinct JSON values that compare equal in Python."""
+    for seen, value in enumerate((True, 1)):
+        hass.states.async_set(
+            "sensor.test",
+            "on",
+            {"last_seen": seen, "value": value},
+            state_info={"unrecorded_attributes": frozenset({"last_seen"})},
+        )
+    await async_wait_recording_done(hass)
+
+    with session_scope(hass=hass, read_only=True) as session:
+        first, second = session.query(States).order_by(States.state_id).all()
+        assert first.attributes_id != second.attributes_id
 
 
 async def test_excluding_attributes_by_integration(

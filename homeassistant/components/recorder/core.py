@@ -1194,9 +1194,10 @@ class Recorder(threading.Thread):
 
         states_manager = self.states_manager
         old_state = event.data["old_state"]
-        if states_manager.only_unrecorded_attributes_changed(
-            entity_id, old_state, event.data["new_state"]
+        if states_manager.coalesce_report(
+            entity_id, old_state, event.data["new_state"], shared_attrs_bytes
         ):
+            self._event_session_has_pending_writes = True
             return
 
         dbstate = States.from_event(event)
