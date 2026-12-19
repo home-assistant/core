@@ -87,6 +87,7 @@ FIXTURES = [
     "mock_door_lock",
     "mock_door_lock_with_unbolt",
     "mock_doorbell",
+    "mock_doorbell_multi_press",
     "mock_electrical_grid_conditions",
     "mock_electrical_utility_meter",
     "mock_extractor_hood",
