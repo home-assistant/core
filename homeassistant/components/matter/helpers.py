@@ -5,7 +5,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from chip.clusters import Objects as clusters
-from matter_server.client.models.device_types import OnOffPlugInUnit
+from matter_server.client.models.device_types import (
+    DimmableLight,
+    ExtendedColorLight,
+    Fan,
+    OnOffPlugInUnit,
+)
 from matter_server.common.custom_clusters import EveCluster
 
 from homeassistant.config_entries import ConfigEntry
@@ -30,6 +35,9 @@ if TYPE_CHECKING:
 # Output device types whose named sibling endpoints split into child devices.
 # Limited to the types we have multi-endpoint fixtures for.
 CHILD_DEVICE_TYPES: set[type[DeviceType]] = {
+    DimmableLight,
+    ExtendedColorLight,
+    Fan,
     OnOffPlugInUnit,
 }
 
@@ -220,12 +228,12 @@ def get_child_device_names(node: MatterNode) -> dict[int, ChildDeviceName]:
     for endpoint in node.endpoints.values():
         if not _endpoint_maps_to_node_device(endpoint):
             continue
-        if not (splittable_types := CHILD_DEVICE_TYPES & endpoint.device_types):
+        if not (CHILD_DEVICE_TYPES & endpoint.device_types):
             continue
         linked = [
             group
             for group in groups
-            if any(splittable_types & other.device_types for other in group)
+            if any(other.device_types & CHILD_DEVICE_TYPES for other in group)
         ]
         groups = [group for group in groups if group not in linked]
         groups.append([endpoint, *(other for group in linked for other in group)])
