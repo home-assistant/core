@@ -23,9 +23,7 @@ rules:
   docs-triggers:
     status: exempt
     comment: This integration does not have any triggers.
-  entity-event-setup:
-    status: exempt
-    comment: Entities receive updates via the coordinator and do not subscribe to events directly.
+  entity-event-setup: done
   entity-unique-id: done
   has-entity-name: done
   runtime-data: done
