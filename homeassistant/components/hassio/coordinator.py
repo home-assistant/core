@@ -59,6 +59,7 @@ from homeassistant.helpers.translation import (
     async_load_integrations,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.logging import async_create_catching_coro
 
 from .const import (
     ATTR_ADDONS,
@@ -84,6 +85,7 @@ from .const import (
     DATA_KEY_SUPERVISOR_ISSUES,
     DATA_NETWORK_INFO,
     DATA_OS_INFO,
+    DATA_QUEUED_CORE_UPDATE,
     DATA_STORE,
     DATA_SUPERVISOR_INFO,
     DATA_SUPERVISOR_STATS,
@@ -130,6 +132,7 @@ from .const import (
 from .exceptions import HassioNotReadyError
 from .handler import get_supervisor_client
 from .issues import Issue, IssueDataType, Suggestion
+from .update_helper import update_core
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1663,18 +1666,25 @@ class HassioMainDataUpdateCoordinator(DataUpdateCoordinator[HassioMainData]):
         self.is_hass_os = False
         self.supervisor_client = get_supervisor_client(hass)
         self._dispatcher_disconnect = async_dispatcher_connect(
-            hass, EVENT_SUPERVISOR_EVENT, self._supervisor_event
+            hass, EVENT_SUPERVISOR_EVENT, self._handle_supervisor_startup
         )
 
     @callback
-    def _supervisor_event(self, event: dict[str, Any]) -> None:
-        """Refresh coordinator data when Supervisor restarts after an update."""
+    def _handle_supervisor_startup(self, event: dict[str, Any]) -> None:
+        """Handle the Supervisor startup complete event."""
         if (
-            event.get(ATTR_WS_EVENT) == EVENT_SUPERVISOR_UPDATE
-            and event.get(ATTR_UPDATE_KEY) == UPDATE_KEY_SUPERVISOR
-            and event.get(ATTR_DATA, {}).get(ATTR_STARTUP) == STARTUP_COMPLETE
+            event.get(ATTR_WS_EVENT) != EVENT_SUPERVISOR_UPDATE
+            or event.get(ATTR_UPDATE_KEY) != UPDATE_KEY_SUPERVISOR
+            or event.get(ATTR_DATA, {}).get(ATTR_STARTUP) != STARTUP_COMPLETE
         ):
-            self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+            return
+
+        self.config_entry.async_create_task(self.hass, self.async_request_refresh())
+        if queued := self.hass.data.get(DATA_QUEUED_CORE_UPDATE):
+            self.hass.async_create_background_task(
+                async_create_catching_coro(update_core(self.hass, *queued[1:])),
+                "hassio_update_queued_core",
+            )
 
     @callback
     def async_push_panel(self, addon: str, panel: IngressPanel) -> None:

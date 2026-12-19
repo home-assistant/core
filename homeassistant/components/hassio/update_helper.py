@@ -1,16 +1,26 @@
 """Update helpers for Supervisor."""
 
-from aiohasupervisor import SupervisorError
+from datetime import datetime, timedelta
+from functools import partial
+import logging
+
+from aiohasupervisor import SupervisorConnectionError, SupervisorError
 from aiohasupervisor.models import (
     HomeAssistantUpdateOptions,
     OSUpdate,
     StoreAddonUpdate,
 )
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 
+from .const import DATA_QUEUED_CORE_UPDATE, MAIN_COORDINATOR
 from .handler import get_supervisor_client
+
+_LOGGER = logging.getLogger(__name__)
+
+QUEUED_CORE_UPDATE_TIMEOUT = timedelta(minutes=5)
 
 
 async def update_addon(
@@ -39,12 +49,59 @@ async def update_addon(
         ) from err
 
 
+async def _async_supervisor_busy(hass: HomeAssistant) -> bool:
+    """Return if Supervisor updates itself or restarts."""
+    try:
+        jobs = (await get_supervisor_client(hass).jobs.info()).jobs
+    except SupervisorConnectionError:
+        return True
+    except SupervisorError:
+        # The update request reports what is wrong
+        return False
+    return any(job.name == "supervisor_update" and job.done is False for job in jobs)
+
+
+@callback
+def _async_update_entities(hass: HomeAssistant) -> None:
+    """Make the Core update entity show if an update is queued."""
+    if coordinator := hass.data.get(MAIN_COORDINATOR):
+        coordinator.async_update_listeners()
+
+
+@callback
+def _async_expire_queued_core_update(hass: HomeAssistant, _now: datetime) -> None:
+    """Remove the queued Core update, because Supervisor did not start in time."""
+    del hass.data[DATA_QUEUED_CORE_UPDATE]
+    _async_update_entities(hass)
+
+
 async def update_core(hass: HomeAssistant, version: str | None, backup: bool) -> None:
     """Update core.
+
+    Supervisor cannot update Core while it updates itself or restarts. The
+    update is then queued, and it starts when Supervisor has started.
 
     Optionally make a backup before updating.
     """
     client = get_supervisor_client(hass)
+
+    if await _async_supervisor_busy(hass):
+        _LOGGER.info("Supervisor is busy, the Home Assistant Core update is queued")
+        # An update that is queued again keeps its first expiry time
+        if queued := hass.data.get(DATA_QUEUED_CORE_UPDATE):
+            cancel_expiry = queued[0]
+        else:
+            cancel_expiry = async_call_later(
+                hass,
+                QUEUED_CORE_UPDATE_TIMEOUT,
+                partial(_async_expire_queued_core_update, hass),
+            )
+        hass.data[DATA_QUEUED_CORE_UPDATE] = (cancel_expiry, version, backup)
+        _async_update_entities(hass)
+        return
+
+    if queued := hass.data.pop(DATA_QUEUED_CORE_UPDATE, None):
+        queued[0]()
 
     if backup:
         from .backup import backup_core_before_update  # noqa: PLC0415
