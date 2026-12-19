@@ -25,6 +25,7 @@ from .const import (
     DATA_SWITCH_GET_PORT_STATS,
     DATA_SWITCH_GET_STATUS,
     DATA_SYSTEM_GET_CONFIG,
+    DATA_WIFI_GET_BSS,
     DATA_WIFI_GET_GLOBAL_CONFIG,
 )
 
@@ -90,6 +91,7 @@ def mock_router(mock_device_registry_devices):
         instance.switch.get_port_stats = AsyncMock(
             return_value=DATA_SWITCH_GET_PORT_STATS
         )
+        instance.wifi.get_bss = AsyncMock(return_value=DATA_WIFI_GET_BSS)
         # switch
         instance.wifi.get_global_config = AsyncMock(
             return_value=DATA_WIFI_GET_GLOBAL_CONFIG

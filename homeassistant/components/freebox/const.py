@@ -49,6 +49,15 @@ CONNECTION_IP_SENSORS_KEYS = {"ipv4", "ipv6"}
 type LanPortStatsFailed = Literal["failed"]
 LAN_PORT_STATS_FAILED: LanPortStatsFailed = "failed"
 
+# Wi-Fi bands as reported by the API, lowercase
+WIFI_BAND_NAMES = {
+    "2d4g": "2.4 GHz",
+    "2g4": "2.4 GHz",
+    "5g": "5 GHz",
+    "6g": "6 GHz",
+    "60g": "60 GHz",
+}
+
 # Icons
 DEVICE_ICONS = {
     "freebox_delta": "mdi:television-guide",
