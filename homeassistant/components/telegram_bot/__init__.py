@@ -244,6 +244,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TelegramBotConfigEntry) 
             translation_domain=DOMAIN,
             translation_key="platform_setup_failed",
         ) from err
+    if receiver_service is not None:
+        entry.async_on_unload(receiver_service.shutdown)
 
     notify_service = TelegramNotificationService(
         hass, receiver_service, bot, entry, entry.options[ATTR_PARSER]
@@ -279,9 +281,5 @@ async def async_unload_entry(
 ) -> None:
     """Unload Telegram app."""
     async_unredact_token(entry.data[CONF_API_KEY])
-
-    # broadcast platform has no app
-    if entry.runtime_data.app:
-        await entry.runtime_data.app.shutdown()
 
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
