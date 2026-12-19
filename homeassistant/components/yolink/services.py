@@ -3,14 +3,14 @@
 from enum import StrEnum
 
 import probatio
-from yolink.client_request import ClientRequest
+from yolink.devices import YoLinkSpeakerHub
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 
-from .const import ATTR_REPEAT, ATTR_TEXT_MESSAGE, ATTR_TONE, ATTR_VOLUME, DOMAIN
+from .const import DOMAIN
 
 
 class YoLinkService(StrEnum):
@@ -27,12 +27,6 @@ class YoLinkServiceArgument(StrEnum):
     TONE = "tone"
     VOLUME = "volume"
     REPEAT = "repeat"
-
-
-_SPEAKER_HUB_PLAY_CALL_OPTIONAL_ATTRS = (
-    (ATTR_VOLUME, lambda x: x),
-    (ATTR_TONE, lambda x: x.capitalize()),
-)
 
 
 @callback
@@ -54,24 +48,27 @@ def async_setup_services(hass: HomeAssistant) -> None:
                     translation_domain=DOMAIN,
                     translation_key="invalid_config_entry",
                 )
-            home_store = config_entry.runtime_data
+            entry_data = config_entry.runtime_data
             for identifier in device.identifiers:
                 if (
-                    device_coordinator := home_store.device_coordinators.get(
+                    device_coordinator := entry_data.device_coordinators.get(
                         identifier[1]
                     )
                 ) is not None:
-                    params = {
-                        ATTR_TEXT_MESSAGE: service_data[YoLinkServiceArgument.MESSAGE],
-                        ATTR_REPEAT: service_data[YoLinkServiceArgument.REPEAT],
-                    }
-
-                    for attr, transform in _SPEAKER_HUB_PLAY_CALL_OPTIONAL_ATTRS:
-                        if attr in service_data:
-                            params[attr] = transform(service_data[attr])
-
-                    play_request = ClientRequest("playAudio", params)
-                    await device_coordinator.device.call_device(play_request)
+                    speaker = device_coordinator.device
+                    if not isinstance(speaker, YoLinkSpeakerHub):
+                        raise ServiceValidationError(
+                            translation_domain=DOMAIN,
+                            translation_key="invalid_speaker_hub",
+                        )
+                    await device_coordinator.async_execute(
+                        speaker.play_audio(
+                            service_data[YoLinkServiceArgument.MESSAGE],
+                            repeat=service_data[YoLinkServiceArgument.REPEAT],
+                            volume=service_data.get(YoLinkServiceArgument.VOLUME),
+                            tone=service_data.get(YoLinkServiceArgument.TONE),
+                        )
+                    )
 
     hass.services.async_register(
         domain=DOMAIN,

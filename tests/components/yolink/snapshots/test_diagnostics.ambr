@@ -75,7 +75,7 @@
         'last_update_success': False,
         'model': 'YS8003-UC',
         'net_type': None,
-        'online': True,
+        'online': False,
         'paired': False,
         'state': dict({
         }),

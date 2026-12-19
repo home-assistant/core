@@ -15,57 +15,30 @@ from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    DEV_MODEL_FLEX_FOB_YS3604_EC,
-    DEV_MODEL_FLEX_FOB_YS3604_UC,
-    DEV_MODEL_FLEX_FOB_YS3614_EC,
-    DEV_MODEL_FLEX_FOB_YS3614_UC,
-    DEV_MODEL_SWITCH_YS5708_EC,
-    DEV_MODEL_SWITCH_YS5708_UC,
-    DEV_MODEL_SWITCH_YS5709_EC,
-    DEV_MODEL_SWITCH_YS5709_UC,
+    CONF_LONG_PRESS,
+    CONF_SHORT_PRESS,
+    DEV_MODEL_FLEX_FOB_YS3604,
+    DEV_MODEL_FLEX_FOB_YS3614,
     DOMAIN,
     YOLINK_EVENT,
 )
 
-CONF_BUTTON_1 = "button_1"
-CONF_BUTTON_2 = "button_2"
-CONF_BUTTON_3 = "button_3"
-CONF_BUTTON_4 = "button_4"
-CONF_SHORT_PRESS = "short_press"
-CONF_LONG_PRESS = "long_press"
-
-FLEX_BUTTONS_4 = {
-    f"{CONF_BUTTON_1}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_1}_{CONF_LONG_PRESS}",
-    f"{CONF_BUTTON_2}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_2}_{CONF_LONG_PRESS}",
-    f"{CONF_BUTTON_3}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_3}_{CONF_LONG_PRESS}",
-    f"{CONF_BUTTON_4}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_4}_{CONF_LONG_PRESS}",
-}
-
-FLEX_BUTTONS_2 = {
-    f"{CONF_BUTTON_1}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_1}_{CONF_LONG_PRESS}",
-    f"{CONF_BUTTON_2}_{CONF_SHORT_PRESS}",
-    f"{CONF_BUTTON_2}_{CONF_LONG_PRESS}",
-}
-
-TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
-    {probatio.Required(CONF_TYPE): probatio.In(FLEX_BUTTONS_4)}
+BUTTON_TRIGGERS = tuple(
+    f"button_{button}_{press}"
+    for button in range(1, 5)
+    for press in (CONF_SHORT_PRESS, CONF_LONG_PRESS)
 )
 
-# YoLink Remotes YS3604/YS3614, Switch YS5708/YS5709
-TRIGGER_MAPPINGS: dict[str, set[str]] = {
-    DEV_MODEL_FLEX_FOB_YS3604_EC: FLEX_BUTTONS_4,
-    DEV_MODEL_FLEX_FOB_YS3604_UC: FLEX_BUTTONS_4,
-    DEV_MODEL_FLEX_FOB_YS3614_UC: FLEX_BUTTONS_2,
-    DEV_MODEL_FLEX_FOB_YS3614_EC: FLEX_BUTTONS_2,
-    DEV_MODEL_SWITCH_YS5708_EC: FLEX_BUTTONS_2,
-    DEV_MODEL_SWITCH_YS5708_UC: FLEX_BUTTONS_2,
-    DEV_MODEL_SWITCH_YS5709_EC: FLEX_BUTTONS_2,
-    DEV_MODEL_SWITCH_YS5709_UC: FLEX_BUTTONS_2,
+TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
+    {probatio.Required(CONF_TYPE): probatio.In(BUTTON_TRIGGERS)}
+)
+
+BUTTON_COUNTS: dict[str, dict[str, int]] = {
+    ATTR_DEVICE_SMART_REMOTER: {
+        DEV_MODEL_FLEX_FOB_YS3604: 4,
+        DEV_MODEL_FLEX_FOB_YS3614: 2,
+    },
+    ATTR_DEVICE_SWITCH: {"YS5708": 2, "YS5709": 2},
 }
 
 
@@ -73,15 +46,19 @@ async def async_get_triggers(
     hass: HomeAssistant, device_id: str
 ) -> list[dict[str, Any]]:
     """List device triggers for YoLink devices."""
-    device_registry = dr.async_get(hass)
-    registry_device = device_registry.async_get(device_id, include_child_devices=False)
-    if not registry_device or registry_device.model not in [
-        ATTR_DEVICE_SMART_REMOTER,
-        ATTR_DEVICE_SWITCH,
-    ]:
+    device, entry = dr.async_get_device_and_config_entry_for_domain(
+        hass, device_id, domain=DOMAIN, include_child_devices=False
+    )
+    if (
+        device is None
+        or entry is None
+        or device.model is None
+        or not device.model_id
+        or (models := BUTTON_COUNTS.get(device.model)) is None
+    ):
         return []
-    if registry_device.model_id not in list(TRIGGER_MAPPINGS.keys()):
-        return []
+
+    button_count = models.get(device.model_id.partition("-")[0], 0)
     return [
         {
             CONF_DEVICE_ID: device_id,
@@ -89,7 +66,7 @@ async def async_get_triggers(
             CONF_PLATFORM: "device",
             CONF_TYPE: trigger,
         }
-        for trigger in TRIGGER_MAPPINGS[registry_device.model_id]
+        for trigger in BUTTON_TRIGGERS[: button_count * 2]
     ]
 
 

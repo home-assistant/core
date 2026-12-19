@@ -1,9 +1,10 @@
 """YoLink Lock V1/V2."""
 
-from typing import Any, override
+from typing import Any, cast, override
 
-from yolink.client_request import ClientRequest
-from yolink.const import ATTR_DEVICE_LOCK, ATTR_DEVICE_LOCK_V2
+from yolink.const import ATTR_DEVICE_LOCK_V2
+from yolink.device_feature import DeviceFeature
+from yolink.devices import YoLinkLock, YoLinkLockV2
 
 from homeassistant.components.lock import LockEntity
 from homeassistant.core import HomeAssistant, callback
@@ -23,7 +24,7 @@ async def async_setup_entry(
     entities = [
         YoLinkLockEntity(config_entry, device_coordinator)
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.type in [ATTR_DEVICE_LOCK, ATTR_DEVICE_LOCK_V2]
+        if device_coordinator.device.supports_any_feature(DeviceFeature.LOCK)
     ]
     async_add_entities(entities)
 
@@ -40,8 +41,9 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
     ) -> None:
         """Init YoLink Lock."""
         super().__init__(config_entry, coordinator)
+        self._device = cast(YoLinkLock | YoLinkLockV2, coordinator.device)
         # Legacy format, kept as migrating existing unique IDs is not worth the risk
-        self._attr_unique_id = f"{coordinator.device.id}_lock_state"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
+        self._attr_unique_id = self._unique_id("_lock_state")  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
     @callback
     @override
@@ -57,33 +59,17 @@ class YoLinkLockEntity(YoLinkEntity, LockEntity):
                 self._attr_is_locked = (
                     state_value == "locked" if state_value is not None else None
                 )
-            self.async_write_ha_state()
-
-    async def call_lock_state_change(self, state: str) -> None:
-        """Call setState api to change lock state."""
-        if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2:
-            await self.call_device(
-                ClientRequest("setState", {"state": {"lock": state}})
-            )
-        else:
-            await self.call_device(ClientRequest("setState", {"state": state}))
-        self._attr_is_locked = state in ["locked", "lock"]
-        self.async_write_ha_state()
 
     @override
     async def async_lock(self, **kwargs: Any) -> None:
         """Lock device."""
-        state_param = (
-            "locked" if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2 else "lock"
-        )
-        await self.call_lock_state_change(state_param)
+        await self.coordinator.async_execute(self._device.lock())
+        self._attr_is_locked = True
+        self.async_write_ha_state()
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock device."""
-        state_param = (
-            "unlocked"
-            if self.coordinator.device.type == ATTR_DEVICE_LOCK_V2
-            else "unlock"
-        )
-        await self.call_lock_state_change(state_param)
+        await self.coordinator.async_execute(self._device.unlock())
+        self._attr_is_locked = False
+        self.async_write_ha_state()
