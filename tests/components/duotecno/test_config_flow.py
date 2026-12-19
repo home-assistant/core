@@ -51,6 +51,8 @@ async def test_form(hass: HomeAssistant, mock_setup_entry: AsyncMock) -> None:
     [
         (InvalidPassword, "invalid_auth"),
         (ConnectionError, "cannot_connect"),
+        (TimeoutError, "cannot_connect"),
+        (OSError, "cannot_connect"),
         (Exception, "unknown"),
     ],
 )

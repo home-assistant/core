@@ -124,6 +124,8 @@ def async_get_exposed_entities(
         "device_class",
         "current_position",
         "percentage",
+        "fan_mode",
+        "fan_modes",
         "volume_level",
         "media_title",
         "media_artist",

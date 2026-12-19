@@ -2,6 +2,7 @@
 
 from contextlib import suppress
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Any, Final
 
@@ -12,28 +13,32 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_AUTO_UPDATE,
-    ATTR_BACKUP,
-    ATTR_DISPLAY_PRECISION,
-    ATTR_IN_PROGRESS,
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_RELEASE_SUMMARY,
-    ATTR_RELEASE_URL,
-    ATTR_SKIPPED_VERSION,
-    ATTR_TITLE,
-    ATTR_UPDATE_PERCENTAGE,
-    ATTR_VERSION,
+    _DEPRECATED_ATTR_AUTO_UPDATE as _DEPRECATED_ATTR_AUTO_UPDATE,
+    _DEPRECATED_ATTR_BACKUP as _DEPRECATED_ATTR_BACKUP,
+    _DEPRECATED_ATTR_DISPLAY_PRECISION as _DEPRECATED_ATTR_DISPLAY_PRECISION,
+    _DEPRECATED_ATTR_IN_PROGRESS as _DEPRECATED_ATTR_IN_PROGRESS,
+    _DEPRECATED_ATTR_INSTALLED_VERSION as _DEPRECATED_ATTR_INSTALLED_VERSION,
+    _DEPRECATED_ATTR_LATEST_VERSION as _DEPRECATED_ATTR_LATEST_VERSION,
+    _DEPRECATED_ATTR_RELEASE_SUMMARY as _DEPRECATED_ATTR_RELEASE_SUMMARY,
+    _DEPRECATED_ATTR_RELEASE_URL as _DEPRECATED_ATTR_RELEASE_URL,
+    _DEPRECATED_ATTR_SKIPPED_VERSION as _DEPRECATED_ATTR_SKIPPED_VERSION,
+    _DEPRECATED_ATTR_TITLE as _DEPRECATED_ATTR_TITLE,
+    _DEPRECATED_ATTR_UPDATE_PERCENTAGE as _DEPRECATED_ATTR_UPDATE_PERCENTAGE,
+    _DEPRECATED_ATTR_VERSION as _DEPRECATED_ATTR_VERSION,
+    _DEPRECATED_SERVICE_INSTALL as _DEPRECATED_SERVICE_INSTALL,
+    _DEPRECATED_SERVICE_SKIP as _DEPRECATED_SERVICE_SKIP,
     DATA_COMPONENT,
     DEVICE_CLASSES_SCHEMA,
     DOMAIN,
-    SERVICE_INSTALL,
-    SERVICE_SKIP,
     UpdateDeviceClass,
     UpdateEntityFeature,
     UpdateEntityStateAttribute,
@@ -225,3 +230,9 @@ async def _async_translate_release_notes_messages(
         )
 
     return translated_messages
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

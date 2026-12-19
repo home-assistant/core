@@ -14,7 +14,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import tts
 from homeassistant.components.google_translate.const import CONF_TLD, DOMAIN
-from homeassistant.components.media_player import ATTR_MEDIA_CONTENT_ID
+from homeassistant.components.media_player import MediaPlayerServiceArgument
 from homeassistant.components.tts import TextToSpeechServiceArgument
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PLATFORM, CommonServiceArgument, TargetKey
@@ -153,7 +153,9 @@ async def test_tts_service(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -210,7 +212,9 @@ async def test_service_say_german_config(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -267,7 +271,9 @@ async def test_service_say_german_service(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -323,7 +329,9 @@ async def test_service_say_en_uk_config(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -380,7 +388,9 @@ async def test_service_say_en_uk_service(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -437,7 +447,9 @@ async def test_service_say_en_couk(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.OK
     )
@@ -495,7 +507,9 @@ async def test_service_say_error(
     assert len(service_calls) == 2
     assert (
         await retrieve_media(
-            hass, hass_client, service_calls[1].data[ATTR_MEDIA_CONTENT_ID]
+            hass,
+            hass_client,
+            service_calls[1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
         )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )

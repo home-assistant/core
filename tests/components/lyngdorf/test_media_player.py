@@ -15,41 +15,18 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_INPUT_SOURCE_LIST,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_POSITION_UPDATED_AT,
-    ATTR_MEDIA_REPEAT,
-    ATTR_MEDIA_SEEK_POSITION,
-    ATTR_MEDIA_SHUFFLE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_LEVEL,
-    ATTR_MEDIA_VOLUME_MUTED,
-    ATTR_SOUND_MODE,
-    ATTR_SOUND_MODE_LIST,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
-    SERVICE_MEDIA_NEXT_TRACK,
-    SERVICE_MEDIA_PAUSE,
-    SERVICE_MEDIA_PREVIOUS_TRACK,
-    SERVICE_MEDIA_SEEK,
-    SERVICE_SELECT_SOUND_MODE,
-    SERVICE_SELECT_SOURCE,
+    MediaPlayerEntityCapabilityAttribute,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
     RepeatMode,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    SERVICE_REPEAT_SET,
-    SERVICE_SHUFFLE_SET,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    SERVICE_VOLUME_DOWN,
-    SERVICE_VOLUME_UP,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -144,10 +121,10 @@ async def test_no_zone_b_entity_for_model_without_zone_b(
 @pytest.mark.parametrize(
     ("entity_id", "service", "attr", "expected"),
     [
-        (MAIN_ZONE, SERVICE_TURN_ON, "power.set", True),
-        (MAIN_ZONE, SERVICE_TURN_OFF, "power.set", False),
-        (ZONE_B, SERVICE_TURN_ON, "zone_b.power.set", True),
-        (ZONE_B, SERVICE_TURN_OFF, "zone_b.power.set", False),
+        (MAIN_ZONE, MediaPlayerService.TURN_ON, "power.set", True),
+        (MAIN_ZONE, MediaPlayerService.TURN_OFF, "power.set", False),
+        (ZONE_B, MediaPlayerService.TURN_ON, "zone_b.power.set", True),
+        (ZONE_B, MediaPlayerService.TURN_OFF, "zone_b.power.set", False),
     ],
 )
 async def test_power(
@@ -163,7 +140,7 @@ async def test_power(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     attrgetter(attr)(mock_receiver).assert_awaited_once_with(expected)
@@ -172,10 +149,10 @@ async def test_power(
 @pytest.mark.parametrize(
     ("entity_id", "service", "method"),
     [
-        (MAIN_ZONE, SERVICE_VOLUME_UP, "volume.up"),
-        (MAIN_ZONE, SERVICE_VOLUME_DOWN, "volume.down"),
-        (ZONE_B, SERVICE_VOLUME_UP, "zone_b.volume.up"),
-        (ZONE_B, SERVICE_VOLUME_DOWN, "zone_b.volume.down"),
+        (MAIN_ZONE, MediaPlayerService.VOLUME_UP, "volume.up"),
+        (MAIN_ZONE, MediaPlayerService.VOLUME_DOWN, "volume.down"),
+        (ZONE_B, MediaPlayerService.VOLUME_UP, "zone_b.volume.up"),
+        (ZONE_B, MediaPlayerService.VOLUME_DOWN, "zone_b.volume.down"),
     ],
 )
 async def test_volume_step(
@@ -190,7 +167,7 @@ async def test_volume_step(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     attrgetter(method)(mock_receiver).assert_awaited_once()
@@ -284,22 +261,22 @@ async def test_select_source(
     [
         pytest.param(
             MAIN_ZONE,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "Bogus"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "Bogus"},
             "source_selector.select",
             id="main_source",
         ),
         pytest.param(
             ZONE_B,
-            SERVICE_SELECT_SOURCE,
-            {ATTR_INPUT_SOURCE: "Bogus"},
+            MediaPlayerService.SELECT_SOURCE,
+            {MediaPlayerServiceArgument.SOURCE: "Bogus"},
             "zone_b.source_selector.select",
             id="zone_b_source",
         ),
         pytest.param(
             MAIN_ZONE,
-            SERVICE_SELECT_SOUND_MODE,
-            {ATTR_SOUND_MODE: "Bogus"},
+            MediaPlayerService.SELECT_SOUND_MODE,
+            {MediaPlayerServiceArgument.SOUND_MODE: "Bogus"},
             "sound_mode_selector.select",
             id="sound_mode",
         ),
@@ -323,7 +300,7 @@ async def test_select_invalid_option(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id} | payload,
+            {TargetKey.ENTITY_ID: entity_id} | payload,
             blocking=True,
         )
 
@@ -388,18 +365,28 @@ async def test_main_zone_state_properties(
 
     state = hass.states.get(MAIN_ZONE)
     assert state.state == MediaPlayerState.ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(0.484, abs=0.01)
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is False
-    assert state.attributes[ATTR_INPUT_SOURCE] == "HDMI"
-    assert state.attributes[ATTR_SOUND_MODE] == "Movie"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI", "Optical"]
-    assert state.attributes[ATTR_SOUND_MODE_LIST] == ["Movie", "Stereo"]
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+    ] == pytest.approx(0.484, abs=0.01)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is False
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "HDMI"
+    assert state.attributes[MediaPlayerEntityStateAttribute.SOUND_MODE] == "Movie"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "HDMI",
+        "Optical",
+    ]
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST] == [
+        "Movie",
+        "Stereo",
+    ]
 
     mock_receiver.volume.value = None
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
     mock_receiver.power.value = False
     notify_receiver_update(mock_receiver)
@@ -424,16 +411,23 @@ async def test_zone_b_state_properties(
 
     state = hass.states.get(ZONE_B)
     assert state.state == MediaPlayerState.ON
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == pytest.approx(0.564, abs=0.01)
-    assert state.attributes[ATTR_MEDIA_VOLUME_MUTED] is True
-    assert state.attributes[ATTR_INPUT_SOURCE] == "Optical"
-    assert state.attributes[ATTR_INPUT_SOURCE_LIST] == ["HDMI", "Optical"]
+    assert state.attributes[
+        MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL
+    ] == pytest.approx(0.564, abs=0.01)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED] is True
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "Optical"
+    assert state.attributes[MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST] == [
+        "HDMI",
+        "Optical",
+    ]
 
     mock_receiver.zone_b.volume.value = None
     notify_receiver_update(mock_receiver)
     await hass.async_block_till_done()
     state = hass.states.get(ZONE_B)
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL) is None
+    )
 
 
 async def test_now_playing(
@@ -456,7 +450,9 @@ async def test_transport_features_absent_when_idle(
     hass: HomeAssistant,
 ) -> None:
     """Test no transport is offered when nothing is playing."""
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert not features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.SEEK
 
@@ -464,10 +460,14 @@ async def test_transport_features_absent_when_idle(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        pytest.param(SERVICE_MEDIA_PAUSE, "player.pause", id="pause"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, "player.next_track", id="next"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, "player.pause", id="pause"),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK, "player.previous_track", id="previous"
+            MediaPlayerService.MEDIA_NEXT_TRACK, "player.next_track", id="next"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            "player.previous_track",
+            id="previous",
         ),
     ],
 )
@@ -482,7 +482,7 @@ async def test_transport_actions(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MAIN_ZONE},
+        {TargetKey.ENTITY_ID: MAIN_ZONE},
         blocking=True,
     )
     attrgetter(method)(playing_receiver).assert_awaited_once()
@@ -511,15 +511,15 @@ async def test_seek_converts_to_milliseconds(
     ("service", "payload", "method", "expected"),
     [
         pytest.param(
-            SERVICE_SHUFFLE_SET,
-            {ATTR_MEDIA_SHUFFLE: True},
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
             "player.set_shuffle",
             True,
             id="shuffle",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
             "player.set_repeat",
             Repeat.ALL,
             id="repeat",
@@ -539,7 +539,7 @@ async def test_set_play_mode(
     await hass.services.async_call(
         MEDIA_PLAYER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: MAIN_ZONE} | payload,
+        {TargetKey.ENTITY_ID: MAIN_ZONE} | payload,
         blocking=True,
     )
     attrgetter(method)(playing_receiver).assert_awaited_once_with(expected)
@@ -548,23 +548,31 @@ async def test_set_play_mode(
 @pytest.mark.parametrize(
     ("service", "payload", "method"),
     [
-        pytest.param(SERVICE_MEDIA_PAUSE, {}, "player.pause", id="pause"),
-        pytest.param(SERVICE_MEDIA_NEXT_TRACK, {}, "player.next_track", id="next"),
+        pytest.param(MediaPlayerService.MEDIA_PAUSE, {}, "player.pause", id="pause"),
         pytest.param(
-            SERVICE_MEDIA_PREVIOUS_TRACK, {}, "player.previous_track", id="previous"
+            MediaPlayerService.MEDIA_NEXT_TRACK, {}, "player.next_track", id="next"
         ),
         pytest.param(
-            SERVICE_MEDIA_SEEK, {ATTR_MEDIA_SEEK_POSITION: 42}, "player.seek", id="seek"
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            {},
+            "player.previous_track",
+            id="previous",
         ),
         pytest.param(
-            SERVICE_SHUFFLE_SET,
-            {ATTR_MEDIA_SHUFFLE: True},
+            MediaPlayerService.MEDIA_SEEK,
+            {MediaPlayerServiceArgument.SEEK_POSITION: 42},
+            "player.seek",
+            id="seek",
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET,
+            {MediaPlayerServiceArgument.SHUFFLE: True},
             "player.set_shuffle",
             id="shuffle",
         ),
         pytest.param(
-            SERVICE_REPEAT_SET,
-            {ATTR_MEDIA_REPEAT: RepeatMode.ALL},
+            MediaPlayerService.REPEAT_SET,
+            {MediaPlayerServiceArgument.REPEAT: RepeatMode.ALL},
             "player.set_repeat",
             id="repeat",
         ),
@@ -600,7 +608,7 @@ async def test_transport_failure(
         await hass.services.async_call(
             MEDIA_PLAYER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: MAIN_ZONE} | payload,
+            {TargetKey.ENTITY_ID: MAIN_ZONE} | payload,
             blocking=True,
         )
 
@@ -620,7 +628,9 @@ async def test_transport_features_follow_the_source(
     notify_receiver_update(playing_receiver)
     await hass.async_block_till_done()
 
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.PAUSE
     assert not features & MediaPlayerEntityFeature.SEEK
     assert not features & MediaPlayerEntityFeature.NEXT_TRACK
@@ -639,9 +649,10 @@ async def test_no_streaming_features_on_model_without_streamer(
 
     state = hass.states.get(MAIN_ZONE)
     assert (
-        not state.attributes[ATTR_SUPPORTED_FEATURES] & MediaPlayerEntityFeature.PAUSE
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & MediaPlayerEntityFeature.PAUSE
     )
-    assert state.attributes.get(ATTR_MEDIA_TITLE) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_TITLE) is None
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -655,9 +666,12 @@ async def test_no_position_before_the_streamer_reports_one(
     await hass.async_block_till_done()
 
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes.get(ATTR_MEDIA_POSITION) is None
+    assert state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION) is None
     # The timestamp advances on every poll, so it must not be published alone.
-    assert state.attributes.get(ATTR_MEDIA_POSITION_UPDATED_AT) is None
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT)
+        is None
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -671,8 +685,11 @@ async def test_position_jump_updates_state(
     await hass.async_block_till_done()
 
     state = hass.states.get(MAIN_ZONE)
-    assert state.attributes[ATTR_MEDIA_POSITION] == 1
-    assert state.attributes[ATTR_MEDIA_POSITION_UPDATED_AT] == POSITION_UPDATED_AT
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 1
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == POSITION_UPDATED_AT
+    )
 
 
 @pytest.mark.usefixtures("receiver_without_optional_features", "init_integration")
@@ -687,11 +704,11 @@ async def test_sound_mode_feature_absent_without_selector(
 
     state = hass.states.get(MAIN_ZONE)
     assert state.state == MediaPlayerState.ON
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & (
+    assert not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] & (
         MediaPlayerEntityFeature.SELECT_SOUND_MODE
     )
-    assert ATTR_SOUND_MODE not in state.attributes
-    assert ATTR_SOUND_MODE_LIST not in state.attributes
+    assert MediaPlayerEntityStateAttribute.SOUND_MODE not in state.attributes
+    assert MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST not in state.attributes
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -701,5 +718,7 @@ async def test_sound_mode_feature_present_with_empty_options(
 ) -> None:
     """Test a sound mode selector with no options still advertises the feature."""
     assert mock_receiver.sound_mode_selector.options == []
-    features = hass.states.get(MAIN_ZONE).attributes[ATTR_SUPPORTED_FEATURES]
+    features = hass.states.get(MAIN_ZONE).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
     assert features & MediaPlayerEntityFeature.SELECT_SOUND_MODE

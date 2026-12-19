@@ -49,13 +49,7 @@ from homeassistant.components.valve import (
     ValveServiceArgument,
     ValveState,
 )
-from homeassistant.const import (
-    ATTR_ASSUMED_STATE,
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    STATE_UNKNOWN,
-    TargetKey,
-)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
@@ -118,7 +112,7 @@ async def test_state_via_state_topic_no_position(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -166,7 +160,7 @@ async def test_state_via_state_topic_with_template(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -212,7 +206,7 @@ async def test_state_via_state_topic_with_position_template(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -276,7 +270,7 @@ async def test_state_via_state_topic_through_position(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -315,7 +309,7 @@ async def test_opening_closing_state_is_reset(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     messages = [
         ('{"position": 0, "state": "opening"}', ValveState.OPENING, 0),
@@ -394,7 +388,7 @@ async def test_invalid_state_updates(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
     state = hass.states.get("valve.test")
@@ -454,7 +448,7 @@ async def test_state_via_state_trough_position_with_alt_range(
 
     state = hass.states.get("valve.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", message)
 
@@ -506,7 +500,7 @@ async def test_controlling_valve_by_state(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -577,7 +571,10 @@ async def test_supported_features(
 
     state = hass.states.get("valve.test")
     assert state is not None
-    assert state.attributes.get(ATTR_SUPPORTED_FEATURES) == supported_features
+    assert (
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
+        == supported_features
+    )
 
 
 @pytest.mark.parametrize(
@@ -661,7 +658,7 @@ async def test_controlling_valve_by_state_optimistic(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -712,7 +709,7 @@ async def test_controlling_valve_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -917,7 +914,7 @@ async def test_controlling_valve_with_alt_range_by_position(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 
@@ -981,7 +978,7 @@ async def test_controlling_valve_by_position_optimistic(
     await hass.services.async_call(
         valve.DOMAIN,
         service,
-        {ATTR_ENTITY_ID: "valve.test"},
+        {TargetKey.ENTITY_ID: "valve.test"},
         blocking=True,
     )
 

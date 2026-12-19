@@ -29,9 +29,9 @@ from homeassistant.components.elevenlabs.const import (
 )
 from homeassistant.components.elevenlabs.tts import ElevenLabsTextToSpeechOption
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_ID,
     DOMAIN as MP_DOMAIN,
-    SERVICE_PLAY_MEDIA,
+    MediaPlayerService,
+    MediaPlayerServiceArgument,
 )
 from homeassistant.components.tts import (
     TextToSpeechCommonOption,
@@ -157,7 +157,7 @@ def mock_tts_cache_dir_autouse(mock_tts_cache_dir: Path) -> None:
 @pytest.fixture
 async def calls(hass: HomeAssistant) -> list[ServiceCall]:
     """Mock media player calls."""
-    return async_mock_service(hass, MP_DOMAIN, SERVICE_PLAY_MEDIA)
+    return async_mock_service(hass, MP_DOMAIN, MediaPlayerService.PLAY_MEDIA)
 
 
 @pytest.fixture(autouse=True)
@@ -260,7 +260,11 @@ async def test_tts_service_speak(
     )
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
     assert len(stream_calls) == 1
@@ -337,7 +341,11 @@ async def test_tts_service_speak_lang_config(
     )
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -395,7 +403,11 @@ async def test_tts_service_speak_error(
     )
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
@@ -474,7 +486,11 @@ async def test_tts_service_speak_voice_settings(
     )
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -529,7 +545,11 @@ async def test_tts_service_speak_without_options(
     )
 
     assert (
-        await retrieve_media(hass, hass_client, calls[0].data[ATTR_MEDIA_CONTENT_ID])
+        await retrieve_media(
+            hass,
+            hass_client,
+            calls[0].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
+        )
         == HTTPStatus.OK
     )
 
@@ -741,7 +761,9 @@ async def test_tts_cache_invalidated_on_options_change(
         await hass.services.async_call(tts.DOMAIN, "speak", service_data, blocking=True)
         assert (
             await retrieve_media(
-                hass, hass_client, calls[-1].data[ATTR_MEDIA_CONTENT_ID]
+                hass,
+                hass_client,
+                calls[-1].data[MediaPlayerServiceArgument.MEDIA_CONTENT_ID],
             )
             == HTTPStatus.OK
         )

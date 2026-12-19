@@ -19,9 +19,11 @@ from homeassistant.util.color import brightness_to_value, value_to_brightness
 from .coordinator import V2CConfigEntry, V2CUpdateCoordinator
 from .entity import V2CBaseEntity
 
-LED_ON_VALUE = 100
+LOGO_LED_ON_VALUE = 1
 LED_OFF_VALUE = 0
-BRIGHTNESS_SCALE = (LED_OFF_VALUE, LED_ON_VALUE)
+LIGHT_LED_MIN_BRIGHTNESS = 1
+LIGHT_LED_MAX_BRIGHTNESS = 100
+BRIGHTNESS_SCALE = (LIGHT_LED_MIN_BRIGHTNESS, LIGHT_LED_MAX_BRIGHTNESS)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -38,13 +40,13 @@ TRYDAN_LIGHTS = (
         key="light_led",
         translation_key="light_led",
         entity_registry_enabled_default=False,
+        supports_brightness=True,
         value_fn=lambda evse_data: evse_data.light_led,
         update_fn=lambda evse, value: evse.light_led(value),
     ),
     V2CLightEntityDescription(
         key="logo_led",
         translation_key="logo_led",
-        supports_brightness=True,
         value_fn=lambda evse_data: evse_data.logo_led,
         update_fn=lambda evse, value: evse.logo_led(value),
     ),
@@ -114,12 +116,12 @@ class V2CLightEntity(V2CBaseEntity, LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the LED."""
-        value = LED_ON_VALUE
+        value = LOGO_LED_ON_VALUE
         if self.entity_description.supports_brightness:
             brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
             value = round(brightness_to_value(BRIGHTNESS_SCALE, brightness))
             if brightness:
-                value = max(value, 1)
+                value = max(value, LIGHT_LED_MIN_BRIGHTNESS)
         await self.entity_description.update_fn(self.coordinator.evse, value)
         await self.coordinator.async_request_refresh()
 
