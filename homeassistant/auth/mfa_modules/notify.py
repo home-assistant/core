@@ -24,7 +24,7 @@ from . import (
     SetupFlow,
 )
 
-REQUIREMENTS = ["pyotp==2.10.0"]
+REQUIREMENTS = ["pyotp==2.12.5"]
 
 CONF_MESSAGE = "message"
 
@@ -78,7 +78,7 @@ def _verify_otp(secret: str, otp: str, count: int) -> bool:
     """Verify one time password."""
     import pyotp  # noqa: PLC0415
 
-    return bool(pyotp.HOTP(secret).verify(otp, count))
+    return bool(pyotp.HOTP(secret).verify(otp, counter=count))
 
 
 @attr.s(slots=True)
