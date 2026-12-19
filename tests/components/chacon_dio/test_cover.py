@@ -7,8 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
@@ -66,7 +66,7 @@ async def test_update(
 
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 51
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 51
     assert state.state == CoverState.OPEN
 
 
@@ -154,19 +154,19 @@ async def test_cover_callbacks(
     await _callback_device_state_function(79, "stop")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 79
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 79
     assert state.state == CoverState.OPEN
 
     await _callback_device_state_function(90, "up")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 90
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 90
     assert state.state == CoverState.OPENING
 
     await _callback_device_state_function(60, "down")
     state = hass.states.get(COVER_ENTITY_ID)
     assert state
-    assert state.attributes.get(ATTR_CURRENT_POSITION) == 60
+    assert state.attributes.get(CoverEntityStateAttribute.CURRENT_POSITION) == 60
     assert state.state == CoverState.CLOSING
 
 

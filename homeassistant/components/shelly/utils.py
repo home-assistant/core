@@ -530,21 +530,41 @@ def is_rpc_momentary_input(
     return cast(bool, config[key]["type"] == "button")
 
 
-def is_block_channel_type_light(settings: dict[str, Any], block: Block) -> bool:
-    """Return true if block channel appliance type is set to light."""
+def get_block_channel_type(settings: dict[str, Any], block: Block) -> str:
+    """Return the lowercase appliance type of a block channel."""
     if TYPE_CHECKING:
         assert block.channel is not None
 
     app_type = settings["relays"][int(block.channel)].get("appliance_type")
-    return app_type is not None and app_type.lower().startswith("light")
+    return cast(str, app_type or "").lower()
+
+
+def get_rpc_channel_type(config: dict[str, Any], channel: int) -> str:
+    """Return the lowercase consumption type of an rpc channel."""
+    con_types = config["sys"].get("ui_data", {}).get("consumption_types")
+    if con_types is None or len(con_types) <= channel:
+        return ""
+    return cast(str, con_types[channel]).lower()
+
+
+def is_block_channel_type_light(settings: dict[str, Any], block: Block) -> bool:
+    """Return true if block channel appliance type is set to light."""
+    return get_block_channel_type(settings, block).startswith("light")
 
 
 def is_rpc_channel_type_light(config: dict[str, Any], channel: int) -> bool:
     """Return true if rpc channel consumption type is set to light."""
-    con_types = config["sys"].get("ui_data", {}).get("consumption_types")
-    if con_types is None or len(con_types) <= channel:
-        return False
-    return cast(str, con_types[channel]).lower().startswith("light")
+    return get_rpc_channel_type(config, channel).startswith("light")
+
+
+def is_block_channel_type_socket(settings: dict[str, Any], block: Block) -> bool:
+    """Return true if block channel appliance type is set to socket or outlet."""
+    return get_block_channel_type(settings, block).startswith(("socket", "outlet"))
+
+
+def is_rpc_channel_type_socket(config: dict[str, Any], channel: int) -> bool:
+    """Return true if rpc channel consumption type is set to socket or outlet."""
+    return get_rpc_channel_type(config, channel).startswith(("socket", "outlet"))
 
 
 def is_rpc_thermostat_internal_actuator(status: dict[str, Any]) -> bool:

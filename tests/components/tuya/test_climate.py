@@ -11,13 +11,9 @@ from syrupy.filters import props
 from tuya_sharing import CustomerDevice, Manager
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_TARGET_TEMP_STEP,
-    ATTR_TEMPERATURE,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -75,11 +71,11 @@ async def test_us_customary_system(
         assert state.attributes == snapshot(
             name=entity.entity_id,
             include=props(
-                ATTR_CURRENT_TEMPERATURE,
-                ATTR_MAX_TEMP,
-                ATTR_MIN_TEMP,
-                ATTR_TARGET_TEMP_STEP,
-                ATTR_TEMPERATURE,
+                ClimateEntityStateAttribute.CURRENT_TEMPERATURE,
+                ClimateEntityCapabilityAttribute.MAX_TEMP,
+                ClimateEntityCapabilityAttribute.MIN_TEMP,
+                ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE,
             ),
         )
 
@@ -300,7 +296,7 @@ async def test_action_not_supported(
 
     state = hass.states.get(entity_id)
     assert state is not None, f"{entity_id} does not exist"
-    assert state.attributes.get(ATTR_FAN_MODE) is None
+    assert state.attributes.get(ClimateEntityStateAttribute.FAN_MODE) is None
     with pytest.raises(ServiceNotSupported):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
@@ -424,8 +420,14 @@ async def test_temperature_unit_conversion(
 
     state = hass.states.get("climate.air_conditioner")
     assert state is not None
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == expected_current
-    assert state.attributes[ATTR_TEMPERATURE] == expected_target
+    assert (
+        state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE]
+        == expected_current
+    )
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_target
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,

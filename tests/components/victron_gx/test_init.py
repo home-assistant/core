@@ -1,5 +1,6 @@
 """Test the victron_gx init."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,11 +16,7 @@ from victron_mqtt.testing import create_mocked_hub, finalize_injection, inject_m
 
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.script import DOMAIN as SCRIPT_DOMAIN
-from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
-    ATTR_SKIPPED_VERSION,
-)
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.components.victron_gx import async_remove_config_entry_device
 from homeassistant.components.victron_gx.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
@@ -34,6 +31,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import (
     device_registry as dr,
+    entity_platform,
     entity_registry as er,
     issue_registry as ir,
 )
@@ -328,6 +326,36 @@ async def test_setup_entry_start_failure_unloads_platforms_and_callbacks(
     mock_victron_hub_library.return_value.check_firmware_update.assert_not_called()
 
 
+async def test_setup_cancelled_during_connect(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_victron_hub_library: MagicMock,
+) -> None:
+    """Test cancellation cleans up forwarded platforms before a retry."""
+    connecting = asyncio.Event()
+
+    async def connect() -> None:
+        connecting.set()
+        await asyncio.Event().wait()
+
+    mock_config_entry.add_to_hass(hass)
+    mock_victron_hub_library.return_value.connect.side_effect = connect
+    setup = hass.async_create_task(
+        hass.config_entries.async_setup(mock_config_entry.entry_id)
+    )
+    await connecting.wait()
+    setup.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await setup
+
+    assert not entity_platform.async_get_platforms(hass, DOMAIN)
+    assert not mock_config_entry.runtime_data.new_metric_callbacks
+
+    mock_victron_hub_library.return_value.connect.side_effect = None
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    assert MetricKind.SENSOR in mock_config_entry.runtime_data.new_metric_callbacks
+
+
 async def test_hub_start_connection_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -404,9 +432,9 @@ async def test_firmware_update_waits_for_first_refresh(
                 update_entry.entity_id,
                 STATE_OFF,
                 {
-                    ATTR_INSTALLED_VERSION: "v3.60",
-                    ATTR_LATEST_VERSION: "v3.70",
-                    ATTR_SKIPPED_VERSION: skipped_version,
+                    UpdateEntityStateAttribute.INSTALLED_VERSION: "v3.60",
+                    UpdateEntityStateAttribute.LATEST_VERSION: "v3.70",
+                    UpdateEntityStateAttribute.SKIPPED_VERSION: skipped_version,
                 },
             )
         ],
@@ -417,8 +445,8 @@ async def test_firmware_update_waits_for_first_refresh(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert ATTR_INSTALLED_VERSION not in state.attributes
-    assert ATTR_LATEST_VERSION not in state.attributes
+    assert UpdateEntityStateAttribute.INSTALLED_VERSION not in state.attributes
+    assert UpdateEntityStateAttribute.LATEST_VERSION not in state.attributes
 
     library_hub = mock_victron_hub_library.return_value
     library_hub.on_firmware_update(
@@ -429,9 +457,11 @@ async def test_firmware_update_waits_for_first_refresh(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.attributes[ATTR_INSTALLED_VERSION] == "v3.60"
-    assert state.attributes[ATTR_LATEST_VERSION] == "v3.70"
-    assert state.attributes[ATTR_SKIPPED_VERSION] == skipped_version
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v3.60"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.70"
+    assert (
+        state.attributes[UpdateEntityStateAttribute.SKIPPED_VERSION] == skipped_version
+    )
 
 
 @pytest.mark.parametrize(

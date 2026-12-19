@@ -39,7 +39,10 @@ from uiprotect.data.public_devices import (
 from uiprotect.exceptions import ClientError, GlobalAlarmManagerError
 from uiprotect.websocket import WebsocketState
 
-from homeassistant.components.select import ATTR_OPTIONS, SelectServiceArgument
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectServiceArgument,
+)
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION, DOMAIN
 from homeassistant.components.unifiprotect.select import (
     CAMERA_SELECTS,
@@ -50,9 +53,9 @@ from homeassistant.components.unifiprotect.select import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -78,8 +81,6 @@ from .utils import (
     setup_public_light,
 )
 
-pytestmark = pytest.mark.usefixtures("mock_private_only_entities_registered")
-
 
 async def test_select_camera_remove(
     hass: HomeAssistant, ufp: MockUFPFixture, doorbell: Camera, unadopted_camera: Camera
@@ -102,11 +103,11 @@ async def test_select_light_remove(
 
     ufp.api.bootstrap.nvr.system_info.ustorage = None
     await init_entry(hass, ufp, [light])
-    assert_entity_counts(hass, Platform.SELECT, 2, 2)
+    assert_entity_counts(hass, Platform.SELECT, 1, 1)
     await remove_entities(hass, ufp, [light])
     assert_entity_counts(hass, Platform.SELECT, 0, 0)
     await adopt_devices(hass, ufp, [light])
-    assert_entity_counts(hass, Platform.SELECT, 2, 2)
+    assert_entity_counts(hass, Platform.SELECT, 1, 1)
 
 
 async def test_select_viewer_remove(
@@ -133,9 +134,9 @@ async def test_select_setup_light(
 
     setup_public_light(ufp, light_mode_enable_at=LightModeEnableType.DARK)
     await init_entry(hass, ufp, [light])
-    assert_entity_counts(hass, Platform.SELECT, 2, 2)
+    assert_entity_counts(hass, Platform.SELECT, 1, 1)
 
-    expected_values = ("motion_dark", "Not Paired")
+    expected_values = ("motion_dark",)
 
     for index, description in enumerate(LIGHT_SELECTS):
         unique_id, entity_id = await ids_from_device_description(
@@ -149,7 +150,7 @@ async def test_select_setup_light(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_setup_viewer(
@@ -178,7 +179,7 @@ async def test_select_setup_viewer(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == viewer.liveview.name
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_setup_camera_all(
@@ -213,7 +214,7 @@ async def test_select_setup_camera_all(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_camera_hdr_mode_public_update(
@@ -313,7 +314,7 @@ async def test_select_setup_camera_none(
         state = hass.states.get(entity_id)
         assert state
         assert state.state == expected_values[index]
-        assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+        assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_update_liveview(
@@ -331,7 +332,7 @@ async def test_select_update_liveview(
 
     state = hass.states.get(entity_id)
     assert state
-    expected_options = state.attributes[ATTR_OPTIONS]
+    expected_options = state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
     new_liveview = copy(liveview)
     new_liveview.id = "test_id"
@@ -349,7 +350,7 @@ async def test_select_update_liveview(
 
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_OPTIONS] == expected_options
+    assert state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == expected_options
 
 
 async def test_select_doorbell_options_follow_public_nvr(
@@ -367,7 +368,9 @@ async def test_select_doorbell_options_follow_public_nvr(
     _, entity_id = await ids_from_device_description(
         hass, Platform.SELECT, doorbell, CAMERA_SELECTS[2]
     )
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS] == [
+    assert hass.states.get(entity_id).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == [
         "Default Message (Public Default)",
         "LEAVE PACKAGE AT DOOR",
         "DO NOT DISTURB",
@@ -387,7 +390,12 @@ async def test_select_doorbell_options_follow_public_nvr(
     ufp.devices_ws_subscription(msg)
     await hass.async_block_till_done()
 
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS][-1] == "Added"
+    assert (
+        hass.states.get(entity_id).attributes[SelectEntityCapabilityAttribute.OPTIONS][
+            -1
+        ]
+        == "Added"
+    )
 
 
 async def test_select_doorbell_options_without_public_settings(
@@ -401,7 +409,9 @@ async def test_select_doorbell_options_without_public_settings(
     _, entity_id = await ids_from_device_description(
         hass, Platform.SELECT, doorbell, CAMERA_SELECTS[2]
     )
-    assert hass.states.get(entity_id).attributes[ATTR_OPTIONS] == [
+    assert hass.states.get(entity_id).attributes[
+        SelectEntityCapabilityAttribute.OPTIONS
+    ] == [
         "Default Message ()",
         "LEAVE PACKAGE AT DOOR",
         "DO NOT DISTURB",
@@ -465,7 +475,7 @@ async def test_select_set_option_light_motion(
 
     setup_public_light(ufp)
     await init_entry(hass, ufp, [light])
-    assert_entity_counts(hass, Platform.SELECT, 2, 2)
+    assert_entity_counts(hass, Platform.SELECT, 1, 1)
 
     _, entity_id = await ids_from_device_description(
         hass, Platform.SELECT, light, LIGHT_SELECTS[0]
@@ -549,45 +559,6 @@ async def test_select_light_motion_none(
     assert hass.states.get(entity_id).state == STATE_UNKNOWN
 
 
-async def test_select_set_option_light_camera(
-    hass: HomeAssistant, ufp: MockUFPFixture, light: Light, camera: Camera
-) -> None:
-    """Test Paired Camera select."""
-
-    await init_entry(hass, ufp, [light, camera])
-    assert_entity_counts(hass, Platform.SELECT, 4, 4)
-
-    _, entity_id = await ids_from_device_description(
-        hass, Platform.SELECT, light, LIGHT_SELECTS[1]
-    )
-
-    camera = list(light.api.bootstrap.cameras.values())[0]
-
-    with patch_ufp_method(
-        light, "set_paired_camera", new_callable=AsyncMock
-    ) as mock_method:
-        await hass.services.async_call(
-            "select",
-            "select_option",
-            {TargetKey.ENTITY_ID: entity_id, SelectServiceArgument.OPTION: camera.name},
-            blocking=True,
-        )
-
-        mock_method.assert_called_once_with(camera)
-
-        await hass.services.async_call(
-            "select",
-            "select_option",
-            {
-                TargetKey.ENTITY_ID: entity_id,
-                SelectServiceArgument.OPTION: "Not Paired",
-            },
-            blocking=True,
-        )
-
-        mock_method.assert_called_with(None)
-
-
 async def test_select_set_option_camera_recording(
     hass: HomeAssistant, ufp: MockUFPFixture, doorbell: Camera
 ) -> None:
@@ -639,7 +610,7 @@ async def test_select_camera_ir_current_option(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected
-    assert expected in state.attributes[ATTR_OPTIONS]
+    assert expected in state.attributes[SelectEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize(
@@ -916,7 +887,7 @@ async def test_select_ptz_patrol_setup(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == PTZ_PATROL_STOP
-    options = state.attributes.get(ATTR_OPTIONS, [])
+    options = state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS, [])
     assert options == ["stop", "Patrol 1", "Patrol 2"]
 
 
@@ -1183,8 +1154,11 @@ async def test_select_nvr_arm_profile_created(
     state = hass.states.get(ARM_PROFILE_ENTITY_ID)
     assert state is not None
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 async def test_select_nvr_arm_profile_duplicate_names(
@@ -1207,7 +1181,7 @@ async def test_select_nvr_arm_profile_duplicate_names(
     assert state is not None
     # All labels always include the last 6 chars of the id for stability.
     assert state.state == "Home (111111)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
         "Home (111111)",
         "Home (222222)",
         "Away (333333)",
@@ -1513,22 +1487,6 @@ async def test_public_only_select_follows_public_ws(
     assert hass.states.get(entity_id).state == after
 
 
-async def test_public_only_select_sensor_has_none(
-    entity_registry: er.EntityRegistry,
-    sensor_all: Sensor,
-    ufp_public_only: MockUFPFixture,
-    setup_public_only: Callable[[], Coroutine[Any, Any, None]],
-) -> None:
-    """The sense selects are private-only, so a public sensor yields none."""
-    ufp_public_only.api.public_bootstrap.sensors[sensor_all.id] = make_public_sensor(
-        sensor_all, capabilities={SensorFeatureCapability.OPEN}
-    )
-
-    await setup_public_only()
-
-    assert _select_keys(entity_registry, sensor_all.mac) == set()
-
-
 async def test_public_only_select_added_after_setup(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -1568,7 +1526,7 @@ async def test_public_only_select_sense_registry_cleanup(
     ufp_public_only: MockUFPFixture,
     setup_public_only: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
-    """The capability cleanup runs without a private bootstrap."""
+    """A mount type select left by full access is removed without one."""
     stale = entity_registry.async_get_or_create(
         Platform.SELECT,
         DOMAIN,
@@ -1608,7 +1566,10 @@ async def test_public_only_select_nvr_arm_profile(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
 
     await hass.services.async_call(
         "select",
@@ -1652,7 +1613,10 @@ async def test_public_only_select_nvr_arm_profile_ws_update(
 
     state = hass.states.get(entity_id)
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
 
 
 async def test_public_only_select_nvr_arm_profile_follows_public_ws(
@@ -1727,7 +1691,10 @@ async def test_public_only_select_nvr_arm_profile_follows_public_resync(
 
     state = hass.states.get(entity_id)
     assert state.state == "Away (p2)"
-    assert set(state.attributes[ATTR_OPTIONS]) == {"Home (p1)", "Away (p2)"}
+    assert set(state.attributes[SelectEntityCapabilityAttribute.OPTIONS]) == {
+        "Home (p1)",
+        "Away (p2)",
+    }
     ufp_public_only.api.update_public.assert_not_awaited()
 
 

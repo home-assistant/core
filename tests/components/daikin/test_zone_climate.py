@@ -1,31 +1,26 @@
 """Tests for Daikin zone climate entities."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_ACTION,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
-    ClimateEntityFeature,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
-    HVACAction,
     HVACMode,
 )
 from homeassistant.components.daikin.const import DOMAIN, KEY_MAC
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
     CONF_HOST,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -168,7 +163,7 @@ async def test_zone_climate_sets_temperature_for_active_mode(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22.0
 
     await _async_set_zone_temperature(hass, entity_id, 23)
 
@@ -323,19 +318,18 @@ async def test_zone_climate_set_temperature_requires_heat_or_cool(
 
 
 @pytest.mark.parametrize(
-    ("zone_state", "expected_state", "expected_action"),
+    "zone_state",
     [
-        pytest.param("1", HVACMode.COOL, HVACAction.COOLING, id="zone-on"),
-        pytest.param("0", HVACMode.OFF, HVACAction.OFF, id="zone-off"),
+        pytest.param("1", id="zone-on"),
+        pytest.param("0", id="zone-off"),
     ],
 )
 async def test_zone_climate_properties(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     zone_device: ZoneDevice,
     zone_state: str,
-    expected_state: HVACMode,
-    expected_action: HVACAction,
 ) -> None:
     """Zone climate exposes expected state attributes."""
     configure_zone_device(
@@ -346,24 +340,10 @@ async def test_zone_climate_properties(
         heating_values="20",
         cooling_values="18",
     )
-    await _async_setup_daikin(hass, zone_device)
-    entity_id = _zone_entity_id(entity_registry, zone_device, 0)
-    assert entity_id is not None
+    with patch("homeassistant.components.daikin.PLATFORMS", [Platform.CLIMATE]):
+        config_entry = await _async_setup_daikin(hass, zone_device)
 
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == expected_state
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
-    assert state.attributes[ATTR_TEMPERATURE] == 18.0
-    assert state.attributes[ATTR_MIN_TEMP] == 22.0
-    assert state.attributes[ATTR_MAX_TEMP] == 26.0
-    assert state.attributes[ATTR_HVAC_MODES] == [HVACMode.COOL, HVACMode.OFF]
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.TURN_OFF
-        | ClimateEntityFeature.TURN_ON
-    )
-    assert state.attributes["zone_id"] == 0
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 @pytest.mark.parametrize(
@@ -527,24 +507,18 @@ async def test_zone_switch_updates_zone_climate(
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_state", "expected_modes"),
+    "mode",
     [
-        pytest.param(
-            "auto",
-            HVACMode.HEAT_COOL,
-            [HVACMode.HEAT_COOL, HVACMode.OFF],
-            id="auto",
-        ),
-        pytest.param("off", HVACMode.OFF, [HVACMode.OFF], id="off"),
+        pytest.param("auto", id="auto"),
+        pytest.param("off", id="off"),
     ],
 )
 async def test_zone_climate_target_temperature_inactive_mode(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
     zone_device: ZoneDevice,
     mode: str,
-    expected_state: HVACMode,
-    expected_modes: list[HVACMode],
 ) -> None:
     """In non-heating/cooling modes, zone target temperature is None."""
     configure_zone_device(
@@ -554,15 +528,10 @@ async def test_zone_climate_target_temperature_inactive_mode(
         heating_values="bad",
         cooling_values="19",
     )
-    await _async_setup_daikin(hass, zone_device)
-    entity_id = _zone_entity_id(entity_registry, zone_device, 0)
-    assert entity_id is not None
+    with patch("homeassistant.components.daikin.PLATFORMS", [Platform.CLIMATE]):
+        config_entry = await _async_setup_daikin(hass, zone_device)
 
-    state = hass.states.get(entity_id)
-    assert state is not None
-    assert state.state == expected_state
-    assert state.attributes[ATTR_HVAC_MODES] == expected_modes
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
 async def test_zone_climate_set_zone_failed(

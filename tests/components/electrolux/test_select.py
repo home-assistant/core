@@ -9,9 +9,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.select import (
-    ATTR_OPTION,
     DOMAIN as SELECT_DOMAIN,
     SelectService,
+    SelectServiceArgument,
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -121,7 +121,7 @@ async def test_select_dryer_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -184,7 +184,7 @@ async def test_select_oven_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -239,7 +239,7 @@ async def test_select_structured_oven_program(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -307,7 +307,7 @@ async def test_select_hob(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 
@@ -364,7 +364,7 @@ async def test_select_hood(
         mock_config_entry,
         entity_id,
         appliance_state,
-        {ATTR_OPTION: option},
+        {SelectServiceArgument.OPTION: option},
         commands,
     )
 

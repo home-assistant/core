@@ -21,9 +21,6 @@ from homeassistant.components.bosch_smart_camera.coordinator import SCAN_INTERVA
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -62,7 +59,10 @@ async def test_privacy_mode_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_privacy_mode(
     hass: HomeAssistant,
@@ -76,7 +76,7 @@ async def test_set_privacy_mode(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
     )
 
     assert mock_set_privacy_mode.call_args.args[2:] == (CAMERA_ID, enabled)
@@ -354,7 +354,10 @@ async def test_notifications_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_notifications(
     hass: HomeAssistant,
@@ -376,7 +379,7 @@ async def test_set_notifications(
     assert hass.states.get(NOTIFICATIONS_ID).state != state
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: NOTIFICATIONS_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: NOTIFICATIONS_ID}, blocking=True
     )
 
     assert mock_set_notifications.call_args.args[2:] == (CAMERA_ID, enabled)
@@ -503,7 +506,10 @@ async def test_motion_detection_switch(
 
 @pytest.mark.parametrize(
     ("service", "enabled", "state"),
-    [(SERVICE_TURN_ON, True, STATE_ON), (SERVICE_TURN_OFF, False, STATE_OFF)],
+    [
+        (SwitchService.TURN_ON, True, STATE_ON),
+        (SwitchService.TURN_OFF, False, STATE_OFF),
+    ],
 )
 async def test_set_motion_detection(
     hass: HomeAssistant,
@@ -519,7 +525,7 @@ async def test_set_motion_detection(
     await setup_integration(hass, mock_config_entry)
 
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: MOTION_ID}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: MOTION_ID}, blocking=True
     )
 
     assert mock_set_motion_enabled.call_args.args[2:] == (CAMERA_ID, enabled)

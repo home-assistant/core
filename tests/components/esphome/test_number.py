@@ -17,7 +17,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -126,7 +126,7 @@ async def test_generic_number_with_unit_of_measurement_as_empty_string(
     state = hass.states.get("number.test_my_number")
     assert state is not None
     assert state.state == "42"
-    assert ATTR_UNIT_OF_MEASUREMENT not in state.attributes
+    assert EntityStateAttribute.UNIT_OF_MEASUREMENT not in state.attributes
 
 
 async def test_generic_number_entity_set_when_disconnected(

@@ -19,12 +19,10 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.melcloud_home.const import DOMAIN
 from homeassistant.components.water_heater import (
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as WATER_HEATER_DOMAIN,
     STATE_HEAT_PUMP,
     STATE_HIGH_DEMAND,
+    WaterHeaterCapabilityAttribute,
     WaterHeaterService,
     WaterHeaterServiceArgument,
 )
@@ -184,9 +182,9 @@ async def test_capabilities_without_tank_limits(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_MIN_TEMP] == 43.3
-    assert state.attributes[ATTR_MAX_TEMP] == 60.0
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 0.5
+    assert state.attributes[WaterHeaterCapabilityAttribute.MIN_TEMP] == 43.3
+    assert state.attributes[WaterHeaterCapabilityAttribute.MAX_TEMP] == 60.0
+    assert state.attributes[WaterHeaterCapabilityAttribute.TARGET_TEMP_STEP] == 0.5
 
 
 @pytest.mark.parametrize(

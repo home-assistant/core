@@ -11,21 +11,15 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_HVAC_ACTION,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
-    ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
+    ClimateEntityCapabilityAttribute,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNKNOWN, Platform, TargetKey
+from homeassistant.const import STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -73,44 +67,44 @@ async def test_all_entities(
         pytest.param(
             "HEAT",
             {
-                ATTR_TEMPERATURE: 62.0,
-                ATTR_TARGET_TEMP_LOW: None,
-                ATTR_TARGET_TEMP_HIGH: None,
-                ATTR_MIN_TEMP: 40.0,
-                ATTR_MAX_TEMP: 87.0,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 62.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: None,
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: None,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 40.0,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 87.0,
             },
             id="heat",
         ),
         pytest.param(
             "COOL",
             {
-                ATTR_TEMPERATURE: 62.0,
-                ATTR_TARGET_TEMP_LOW: None,
-                ATTR_TARGET_TEMP_HIGH: None,
-                ATTR_MIN_TEMP: 43.0,
-                ATTR_MAX_TEMP: 90.0,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: 62.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: None,
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: None,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 43.0,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 90.0,
             },
             id="cool",
         ),
         pytest.param(
             "AUTO",
             {
-                ATTR_TEMPERATURE: None,
-                ATTR_TARGET_TEMP_LOW: 65.0,
-                ATTR_TARGET_TEMP_HIGH: 72.0,
-                ATTR_MIN_TEMP: 40.0,
-                ATTR_MAX_TEMP: 90.0,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: None,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: 65.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 72.0,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 40.0,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 90.0,
             },
             id="auto",
         ),
         pytest.param(
             "ECO",
             {
-                ATTR_TEMPERATURE: None,
-                ATTR_TARGET_TEMP_LOW: 65.0,
-                ATTR_TARGET_TEMP_HIGH: 72.0,
-                ATTR_MIN_TEMP: 40.0,
-                ATTR_MAX_TEMP: 90.0,
+                ClimateEntityStateAttribute.TARGET_TEMPERATURE: None,
+                ClimateEntityStateAttribute.TARGET_TEMP_LOW: 65.0,
+                ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 72.0,
+                ClimateEntityCapabilityAttribute.MIN_TEMP: 40.0,
+                ClimateEntityCapabilityAttribute.MAX_TEMP: 90.0,
             },
             id="eco",
         ),
@@ -131,7 +125,7 @@ async def test_mode_state(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 72.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 72.0
     assert {
         key: state.attributes.get(key) for key in expected_attributes
     } == expected_attributes
@@ -161,7 +155,7 @@ def _operation(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             [_operation("setThermostatMode", {"thermostatMode": "HEAT"})],
-            (HVACMode.HEAT, {ATTR_TEMPERATURE: 16.7}),
+            (HVACMode.HEAT, {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 16.7}),
             id="hvac_mode",
         ),
         pytest.param(
@@ -169,7 +163,7 @@ def _operation(
             ClimateService.SET_HVAC_MODE,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT_COOL},
             [_operation("setThermostatMode", {"thermostatMode": "AUTO"})],
-            (HVACMode.HEAT_COOL, {ATTR_TARGET_TEMP_LOW: 18.3}),
+            (HVACMode.HEAT_COOL, {ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.3}),
             id="hvac_mode_heat_cool",
         ),
         pytest.param(
@@ -185,7 +179,7 @@ def _operation(
             ClimateService.TURN_ON,
             {},
             [_operation("setThermostatMode", {"thermostatMode": "AUTO"})],
-            (HVACMode.HEAT_COOL, {ATTR_TARGET_TEMP_LOW: 18.3}),
+            (HVACMode.HEAT_COOL, {ClimateEntityStateAttribute.TARGET_TEMP_LOW: 18.3}),
             id="turn_on",
         ),
         pytest.param(
@@ -198,7 +192,7 @@ def _operation(
                     {"targetSetpoint": {"value": 68, "scale": "FAHRENHEIT"}},
                 )
             ],
-            (HVACMode.HEAT, {ATTR_TEMPERATURE: 20.0}),
+            (HVACMode.HEAT, {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0}),
             id="temperature",
         ),
         pytest.param(
@@ -211,7 +205,7 @@ def _operation(
                     {"targetSetpoint": {"value": 69, "scale": "FAHRENHEIT"}},
                 )
             ],
-            (HVACMode.HEAT, {ATTR_TEMPERATURE: 20.6}),
+            (HVACMode.HEAT, {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.6}),
             id="temperature_rounded",
         ),
         pytest.param(
@@ -227,7 +221,7 @@ def _operation(
                     {"targetSetpoint": {"value": 68, "scale": "FAHRENHEIT"}},
                 )
             ],
-            (HVACMode.HEAT, {ATTR_TEMPERATURE: 20.0}),
+            (HVACMode.HEAT, {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0}),
             id="temperature_same_hvac_mode",
         ),
         pytest.param(
@@ -244,7 +238,7 @@ def _operation(
                     {"targetSetpoint": {"value": 68, "scale": "FAHRENHEIT"}},
                 ),
             ],
-            (HVACMode.HEAT, {ATTR_TEMPERATURE: 20.0}),
+            (HVACMode.HEAT, {ClimateEntityStateAttribute.TARGET_TEMPERATURE: 20.0}),
             id="temperature_with_hvac_mode",
         ),
         pytest.param(
@@ -265,7 +259,10 @@ def _operation(
             ],
             (
                 HVACMode.HEAT_COOL,
-                {ATTR_TARGET_TEMP_LOW: 17.8, ATTR_TARGET_TEMP_HIGH: 23.9},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMP_LOW: 17.8,
+                    ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.9,
+                },
             ),
             id="temperature_range",
         ),
@@ -287,7 +284,10 @@ def _operation(
             ],
             (
                 HVACMode.HEAT_COOL,
-                {ATTR_TARGET_TEMP_LOW: 17.8, ATTR_TARGET_TEMP_HIGH: 23.9},
+                {
+                    ClimateEntityStateAttribute.TARGET_TEMP_LOW: 17.8,
+                    ClimateEntityStateAttribute.TARGET_TEMP_HIGH: 23.9,
+                },
             ),
             id="temperature_range_eco",
         ),
@@ -296,7 +296,7 @@ def _operation(
             ClimateService.SET_FAN_MODE,
             {ClimateServiceArgument.FAN_MODE: "circulate"},
             [_operation("setMode", {"mode": "3"}, "mode", "5")],
-            (HVACMode.HEAT_COOL, {ATTR_FAN_MODE: "circulate"}),
+            (HVACMode.HEAT_COOL, {ClimateEntityStateAttribute.FAN_MODE: "circulate"}),
             id="fan_mode",
         ),
     ],
@@ -375,7 +375,7 @@ async def test_command_replaces_errored_setpoint(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -385,7 +385,7 @@ async def test_command_replaces_errored_setpoint(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
 
 async def test_celsius_command_replaces_errored_setpoint(
@@ -414,8 +414,8 @@ async def test_celsius_command_replaces_errored_setpoint(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 21.5
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == 0.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.5
+    assert state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP] == 0.5
 
 
 async def test_thermostat_with_instance_not_added(
@@ -456,7 +456,7 @@ async def test_thermostat_without_temperature_sensor(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT_COOL
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
 
 async def test_command_without_known_setpoint(
@@ -479,7 +479,7 @@ async def test_command_without_known_setpoint(
 
     mock_amazon_devices_client.call_feature_operation.assert_called_once()
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 @pytest.mark.parametrize(
@@ -507,7 +507,10 @@ async def test_celsius_thermostat(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == expected_step
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP]
+        == expected_step
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -545,7 +548,10 @@ async def test_fahrenheit_thermostat_step(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TARGET_TEMP_STEP] == expected_step
+    assert (
+        state.attributes[ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP]
+        == expected_step
+    )
 
 
 async def test_pushed_sensor_update(
@@ -581,7 +587,7 @@ async def test_unknown_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] is None
 
 
 async def test_feature_operation_error(
@@ -624,8 +630,8 @@ async def test_partial_state(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == HVACMode.HEAT_COOL
-    assert state.attributes[ATTR_TARGET_TEMP_LOW] is None
-    assert state.attributes[ATTR_TARGET_TEMP_HIGH] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_LOW] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMP_HIGH] is None
 
 
 @pytest.mark.parametrize(
@@ -710,7 +716,7 @@ async def test_hvac_action(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_HVAC_ACTION] == expected_action
+    assert state.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == expected_action
 
 
 async def test_hvac_action_unknown(
@@ -727,4 +733,4 @@ async def test_hvac_action_unknown(
     await setup_integration(hass, mock_config_entry)
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert ATTR_HVAC_ACTION not in state.attributes
+    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes

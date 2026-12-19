@@ -27,6 +27,7 @@ from homeassistant.components.calendar import (
 )
 from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -1104,6 +1105,35 @@ async def test_get_events(
     events = await get_api_events(TEST_ENTITY)
     assert len(events) == 18
     assert calendars[0].call
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        caldav_requests.exceptions.ConnectionError(),
+        caldav_requests.exceptions.Timeout(),
+        DAVError(),
+    ],
+)
+async def test_get_events_error(
+    hass: HomeAssistant,
+    setup_platform_cb: Callable[[], Awaitable[None]],
+    calendars: list[Mock],
+    error: Exception,
+) -> None:
+    """Test the get_events action raises HomeAssistantError on a CalDAV error."""
+    await setup_platform_cb()
+
+    calendars[0].search.side_effect = error
+    with pytest.raises(HomeAssistantError, match="CalDAV fetch error"):
+        await hass.services.async_call(
+            CALENDAR_DOMAIN,
+            "get_events",
+            {"start_date_time": "2017-11-27 00:00:00", "duration": {"days": 1}},
+            target={"entity_id": TEST_ENTITY},
+            blocking=True,
+            return_response=True,
+        )
 
 
 @pytest.mark.parametrize(

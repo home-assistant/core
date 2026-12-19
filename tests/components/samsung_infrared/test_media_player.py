@@ -7,8 +7,8 @@ from pytest_homeassistant.components.infrared.common import MockInfraredEmitterE
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
 )
@@ -117,7 +117,7 @@ async def test_media_player_select_source_sends_correct_code(
 
     state = hass.states.get(MEDIA_PLAYER_ENTITY_ID)
     assert state
-    assert state.attributes[ATTR_INPUT_SOURCE] == source
+    assert state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == source
 
 
 @pytest.mark.usefixtures("init_integration")

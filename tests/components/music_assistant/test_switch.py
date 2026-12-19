@@ -240,3 +240,37 @@ async def test_queue_switch_follows_queue(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
+
+
+async def test_queue_crossfade_switch_follows_crossfade_available(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test the crossfade switch is unavailable while the queue can not crossfade."""
+    music_assistant_client.server_info.schema_version = 101
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    crossfade_entity_id = "switch.test_player_1_crossfade"
+    autoplay_entity_id = "switch.test_player_1_autoplay"
+    state = hass.states.get(crossfade_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+    queue = music_assistant_client.player_queues._queues["00:00:00:00:00:01"]
+    queue.crossfade_available = False
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.QUEUE_UPDATED, queue.queue_id
+    )
+    state = hass.states.get(crossfade_entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    state = hass.states.get(autoplay_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+    queue.crossfade_available = True
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.QUEUE_UPDATED, queue.queue_id
+    )
+    state = hass.states.get(crossfade_entity_id)
+    assert state
+    assert state.state == STATE_OFF

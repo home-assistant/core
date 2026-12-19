@@ -9,13 +9,13 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
     DOMAIN as COVER_DOMAIN,
+    CoverEntityStateAttribute,
     CoverService,
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -32,8 +32,8 @@ async def test_cover_available(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 60
-    assert ATTR_DEVICE_CLASS not in state.attributes
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
+    assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
 
     mock_desk_api.connect = AsyncMock()
     mock_desk_api.is_connected = False
@@ -82,7 +82,7 @@ async def test_cover_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == CoverState.OPEN
-    assert state.attributes[ATTR_CURRENT_POSITION] == 60
+    assert state.attributes[CoverEntityStateAttribute.CURRENT_POSITION] == 60
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
@@ -95,7 +95,10 @@ async def test_cover_services(
     state = hass.states.get(entity_id)
     assert state
     assert state.state == expected_state
-    assert state.attributes[ATTR_CURRENT_POSITION] == expected_position
+    assert (
+        state.attributes[CoverEntityStateAttribute.CURRENT_POSITION]
+        == expected_position
+    )
 
 
 @pytest.mark.parametrize(
