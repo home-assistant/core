@@ -1,6 +1,12 @@
 # serializer version: 1
 # name: test_diagnostics
   dict({
+    'active_codes': dict({
+      'd_inverter_fault': list([
+      ]),
+      'd_inverter_warning': list([
+      ]),
+    }),
     'last_update_success': True,
     'raw': dict({
       'holding': dict({
@@ -26,6 +32,15 @@
         '50020': 956,
         '50021': 0,
         '50022': 2,
+        '50023': 0,
+        '50024': 0,
+        '50025': 0,
+        '50026': 0,
+        '50027': 0,
+        '50028': 0,
+        '50029': 0,
+        '50030': 0,
+        '50031': 0,
         '50200': 24898,
         '50201': 25452,
         '50202': 12911,
@@ -119,12 +134,14 @@
       'b_v_total': 26.6,
       'd_inverter_1_c': 0.3,
       'd_inverter_1_v': 240.8,
+      'd_inverter_fault': 0,
       'd_inverter_status': dict({
         '__type': "<enum 'InverterStatus'>",
         'repr': '<InverterStatus.GridConnectedLoad: 2>',
       }),
       'd_inverter_total': 0,
       'd_inverter_type': 'Balco260',
+      'd_inverter_warning': 0,
       'd_iot_ver': '50012.01.19',
       'd_num_battery_packs': 1,
       'd_num_inverters': 1,

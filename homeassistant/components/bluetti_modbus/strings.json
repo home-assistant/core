@@ -55,6 +55,209 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "e001": {
+        "name": "E001: inverter overload"
+      },
+      "e002": {
+        "name": "E002: inverter over-temperature"
+      },
+      "e003": {
+        "name": "E003: inverter short circuit"
+      },
+      "e004": {
+        "name": "E004: inverter output fault"
+      },
+      "e005": {
+        "name": "E005: LLC output fault"
+      },
+      "e006": {
+        "name": "E006: bus overvoltage"
+      },
+      "e007": {
+        "name": "E007: bus undervoltage"
+      },
+      "e008": {
+        "name": "E008: hardware inverter overcurrent"
+      },
+      "e009": {
+        "name": "E009: hardware input overcurrent"
+      },
+      "e010": {
+        "name": "E010: battery voltage too high"
+      },
+      "e011": {
+        "name": "E011: battery voltage too low"
+      },
+      "e012": {
+        "name": "E012: main relay failure"
+      },
+      "e013": {
+        "name": "E013: grid relay failure"
+      },
+      "e014": {
+        "name": "E014: zero drift abnormality"
+      },
+      "e015": {
+        "name": "E015: auxiliary power supply fault"
+      },
+      "e016": {
+        "name": "E016: fan fault"
+      },
+      "e017": {
+        "name": "E017: multiple master error"
+      },
+      "e018": {
+        "name": "E018: phase loss"
+      },
+      "e019": {
+        "name": "E019: multi-unit communication abnormality"
+      },
+      "e020": {
+        "name": "E020: multi-unit synchronization abnormality"
+      },
+      "e021": {
+        "name": "E021: multi-unit configuration abnormality"
+      },
+      "e022": {
+        "name": "E022: generator voltage abnormality"
+      },
+      "e023": {
+        "name": "E023: system initialization abnormality"
+      },
+      "e024": {
+        "name": "E024: parallel relay fault"
+      },
+      "e025": {
+        "name": "E025: grid input overcurrent"
+      },
+      "e026": {
+        "name": "E026: whole unit overload"
+      },
+      "e027": {
+        "name": "E027: DC output overload"
+      },
+      "e028": {
+        "name": "E028: inverter under-temperature"
+      },
+      "e033": {
+        "name": "E033: PV 1 overvoltage"
+      },
+      "e034": {
+        "name": "E034: PV 2 overvoltage"
+      },
+      "e035": {
+        "name": "E035: PV 3 overvoltage"
+      },
+      "e036": {
+        "name": "E036: PV 1 overcurrent"
+      },
+      "e037": {
+        "name": "E037: PV 2 overcurrent"
+      },
+      "e038": {
+        "name": "E038: PV 3 overcurrent"
+      },
+      "e039": {
+        "name": "E039: PV 1 over-temperature"
+      },
+      "e040": {
+        "name": "E040: PV 2 over-temperature"
+      },
+      "e041": {
+        "name": "E041: PV 3 over-temperature"
+      },
+      "e042": {
+        "name": "E042: PV pre-charge fault"
+      },
+      "e043": {
+        "name": "E043: PV 1 hardware fault"
+      },
+      "e044": {
+        "name": "E044: PV 2 hardware fault"
+      },
+      "e065": {
+        "name": "E065: DC output short circuit"
+      },
+      "e066": {
+        "name": "E066: DC output overvoltage"
+      },
+      "e067": {
+        "name": "E067: DC output overcurrent"
+      },
+      "e068": {
+        "name": "E068: DC output over-temperature"
+      },
+      "e069": {
+        "name": "E069: DC output fault"
+      },
+      "e070": {
+        "name": "E070: battery pack communication fault"
+      },
+      "e071": {
+        "name": "E071: inverter group communication fault"
+      },
+      "e072": {
+        "name": "E072: RTC error"
+      },
+      "e073": {
+        "name": "E073: EEPROM error"
+      },
+      "e074": {
+        "name": "E074: BMS system fault"
+      },
+      "e075": {
+        "name": "E075: controller temperature too high"
+      },
+      "e076": {
+        "name": "E076: DSP zero drift abnormality"
+      },
+      "e077": {
+        "name": "E077: DC output under-temperature"
+      },
+      "e113": {
+        "name": "E113: grid voltage too high"
+      },
+      "e114": {
+        "name": "E114: grid voltage too low"
+      },
+      "e115": {
+        "name": "E115: grid frequency too high"
+      },
+      "e116": {
+        "name": "E116: grid frequency too low"
+      },
+      "e117": {
+        "name": "E117: grid oscillation"
+      },
+      "e118": {
+        "name": "E118: networking operation abnormality"
+      },
+      "e119": {
+        "name": "E119: grid port fault"
+      },
+      "e120": {
+        "name": "E120: accessory operation abnormality"
+      },
+      "e121": {
+        "name": "E121: PV configuration error"
+      },
+      "e127": {
+        "name": "E127: grid not connected"
+      },
+      "e129": {
+        "name": "E129: battery pack communication abnormality"
+      },
+      "e130": {
+        "name": "E130: IoT communication abnormality"
+      },
+      "inverter_fault": {
+        "name": "Inverter fault"
+      },
+      "inverter_warning": {
+        "name": "Inverter warning"
+      }
+    },
     "number": {
       "battery_soc_high": {
         "name": "Charge limit"

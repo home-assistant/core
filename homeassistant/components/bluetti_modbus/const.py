@@ -32,9 +32,6 @@ EXCLUDED_FIELDS: Final = frozenset(
         # after a write.
         "g_i_switch",
         "g_o_switch",
-        # The library only decodes their zero member, so a real code reads None.
-        "d_inverter_fault",
-        "d_inverter_warning",
         # Undecoded bitmaps.
         "b_protect",
         "b_error",
