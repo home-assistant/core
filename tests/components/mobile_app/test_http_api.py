@@ -42,6 +42,25 @@ from homeassistant.setup import async_setup_component
 from .const import REGISTER, REGISTER_CLEARTEXT, RENDER_TEMPLATE
 
 
+async def test_registration_impersonated(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator, hass_admin_user: MockUser
+) -> None:
+    """Test that registrations are refused in an impersonation session."""
+    await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    user = MockUser().add_to_hass(hass)
+    refresh_token = await hass.auth.async_create_refresh_token(
+        user, "https://example.com/", impersonator=hass_admin_user
+    )
+    api_client = await hass_client(hass.auth.async_create_access_token(refresh_token))
+
+    resp = await api_client.post(
+        "/api/mobile_app/registrations", json=REGISTER_CLEARTEXT
+    )
+
+    assert resp.status == HTTPStatus.FORBIDDEN
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
 async def test_registration(
     hass: HomeAssistant, hass_client: ClientSessionGenerator, hass_admin_user: MockUser
 ) -> None:

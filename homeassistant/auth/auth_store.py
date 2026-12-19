@@ -19,6 +19,7 @@ from .const import (
     GROUP_ID_ADMIN,
     GROUP_ID_READ_ONLY,
     GROUP_ID_USER,
+    IMPERSONATION_REFRESH_TOKEN_EXPIRATION,
     REFRESH_TOKEN_EXPIRATION,
 )
 from .permissions import system_policies
@@ -217,6 +218,7 @@ class AuthStore:
         access_token_expiration: timedelta = ACCESS_TOKEN_EXPIRATION,
         expire_at: float | None = None,
         credential: models.Credentials | None = None,
+        impersonator_user_id: str | None = None,
     ) -> models.RefreshToken:
         """Create a new token for a user."""
         kwargs: dict[str, Any] = {
@@ -226,6 +228,7 @@ class AuthStore:
             "access_token_expiration": access_token_expiration,
             "expire_at": expire_at,
             "credential": credential,
+            "impersonator_user_id": impersonator_user_id,
         }
         if client_name:
             kwargs["client_name"] = client_name
@@ -286,7 +289,7 @@ class AuthStore:
         """Update refresh token last used information."""
         refresh_token.last_used_at = dt_util.utcnow()
         refresh_token.last_used_ip = remote_ip
-        if refresh_token.expire_at:
+        if refresh_token.expire_at and refresh_token.impersonator_user_id is None:
             refresh_token.expire_at = (
                 refresh_token.last_used_at.timestamp() + REFRESH_TOKEN_EXPIRATION
             )
@@ -327,6 +330,8 @@ class AuthStore:
         self, refresh_token: models.RefreshToken, *, enable_expiry: bool
     ) -> None:
         """Enable or disable expiry of a refresh token."""
+        if refresh_token.impersonator_user_id is not None:
+            return
         if enable_expiry:
             if refresh_token.expire_at is None:
                 refresh_token.expire_at = (
@@ -336,6 +341,14 @@ class AuthStore:
         else:
             refresh_token.expire_at = None
             self._async_schedule_save()
+
+    @callback
+    def async_renew_impersonation(self, refresh_token: models.RefreshToken) -> None:
+        """Restart the expiration of an impersonation refresh token."""
+        refresh_token.expire_at = (
+            dt_util.utcnow().timestamp() + IMPERSONATION_REFRESH_TOKEN_EXPIRATION
+        )
+        self._async_schedule_save()
 
     @callback
     def async_update_user_credentials_data(
@@ -627,6 +640,7 @@ class AuthStore:
             }
             for user in self._users.values()
             for refresh_token in user.refresh_tokens.values()
+            if refresh_token.impersonator_user_id is None
         ]
 
         return {

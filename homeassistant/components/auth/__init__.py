@@ -149,7 +149,11 @@ from homeassistant.auth.models import (
     User,
 )
 from homeassistant.components import websocket_api
-from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http import (
+    KEY_HASS,
+    KEY_HASS_REFRESH_TOKEN_ID,
+    HomeAssistantView,
+)
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.http.auth_util import async_user_not_allowed_do_auth
 from homeassistant.components.http.ban import log_invalid_auth
@@ -163,6 +167,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
 from . import indieauth, login_flow, mfa_setup_flow
+from .impersonation import async_get_impersonation_token, async_is_restricted_session
 
 DOMAIN = "auth"
 
@@ -227,6 +232,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     websocket_api.async_register_command(hass, websocket_delete_all_refresh_tokens)
     websocket_api.async_register_command(hass, websocket_sign_path)
     websocket_api.async_register_command(hass, websocket_refresh_token_set_expiry)
+    websocket_api.async_register_command(hass, websocket_renew_impersonation)
 
     login_flow.async_setup(hass, store_result)
     mfa_setup_flow.async_setup(hass)
@@ -518,6 +524,12 @@ class LinkUserView(HomeAssistantView):
         hass = request.app[KEY_HASS]
         user: User = request["hass_user"]
 
+        if async_is_restricted_session(hass, request.get(KEY_HASS_REFRESH_TOKEN_ID)):
+            return self.json_message(
+                "Unable to link credentials with this session",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
+
         entry = self._retrieve_credentials(data["client_id"], data["code"])
 
         if (
@@ -610,6 +622,7 @@ async def websocket_current_user(
     """Return the current user."""
     user = connection.user
     enabled_modules = await hass.auth.async_get_enabled_mfa(user)
+    impersonation = async_get_impersonation_token(hass, connection.refresh_token_id)
 
     connection.send_message(
         websocket_api.result_message(
@@ -634,6 +647,14 @@ async def websocket_current_user(
                     }
                     for module in hass.auth.auth_mfa_modules
                 ],
+                "impersonator_user_id": impersonation.impersonator_user_id
+                if impersonation
+                else None,
+                "impersonation_expire_at": dt_util.utc_from_timestamp(
+                    impersonation.expire_at
+                )
+                if impersonation and impersonation.expire_at
+                else None,
             },
         )
     )
@@ -653,6 +674,14 @@ async def websocket_create_long_lived_access_token(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Create or a long-lived access token."""
+    if async_is_restricted_session(hass, connection.refresh_token_id):
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_UNAUTHORIZED,
+            "Unable to create long-lived access tokens while impersonating",
+        )
+        return
+
     refresh_token = await hass.auth.async_create_refresh_token(
         connection.user,
         client_name=msg["client_name"],
@@ -670,10 +699,33 @@ async def websocket_create_long_lived_access_token(
     connection.send_result(msg["id"], access_token)
 
 
-@websocket_api.websocket_command({probatio.Required("type"): "auth/refresh_tokens"})
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "auth/renew_impersonation"}
+)
 @websocket_api.ws_require_user()
 @callback
-def websocket_refresh_tokens(
+def websocket_renew_impersonation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Restart the expiration of the current impersonation session."""
+    if not (
+        impersonation := async_get_impersonation_token(
+            hass, connection.refresh_token_id
+        )
+    ):
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_ALLOWED, "Not impersonating a user"
+        )
+        return
+
+    hass.auth.async_renew_impersonation(impersonation)
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command({probatio.Required("type"): "auth/refresh_tokens"})
+@websocket_api.ws_require_user()
+@websocket_api.async_response
+async def websocket_refresh_tokens(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Return metadata of users refresh tokens."""
@@ -690,6 +742,10 @@ def websocket_refresh_tokens(
         if refresh.expire_at:
             expire_at = dt_util.utc_from_timestamp(refresh.expire_at)
 
+        impersonator = None
+        if refresh.impersonator_user_id:
+            impersonator = await hass.auth.async_get_user(refresh.impersonator_user_id)
+
         tokens.append(
             {
                 "auth_provider_type": auth_provider_type,
@@ -699,6 +755,7 @@ def websocket_refresh_tokens(
                 "created_at": refresh.created_at,
                 "expire_at": expire_at,
                 "id": refresh.id,
+                "impersonator_name": impersonator.name if impersonator else None,
                 "is_current": refresh.id == current_id,
                 "last_used_at": refresh.last_used_at,
                 "last_used_ip": refresh.last_used_ip,
@@ -817,6 +874,14 @@ def websocket_refresh_token_set_expiry(
 
     if refresh_token is None:
         connection.send_error(msg["id"], "invalid_token_id", "Received invalid token")
+        return
+
+    if refresh_token.impersonator_user_id:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_ALLOWED,
+            "Unable to change the expiry of an impersonation session",
+        )
         return
 
     hass.auth.async_set_expiry(refresh_token, enable_expiry=msg["enable_expiry"])
