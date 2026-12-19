@@ -25,6 +25,7 @@ from aioamazondevices.structures import (
     AmazonMediaState,
     AmazonSaveDataConfig,
     AmazonSchedule,
+    AmazonTimer,
     AmazonVocalRecord,
     AmazonVolumeState,
 )
@@ -208,6 +209,10 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         self._notifications: dict[str, dict[str, AmazonSchedule]] = {}
         self.api.on_notification_event.append(self.notification_event_handler)
         self.api.on_notification_event.freeze()
+
+        self._timers: dict[str, list[AmazonTimer]] = {}
+        self.api.on_timers_event.append(self.timers_event_handler)
+        self.api.on_timers_event.freeze()
 
         self.api.on_sensor_event.append(self.sensor_event_handler)
         self.api.on_sensor_event.freeze()
@@ -431,7 +436,7 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         return self._vocal_records
 
     async def sync_notifications(self) -> None:
-        """Sync notifications."""
+        """Sync notifications and timers (one fetch feeds both events)."""
         async with alexa_config_entry_errors():
             await self.api.sync_notifications()
 
@@ -490,6 +495,16 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
     def notifications(self) -> dict[str, dict[str, AmazonSchedule]]:
         """Notifications of devices."""
         return self._notifications
+
+    async def timers_event_handler(self, timers: dict[str, list[AmazonTimer]]) -> None:
+        """Handle pushed timer events."""
+        self._timers = timers
+        self.async_update_listeners()
+
+    @property
+    def timers(self) -> dict[str, list[AmazonTimer]]:
+        """Running and paused timers of devices, keyed by serial number."""
+        return self._timers
 
     async def sensor_event_handler(self) -> None:
         """Handle pushed sensor events."""

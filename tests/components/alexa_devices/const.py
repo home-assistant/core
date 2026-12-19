@@ -11,12 +11,15 @@ from aioamazondevices.const.schedules import (
     NOTIFICATION_ALARM,
     NOTIFICATION_REMINDER,
     NOTIFICATION_TIMER,
+    TIMER_STATUS_PAUSED,
+    TIMER_STATUS_RUNNING,
 )
 from aioamazondevices.structures import (
     AmazonDevice,
     AmazonDeviceFeature,
     AmazonDeviceSensor,
     AmazonSchedule,
+    AmazonTimer,
     AmazonVocalRecord,
 )
 
@@ -126,6 +129,31 @@ TEST_NOTIFICATIONS: dict[str, dict[str, AmazonSchedule]] = {
             next_occurrence=None,
         ),
     },
+}
+
+TEST_TIMER_RUNNING_ID = "timer_running_id"
+TEST_TIMER_PAUSED_ID = "timer_paused_id"
+TEST_TIMERS: dict[str, list[AmazonTimer]] = {
+    TEST_DEVICE_1_SN: [
+        AmazonTimer(
+            id=TEST_TIMER_RUNNING_ID,
+            status=TIMER_STATUS_RUNNING,
+            label="Pasta",
+            original_duration=600,
+            created_at=datetime(2023, 10, 1, 7, 0, 0, tzinfo=UTC),
+            finishes_at=datetime(2023, 10, 1, 7, 10, 0, tzinfo=UTC),
+            remaining_duration=None,
+        ),
+        AmazonTimer(
+            id=TEST_TIMER_PAUSED_ID,
+            status=TIMER_STATUS_PAUSED,
+            label=None,
+            original_duration=300,
+            created_at=datetime(2023, 10, 1, 7, 1, 0, tzinfo=UTC),
+            finishes_at=None,
+            remaining_duration=120,
+        ),
+    ],
 }
 
 TEST_DEVICE_2_SN = "echo_test_2_serial_number"
