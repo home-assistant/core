@@ -232,6 +232,9 @@
     "customization_update_first": {
       "message": "Install the customization update before the firmware update, the way the charger's own web interface does."
     },
+    "invalid_time_range": {
+      "message": "The start of the range must not be later than its end."
+    },
     "managed_by_backoffice": {
       "message": "{charger} is managed over OCPP, so its sessions are authorized by the backoffice."
     },
@@ -327,6 +330,24 @@
         }
       },
       "name": "Delete autocharge vehicle"
+    },
+    "get_meter_history": {
+      "description": "Returns the charging sessions the charger's certified meter has recorded, including the token each session was authorized with.",
+      "fields": {
+        "after": {
+          "description": "Only return sessions from this moment on.",
+          "name": "After"
+        },
+        "before": {
+          "description": "Only return sessions up to this moment.",
+          "name": "Before"
+        },
+        "config_entry_id": {
+          "description": "The Peblar EV charger to read the meter history from.",
+          "name": "Peblar EV charger"
+        }
+      },
+      "name": "Get meter history"
     },
     "list_rfid_tokens": {
       "description": "Returns the RFID tokens configured in the charger's standalone authorization list.",
