@@ -199,6 +199,9 @@ _SCHEMA_STATE: dict[probatio.Marker, Any] = {
 # (option, the option it requires, error when missing)
 # Option, the option it requires and the error when it is missing
 _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
+    Platform.CLIMATE: (
+        (CONF_TARGET_TEMPERATURE, SET_TEMPERATURE_ACTION, "set_temperature_required"),
+    ),
     Platform.LIGHT: (
         (CONF_HS, CONF_HS_ACTION, "hs_action_required"),
         (CONF_LEVEL, CONF_LEVEL_ACTION, "level_action_required"),
@@ -218,6 +221,24 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
         (CONF_FAN_SPEED, CONF_FAN_SPEED_LIST, "fan_speeds_required"),
         (CONF_SET_FAN_SPEED_ACTION, CONF_FAN_SPEED_LIST, "fan_speeds_required"),
         (CONF_FAN_SPEED_LIST, CONF_SET_FAN_SPEED_ACTION, "set_fan_speed_required"),
+    ),
+    Platform.WATER_HEATER: (
+        (
+            CONF_WATER_HEATER_TARGET_TEMPERATURE,
+            SET_WATER_HEATER_TEMPERATURE_ACTION,
+            "set_temperature_required",
+        ),
+        (CONF_AWAY_MODE, TURN_AWAY_MODE_ON_ACTION, "away_mode_actions_required"),
+        (
+            TURN_AWAY_MODE_ON_ACTION,
+            TURN_AWAY_MODE_OFF_ACTION,
+            "away_mode_actions_required",
+        ),
+        (
+            TURN_AWAY_MODE_OFF_ACTION,
+            TURN_AWAY_MODE_ON_ACTION,
+            "away_mode_actions_required",
+        ),
     ),
 }
 
@@ -780,7 +801,8 @@ def validate_user_input(
     """Do post validation of user input.
 
     For sensors: Validate unit of measurement.
-    For media players and vacuums: Validate options that require another option.
+    For climates, lights, media players, vacuums and water heaters: Validate
+    options that require another option.
     For all domaines: Flatten sections and set template type.
     """
 
@@ -795,10 +817,6 @@ def validate_user_input(
         if template_type == Platform.SENSOR:
             _validate_unit(user_input)
             _validate_state_class(user_input)
-        if template_type == Platform.CLIMATE:
-            tcv.requires_option(CONF_TARGET_TEMPERATURE, SET_TEMPERATURE_ACTION)(
-                user_input
-            )
         if template_type == Platform.LIGHT and (
             CONF_TEMPERATURE_KELVIN in user_input
             or CONF_TEMPERATURE_ACTION not in user_input
@@ -814,18 +832,6 @@ def validate_user_input(
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
-        if template_type == Platform.WATER_HEATER:
-            tcv.requires_option(
-                CONF_WATER_HEATER_TARGET_TEMPERATURE,
-                SET_WATER_HEATER_TEMPERATURE_ACTION,
-            )(user_input)
-            tcv.requires_option(CONF_AWAY_MODE, TURN_AWAY_MODE_ON_ACTION)(user_input)
-            tcv.requires_option(TURN_AWAY_MODE_ON_ACTION, TURN_AWAY_MODE_OFF_ACTION)(
-                user_input
-            )
-            tcv.requires_option(TURN_AWAY_MODE_OFF_ACTION, TURN_AWAY_MODE_ON_ACTION)(
-                user_input
-            )
         # The flow only removes omitted options at the top level of the schema
         for fields in _section_fields(schema).values():
             for field in fields:

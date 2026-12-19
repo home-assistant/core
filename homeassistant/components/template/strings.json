@@ -15,10 +15,12 @@
   },
   "config": {
     "error": {
+      "away_mode_actions_required": "Actions on turn away mode on and off are required when an away mode is set, and must be set together.",
       "fan_speeds_required": "Fan speeds are required when a fan speed or the set fan speed action is set.",
       "hs_action_required": "Actions on set HS color are required when an HS color is set.",
       "level_action_required": "Actions on set level are required when a brightness level is set.",
       "set_fan_speed_required": "A set fan speed action is required when fan speeds are set.",
+      "set_temperature_required": "Actions on set temperature are required when a target temperature is set.",
       "source_list_required": "A source list is required when a source or the select source actions are set.",
       "temperature_action_required": "Actions on set color temperature are required when a color temperature is set.",
       "volume_up_and_down_required": "Volume up and volume down actions must be set together."
@@ -888,10 +890,12 @@
   },
   "options": {
     "error": {
+      "away_mode_actions_required": "[%key:component::template::config::error::away_mode_actions_required%]",
       "fan_speeds_required": "[%key:component::template::config::error::fan_speeds_required%]",
       "hs_action_required": "[%key:component::template::config::error::hs_action_required%]",
       "level_action_required": "[%key:component::template::config::error::level_action_required%]",
       "set_fan_speed_required": "[%key:component::template::config::error::set_fan_speed_required%]",
+      "set_temperature_required": "[%key:component::template::config::error::set_temperature_required%]",
       "source_list_required": "[%key:component::template::config::error::source_list_required%]",
       "temperature_action_required": "[%key:component::template::config::error::temperature_action_required%]",
       "volume_up_and_down_required": "[%key:component::template::config::error::volume_up_and_down_required%]"
