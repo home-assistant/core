@@ -807,8 +807,8 @@ async def test_transport_capabilities_timeout_during_add_keeps_entity_available(
     mock_wiim_controller: MagicMock,
 ) -> None:
     """Test a UPnP timeout fetching transport capabilities does not fail entity add."""
-    mock_wiim_device.async_get_transport_capabilities.side_effect = (
-        WiimDeviceException("UPnP timeout")
+    mock_wiim_device.async_get_transport_capabilities.side_effect = WiimDeviceException(
+        "UPnP timeout"
     )
 
     await setup_integration(hass, mock_config_entry)
