@@ -158,10 +158,10 @@ async def test_get_api_with_api_objects(
 
 
 async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> None:
-    """Test an API made from a prompt and tools, named by their integration."""
+    """Test an API made from a prompt and tools."""
 
     class MyTool(llm.Tool):
-        name = "test_tool"
+        name = "test_domain__test_tool"
         description = "Test tool"
         parameters = probatio.Schema({})
         integration = "test_domain"
@@ -174,48 +174,38 @@ async def test_static_api(hass: HomeAssistant, llm_context: llm.LLMContext) -> N
         ) -> llm.ToolResult:
             return llm.ToolResult(data={"called": True})
 
-    api = llm.StaticAPI(
-        hass=hass,
-        id="test-api",
-        name="Test",
-        api_prompt="Test prompt",
-        tools=[MyTool()],
-    )
-    instance = await llm.async_get_api(hass, [api], llm_context)
-
-    assert instance.api is api
-    assert instance.api_prompt == "Test prompt"
-    assert [tool.name for tool in instance.tools] == ["test_domain__test_tool"]
-    result = await instance.async_call_tool(
-        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
-    )
-    assert result.data == {"called": True}
-
-
-async def test_static_api_keeps_prefixed_tool_names(
-    hass: HomeAssistant, llm_context: llm.LLMContext
-) -> None:
-    """A tool name that carries the integration domain is not prefixed again."""
-
-    class MyTool(llm.Tool):
-        name = "test_domain__test_tool"
-        integration = "test_domain"
-
-        async def async_call(
-            self,
-            hass: HomeAssistant,
-            tool_input: llm.ToolInput,
-            llm_context: llm.LLMContext,
-        ) -> llm.ToolResult:
-            return llm.ToolResult(data={"tool": tool_input.tool_name})
-
     tool = MyTool()
     api = llm.StaticAPI(
         hass=hass, id="test-api", name="Test", api_prompt="Test prompt", tools=[tool]
     )
     instance = await llm.async_get_api(hass, [api], llm_context)
 
+    assert instance.api is api
+    assert instance.api_prompt == "Test prompt"
     assert instance.tools == [tool]
+    result = await instance.async_call_tool(
+        llm.ToolInput(tool_name="test_domain__test_tool", tool_args={})
+    )
+    assert result.data == {"called": True}
+
+
+@pytest.mark.parametrize("name", ["test_tool", "test-api__test_tool"])
+def test_static_api_rejects_unprefixed_tool_name(
+    hass: HomeAssistant, name: str
+) -> None:
+    """A tool name has to start with the domain of its integration."""
+    tool = llm.Tool()
+    tool.name = name
+    tool.integration = "test_domain"
+
+    with pytest.raises(ValueError, match="has to start with 'test_domain__'"):
+        llm.StaticAPI(
+            hass=hass,
+            id="test-api",
+            name="Test",
+            api_prompt="Test prompt",
+            tools=[tool],
+        )
 
 
 async def test_static_api_tool_without_integration(
