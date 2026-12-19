@@ -999,6 +999,19 @@
             }
           }
         },
+        "lock": {
+          "description": "The KNX lock platform is used as an interface to locks.",
+          "knx": {
+            "ga_lock": {
+              "description": "Group address to lock/unlock the device.",
+              "label": "Lock"
+            },
+            "invert": {
+              "description": "Invert payloads before processing or sending.",
+              "label": "Invert"
+            }
+          }
+        },
         "notify": {
           "description": "The KNX notify platform allows you to send text messages to the KNX bus.",
           "knx": {

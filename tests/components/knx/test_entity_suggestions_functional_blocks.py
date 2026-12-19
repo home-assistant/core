@@ -402,7 +402,7 @@ def test_functional_block_platforms() -> None:
         "345": [Platform.BINARY_SENSOR],
         "372": [Platform.FAN],
         # light is the default for FB 417
-        "417": [Platform.LIGHT, Platform.SWITCH],
+        "417": [Platform.LIGHT, Platform.LOCK, Platform.SWITCH],
         "418": [Platform.LIGHT],
         "422": [Platform.LIGHT],
         "423": [Platform.LIGHT],
@@ -414,7 +414,8 @@ def test_functional_block_platforms() -> None:
         "1002": [Platform.BINARY_SENSOR],
         "1014": [Platform.BINARY_SENSOR],
         "1021": [Platform.BINARY_SENSOR],
-        "1018": [Platform.SWITCH],
+        # switch is the default here
+        "1018": [Platform.SWITCH, Platform.LOCK],
         "180": [Platform.SENSOR],
         "187": [Platform.SENSOR],
         "320": [Platform.SENSOR],
@@ -934,7 +935,7 @@ async def test_ws_get_entity_suggestions(
     assert switch_actuator["metadata"] == {"functional_blocks": ["417"]}
     assert switch_actuator["secondary_info"] == "Ausgang 1"
     # light is the default for FB 417
-    assert switch_actuator["platform_options"] == ["light", "switch"]
+    assert switch_actuator["platform_options"] == ["light", "lock", "switch"]
     assert (
         switch_actuator["suggestions"]["light"]["knx"]["ga_switch"]["write"] == "1/0/1"
     )
@@ -947,7 +948,7 @@ async def test_ws_get_entity_suggestions(
 
     assert suggestions["fb_1.1.2_CH-1"]["platform_options"] == ["cover"]
     assert suggestions["fb_1.3.1_CH-1"]["platform_options"] == ["binary_sensor"]
-    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["switch"]
+    assert suggestions["fb_1.3.2_CH-1"]["platform_options"] == ["switch", "lock"]
     assert suggestions["fb_1.3.3_CH-1"]["platform_options"] == ["fan"]
     assert suggestions["fb_1.3.6_CH-1"]["platform_options"] == ["number"]
     # a room temperature sensor is only suggested as climate with a controller
