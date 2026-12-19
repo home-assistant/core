@@ -19,6 +19,195 @@
     'message': 'https://some-picture-url.com/image.jpg',
   })
 # ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_1-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'single_click',
+        'double_click',
+        'long_press',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'jnj01mbggkxw')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_1',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button 1',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button 1',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'numbered_button',
+    'unique_id': 'tuya.jnj01mbggkxwswitch1_value',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_1-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'single_click',
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'single_click',
+        'double_click',
+        'long_press',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '3-voudige schakelaar eetkamer Button 1',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_1',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2023-11-01T12:14:15.000+00:00',
+  })
+# ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_2-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'click',
+        'double_click',
+        'press',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'jnj01mbggkxw')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_2',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button 2',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button 2',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'numbered_button',
+    'unique_id': 'tuya.jnj01mbggkxwswitch_mode2',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_2-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'click',
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'click',
+        'double_click',
+        'press',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '3-voudige schakelaar eetkamer Button 2',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_2',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2023-11-01T12:14:15.000+00:00',
+  })
+# ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_3-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'click',
+        'double_click',
+        'press',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('tuya', 'jnj01mbggkxw')]>,
+    'disabled_by': None,
+    'domain': 'event',
+    'entity_category': None,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_3',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Button 3',
+    'options': dict({
+    }),
+    'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
+    'original_icon': None,
+    'original_name': 'Button 3',
+    'platform': 'tuya',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'numbered_button',
+    'unique_id': 'tuya.jnj01mbggkxwswitch_mode3',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_platform_setup_and_discovery[event.3_voudige_schakelaar_eetkamer_button_3-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
+      <EventEntityStateAttribute.EVENT_TYPE: 'event_type'>: 'click',
+      <EventEntityCapabilityAttribute.EVENT_TYPES: 'event_types'>: list([
+        'click',
+        'double_click',
+        'press',
+      ]),
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '3-voudige schakelaar eetkamer Button 3',
+    }),
+    'context': <ANY>,
+    'entity_id': 'event.3_voudige_schakelaar_eetkamer_button_3',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': '2023-11-01T12:14:15.000+00:00',
+  })
+# ---
 # name: test_platform_setup_and_discovery[event.bathroom_smart_switch_button_1-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
