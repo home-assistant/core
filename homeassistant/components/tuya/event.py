@@ -57,6 +57,12 @@ EVENTS: dict[str, tuple[TuyaEventEntityDescription, ...]] = {
     ),
     DeviceCategory.WXKG: (
         TuyaEventEntityDescription(
+            key=DPCode.SWITCH1_VALUE,
+            device_class=EventDeviceClass.BUTTON,
+            translation_key="numbered_button",
+            translation_placeholders={"button_number": "1"},
+        ),
+        TuyaEventEntityDescription(
             key=DPCode.SWITCH_MODE1,
             device_class=EventDeviceClass.BUTTON,
             translation_key="numbered_button",
