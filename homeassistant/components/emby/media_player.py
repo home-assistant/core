@@ -216,8 +216,9 @@ class EmbyDevice(MediaPlayerEntity):
         """Handle device updates."""
         # Check if we should update progress
         if self.device.media_position:
-            if self.device.media_position != self.media_status_last_position:
-                self.media_status_last_position = self.device.media_position
+            position = int(self.device.media_position)
+            if position != self.media_status_last_position:
+                self.media_status_last_position = position
                 self.media_status_received = dt_util.utcnow()
         elif not self.device.is_nowplaying:
             # No position, but we have an old value and are still playing
@@ -298,7 +299,9 @@ class EmbyDevice(MediaPlayerEntity):
     @override
     def media_duration(self) -> int | None:
         """Return the duration of current playing media in seconds."""
-        return self.device.media_runtime
+        if (runtime := self.device.media_runtime) is None:
+            return None
+        return int(runtime)
 
     @property
     @override
@@ -331,7 +334,9 @@ class EmbyDevice(MediaPlayerEntity):
     @override
     def media_season(self) -> str | None:
         """Season of current playing media (TV Show only)."""
-        return self.device.media_season
+        if (season := self.device.media_season) is None:
+            return None
+        return str(season)
 
     @property
     @override
@@ -343,7 +348,9 @@ class EmbyDevice(MediaPlayerEntity):
     @override
     def media_episode(self) -> str | None:
         """Return the episode of current playing media (TV only)."""
-        return self.device.media_episode
+        if (episode := self.device.media_episode) is None:
+            return None
+        return str(episode)
 
     @property
     @override

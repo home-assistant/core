@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock
 
+from freezegun.api import FrozenDateTimeFactory
 from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -10,6 +11,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.emby.const import DOMAIN
 from homeassistant.components.media_player import (
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -29,6 +31,7 @@ from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import setup_integration
 from .conftest import TV_DEVICE_ID
@@ -250,6 +253,25 @@ async def test_unique_id_of_other_server_not_migrated(
     entity_entry = entity_registry.async_get(TV_ENTITY_ID)
     assert entity_entry.unique_id == f"{SERVER_ID}_{TV_DEVICE_ID}"
     assert entity_entry.config_entry_id == mock_config_entry.entry_id
+
+
+@pytest.mark.usefixtures("setup_emby")
+async def test_media_position(
+    hass: HomeAssistant,
+    mock_emby_server: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the media position is reported in whole seconds after an update."""
+    update_callback = mock_emby_server.add_update_callback.call_args_list[0].args[0]
+
+    update_callback(TV_DEVICE_ID)
+
+    state = hass.states.get(TV_ENTITY_ID)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 600
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT]
+        == dt_util.utcnow()
+    )
 
 
 async def test_unavailable_until_connected(
