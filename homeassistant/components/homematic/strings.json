@@ -6,6 +6,11 @@
       }
     }
   },
+  "exceptions": {
+    "hub_not_found": {
+      "message": "{entity_id} is not the service messages sensor of a Homematic hub."
+    }
+  },
   "services": {
     "put_paramset": {
       "description": "Manually changes a device’s paramset. Equivalent to putParamset-method from XML-RPC.",
@@ -93,7 +98,7 @@
       "description": "Sets the value of a system variable.",
       "fields": {
         "entity_id": {
-          "description": "Name(s) of Homematic central to set value.",
+          "description": "Service messages sensor(s) of the Homematic central to set value.",
           "name": "Entity"
         },
         "name": {
