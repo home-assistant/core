@@ -18,15 +18,17 @@ from homeassistant.components import conversation
 from homeassistant.components.climate import (
     DOMAIN,
     ClimateEntity,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
     ClimateServiceArgument,
     HVACMode,
     intent as climate_intent,
 )
+from homeassistant.components.homeassistant.exposed_entities import async_expose_entity
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import Platform, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
     entity_registry as er,
@@ -154,25 +156,34 @@ class MockClimateEntityNoFanModes(MockClimateEntityWithFanMode):
     _attr_fan_mode = None
 
 
-async def setup_fan_mode_entities(
+class MockClimateEntityWithHvacMode(MockClimateEntityNoSetTemperature):
+    """Mock Climate device with HVAC mode support to use in tests."""
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        """Set the HVAC mode."""
+        self._attr_hvac_mode = hvac_mode
+
+
+async def setup_climate_entities(
     hass: HomeAssistant,
     area_registry: ar.AreaRegistry,
     entity_registry: er.EntityRegistry,
     floor_registry: fr.FloorRegistry,
+    entity_class: type[ClimateEntity],
 ) -> tuple[ClimateEntity, ClimateEntity]:
-    """Set up two fan mode capable entities in separate areas and floors.
+    """Set up two climate entities in separate areas and floors.
 
     climate_1 => Living Room => First floor
     climate_2 => Bedroom => Second floor
     """
-    climate_1 = MockClimateEntityWithFanMode()
+    climate_1 = entity_class()
     climate_1._attr_name = "Climate 1"
     climate_1._attr_unique_id = "1234"
     entity_registry.async_get_or_create(
         DOMAIN, "test", "1234", suggested_object_id="climate_1"
     )
 
-    climate_2 = MockClimateEntityWithFanMode()
+    climate_2 = entity_class()
     climate_2._attr_name = "Climate 2"
     climate_2._attr_unique_id = "5678"
     entity_registry.async_get_or_create(
@@ -561,8 +572,12 @@ async def test_set_fan_mode_targeting(
     assert await async_setup_component(hass, "homeassistant", {})
     await climate_intent.async_setup_intents(hass)
 
-    climate_1, climate_2 = await setup_fan_mode_entities(
-        hass, area_registry, entity_registry, floor_registry
+    climate_1, climate_2 = await setup_climate_entities(
+        hass,
+        area_registry,
+        entity_registry,
+        floor_registry,
+        MockClimateEntityWithFanMode,
     )
 
     response = await intent.async_handle(
@@ -601,8 +616,12 @@ async def test_set_fan_mode_preferred_area_and_floor(
     assert await async_setup_component(hass, "homeassistant", {})
     await climate_intent.async_setup_intents(hass)
 
-    climate_1, climate_2 = await setup_fan_mode_entities(
-        hass, area_registry, entity_registry, floor_registry
+    climate_1, climate_2 = await setup_climate_entities(
+        hass,
+        area_registry,
+        entity_registry,
+        floor_registry,
+        MockClimateEntityWithFanMode,
     )
     bedroom_area = area_registry.async_get_area_by_name("Bedroom")
     second_floor = floor_registry.async_get_floor_by_name("Second floor")
@@ -695,4 +714,285 @@ async def test_set_fan_mode_unresolvable(
             climate_intent.INTENT_SET_FAN_MODE,
             {"fan_mode": {"value": requested_fan_mode}},
             assistant=conversation.DOMAIN,
+        )
+
+
+@pytest.mark.parametrize(
+    ("requested_hvac_mode", "expected_hvac_mode"),
+    [
+        pytest.param("off", HVACMode.OFF, id="off"),
+        pytest.param("heat", HVACMode.HEAT, id="heat"),
+        pytest.param("cool", HVACMode.COOL, id="cool"),
+        pytest.param("heat_cool", HVACMode.HEAT_COOL, id="heat_cool"),
+        pytest.param("auto", HVACMode.AUTO, id="auto"),
+        pytest.param("dry", HVACMode.DRY, id="dry"),
+        pytest.param("fan_only", HVACMode.FAN_ONLY, id="fan_only"),
+        pytest.param("HEAT", HVACMode.HEAT, id="differing_case"),
+        pytest.param("Heat/Cool", HVACMode.HEAT_COOL, id="english_translation"),
+    ],
+)
+async def test_set_hvac_mode(
+    hass: HomeAssistant,
+    requested_hvac_mode: str,
+    expected_hvac_mode: HVACMode,
+) -> None:
+    """Test HassClimateSetHvacMode resolves against the entity's HVAC modes."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+
+    climate_1 = MockClimateEntityWithHvacMode()
+    climate_1._attr_name = "Climate 1"
+    climate_1._attr_unique_id = "1234"
+    climate_1._attr_hvac_mode = None
+    climate_1._attr_hvac_modes = list(HVACMode)
+    await create_mock_platform(hass, [climate_1])
+
+    context = Context()
+    response = await intent.async_handle(
+        hass,
+        "test",
+        climate_intent.INTENT_SET_HVAC_MODE,
+        {"hvac_mode": {"value": requested_hvac_mode}},
+        assistant=conversation.DOMAIN,
+        context=context,
+    )
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(response.matched_states) == 1
+    assert response.matched_states[0].entity_id == climate_1.entity_id
+    assert response.success_results == [
+        intent.IntentResponseTarget(
+            type=intent.IntentResponseTargetType.ENTITY,
+            name="Climate 1",
+            id=climate_1.entity_id,
+        )
+    ]
+    state = hass.states.get(climate_1.entity_id)
+    assert state.state == expected_hvac_mode
+    assert state.context == context
+
+
+async def test_set_hvac_mode_localized(hass: HomeAssistant) -> None:
+    """Test HassClimateSetHvacMode with a localized HVAC mode name."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+
+    climate_1 = MockClimateEntityWithHvacMode()
+    climate_1._attr_name = "Climate 1"
+    climate_1._attr_unique_id = "1234"
+    await create_mock_platform(hass, [climate_1])
+
+    # Only English translations are generated for tests, so stub the German ones.
+    with patch(
+        "homeassistant.components.climate.intent.translation.async_get_translations",
+        return_value={
+            "component.climate.entity_component._.state_attributes.hvac_action.state.heating": "Heizen",
+            "component.climate.entity_component._.state.off": "Aus",
+            "component.climate.entity_component._.state.heat": "Heizen",
+        },
+    ):
+        response = await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_HVAC_MODE,
+            {"hvac_mode": {"value": "heizen"}},
+            language="de",
+            assistant=conversation.DOMAIN,
+        )
+
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert hass.states.get(climate_1.entity_id).state == HVACMode.HEAT
+
+
+@pytest.mark.parametrize(
+    ("available_hvac_modes", "requested_hvac_mode"),
+    [
+        pytest.param([HVACMode.OFF, HVACMode.HEAT], "cool", id="unsupported_mode"),
+        pytest.param(
+            [HVACMode.OFF, HVACMode.HEAT], "Heat/Cool", id="unsupported_translation"
+        ),
+        pytest.param([HVACMode.OFF, HVACMode.HEAT], "hyperdrive", id="unknown_mode"),
+        pytest.param([], "heat", id="empty_hvac_modes"),
+        pytest.param(None, "heat", id="missing_hvac_modes"),
+    ],
+)
+async def test_set_hvac_mode_unresolvable(
+    hass: HomeAssistant,
+    available_hvac_modes: list[HVACMode] | None,
+    requested_hvac_mode: str,
+) -> None:
+    """Test unsupported HVAC modes do not change the device."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+
+    climate_1 = MockClimateEntityWithHvacMode()
+    climate_1._attr_name = "Climate 1"
+    climate_1._attr_unique_id = "1234"
+    await create_mock_platform(hass, [climate_1])
+    state = hass.states.get(climate_1.entity_id)
+    hass.states.async_set(
+        climate_1.entity_id,
+        state.state,
+        dict(state.attributes)
+        | {ClimateEntityCapabilityAttribute.HVAC_MODES: available_hvac_modes},
+    )
+
+    with pytest.raises(intent.IntentHandleError, match="HVAC mode .* is not supported"):
+        await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_HVAC_MODE,
+            {"hvac_mode": {"value": requested_hvac_mode}},
+            assistant=conversation.DOMAIN,
+        )
+
+    assert hass.states.get(climate_1.entity_id).state == HVACMode.OFF
+
+
+@pytest.mark.parametrize(
+    "target_slots",
+    [
+        pytest.param({"name": {"value": "Climate 2"}}, id="name"),
+        pytest.param({"area": {"value": "Bedroom"}}, id="area"),
+        pytest.param({"floor": {"value": "Second floor"}}, id="floor"),
+        pytest.param({"preferred_area_id": {"value": "bedroom"}}, id="preferred_area"),
+        pytest.param(
+            {"preferred_floor_id": {"value": "second_floor"}}, id="preferred_floor"
+        ),
+    ],
+)
+async def test_set_hvac_mode_targeting(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    floor_registry: fr.FloorRegistry,
+    target_slots: dict[str, dict[str, str]],
+) -> None:
+    """Test HassClimateSetHvacMode targeting by name, area, floor and preferences."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+
+    climate_1, climate_2 = await setup_climate_entities(
+        hass,
+        area_registry,
+        entity_registry,
+        floor_registry,
+        MockClimateEntityWithHvacMode,
+    )
+    response = await intent.async_handle(
+        hass,
+        "test",
+        climate_intent.INTENT_SET_HVAC_MODE,
+        {"hvac_mode": {"value": "heat"}} | target_slots,
+        assistant=conversation.DOMAIN,
+    )
+    assert response.response_type is intent.IntentResponseType.ACTION_DONE
+    assert len(response.matched_states) == 1
+    assert response.matched_states[0].entity_id == climate_2.entity_id
+    assert hass.states.get(climate_2.entity_id).state == HVACMode.HEAT
+    assert hass.states.get(climate_1.entity_id).state == HVACMode.OFF
+
+
+@pytest.mark.parametrize(
+    ("target_slots", "expected_reason"),
+    [
+        pytest.param({}, intent.MatchFailedReason.MULTIPLE_TARGETS, id="ambiguous"),
+        pytest.param(
+            {"area": {"value": "Office"}},
+            intent.MatchFailedReason.AREA,
+            id="empty_area",
+        ),
+        pytest.param(
+            {"name": {"value": "Missing"}},
+            intent.MatchFailedReason.NAME,
+            id="missing_name",
+        ),
+    ],
+)
+async def test_set_hvac_mode_no_match(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    entity_registry: er.EntityRegistry,
+    floor_registry: fr.FloorRegistry,
+    target_slots: dict[str, dict[str, str]],
+    expected_reason: intent.MatchFailedReason,
+) -> None:
+    """Test ambiguous and missing targets do not change devices."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+    climate_1, climate_2 = await setup_climate_entities(
+        hass,
+        area_registry,
+        entity_registry,
+        floor_registry,
+        MockClimateEntityWithHvacMode,
+    )
+    area_registry.async_create("Office")
+
+    with pytest.raises(intent.MatchFailedError) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_HVAC_MODE,
+            {"hvac_mode": {"value": "heat"}} | target_slots,
+            assistant=conversation.DOMAIN,
+        )
+
+    assert err.value.result.no_match_reason is expected_reason
+    assert hass.states.get(climate_1.entity_id).state == HVACMode.OFF
+    assert hass.states.get(climate_2.entity_id).state == HVACMode.OFF
+
+
+async def test_set_hvac_mode_no_entities(hass: HomeAssistant) -> None:
+    """Test HassClimateSetHvacMode with no climate entities."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+    await create_mock_platform(hass, [])
+
+    with pytest.raises(intent.MatchFailedError) as err:
+        await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_HVAC_MODE,
+            {"hvac_mode": {"value": "heat"}},
+            assistant=conversation.DOMAIN,
+        )
+    assert err.value.result.no_match_reason is intent.MatchFailedReason.DOMAIN
+
+
+async def test_set_hvac_mode_not_exposed(hass: HomeAssistant) -> None:
+    """Test HVAC mode cannot be changed on an unexposed climate entity."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    await climate_intent.async_setup_intents(hass)
+    climate_1 = MockClimateEntityWithHvacMode()
+    climate_1._attr_name = "Climate 1"
+    climate_1._attr_unique_id = "1234"
+    await create_mock_platform(hass, [climate_1])
+    async_expose_entity(hass, conversation.DOMAIN, climate_1.entity_id, False)
+
+    with pytest.raises(intent.MatchFailedError):
+        await intent.async_handle(
+            hass,
+            "test",
+            climate_intent.INTENT_SET_HVAC_MODE,
+            {"name": {"value": "Climate 1"}, "hvac_mode": {"value": "heat"}},
+            assistant=conversation.DOMAIN,
+        )
+    assert hass.states.get(climate_1.entity_id).state == HVACMode.OFF
+
+
+@pytest.mark.parametrize(
+    "slots",
+    [
+        pytest.param({}, id="missing_mode"),
+        pytest.param({"hvac_mode": {"value": ""}}, id="empty_mode"),
+    ],
+)
+async def test_set_hvac_mode_invalid_slots(
+    hass: HomeAssistant, slots: dict[str, dict[str, str]]
+) -> None:
+    """Test HassClimateSetHvacMode requires a non-empty mode."""
+    await climate_intent.async_setup_intents(hass)
+    with pytest.raises(intent.InvalidSlotInfo):
+        await intent.async_handle(
+            hass, "test", climate_intent.INTENT_SET_HVAC_MODE, slots
         )
