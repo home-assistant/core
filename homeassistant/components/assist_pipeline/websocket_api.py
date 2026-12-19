@@ -98,6 +98,9 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
                         probatio.Required("input"): {
                             probatio.Required("sample_rate"): int,
                             probatio.Optional("wake_word_phrase"): str,
+                            probatio.Optional("wake_word_audio_ms"): probatio.All(
+                                int, probatio.Range(min=0)
+                            ),
                         }
                     },
                     extra=probatio.ALLOW_EXTRA,
@@ -151,6 +154,7 @@ async def websocket_run(
         audio_queue: asyncio.Queue[bytes] = asyncio.Queue()
         incoming_sample_rate = msg_input["sample_rate"]
         wake_word_phrase: str | None = None
+        wake_word_audio_ms: int | None = None
 
         if start_stage == PipelineStage.WAKE_WORD:
             wake_word_settings = WakeWordSettings(
@@ -159,6 +163,7 @@ async def websocket_run(
             )
         elif start_stage == PipelineStage.STT:
             wake_word_phrase = msg["input"].get("wake_word_phrase")
+            wake_word_audio_ms = msg["input"].get("wake_word_audio_ms")
 
         async def stt_stream() -> AsyncGenerator[bytes]:
             state = None
@@ -199,6 +204,7 @@ async def websocket_run(
         )
         input_args["stt_stream"] = stt_stream()
         input_args["wake_word_phrase"] = wake_word_phrase
+        input_args["wake_word_audio_ms"] = wake_word_audio_ms
 
         # Audio settings
         audio_settings = AudioSettings(
