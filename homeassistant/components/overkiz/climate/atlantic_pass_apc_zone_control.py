@@ -1,10 +1,12 @@
 """Support for Atlantic Pass APC Zone Control."""
 
-from datetime import datetime
+import asyncio
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
-from pyoverkiz.models import Command
+from pyoverkiz.models import Command, State
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -12,6 +14,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
+from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
@@ -28,6 +31,20 @@ OVERKIZ_TO_HVAC_MODE: dict[str, HVACMode] = {
 
 HVAC_MODE_TO_OVERKIZ = {v: k for k, v in OVERKIZ_TO_HVAC_MODE.items()}
 
+# How long the device may take to report the absence dates after the execution
+# that changed them has ended
+ABSENCE_REPORT_TIMEOUT = timedelta(seconds=90)
+
+
+@dataclass
+class AbsenceChange:
+    """A change of the absence that the device has not reported yet."""
+
+    exec_id: str | None
+    # The changed states as they were when the change was sent
+    states: dict[OverkizState, State | None]
+    ended_at: datetime | None = None
+
 
 class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     """Representation of Atlantic Pass APC Zone Control."""
@@ -42,6 +59,10 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
     ) -> None:
         """Init method."""
         super().__init__(device_url, coordinator)
+
+        # The last change of the absence, until the device has reported it
+        self._absence_change: AbsenceChange | None = None
+        self._absence_lock = asyncio.Lock()
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
 
@@ -103,19 +124,25 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         )
 
     async def async_set_absence(self, start: datetime | None, end: datetime) -> None:
-        """Plan an absence, during which the zones are kept frost free."""
-        start = dt_util.as_local(start) if start else dt_util.now()
-        end = dt_util.as_local(end)
+        """Plan an absence, with the zones kept at the absence temperature."""
+        # The device stores hours and minutes only
+        start = (dt_util.as_local(start) if start else dt_util.now()).replace(
+            second=0, microsecond=0
+        )
+        end = dt_util.as_local(end).replace(second=0, microsecond=0)
         if end <= start:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="absence_end_before_start",
             )
 
-        # The device rejects an execution with a command that changes nothing
-        await self.executor.async_execute_commands(
-            [
-                Command(name=command, parameters=[date_time])
+        # A later request has to see the execution of the one before it
+        async with self._absence_lock:
+            self._raise_if_absence_change_pending()
+
+            # The device rejects an execution with a command that changes nothing
+            changes = {
+                state: Command(name=command, parameters=[date_time])
                 for command, state, value in (
                     (
                         OverkizCommand.SET_ABSENCE_START_DATE_TIME,
@@ -138,9 +165,69 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
                     }
                 )
                 != self.device.states.get_value(state)
-            ]
-        )
+            }
+            await self._async_change_absence(changes)
 
     async def async_cancel_absence(self) -> None:
         """End the running absence or cancel the planned one."""
-        await self.executor.async_execute_command(OverkizCommand.CANCEL_ABSENCE)
+        async with self._absence_lock:
+            self._raise_if_absence_change_pending()
+            await self._async_change_absence(
+                {
+                    OverkizState.CORE_ABSENCE_START_DATE_TIME: Command(
+                        name=OverkizCommand.CANCEL_ABSENCE, parameters=[]
+                    )
+                }
+            )
+
+    async def _async_change_absence(self, changes: dict[OverkizState, Command]) -> None:
+        """Send the commands and remember the states that they change."""
+        if not changes:
+            return
+
+        states = {state: self.device.states.get(state) for state in changes}
+        exec_id = await self.executor.async_execute_commands([*changes.values()])
+        self._absence_change = AbsenceChange(exec_id, states)
+
+    def _is_absence_change_pending(self) -> bool:
+        """Return if the last change of the absence is not reported yet."""
+        if (change := self._absence_change) is None:
+            return False
+
+        if change.exec_id in self.coordinator.executions:
+            return True
+
+        if change.ended_at is None:
+            change.ended_at = dt_util.utcnow()
+
+        # A failed execution is not waited for, as it may report nothing. Every
+        # report replaces the state.
+        if (
+            change.exec_id in self.coordinator.failed_executions
+            or all(
+                self.device.states.get(state) is not reported
+                for state, reported in change.states.items()
+            )
+            or dt_util.utcnow() - change.ended_at >= ABSENCE_REPORT_TIMEOUT
+        ):
+            self._absence_change = None
+            return False
+
+        return True
+
+    def _raise_if_absence_change_pending(self) -> None:
+        """Refuse a change of the absence that would use outdated dates."""
+        # Only the dates that differ from the reported ones are sent, and these do
+        # not have the previous change before the device has reported it.
+        if self._is_absence_change_pending():
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="absence_update_in_progress",
+            )
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Note when the execution of an absence change has ended."""
+        self._is_absence_change_pending()
+        super()._handle_coordinator_update()

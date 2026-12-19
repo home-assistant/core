@@ -257,6 +257,9 @@
     "absence_not_supported": {
       "message": "{entity_id} does not support planning an absence."
     },
+    "absence_update_in_progress": {
+      "message": "The absence is still being changed, try again when that is done."
+    },
     "unsupported_set_position_and_tilt": {
       "message": "This device does not support setting position and tilt simultaneously."
     }

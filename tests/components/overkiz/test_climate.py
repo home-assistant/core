@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from pyoverkiz.enums import OverkizState
+from pyoverkiz.enums import ExecutionState, OverkizState
 from pyoverkiz.exceptions import OverkizError
 from pyoverkiz.models import Event
 import pytest
@@ -23,6 +23,9 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACAction,
     HVACMode,
+)
+from homeassistant.components.overkiz.climate.atlantic_pass_apc_zone_control import (
+    ABSENCE_REPORT_TIMEOUT,
 )
 from homeassistant.components.overkiz.const import (
     DOMAIN,
@@ -44,6 +47,7 @@ from .helpers import (
     device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
+    execution_state_changed_event,
 )
 
 # io:HeatingValveIOComponent
@@ -1510,27 +1514,185 @@ async def test_set_absence(
     )
 
 
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param("2027-01-02 09:00:00", "2026-12-24 18:30:00", id="before"),
+        # The device stores hours and minutes only
+        pytest.param("2026-12-24 18:30:10", "2026-12-24 18:30:50", id="same_minute"),
+    ],
+)
 async def test_set_absence_end_before_start(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
     mock_client: MockOverkizClient,
+    start: str,
+    end: str,
 ) -> None:
-    """Test an absence that ends before it starts is rejected."""
+    """Test an absence that does not end after it starts is rejected."""
     await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
 
-    with pytest.raises(ServiceValidationError):
+    with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
             OverkizService.SET_ABSENCE,
             {
                 TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
-                OverkizServiceArgument.START: "2027-01-02 09:00:00",
-                OverkizServiceArgument.END: "2026-12-24 18:30:00",
+                OverkizServiceArgument.START: start,
+                OverkizServiceArgument.END: end,
             },
             blocking=True,
         )
+    assert exc_info.value.translation_key == "absence_end_before_start"
 
     assert mock_client.execute_action_group.await_count == 0
+
+
+def _absence_state(name: str, day: int) -> dict[str, Any]:
+    """Return an absence date in January 2027 as the device reports it."""
+    return {
+        "name": name,
+        "type": 11,
+        "value": {"year": 2027, "month": 1, "day": day, "hour": 9, "minute": 0},
+    }
+
+
+@pytest.mark.parametrize(
+    "first_service", [OverkizService.SET_ABSENCE, OverkizService.CANCEL_ABSENCE]
+)
+async def test_set_absence_while_previous_change_is_not_reported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    first_service: OverkizService,
+) -> None:
+    """Test the absence is not changed again before the device has reported it."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    absence = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.START: "2027-01-02 09:00:00",
+        OverkizServiceArgument.END: "2027-01-03 09:00:00",
+    }
+    later = {**absence, OverkizServiceArgument.END: "2027-01-04 09:00:00"}
+
+    await hass.services.async_call(
+        DOMAIN,
+        first_service,
+        absence
+        if first_service == OverkizService.SET_ABSENCE
+        else {TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id},
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    async def assert_refused() -> None:
+        for service, data in (
+            (OverkizService.SET_ABSENCE, later),
+            (
+                OverkizService.CANCEL_ABSENCE,
+                {TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id},
+            ),
+        ):
+            with pytest.raises(ServiceValidationError) as exc_info:
+                await hass.services.async_call(DOMAIN, service, data, blocking=True)
+            assert exc_info.value.translation_key == "absence_update_in_progress"
+        assert mock_client.execute_action_group.await_count == 0
+
+    await assert_refused()
+
+    # The execution has ended, but the device has not reported the dates yet
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=ExecutionState.COMPLETED,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    await assert_refused()
+
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            device_state_changed_event(
+                ZONE_CONTROL.device_url,
+                [
+                    _absence_state("core:AbsenceStartDateTimeState", 2),
+                    _absence_state("core:AbsenceEndDateTimeState", 3),
+                ],
+            )
+        ],
+    )
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_ABSENCE, later, blocking=True
+    )
+
+    # Only the end differs from the reported dates
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            (
+                "setAbsenceEndDateTime",
+                [{"year": 2027, "month": 1, "day": 4, "hour": 9, "minute": 0}],
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("new_state", "wait"),
+    [
+        pytest.param(ExecutionState.FAILED, timedelta(), id="failed"),
+        pytest.param(
+            ExecutionState.COMPLETED, ABSENCE_REPORT_TIMEOUT, id="not_reported"
+        ),
+    ],
+)
+async def test_set_absence_after_change_that_is_not_reported(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    new_state: ExecutionState,
+    wait: timedelta,
+) -> None:
+    """Test a change that is never reported does not block the absence for good."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+    absence = {
+        TargetKey.ENTITY_ID: ZONE_CONTROL.entity_id,
+        OverkizServiceArgument.START: "2027-01-02 09:00:00",
+        OverkizServiceArgument.END: "2027-01-03 09:00:00",
+    }
+
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_ABSENCE, absence, blocking=True
+    )
+    await async_deliver_events(
+        hass,
+        freezer,
+        mock_client,
+        [
+            execution_state_changed_event(
+                exec_id="exec-1",
+                new_state=new_state,
+                old_state=ExecutionState.IN_PROGRESS,
+            )
+        ],
+    )
+    freezer.tick(wait)
+    mock_client.execute_action_group.reset_mock()
+    await hass.services.async_call(
+        DOMAIN, OverkizService.SET_ABSENCE, absence, blocking=True
+    )
+    assert mock_client.execute_action_group.await_count == 1
 
 
 async def test_cancel_absence(
