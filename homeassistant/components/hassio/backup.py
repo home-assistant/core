@@ -553,9 +553,22 @@ class SupervisorBackupReaderWriter(BackupReaderWriter):
 
         details = await self._client.backups.backup_info(backup_id)
 
+        # Supervisor consolidates the uploaded backup with an existing copy
+        # in another location, in which case the uploaded location may no
+        # longer be present in the backup details.
+        received_location = next(
+            (loc for loc in locations if loc in details.location_attributes), None
+        )
+        if received_location is None:
+            received_location = next(iter(details.location_attributes), None)
+        if received_location is None:
+            raise BackupReaderWriterError(
+                f"Backup {backup_id} was not received in any of {locations}"
+            )
+
         return WrittenBackup(
             addon_errors={},
-            backup=_backup_details_to_agent_backup(details, locations[0]),
+            backup=_backup_details_to_agent_backup(details, received_location),
             folder_errors={},
             open_stream=open_backup,
             release_stream=remove_backup,
