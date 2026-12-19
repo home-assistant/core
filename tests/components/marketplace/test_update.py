@@ -24,7 +24,7 @@ from yarl import URL
 from homeassistant.auth.models import User
 from homeassistant.components.homeassistant import (
     DOMAIN as HOME_ASSISTANT_DOMAIN,
-    SERVICE_UPDATE_ENTITY,
+    HomeAssistantService,
 )
 from homeassistant.components.marketplace.base import MarketplaceManager
 from homeassistant.components.marketplace.const import CONF_WARNING_ACCEPTED, DOMAIN
@@ -1123,7 +1123,7 @@ async def _check_for_updates(hass: HomeAssistant, entity_ids: list[str]) -> None
     """Ask for updates the way the Updates page does."""
     await hass.services.async_call(
         HOME_ASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
+        HomeAssistantService.UPDATE_ENTITY,
         {TargetKey.ENTITY_ID: entity_ids},
         blocking=True,
     )
@@ -1248,16 +1248,32 @@ async def test_check_for_updates_stops_at_github_refusal(
 
 
 @pytest.mark.parametrize("github_token", [TOKEN])
-async def test_check_for_updates_stops_at_a_releases_refusal(
+@pytest.mark.parametrize(
+    ("refused", "requested", "releases_kept"),
+    [
+        pytest.param("releases", ["releases"], True, id="releases"),
+        # The releases were read before the tree was refused
+        pytest.param(
+            "git/trees/1.0.0?recursive=true",
+            ["releases", "git/trees/1.0.0"],
+            False,
+            id="tree",
+        ),
+    ],
+)
+async def test_check_for_updates_stops_at_a_refusal(
     hass: HomeAssistant,
     update_entities: list[str],
     response_mocker: MarketplaceResponses,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
+    refused: str,
+    requested: list[str],
+    releases_kept: bool,
 ) -> None:
-    """Test GitHub refusing the releases of a connected account stops the refresh."""
+    """Test GitHub refusing a request of a connected account stops the refresh."""
     for repository in (REPOSITORY_INTEGRATION, REPOSITORY_PLUGIN):
-        url = f"https://api.github.com/repos/{repository}/releases"
+        url = f"https://api.github.com/repos/{repository}/{refused}"
         response_mocker.add(
             url,
             mocked_response(
@@ -1274,21 +1290,22 @@ async def test_check_for_updates_stops_at_a_releases_refusal(
     version_before = integration.data.last_version
 
     calls_before = len(github_api_calls(aioclient_mock))
-    caplog.set_level(logging.DEBUG)
     await _check_for_updates(hass, update_entities)
 
-    # The repository and its refused releases, no tree, files or other repository
+    # Up to the refused request, no files or other repository after it
     assert [
         url.path
         for url in github_api_calls(aioclient_mock)[calls_before:]
         if url.parts[1] == "repos"
     ] == [
         f"/repos/{REPOSITORY_INTEGRATION}",
-        f"/repos/{REPOSITORY_INTEGRATION}/releases",
+        *(f"/repos/{REPOSITORY_INTEGRATION}/{path}" for path in requested),
     ]
     assert marketplace.github_refused_at is not None
-    assert integration.data.releases == releases_before
-    assert integration.data.last_version == version_before
+    assert (
+        integration.data.releases == releases_before
+        and integration.data.last_version == version_before
+    ) is releases_kept
     assert f"{integration.string} GitHub refused the request for the rate limit" in (
         caplog.text
     )

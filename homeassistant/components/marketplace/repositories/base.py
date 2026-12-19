@@ -1771,7 +1771,8 @@ class Repository:
                 )
                 self._update_download_count()
                 await self._async_fetch_tree()
-        except GitHubAnonymousRateLimitError:
+        # A refusal stops the refresh, with or without a GitHub connection
+        except GitHubRateLimitError:
             raise
         except MarketplaceError as exception:
             if ignore_issues:
