@@ -13,11 +13,7 @@ from openai import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.litellm.config_flow import (
-    CannotConnect,
-    InvalidAuth,
-    _validate_headers,
-)
+from homeassistant.components.litellm.config_flow import CannotConnect, InvalidAuth
 from homeassistant.components.litellm.const import (
     CONF_PROMPT,
     CONF_STT_CUSTOM_PROMPT_KEYWORDS,
@@ -153,8 +149,13 @@ async def test_full_flow_passes_headers_to_model_client(
         pytest.param({"X-Test": "line\nbreak"}, id="line_break_in_value"),
         pytest.param({"X-Test": "value\r\n"}, id="trailing_line_break_in_value"),
         pytest.param({"X-Test": "J\u00e4nek"}, id="non_ascii_value"),
+        pytest.param(["X-Test", "value"], id="non_empty_list"),
         pytest.param([], id="empty_list"),
         pytest.param(False, id="false"),
+        pytest.param(0, id="zero"),
+        pytest.param("", id="empty_string"),
+        pytest.param({1: "value"}, id="non_string_name"),
+        pytest.param({"X-Test": 1}, id="non_string_value"),
     ],
 )
 async def test_invalid_headers(hass: HomeAssistant, headers: Any) -> None:
@@ -178,46 +179,33 @@ async def test_invalid_headers(hass: HomeAssistant, headers: Any) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-def test_validate_headers_accepts_missing_headers() -> None:
-    """Test missing headers become an empty mapping."""
-    assert _validate_headers(None) == {}
-
-
+@pytest.mark.usefixtures("mock_setup_entry", "mock_models")
 @pytest.mark.parametrize(
-    "headers",
+    ("headers", "expected"),
     [
-        pytest.param(["X-Test", "value"], id="non_empty_list"),
-        pytest.param([], id="empty_list"),
-        pytest.param(False, id="false"),
-        pytest.param(0, id="zero"),
-        pytest.param("", id="empty_string"),
+        pytest.param(
+            {"X-Test": " alice "},
+            {"X-Test": "alice"},
+            id="strips_surrounding_whitespace",
+        ),
+        pytest.param({"X-Test": "a\tb"}, {"X-Test": "a\tb"}, id="allows_tabs"),
     ],
 )
-def test_validate_headers_rejects_non_mapping(headers: Any) -> None:
-    """Test a value that is not a mapping of headers is rejected."""
-    assert _validate_headers(headers) is None
+async def test_valid_headers_are_stored(
+    hass: HomeAssistant, headers: dict[str, str], expected: dict[str, str]
+) -> None:
+    """Test valid custom HTTP headers are normalized before storing."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
 
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: "http://localhost:4000", CONF_HEADERS: headers},
+    )
 
-def test_validate_headers_strips_surrounding_whitespace() -> None:
-    """Test surrounding whitespace is removed from a valid header value."""
-    assert _validate_headers({"X-Test": " alice "}) == {"X-Test": "alice"}
-
-
-def test_validate_headers_allows_tabs() -> None:
-    """Test a tab inside a header value is allowed."""
-    assert _validate_headers({"X-Test": "a\tb"}) == {"X-Test": "a\tb"}
-
-
-@pytest.mark.parametrize(
-    "headers",
-    [
-        pytest.param({1: "value"}, id="non_string_name"),
-        pytest.param({"X-Test": 1}, id="non_string_value"),
-    ],
-)
-def test_validate_headers_rejects_non_strings(headers: dict[Any, Any]) -> None:
-    """Test header names and values must be strings."""
-    assert _validate_headers(headers) is None
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_URL: TEST_URL, CONF_HEADERS: expected}
 
 
 @pytest.mark.parametrize(

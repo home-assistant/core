@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -36,16 +37,16 @@ async def test_load_unload_entry(
 
 
 @pytest.mark.parametrize(
-    "headers",
+    "entry_data",
     [
-        pytest.param({"x-bf-dim-user": "alice"}, id="headers"),
-        pytest.param(None, id="no_headers"),
+        pytest.param({CONF_HEADERS: {"x-bf-dim-user": "alice"}}, id="headers"),
+        pytest.param({}, id="no_headers"),
     ],
 )
 async def test_custom_headers_sent_to_proxy(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
-    headers: dict[str, str] | None,
+    entry_data: dict[str, Any],
 ) -> None:
     """Test the custom HTTP headers are passed to the OpenAI client."""
     with patch(
@@ -54,15 +55,16 @@ async def test_custom_headers_sent_to_proxy(
         mock_client.return_value.with_options.return_value.models.list.side_effect = (
             lambda *args, **kwargs: models_response("gpt-4")
         )
-        await setup_integration(hass, mock_config_entry)
-        if headers is not None:
-            hass.config_entries.async_update_entry(
-                mock_config_entry,
-                data={**mock_config_entry.data, CONF_HEADERS: headers},
-            )
-            await hass.async_block_till_done()
+        mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, **entry_data}
+        )
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
 
-    assert mock_client.call_args.kwargs["default_headers"] == headers
+    assert mock_client.call_args.kwargs["default_headers"] == entry_data.get(
+        CONF_HEADERS
+    )
 
 
 @pytest.mark.parametrize(
