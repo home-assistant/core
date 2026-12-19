@@ -1,5 +1,9 @@
 """Tests for hassfest services."""
 
+from pathlib import Path
+from typing import Any
+
+from hassfest.model import Config, Integration
 import probatio
 import pytest
 
@@ -256,3 +260,56 @@ def test_invalid_visible(
     """Test invalid visible conditions are rejected."""
     with pytest.raises(probatio.Invalid, match=match):
         schema(parse_yaml(services_yaml))
+
+
+@pytest.mark.parametrize(
+    ("service_icons", "errors"),
+    [
+        pytest.param(
+            {
+                "record": {"service": "mdi:record", "sections": {"advanced": "mdi:a"}},
+                "stop": {"service": "mdi:stop"},
+            },
+            [],
+            id="valid",
+        ),
+        pytest.param(
+            {
+                "record": {"service": "mdi:record", "sections": {"mode": "mdi:a"}},
+                "reboot": {"service": "mdi:restart"},
+            },
+            [
+                "Service record has an icon for unknown section mode in icons.json",
+                "Icon for unknown service reboot in icons.json",
+            ],
+            id="unknown",
+        ),
+    ],
+)
+def test_unknown_service_icons(
+    config: Config,
+    tmp_path: Path,
+    service_icons: dict[str, Any],
+    errors: list[str],
+) -> None:
+    """Test icons for unknown services and sections are reported."""
+    integration = Integration(tmp_path, _config=config)
+    services_yaml = parse_yaml(
+        """
+        record:
+          fields:
+            mode:
+              selector:
+                text:
+            advanced:
+              fields:
+                duration:
+                  selector:
+                    duration:
+        stop:
+        """
+    )
+
+    services.check_unknown_service_icons(integration, services_yaml, service_icons)
+
+    assert [error.error for error in integration.errors] == errors
