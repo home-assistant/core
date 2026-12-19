@@ -60,6 +60,7 @@ CONF_TILT = "tilt"
 OPEN_ACTION = "open_cover"
 CLOSE_ACTION = "close_cover"
 STOP_ACTION = "stop_cover"
+STOP_TILT_ACTION = "stop_cover_tilt"
 POSITION_ACTION = "set_cover_position"
 TILT_ACTION = "set_cover_tilt_position"
 CONF_TILT_OPTIMISTIC = "tilt_optimistic"
@@ -76,13 +77,13 @@ SCRIPT_FIELDS = (
     OPEN_ACTION,
     POSITION_ACTION,
     STOP_ACTION,
+    STOP_TILT_ACTION,
     TILT_ACTION,
 )
 
 TILT_FEATURES = (
     CoverEntityFeature.OPEN_TILT
     | CoverEntityFeature.CLOSE_TILT
-    | CoverEntityFeature.STOP_TILT
     | CoverEntityFeature.SET_TILT_POSITION
 )
 
@@ -105,6 +106,7 @@ COVER_COMMON_SCHEMA = probatio.Schema(
         probatio.Optional(CONF_TILT): cv.template,
         probatio.Optional(POSITION_ACTION): cv.SCRIPT_SCHEMA,
         probatio.Optional(STOP_ACTION): cv.SCRIPT_SCHEMA,
+        probatio.Optional(STOP_TILT_ACTION): cv.SCRIPT_SCHEMA,
         probatio.Optional(TILT_ACTION): cv.SCRIPT_SCHEMA,
     }
 )
@@ -358,6 +360,7 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
             (OPEN_ACTION, 0),
             (CLOSE_ACTION, 0),
             (STOP_ACTION, CoverEntityFeature.STOP),
+            (STOP_TILT_ACTION, CoverEntityFeature.STOP_TILT),
             (POSITION_ACTION, CoverEntityFeature.SET_POSITION),
             (TILT_ACTION, TILT_FEATURES),
         ):
@@ -485,6 +488,12 @@ class AbstractTemplateCover(AbstractTemplateEntity, CoverEntity, RestoreEntity):
         """Fire the stop action."""
         if stop_script := self._action_scripts.get(STOP_ACTION):
             await self.async_run_script(stop_script, context=self._context)
+
+    @override
+    async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
+        """Fire the stop tilt action."""
+        if stop_tilt_script := self._action_scripts.get(STOP_TILT_ACTION):
+            await self.async_run_script(stop_tilt_script, context=self._context)
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
