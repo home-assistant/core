@@ -5,6 +5,7 @@
   "codeowners": ["@kbickar"],
   "config_flow": true,
   "connectivity": ["cloud"],
+  "dependencies": ["recorder"],
   "dhcp": [
     {
       "hostname": "sense-*",
