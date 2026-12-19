@@ -23,7 +23,13 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from ..const import CLIENT_RESTORE_MAX_AGE, LOGGER, UNIFI_WIRELESS_CLIENTS
+from ..const import (
+    CLIENT_RESTORE_MAX_AGE,
+    DOMAIN,
+    LOGGER,
+    UNIFI_WIRELESS_CLIENTS,
+    WLAN_MODEL,
+)
 from ..coordinator import (
     FIREWALL_POLICY_POLL_INTERVAL,
     UPDATE_TIMEOUT,
@@ -167,6 +173,7 @@ class UnifiEntityLoader:
         self._prune_entities_of_unlisted_clients()
         self._prune_entities_of_unlisted_devices()
         self._prune_devices_of_unlisted_firewall_policies()
+        self._prune_devices_of_unlisted_wlans()
         self.wireless_clients.update_clients(set(self.hub.api.clients.values()))
 
     async def _async_update_clients_all(self) -> None:
@@ -317,6 +324,35 @@ class UnifiEntityLoader:
         if pruned:
             LOGGER.debug(
                 "Pruned %s UniFi device registry entries no longer listed", pruned
+            )
+
+    @callback
+    def _prune_devices_of_unlisted_wlans(self) -> None:
+        """Remove WLAN services deleted while the integration was offline."""
+        wlans = self.hub.api.wlans
+        coordinator = self._data_coordinators[id(wlans)]
+        if not coordinator.last_update_success or not wlans.values():
+            return
+
+        registry = dr.async_get(self.hub.hass)
+        pruned = 0
+        for device in dr.async_entries_for_config_entry(
+            registry, self.hub.config.entry.entry_id
+        ):
+            if (
+                device.entry_type is not dr.DeviceEntryType.SERVICE
+                or device.model != WLAN_MODEL
+                or len(device.identifiers) != 1
+            ):
+                continue
+            domain, wlan_id = next(iter(device.identifiers))
+            if domain == DOMAIN and wlan_id not in wlans:
+                registry.async_remove_device(device.id)
+                pruned += 1
+
+        if pruned:
+            LOGGER.debug(
+                "Pruned the devices of %s UniFi WLANs no longer listed", pruned
             )
 
     @callback
