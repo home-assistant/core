@@ -229,11 +229,24 @@ async def test_double_submit(
     flow = hass.config_entries.flow
     result = await _start_sense(hass)
 
+    submitted = asyncio.Event()
+
+    async def commission(
+        connect: AsyncMock, save: AsyncMock, record: dict | None, code: str
+    ) -> None:
+        await submitted.wait()
+        await save({"stage": "ready"})
+
+    mock_commission.side_effect = commission
+
     async def submit() -> config_entries.ConfigFlowResult:
         return await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
 
-    first, second = await asyncio.gather(submit(), submit(), return_exceptions=True)
-    assert isinstance(first, dict)
-    assert first["type"] is FlowResultType.CREATE_ENTRY
-    assert isinstance(second, UnknownFlow)
+    first = hass.async_create_task(submit(), eager_start=True)
+    second = hass.async_create_task(submit(), eager_start=True)
+    submitted.set()
+    result = await first
+    with pytest.raises(UnknownFlow):
+        await second
+    assert result["type"] is FlowResultType.CREATE_ENTRY
     mock_commission.assert_awaited_once()
