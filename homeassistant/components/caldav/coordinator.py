@@ -1,13 +1,16 @@
 """Data update coordinator for caldav."""
 
+import asyncio
 from datetime import date, datetime, time, timedelta
 import logging
 import re
+from time import monotonic
 from typing import TYPE_CHECKING, cast, override
 
 from caldav.calendarobjectresource import CalendarObjectResource
-from caldav.collection import Calendar
-from caldav.lib.error import DAVError
+from caldav.collection import Calendar, SynchronizableCalendarObjectCollection
+from caldav.elements import dav
+from caldav.lib.error import DAVError, RateLimitError
 from caldav.lib.http_sync import requests as caldav_requests
 
 from homeassistant.components.calendar import (
@@ -17,7 +20,7 @@ from homeassistant.components.calendar import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import get_attr_value
@@ -28,6 +31,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(minutes=15)
+RECONCILE_INTERVAL = timedelta(hours=1)
+# The DAV client can propagate an XML syntax error for malformed responses.
+FETCH_ERRORS = (caldav_requests.exceptions.RequestException, DAVError, SyntaxError)
 OFFSET = "!!"
 
 
@@ -85,21 +91,49 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         self.include_all_day = include_all_day
         self.search = search
         self.offset: timedelta | None = None
+        self._sync_token: str | None = None
+        self._check_sync = entry is not None
+        self._window: tuple[date, timedelta | None] | None = None
+        self._refresh_at = 0.0
+        self._range_retry_at = 0.0
+        self._retry_at = 0.0
+        # A slow subscription snapshot must not arrive after a newer revision.
+        self._read_lock = asyncio.Lock()
+
+    async def async_refresh_after_write(self) -> None:
+        """Refresh even if the server has not advanced its token yet."""
+        self._refresh_at = 0.0
+        await self.async_refresh()
+
+    def _backoff(self, err: RateLimitError) -> float:
+        """Share a server's Retry-After between scheduled and subscribed reads."""
+        delay = max(
+            MIN_TIME_BETWEEN_UPDATES.total_seconds(), err.retry_after_seconds or 0
+        )
+        self._retry_at = max(self._retry_at, monotonic() + delay)
+        return delay
 
     async def async_get_events(
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Get all events in a specific time frame."""
-        try:
-            return await hass.async_add_executor_job(
-                self._get_events, start_date, end_date
-            )
-        except (
-            caldav_requests.exceptions.ConnectionError,
-            caldav_requests.exceptions.Timeout,
-            DAVError,
-        ) as err:
-            raise HomeAssistantError(f"CalDAV fetch error: {err}") from err
+        async with self._read_lock:
+            if self._retry_at > monotonic():
+                self._refresh_at = 0.0
+                raise HomeAssistantError("CalDAV rate limited")
+            try:
+                return await hass.async_add_executor_job(
+                    self._get_events, start_date, end_date
+                )
+            except (*FETCH_ERRORS, HomeAssistantError) as err:
+                # Retry the first failed range promptly, then at the fallback cadence.
+                self._refresh_at = min(self._refresh_at, self._range_retry_at)
+                self._range_retry_at = (
+                    monotonic() + MIN_TIME_BETWEEN_UPDATES.total_seconds()
+                )
+                if isinstance(err, RateLimitError):
+                    self._backoff(err)
+                raise HomeAssistantError("CalDAV fetch error") from err
 
     def _get_events(
         self, start_date: datetime, end_date: datetime
@@ -146,16 +180,87 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         event_list.sort(key=lambda event: event.start_datetime_local.timestamp())
         return event_list
 
+    def _get_changes(self) -> tuple[bool, str | None]:
+        """Read the collection token before searching, without listing its history."""
+        if self._sync_token:
+            try:
+                changes = cast(
+                    SynchronizableCalendarObjectCollection,
+                    self.calendar.get_objects_by_sync_token(
+                        self._sync_token, disable_fallback=True
+                    ),
+                )
+            except DAVError as err:
+                if dav.ValidSyncToken.tag not in err.preconditions:
+                    raise
+            else:
+                if not changes.truncated:
+                    changed = changes.sync_token != self._sync_token or bool(changes)
+                    return changed, changes.sync_token
+        return True, cast(str | None, self.calendar.get_property(dav.SyncToken()))
+
     @override
     async def _async_update_data(self) -> CalendarEvent | None:
         """Get the latest data."""
-        start_of_today = dt_util.start_of_local_day()
-        start_of_tomorrow = dt_util.start_of_local_day() + timedelta(days=self.days)
+        async with self._read_lock:
+            if (remaining := self._retry_at - monotonic()) > 0:
+                raise UpdateFailed("CalDAV rate limited", retry_after=remaining)
+            try:
+                return await self._async_poll()
+            except RateLimitError as err:
+                raise UpdateFailed(
+                    "CalDAV rate limited", retry_after=self._backoff(err)
+                ) from err
+            except FETCH_ERRORS as err:
+                raise UpdateFailed("Could not fetch CalDAV events") from err
 
+    async def _async_poll(self) -> CalendarEvent | None:
+        """Refresh the search window only when the collection or time requires it."""
+        self.always_update = True
+        token = None
+        changed = True
+        if self._check_sync:
+            try:
+                changed, token = await self.hass.async_add_executor_job(
+                    self._get_changes
+                )
+            except RateLimitError:
+                raise
+            except FETCH_ERRORS as err:
+                if isinstance(err, DAVError) and (
+                    err.status in (405, 501)
+                    or dav.SupportedReport.tag in err.preconditions
+                ):
+                    self._check_sync = False
+            else:
+                self._check_sync = bool(token)
+
+        now = dt_util.now()
+        window = (now.date(), now.utcoffset())
+        if (
+            not changed
+            and monotonic() < self._refresh_at
+            and self.last_update_success
+            and self._window == window
+            and (
+                self.data is None
+                or self.data.end_datetime_local.timestamp() > now.timestamp()
+            )
+        ):
+            self.always_update = False
+            return self.data
+
+        start_of_today = dt_util.start_of_local_day(now.date())
+        start_of_tomorrow = start_of_today + timedelta(days=self.days)
+
+        # Bound stale results if the server misses changes or returns partial data.
+        self._refresh_at = monotonic() + RECONCILE_INTERVAL.total_seconds()
         event, offset = await self.hass.async_add_executor_job(
             self._get_next_event, start_of_today, start_of_tomorrow
         )
         self.offset = offset
+        self._window = window
+        self._sync_token = token
         return event
 
     def _get_next_event(
