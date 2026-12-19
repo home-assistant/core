@@ -1171,6 +1171,5 @@ class ZhaOptionsFlowHandler(BaseZhaFlow, OptionsFlow):
         ):
             return
 
-        self.hass.async_create_task(
-            self.hass.config_entries.async_setup(self.config_entry.entry_id)
-        )
+        # `async_setup` refuses an entry in SETUP_ERROR, a reload sets it up again
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)

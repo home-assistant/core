@@ -2729,6 +2729,50 @@ async def test_options_flow_restarts_running_zha_if_cancelled(
     async_setup_entry.assert_called_once_with(hass, entry)
 
 
+async def test_options_flow_retries_failed_zha_if_cancelled(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test cancelling the options flow sets up ZHA again after a setup error."""
+    entry = MockConfigEntry(
+        version=config_flow.ZhaConfigFlowHandler.VERSION,
+        minor_version=config_flow.ZhaConfigFlowHandler.MINOR_VERSION,
+        domain=DOMAIN,
+        data={
+            CONF_DEVICE: {
+                CONF_DEVICE_PATH: "/dev/ttyUSB0",
+                CONF_BAUDRATE: 115200,
+                CONF_FLOW_CONTROL: None,
+            },
+            CONF_RADIO_TYPE: "znp",
+        },
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.zha.async_setup_entry",
+        AsyncMock(side_effect=RuntimeError("setup failed")),
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    assert flow["step_id"] == "init"
+
+    with patch(
+        "homeassistant.components.zha.async_setup_entry",
+        AsyncMock(return_value=None),
+    ) as mock_setup_entry:
+        # Close the flow without changing anything
+        hass.config_entries.options.async_abort(flow["flow_id"])
+        await hass.async_block_till_done()
+
+    mock_setup_entry.assert_called_once_with(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert "OperationNotAllowed" not in caplog.text
+
+
 @patch("homeassistant.components.zha.async_setup_entry", AsyncMock(return_value=None))
 async def test_options_flow_migration_reset_old_adapter(
     hass: HomeAssistant, backup
