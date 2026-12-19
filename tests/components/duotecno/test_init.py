@@ -176,24 +176,55 @@ async def test_other_gateway_at_address(
     mock_controller["disconnect"].assert_awaited_once()
 
 
-@pytest.mark.usefixtures("mock_controller")
-async def test_keeps_entry_prefix_of_devices(
+async def test_adopts_gateway_id_later(
     hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
     mock_legacy_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test the gateway id is not adopted while a device uses the entry id."""
-    mock_legacy_config_entry.add_to_hass(hass)
-    device_registry.async_get_or_create(
-        config_entry_id=mock_legacy_config_entry.entry_id,
-        identifiers={(DOMAIN, f"{mock_legacy_config_entry.entry_id}-12")},
+    """Test ids set up without a gateway id move to it once it is known."""
+    entry = mock_legacy_config_entry
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, f"{entry.entry_id}-12")}
+    )
+    entity = entity_registry.async_get_or_create(
+        "light",
+        DOMAIN,
+        f"{entry.entry_id}-12-3",
+        config_entry=entry,
+        device_id=device.id,
+        suggested_object_id="kitchen",
     )
 
-    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+    await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
-    assert mock_legacy_config_entry.unique_id is None
+    assert entry.unique_id == GATEWAY_ID
+    migrated = entity_registry.async_get(entity.entity_id)
+    assert migrated is not None
+    assert migrated.unique_id == f"{GATEWAY_ID}-12-3"
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.identifiers == {(DOMAIN, f"{GATEWAY_ID}-12")}
+
+
+async def test_gateway_info_error(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setup is retried when the gateway info can't be read."""
+    mock_controller["gateway_id"].return_value = None
+    mock_controller["fetch_gateway_info"].side_effect = OSError
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_controller["disconnect"].assert_awaited_once()
 
 
 async def test_two_gateways(

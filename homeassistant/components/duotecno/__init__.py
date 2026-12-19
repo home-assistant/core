@@ -25,8 +25,9 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
-# Unique ids from before multiple gateways were supported: "<node>-<unit>".
-_OLD_UNIQUE_ID = re.compile(r"^\d+-\d+$")
+# Ids from before multiple gateways were supported.
+_OLD_ENTITY_ID = re.compile(r"^\d+-\d+$")  # "<node>-<unit>"
+_OLD_DEVICE_ID = re.compile(r"^\d+$")  # "<node>"
 
 
 type DuotecnoConfigEntry = ConfigEntry[PyDuotecno]
@@ -48,13 +49,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         await controller.connect(
             entry.data[CONF_HOST], entry.data[CONF_PORT], entry.data[CONF_PASSWORD]
         )
+        # Only loading the installer's export reads the hardware address.
+        if controller.gateway_id is None:
+            await controller.fetch_gateway_info()
     except (OSError, InvalidPassword, LoadFailure) as err:
         await controller.disconnect()
         raise ConfigEntryNotReady from err
 
-    # Only loading the installer's export reads the hardware address.
-    if controller.gateway_id is None:
-        await controller.fetch_gateway_info()
     gateway_id = controller.gateway_id
     if entry.unique_id is not None and gateway_id not in (None, entry.unique_id):
         # Another gateway now answers at this address, e.g. after a DHCP change.
@@ -75,39 +76,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
 def _async_migrate_ids(
     hass: HomeAssistant, entry: DuotecnoConfigEntry, gateway_id: str | None
 ) -> None:
-    """Give entries from before multi-gateway support gateway-scoped ids.
+    """Give the entities and devices of a gateway gateway-scoped ids.
 
-    Old entities ("<node>-<unit>") and devices ("<node>") are renamed in place,
-    so their entity ids, history and automations stay as they are.
+    Ids from before multi-gateway support, and ids prefixed with the config
+    entry id while the gateway's hardware address was unknown, are renamed in
+    place, so entity ids, history and automations stay as they are.
     """
-    ent_reg = er.async_get(hass)
-    dev_reg = dr.async_get(hass)
-    entities = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
-    devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
-    old_entities = [e for e in entities if _OLD_UNIQUE_ID.match(e.unique_id)]
-    old_devices = [
-        device
-        for device in devices
-        if any(
-            domain == DOMAIN and identifier.isdigit()
-            for domain, identifier in device.identifiers
-        )
-    ]
-    entry_prefix = f"{entry.entry_id}-"
-    uses_entry_prefix = any(
-        e.unique_id.startswith(entry_prefix) for e in entities
-    ) or any(
-        domain == DOMAIN and identifier.startswith(entry_prefix)
-        for device in devices
-        for domain, identifier in device.identifiers
-    )
-
-    # The gateway id becomes the entry's unique id only while no entity or
-    # device uses the config entry id as its prefix.
     if (
         entry.unique_id is None
         and gateway_id is not None
-        and not uses_entry_prefix
         and not any(
             other.unique_id == gateway_id
             for other in hass.config_entries.async_entries(DOMAIN)
@@ -115,30 +92,32 @@ def _async_migrate_ids(
     ):
         hass.config_entries.async_update_entry(entry, unique_id=gateway_id)
 
-    if not old_entities and not old_devices:
-        return
-
     prefix = id_prefix(entry)
-    _LOGGER.debug(
-        "Migrating %s entities and %s devices to id prefix %s",
-        len(old_entities),
-        len(old_devices),
-        prefix,
-    )
-    for entity in old_entities:
-        ent_reg.async_update_entity(
-            entity.entity_id, new_unique_id=f"{prefix}-{entity.unique_id}"
-        )
-    for device in old_devices:
-        dev_reg.async_update_device(
-            device.id,
-            new_identifiers={
-                (domain, f"{prefix}-{identifier}")
-                if domain == DOMAIN and identifier.isdigit()
-                else (domain, identifier)
-                for domain, identifier in device.identifiers
-            },
-        )
+    entry_prefix = f"{entry.entry_id}-"
+
+    def new_id(old_id: str, old_format: re.Pattern[str]) -> str | None:
+        if old_format.match(old_id):
+            return f"{prefix}-{old_id}"
+        if prefix != entry.entry_id and old_id.startswith(entry_prefix):
+            return f"{prefix}-{old_id.removeprefix(entry_prefix)}"
+        return None
+
+    ent_reg = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if (unique_id := new_id(entity.unique_id, _OLD_ENTITY_ID)) is not None:
+            _LOGGER.debug("Migrating %s to %s", entity.unique_id, unique_id)
+            ent_reg.async_update_entity(entity.entity_id, new_unique_id=unique_id)
+
+    dev_reg = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+        identifiers = {
+            (domain, new_id(identifier, _OLD_DEVICE_ID) or identifier)
+            if domain == DOMAIN
+            else (domain, identifier)
+            for domain, identifier in device.identifiers
+        }
+        if identifiers != device.identifiers:
+            dev_reg.async_update_device(device.id, new_identifiers=identifiers)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:

@@ -166,11 +166,12 @@ async def test_uses_shared_session(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("mock_controller")
-async def test_entry_without_gateway_id(
-    hass: HomeAssistant, mock_legacy_config_entry: MockConfigEntry
-) -> None:
-    """Test an entry that has no gateway id yet is matched on its address."""
-    mock_legacy_config_entry.add_to_hass(hass)
+async def test_entry_without_gateway_id(hass: HomeAssistant) -> None:
+    """Test an entry without a gateway id is matched on its address and updated."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={**USER_INPUT, CONF_PASSWORD: "old-password"}
+    )
+    entry.add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -181,4 +182,22 @@ async def test_entry_without_gateway_id(
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert mock_legacy_config_entry.unique_id is None
+    assert entry.data[CONF_PASSWORD] == USER_INPUT[CONF_PASSWORD]
+
+
+@pytest.mark.usefixtures("mock_controller")
+async def test_other_gateway_at_old_address(hass: HomeAssistant) -> None:
+    """Test a gateway is added at an address a known other gateway used."""
+    MockConfigEntry(domain=DOMAIN, unique_id="185649", data=USER_INPUT).add_to_hass(
+        hass
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == GATEWAY_ID
