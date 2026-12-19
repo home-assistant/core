@@ -1425,6 +1425,100 @@ async def test_traffic_routes(
     assert aioclient_mock.mock_calls[call_count][2] == expected_enable_call
 
 
+NETWORK_CHILDREN = {
+    "_id": "65dc3620486f464c9f07a092",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "ip_subnet": "192.168.5.1/24",
+    "name": "Children",
+    "purpose": "corporate",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "vlan": 5,
+    "vlan_enabled": True,
+}
+NETWORK_WAN = {
+    "_id": "65dc3620486f464c9f07a093",
+    "enabled": True,
+    "internet_access_enabled": True,
+    "name": "Internet 1",
+    "purpose": "wan",
+    "site_id": "5a32aa4ee4b0412345678910",
+    "wan_networkgroup": "WAN",
+}
+NETWORK_VPN = {
+    "_id": "65dc3620486f464c9f07a094",
+    "enabled": True,
+    "name": "VPN server",
+    "purpose": "remote-user-vpn",
+    "site_id": "5a32aa4ee4b0412345678910",
+}
+
+
+@pytest.mark.parametrize(
+    "network_payload", [[NETWORK_CHILDREN, NETWORK_WAN, NETWORK_VPN]]
+)
+async def test_network_internet_access_switches(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    config_entry_setup: MockConfigEntry,
+    mock_websocket_message: WebsocketMessageMock,
+    network_payload: list[dict[str, Any]],
+) -> None:
+    """Test control of the internet access of UniFi networks."""
+    # WAN networks and networks without internet access control get no switch
+    assert len(hass.states.async_entity_ids(SWITCH_DOMAIN)) == 1
+
+    entity_id = "switch.unifi_network_children_internet_access"
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Update state object
+    network = deepcopy(network_payload[0])
+    network["internet_access_enabled"] = False
+    mock_websocket_message(message=MessageKey.NETWORK_CONF_UPDATED, data=network)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+    # Allow internet access, the full network object is sent
+    aioclient_mock.clear_requests()
+    network["internet_access_enabled"] = True
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_on",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == network
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # Block internet access, the state follows the controller's response
+    aioclient_mock.clear_requests()
+    blocked_network = {**network, "internet_access_enabled": False}
+    aioclient_mock.put(
+        f"https://{config_entry_setup.data[CONF_HOST]}:1234"
+        f"/api/s/{config_entry_setup.data[CONF_SITE_ID]}"
+        f"/rest/networkconf/{network['_id']}",
+        json={"meta": {"rc": "ok"}, "data": [blocked_network]},
+        headers={"content-type": CONTENT_TYPE_JSON},
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        "turn_off",
+        {"entity_id": entity_id},
+        blocking=True,
+    )
+    assert aioclient_mock.mock_calls[0][2] == blocked_network
+    assert hass.states.get(entity_id).state == STATE_OFF
+
+
 @pytest.mark.parametrize(("firewall_policy_payload"), [([FIREWALL_POLICY])])
 async def test_firewall_policies(
     hass: HomeAssistant,
