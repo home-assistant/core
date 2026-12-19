@@ -87,6 +87,8 @@ DYNAMIC_CONTEXT_PROMPT = (
     "    3.  Use the tool's response to answer the"
     " user accurately, stating the actual value or"
     " state it returned.\n"
+    "    4.  Do not rely on the data from previous"
+    " turns because it could be outdated.\n"
     "For general knowledge questions not about the"
     " home: Answer truthfully from internal"
     " knowledge.\n"
