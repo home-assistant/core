@@ -1692,3 +1692,221 @@ async def test_search_related_real_device_action_registry_ids(
     response = await client.receive_json()
     assert response["success"], response
     assert response["result"][ItemType.ENTITY] == unordered([entity.entity_id])
+
+
+@pytest.mark.parametrize("include_disabled_entities", [False, True])
+async def test_search_related_devices(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    include_disabled_entities: bool,
+) -> None:
+    """Test the related devices of every automation, scene and script."""
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id, identifiers={("test", "device")}
+    )
+    child_device = device_registry.async_get_or_create_child(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("test", "child")},
+        parent_device_id=device.id,
+        name="Child",
+    )
+    device_entity = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "device",
+        suggested_object_id="device",
+        config_entry=config_entry,
+        device_id=device.id,
+    )
+    child_entity = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "child",
+        suggested_object_id="child",
+        config_entry=config_entry,
+        device_id=child_device.id,
+    )
+    disabled_entity = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "disabled",
+        suggested_object_id="disabled",
+        config_entry=config_entry,
+        device_id=device.id,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    deviceless_entity = entity_registry.async_get_or_create(
+        "light", "test", "deviceless", suggested_object_id="deviceless"
+    )
+
+    def turn_on(target: dict[str, str]) -> dict[str, object]:
+        return {"action": "light.turn_on", "target": target}
+
+    assert await async_setup_component(
+        hass,
+        "scene",
+        {
+            "scene": [
+                {
+                    "name": "with_device",
+                    "entities": {device_entity.entity_id: "on"},
+                },
+                {
+                    "name": "without_device",
+                    "entities": {deviceless_entity.entity_id: "on"},
+                },
+            ]
+        },
+    )
+    # Scene entities are added by a task, wait for it to finish
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "with_device": {"sequence": [turn_on({"device_id": device.id})]},
+                "nested_device": {
+                    "sequence": [
+                        {
+                            "action": "script.turn_on",
+                            "target": {"entity_id": "script.with_device"},
+                        }
+                    ]
+                },
+                "without_device": {
+                    "sequence": [turn_on({"entity_id": deviceless_entity.entity_id})]
+                },
+                # A target of all entities references no device
+                "all_entities": {"sequence": [turn_on({"entity_id": "all"})]},
+            }
+        },
+    )
+
+    automations: dict[str, dict[str, object]] = {
+        "device": turn_on({"device_id": device.id}),
+        "device_entity": turn_on({"entity_id": device_entity.entity_id}),
+        "child_entity": turn_on({"entity_id": child_entity.entity_id}),
+        "disabled_entity": turn_on({"entity_id": disabled_entity.entity_id}),
+        "scene_with_device": {
+            "action": "scene.turn_on",
+            "target": {"entity_id": "scene.with_device"},
+        },
+        "script_with_device": {
+            "action": "script.turn_on",
+            "target": {"entity_id": "script.with_device"},
+        },
+        "deviceless_entity": turn_on({"entity_id": deviceless_entity.entity_id}),
+        "all_entities": turn_on({"entity_id": "all"}),
+        "no_target": {"action": "persistent_notification.create"},
+    }
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "alias": alias,
+                    "triggers": {"trigger": "event", "event_type": "test"},
+                    "actions": [action],
+                }
+                for alias, action in automations.items()
+            ]
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    expected = {
+        ItemType.AUTOMATION: {
+            "automation.device": [device.id],
+            "automation.device_entity": [device.id],
+            "automation.child_entity": [child_device.id],
+            "automation.disabled_entity": [device.id],
+            "automation.scene_with_device": [device.id],
+            "automation.script_with_device": [device.id],
+            "automation.deviceless_entity": [],
+            "automation.all_entities": [],
+            "automation.no_target": [],
+        },
+        ItemType.SCENE: {
+            "scene.with_device": [device.id],
+            "scene.without_device": [],
+        },
+        ItemType.SCRIPT: {
+            "script.with_device": [device.id],
+            "script.nested_device": [device.id],
+            "script.without_device": [],
+            "script.all_entities": [],
+        },
+    }
+
+    for item_type, expected_devices in expected.items():
+        await client.send_json_auto_id(
+            {
+                "type": "search/related_devices",
+                "item_type": item_type,
+                "include_disabled_entities": include_disabled_entities,
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"]
+        assert response["result"] == {
+            item_id: unordered(device_ids)
+            for item_id, device_ids in expected_devices.items()
+        }
+
+        # The devices are the ones search/related finds for each item
+        for item_id, device_ids in expected_devices.items():
+            await client.send_json_auto_id(
+                {
+                    "type": "search/related",
+                    "item_type": item_type,
+                    "item_id": item_id,
+                    "include_disabled_entities": include_disabled_entities,
+                }
+            )
+            response = await client.receive_json()
+            assert response["success"]
+            assert response["result"].get(ItemType.DEVICE, []) == unordered(device_ids)
+
+
+async def test_search_related_devices_no_items(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test the related devices when there are no items of the type."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "search/related_devices", "item_type": "automation"}
+    )
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"] == {}
+
+
+@pytest.mark.parametrize("item_type", ["device", "entity", "unknown"])
+async def test_search_related_devices_invalid_item_type(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    item_type: str,
+) -> None:
+    """Test the related devices are only found for automations, scenes and scripts."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {"type": "search/related_devices", "item_type": item_type}
+    )
+    response = await client.receive_json()
+    assert not response["success"]
+    assert response["error"]["code"] == "invalid_format"
