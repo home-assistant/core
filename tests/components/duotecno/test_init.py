@@ -270,3 +270,56 @@ async def test_two_gateways(
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
     assert_apart()
+
+
+@pytest.mark.parametrize("gateway_id", [None])
+async def test_gateway_id_read_during_setup(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_legacy_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a gateway id that only the gateway info request reads is used."""
+
+    async def fetch_gateway_info() -> None:
+        mock_controller["gateway_id"].return_value = GATEWAY_ID
+
+    mock_controller["fetch_gateway_info"].side_effect = fetch_gateway_info
+    mock_legacy_config_entry.add_to_hass(hass)
+    device, entity = _add_old_ids(
+        hass, mock_legacy_config_entry, device_registry, entity_registry
+    )
+
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_controller["fetch_gateway_info"].assert_awaited_once()
+    assert mock_legacy_config_entry.unique_id == GATEWAY_ID
+    migrated = entity_registry.async_get(entity.entity_id)
+    assert migrated is not None
+    assert migrated.unique_id == f"{GATEWAY_ID}-12-3"
+    migrated_device = device_registry.async_get(device.id)
+    assert migrated_device is not None
+    assert migrated_device.identifiers == {(DOMAIN, f"{GATEWAY_ID}-12")}
+
+
+@pytest.mark.parametrize("gateway_id", [None])
+async def test_other_gateway_read_during_setup(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test another gateway found by the gateway info request is refused."""
+
+    async def fetch_gateway_info() -> None:
+        mock_controller["gateway_id"].return_value = "185649"
+
+    mock_controller["fetch_gateway_info"].side_effect = fetch_gateway_info
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_controller["disconnect"].assert_awaited_once()
