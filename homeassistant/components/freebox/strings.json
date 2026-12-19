@@ -58,6 +58,12 @@
       "bandwidth_up": {
         "name": "Upload bandwidth"
       },
+      "bytes_down": {
+        "name": "Downloaded data"
+      },
+      "bytes_up": {
+        "name": "Uploaded data"
+      },
       "connection_state": {
         "name": "Connection state",
         "state": {
