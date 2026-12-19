@@ -55,19 +55,14 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 if gateway_id := controller.gateway_id:
                     await self.async_set_unique_id(gateway_id)
-                    self._abort_if_unique_id_configured(
-                        updates={
-                            CONF_HOST: user_input[CONF_HOST],
-                            CONF_PORT: user_input[CONF_PORT],
-                        }
-                    )
-                else:
-                    self._async_abort_entries_match(
-                        {
-                            CONF_HOST: user_input[CONF_HOST],
-                            CONF_PORT: user_input[CONF_PORT],
-                        }
-                    )
+                    self._abort_if_unique_id_configured(updates=user_input)
+                # Gateways without an address, and entries that have none yet.
+                self._async_abort_entries_match(
+                    {
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_PORT: user_input[CONF_PORT],
+                    }
+                )
                 return self.async_create_entry(
                     title=f"{user_input[CONF_HOST]}", data=user_input
                 )

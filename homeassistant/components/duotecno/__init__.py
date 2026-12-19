@@ -52,7 +52,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         await controller.disconnect()
         raise ConfigEntryNotReady from err
 
-    _async_migrate_ids(hass, entry, controller.gateway_id)
+    # Only loading the installer's export reads the hardware address.
+    if controller.gateway_id is None:
+        await controller.fetch_gateway_info()
+    gateway_id = controller.gateway_id
+    if entry.unique_id is not None and gateway_id not in (None, entry.unique_id):
+        # Another gateway now answers at this address, e.g. after a DHCP change.
+        await controller.disconnect()
+        raise ConfigEntryNotReady(
+            f"Gateway {gateway_id} answers at {entry.data[CONF_HOST]}, "
+            f"expected {entry.unique_id}"
+        )
+
+    _async_migrate_ids(hass, entry, gateway_id)
 
     entry.runtime_data = controller
     entry.async_on_unload(controller.disconnect)
@@ -71,22 +83,31 @@ def _async_migrate_ids(
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
     entities = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+    devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     old_entities = [e for e in entities if _OLD_UNIQUE_ID.match(e.unique_id)]
     old_devices = [
         device
-        for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
+        for device in devices
         if any(
             domain == DOMAIN and identifier.isdigit()
             for domain, identifier in device.identifiers
         )
     ]
+    entry_prefix = f"{entry.entry_id}-"
+    uses_entry_prefix = any(
+        e.unique_id.startswith(entry_prefix) for e in entities
+    ) or any(
+        domain == DOMAIN and identifier.startswith(entry_prefix)
+        for device in devices
+        for domain, identifier in device.identifiers
+    )
 
-    # The gateway id becomes the entry's unique id only while no entity uses
-    # the config entry id as its prefix yet.
+    # The gateway id becomes the entry's unique id only while no entity or
+    # device uses the config entry id as its prefix.
     if (
         entry.unique_id is None
         and gateway_id is not None
-        and (old_entities or old_devices or not entities)
+        and not uses_entry_prefix
         and not any(
             other.unique_id == gateway_id
             for other in hass.config_entries.async_entries(DOMAIN)

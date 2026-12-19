@@ -43,7 +43,7 @@ def mock_controller(gateway_id: str | None) -> Generator[dict[str, AsyncMock]]:
             "duotecno.controller.PyDuotecno.gateway_id",
             new_callable=PropertyMock,
             return_value=gateway_id,
-        ),
+        ) as gateway_id_mock,
         patch("duotecno.controller.PyDuotecno.get_units", return_value=[]) as get_units,
     ):
         yield {
@@ -51,12 +51,21 @@ def mock_controller(gateway_id: str | None) -> Generator[dict[str, AsyncMock]]:
             "disconnect": disconnect,
             "fetch_gateway_info": fetch_gateway_info,
             "get_units": get_units,
+            "gateway_id": gateway_id_mock,
         }
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
-    """A config entry from before multiple gateways were supported."""
+    """Return a config entry keyed on the gateway's hardware address."""
+    return MockConfigEntry(
+        domain=DOMAIN, title="1.1.1.1", unique_id=GATEWAY_ID, data=USER_INPUT
+    )
+
+
+@pytest.fixture
+def mock_legacy_config_entry() -> MockConfigEntry:
+    """Return a config entry from before multiple gateways were supported."""
     return MockConfigEntry(domain=DOMAIN, title="1.1.1.1", data=USER_INPUT)
 
 

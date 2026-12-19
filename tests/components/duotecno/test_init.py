@@ -1,7 +1,8 @@
 """Test the duotecno setup, unload and id migration."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from duotecno.unit import SwitchUnit
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -11,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .conftest import GATEWAY_ID, USER_INPUT
+from .conftest import GATEWAY_ID, USER_INPUT, mock_unit, units_by_type
 
 
 def _add_old_ids(
@@ -38,21 +39,22 @@ def _add_old_ids(
 async def test_migrate_old_ids(
     hass: HomeAssistant,
     mock_controller: dict[str, AsyncMock],
-    mock_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test old ids are renamed in place to the gateway's id."""
-    mock_config_entry.add_to_hass(hass)
+    mock_legacy_config_entry.add_to_hass(hass)
     device, entity = _add_old_ids(
-        hass, mock_config_entry, device_registry, entity_registry
+        hass, mock_legacy_config_entry, device_registry, entity_registry
     )
 
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    assert mock_config_entry.unique_id == GATEWAY_ID
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert mock_legacy_config_entry.unique_id == GATEWAY_ID
+    mock_controller["fetch_gateway_info"].assert_not_awaited()
     migrated = entity_registry.async_get(entity.entity_id)
     assert migrated is not None
     assert migrated.entity_id == "light.kitchen"
@@ -66,21 +68,22 @@ async def test_migrate_old_ids(
 async def test_migrate_old_ids_without_gateway_id(
     hass: HomeAssistant,
     mock_controller: dict[str, AsyncMock],
-    mock_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
     """Test old ids get the config entry id when the gateway has no id."""
-    mock_config_entry.add_to_hass(hass)
+    mock_legacy_config_entry.add_to_hass(hass)
     device, entity = _add_old_ids(
-        hass, mock_config_entry, device_registry, entity_registry
+        hass, mock_legacy_config_entry, device_registry, entity_registry
     )
 
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    prefix = mock_config_entry.entry_id
-    assert mock_config_entry.unique_id is None
+    prefix = mock_legacy_config_entry.entry_id
+    assert mock_legacy_config_entry.unique_id is None
+    mock_controller["fetch_gateway_info"].assert_awaited_once()
     migrated = entity_registry.async_get(entity.entity_id)
     assert migrated is not None
     assert migrated.unique_id == f"{prefix}-12-3"
@@ -89,21 +92,21 @@ async def test_migrate_old_ids_without_gateway_id(
     assert migrated_device.identifiers == {(DOMAIN, f"{prefix}-12")}
 
 
+@pytest.mark.usefixtures("mock_controller")
 async def test_gateway_id_owned_by_other_entry(
     hass: HomeAssistant,
-    mock_controller: dict[str, AsyncMock],
-    mock_config_entry: MockConfigEntry,
+    mock_legacy_config_entry: MockConfigEntry,
 ) -> None:
     """Test the gateway id is not taken from another entry."""
     MockConfigEntry(domain=DOMAIN, unique_id=GATEWAY_ID, data=USER_INPUT).add_to_hass(
         hass
     )
-    mock_config_entry.add_to_hass(hass)
+    mock_legacy_config_entry.add_to_hass(hass)
 
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert mock_config_entry.unique_id is None
+    assert mock_legacy_config_entry.unique_id is None
 
 
 async def test_unload_disconnects(
@@ -155,3 +158,82 @@ async def test_setup_uses_shared_session(
         await hass.async_block_till_done()
 
     mock_controller.assert_called_once_with(session=async_get_clientsession(hass))
+
+
+async def test_other_gateway_at_address(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test setup is retried when another gateway answers at the address."""
+    mock_controller["gateway_id"].return_value = "185649"
+    mock_config_entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_controller["disconnect"].assert_awaited_once()
+
+
+@pytest.mark.usefixtures("mock_controller")
+async def test_keeps_entry_prefix_of_devices(
+    hass: HomeAssistant,
+    mock_legacy_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test the gateway id is not adopted while a device uses the entry id."""
+    mock_legacy_config_entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_legacy_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{mock_legacy_config_entry.entry_id}-12")},
+    )
+
+    await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_legacy_config_entry.state is ConfigEntryState.LOADED
+    assert mock_legacy_config_entry.unique_id is None
+
+
+async def test_two_gateways(
+    hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
+    mock_get_units: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test two gateways with the same node and unit numbers stay apart."""
+    mock_get_units.side_effect = units_by_type(mock_unit(SwitchUnit, 3, "Outlet"))
+    entries = {
+        gateway_id: MockConfigEntry(
+            domain=DOMAIN,
+            unique_id=gateway_id,
+            data={**USER_INPUT, "host": host},
+        )
+        for gateway_id, host in ((GATEWAY_ID, "1.1.1.1"), ("185649", "2.2.2.2"))
+    }
+
+    async def set_up(gateway_id: str, reload: bool = False) -> None:
+        mock_controller["gateway_id"].return_value = gateway_id
+        entry = entries[gateway_id]
+        if reload:
+            await hass.config_entries.async_reload(entry.entry_id)
+        else:
+            entry.add_to_hass(hass)
+            await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+
+    for reload in (False, True):
+        for gateway_id in entries:
+            await set_up(gateway_id, reload)
+
+        for gateway_id, entry in entries.items():
+            entities = er.async_entries_for_config_entry(
+                entity_registry, entry.entry_id
+            )
+            assert [e.unique_id for e in entities] == [f"{gateway_id}-12-3"]
+            devices = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+            assert [d.identifiers for d in devices] == [{(DOMAIN, f"{gateway_id}-12")}]
+        assert len(hass.states.async_entity_ids("switch")) == 2
