@@ -1,4 +1,142 @@
 # serializer version: 1
+# name: test_network_tou_slot_sensors[sensor.main_street_1_1000_brussels_network_injection_slot-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'peak',
+        'offpeak',
+        'superoffpeak',
+        'exclusive_night',
+        'day',
+        'total_hours',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.main_street_1_1000_brussels_network_injection_slot',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Network injection slot',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Network injection slot',
+    'platform': 'engie_be',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'network_injection_slot',
+    'unique_id': '000000000001_541448820000000002_ID1_network_injection',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_network_tou_slot_sensors[sensor.main_street_1_1000_brussels_network_injection_slot-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Network injection slot',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'peak',
+        'offpeak',
+        'superoffpeak',
+        'exclusive_night',
+        'day',
+        'total_hours',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.main_street_1_1000_brussels_network_injection_slot',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'offpeak',
+  })
+# ---
+# name: test_network_tou_slot_sensors[sensor.main_street_1_1000_brussels_network_offtake_slot-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'peak',
+        'offpeak',
+        'superoffpeak',
+        'exclusive_night',
+        'day',
+        'total_hours',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('engie_be', '000000000001')]>,
+    'disabled_by': None,
+    'domain': 'sensor',
+    'entity_category': None,
+    'entity_id': 'sensor.main_street_1_1000_brussels_network_offtake_slot',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Network offtake slot',
+    'options': dict({
+    }),
+    'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
+    'original_icon': None,
+    'original_name': 'Network offtake slot',
+    'platform': 'engie_be',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'network_offtake_slot',
+    'unique_id': '000000000001_541448820000000002_ID1_network_offtake',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_network_tou_slot_sensors[sensor.main_street_1_1000_brussels_network_offtake_slot-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Network offtake slot',
+      <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'peak',
+        'offpeak',
+        'superoffpeak',
+        'exclusive_night',
+        'day',
+        'total_hours',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'sensor.main_street_1_1000_brussels_network_offtake_slot',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'offpeak',
+  })
+# ---
 # name: test_sensors[Main street 1, 1000 Brussels-device]
   DeviceRegistryEntrySnapshot({
     'area_id': None,

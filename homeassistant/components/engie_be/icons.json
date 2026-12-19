@@ -309,6 +309,18 @@
       "gas_price_offtake_with_ean": {
         "default": "mdi:meter-gas"
       },
+      "network_injection_slot": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "network_injection_slot_with_ean": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "network_offtake_slot": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "network_offtake_slot_with_ean": {
+        "default": "mdi:transmission-tower-export"
+      },
       "supplier_injection_slot": {
         "default": "mdi:transmission-tower-import"
       },

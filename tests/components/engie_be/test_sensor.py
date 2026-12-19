@@ -18,9 +18,7 @@ from aioengiebelgium import (
     PricesResponse,
     ServicePoint,
     TouDirectionSchedule,
-    TouGridMeterSchedule,
     TouSchedule,
-    TouScheduleItem,
     TouSchedulesResponse,
     TouSlot,
     bare_ean,
@@ -61,10 +59,14 @@ from .conftest import (
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
     GAS_CONVERSION_COEFFICIENT,
     INJECTION_SLOT_UNIQUE_ID,
+    NETWORK_INJECTION_SLOT_UNIQUE_ID,
+    NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+    SECOND_ELECTRICITY_EAN,
+    SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
     advance_time,
     build_bi_horaire_tou_schedule,
     build_contracts,
@@ -76,6 +78,7 @@ from .conftest import (
     build_single_rate_tou_schedule,
     build_tou_direction_schedule,
     build_tou_schedules,
+    build_two_source_tou_schedules,
     get_entity_id,
     get_state,
     price_sensors,
@@ -165,9 +168,6 @@ async def test_excl_vat_disabled_by_default(
         for entry in excl_vat_entries
     )
     assert all(entry.disabled_by is None for entry in incl_vat_entries)
-
-
-SECOND_ELECTRICITY_EAN = "541448820000000003_ID1"
 
 
 def _single_period_prices(
@@ -1839,29 +1839,19 @@ async def test_tou_slot_sensors_after_tariff_retry(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_no_tou_slot_sensors_without_supplier_schedule(
+async def test_network_slot_sensor_without_supplier_schedule(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a meter with only a network schedule gets no supplier slot sensors."""
+    """Test a meter with only a network schedule gets a network slot sensor and no supplier one."""
     mock_engie_client.return_value.async_get_tou_schedules.return_value = (
-        TouSchedulesResponse(
-            items=(
-                TouScheduleItem(
-                    ean_with_suffix=OFFTAKE_INJECTION_EAN,
-                    grid_meter_schedules=(
-                        TouGridMeterSchedule(
-                            grid_meter_number="meter-1",
-                            dgo_tgo=TouSchedule(
-                                active_configuration_id="dgo-config-1",
-                                offtake=build_bi_horaire_tou_schedule(),
-                            ),
-                        ),
-                    ),
-                ),
-            )
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
         )
     )
     await setup_entry(hass, mock_config_entry)
@@ -1871,6 +1861,12 @@ async def test_no_tou_slot_sensors_without_supplier_schedule(
             Platform.SENSOR, DOMAIN, OFFTAKE_SLOT_UNIQUE_ID
         )
         is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is not None
     )
 
 
@@ -1895,3 +1891,660 @@ async def test_tou_slot_sensors_independent_of_prices(
 
     state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
     assert state.state == "offpeak"
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_tou_slot_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test a fixed-tariff household gets network offtake and injection slot sensors."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+                injection=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    for unique_id in (
+        NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
+        NETWORK_INJECTION_SLOT_UNIQUE_ID,
+    ):
+        entity_id = get_entity_id(entity_registry, Platform.SENSOR, unique_id)
+        assert entity_registry.async_get(entity_id) == snapshot(
+            name=f"{entity_id}-entry"
+        )
+        assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_network_slot_sensor_for_flat_schedule(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a flat network schedule (single code) gets no network slot sensor."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_single_rate_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_INJECTION_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        pytest.param(
+            datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "peak",
+            id="weekday-afternoon",
+        ),
+        pytest.param(
+            datetime(2026, 10, 6, 2, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="after-midnight",
+        ),
+        pytest.param(
+            datetime(2026, 10, 3, 14, 0, tzinfo=BRUSSELS_TIME_ZONE),
+            "offpeak",
+            id="weekend",
+        ),
+    ],
+)
+async def test_network_tou_slot_state_at_frozen_time(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    moment: datetime,
+    expected: str,
+) -> None:
+    """Test the network slot state at a frozen time, including a slot that crosses midnight."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    freezer.move_to(moment)
+    await setup_entry(hass, mock_config_entry)
+
+    entity_id = get_entity_id(
+        entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert hass.states.get(entity_id).state == expected
+
+
+async def test_network_tou_slot_boundary_wakes_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the network slot state changes at the slot boundaries, without a refetch."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    freezer.move_to(datetime(2026, 10, 5, 21, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    await setup_entry(hass, mock_config_entry)
+    client = mock_engie_client.return_value
+    entity_id = get_entity_id(
+        entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert hass.states.get(entity_id).state == "peak"
+    fetch_count = client.async_get_tou_schedules.call_count
+
+    freezer.move_to(datetime(2026, 10, 5, 22, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == "offpeak"
+    assert client.async_get_tou_schedules.call_count == fetch_count
+
+
+async def test_network_tou_unknown_slot_code_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unrecognized network slot code reports unknown and logs one warning."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(peak_code="weekend"),
+            ),
+        )
+    )
+    freezer.move_to(datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == STATE_UNKNOWN
+    assert caplog.text.count("Unknown time-of-use slot code: weekend") == 1
+
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert caplog.text.count("Unknown time-of-use slot code: weekend") == 1
+
+
+async def test_network_tou_fetch_failure_makes_slot_sensors_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failing ToU fetch takes the network slot sensors unavailable."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+    entity_id = get_entity_id(
+        entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+
+    mock_engie_client.return_value.async_get_tou_schedules.side_effect = (
+        EngieBeCommunicationError("boom")
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_tou_meter_dropped_from_schedules_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the network slot sensor reports unknown once its meter leaves the schedules, then recovers when it returns."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(items=())
+    )
+
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == STATE_UNKNOWN
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == "offpeak"
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_tou_duplicate_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test network slot sensors get a distinct last-4 EAN suffix when two meters have a network schedule."""
+    eans = (OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN)
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            *eans, network_offtake=build_bi_horaire_tou_schedule()
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    for ean in eans:
+        state = get_state(
+            hass,
+            entity_registry,
+            Platform.SENSOR,
+            f"{BAN}_{ean}_network_offtake",
+        )
+        assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_supplier_and_network_suffixes_tracked_independently(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test one supplier EAN plus one network EAN on different meters gains no suffixes."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=(
+                *build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN).items,
+                *build_two_source_tou_schedules(
+                    SECOND_ELECTRICITY_EAN,
+                    network_offtake=build_bi_horaire_tou_schedule(),
+                ).items,
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    supplier_state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert supplier_state.name.endswith("Supplier offtake slot")
+
+    network_state = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
+    )
+    assert network_state.name.endswith("Network offtake slot")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_second_network_meter_reloads_with_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a second network meter appearing later renames the first network sensor with its EAN suffix."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    network_state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert network_state.name.endswith("Network offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            SECOND_ELECTRICITY_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    first_state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    second_state = get_state(
+        hass,
+        entity_registry,
+        Platform.SENSOR,
+        SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
+    )
+    assert first_state.name.endswith(f"({bare_ean(OFFTAKE_INJECTION_EAN)[-4:]})")
+    assert second_state.name.endswith(f"({bare_ean(SECOND_ELECTRICITY_EAN)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_slot_meter_seen_alone_then_together_renames_with_ean_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test network meters seen alone in turn then together get suffixed names."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            SECOND_ELECTRICITY_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+    for unique_id in (
+        NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
+        SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID,
+    ):
+        state = get_state(hass, entity_registry, Platform.SENSOR, unique_id)
+        assert state.name.endswith("Network offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            SECOND_ELECTRICITY_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as mock_reload:
+        await advance_time(hass, freezer, TOU_SCAN_INTERVAL)
+
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for unique_id, ean in (
+        (NETWORK_OFFTAKE_SLOT_UNIQUE_ID, OFFTAKE_INJECTION_EAN),
+        (SECOND_NETWORK_OFFTAKE_SLOT_UNIQUE_ID, SECOND_ELECTRICITY_EAN),
+    ):
+        state = get_state(hass, entity_registry, Platform.SENSOR, unique_id)
+        assert state.name.endswith(f"({bare_ean(ean)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_two_to_one_meter_suffix_retained_until_restart(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test going from two network meters to one keeps the EAN suffix until restart."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            SECOND_ELECTRICITY_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    first_state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert first_state.name.endswith(f"({bare_ean(OFFTAKE_INJECTION_EAN)[-4:]})")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            OFFTAKE_INJECTION_EAN,
+            network_offtake=build_bi_horaire_tou_schedule(),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.name.endswith(f"({bare_ean(OFFTAKE_INJECTION_EAN)[-4:]})")
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_no_network_slot_sensor_for_flat_injection_schedule(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a flat network injection schedule gets no network injection slot sensor."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                injection=build_single_rate_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_INJECTION_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+        )
+        is None
+    )
+
+
+async def test_network_tou_slot_gap_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the network slot sensor reports unknown when no slot covers the current time."""
+    freezer.move_to(datetime(2026, 10, 5, 22, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_tou_direction_schedule(
+                    weekday=(
+                        TouSlot(start_time="07:00", end_time="22:00", slot_code="peak"),
+                        TouSlot(
+                            start_time="23:00", end_time="07:00", slot_code="offpeak"
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_tou_direction_removed_and_recovered(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the network slot sensor reports unknown when its direction is removed, then recovers."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+                injection=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == "offpeak"
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                injection=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == STATE_UNKNOWN
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+                injection=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, NETWORK_OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert state.state == "offpeak"
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_tou_repeated_refreshes_add_no_duplicates(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test repeated ToU refreshes do not create duplicate network slot sensors."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_two_source_tou_schedules(
+            network=TouSchedule(
+                active_configuration_id="dgo-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+                injection=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    entries_before = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    network_entries_before = [e for e in entries_before if "_network_" in e.unique_id]
+    assert len(network_entries_before) == 2
+
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    entries_after = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    network_entries_after = [e for e in entries_after if "_network_" in e.unique_id]
+    assert len(network_entries_after) == 2
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_network_reload_does_not_rename_supplier_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a network-triggered reload does not rename existing supplier slot sensors."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=(
+                *build_offtake_tou_schedules(OFFTAKE_INJECTION_EAN).items,
+                *build_two_source_tou_schedules(
+                    SECOND_ELECTRICITY_EAN,
+                    network_offtake=build_bi_horaire_tou_schedule(),
+                ).items,
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    supplier_state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert supplier_state.name.endswith("Supplier offtake slot")
+
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        TouSchedulesResponse(
+            items=(
+                *build_two_source_tou_schedules(
+                    OFFTAKE_INJECTION_EAN,
+                    supplier_offtake=build_bi_horaire_tou_schedule(),
+                    network_offtake=build_bi_horaire_tou_schedule(),
+                ).items,
+                *build_two_source_tou_schedules(
+                    SECOND_ELECTRICITY_EAN,
+                    network_offtake=build_bi_horaire_tou_schedule(),
+                ).items,
+            )
+        )
+    )
+    await advance_time(hass, freezer, TOU_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    supplier_state = get_state(
+        hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID
+    )
+    assert supplier_state.name.endswith("Supplier offtake slot")
+    assert supplier_state.state == "offpeak"
