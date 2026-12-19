@@ -121,7 +121,6 @@ class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
                 ) from err
             if err.status_code == HTTPStatus.UNAUTHORIZED:
                 await self._async_check_session_token()
-                raise UpdateFailed from err
             raise UpdateFailed(retry_after=900) from err
         # Forget consoles that are no longer on the account.
         self._unavailable_devices &= set(self.api.devices)
@@ -136,6 +135,11 @@ class NintendoUpdateCoordinator(DataUpdateCoordinator[None]):
                 _LOGGER.debug("Session token invalid, will renew on next update")
                 raise UpdateFailed from err
             except (HttpException, ClientError, TimeoutError) as err:
+                if (
+                    isinstance(err, HttpException)
+                    and err.status_code == HTTPStatus.UNAUTHORIZED
+                ):
+                    await self._async_check_session_token()
                 self._unavailable_devices.add(device.device_id)
                 if not was_unavailable:
                     _LOGGER.info(
