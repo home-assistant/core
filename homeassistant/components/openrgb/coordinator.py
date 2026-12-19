@@ -35,6 +35,7 @@ class StoredSlot(TypedDict):
     location: str
     name: str | None
     name_from_registry: NotRequired[bool]
+    device_id: NotRequired[int]
 
 
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
@@ -68,6 +69,45 @@ def _names_match(slot: StoredSlot, device_name: str) -> bool:
         return False
     prefix = f"{device_name} "
     return saved_name.startswith(prefix) and saved_name.removeprefix(prefix).isdigit()
+
+
+def _conflicting_migration_items(
+    slot: StoredSlot, items: list[tuple[str, Device]]
+) -> set[int]:
+    """Return live items that conflict with an exact migrated name at its old path."""
+    saved_name = slot["name"]
+    if not slot.get("name_from_registry") or saved_name is None:
+        return set()
+
+    exact_items = {
+        item_idx
+        for item_idx, (_, device) in enumerate(items)
+        if device.name == saved_name
+    }
+    suffix_items = {
+        item_idx
+        for item_idx, (raw_location, device) in enumerate(items)
+        if raw_location == slot["location"]
+        and device.name != saved_name
+        and _names_match(slot, device.name)
+    }
+    return exact_items | suffix_items if exact_items and suffix_items else set()
+
+
+def _slot_match_priority(
+    slot: StoredSlot, raw_location: str, device: Device
+) -> int | None:
+    """Return the matching priority for a device and stored slot."""
+    exact_name = slot["name"] is not None and slot["name"] == device.name
+    if slot.get("device_id") == device.id and exact_name:
+        return -1
+    if raw_location == slot["location"] and (slot["name"] is None or exact_name):
+        return 0
+    if exact_name:
+        return 1
+    if slot["name"] is not None and _names_match(slot, device.name):
+        return 2 if raw_location == slot["location"] else 3
+    return None
 
 
 def stable_location(location: str, index: int = 0) -> str:
@@ -128,6 +168,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.client_lock = asyncio.Lock()
         self._slot_store = create_slot_store(hass, self.entry_id)
         self._location_slots: dict[str, dict[int, StoredSlot]] = {}
+        self._conflicted_slots: set[tuple[str, int]] = set()
         self._slots_dirty = False
 
         config_entry.async_on_unload(self.async_client_disconnect)
@@ -180,23 +221,28 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 group_key: slots.copy()
                 for group_key, slots in self._location_slots.items()
             }
+            was_dirty = self._slots_dirty
             device_map = self._build_device_map(self.client.devices)
             if self._slots_dirty:
                 try:
-                    await self._slot_store.async_save(
-                        {
-                            group_key: {
-                                str(slot_idx): slot for slot_idx, slot in slots.items()
-                            }
-                            for group_key, slots in self._location_slots.items()
-                        }
-                    )
+                    await self._slot_store.async_save(self._serialize_location_slots())
                 except (OSError, WriteError) as err:
                     _LOGGER.warning(
                         "Failed to persist OpenRGB slot assignments: %s", err
                     )
+                    pending_updates = {
+                        group_key: {
+                            slot_idx: slot
+                            for slot_idx, slot in slots.items()
+                            if slot_idx in persisted_slots.get(group_key, {})
+                            and slot != persisted_slots[group_key][slot_idx]
+                        }
+                        for group_key, slots in self._location_slots.items()
+                    }
                     self._location_slots = persisted_slots
-                    self._slots_dirty = False
+                    for group_key, updates in pending_updates.items():
+                        self._location_slots.setdefault(group_key, {}).update(updates)
+                    self._slots_dirty = was_dirty or any(pending_updates.values())
                     device_map = self._build_device_map(
                         self.client.devices, persist_changes=False
                     )
@@ -204,6 +250,50 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     self._slots_dirty = False
 
             return device_map
+
+    def _serialize_location_slots(self) -> SlotStorageData:
+        """Return slot assignments in the format expected by the store."""
+        return {
+            group_key: {str(slot_idx): slot for slot_idx, slot in slots.items()}
+            for group_key, slots in self._location_slots.items()
+        }
+
+    async def async_remove_conflicted_slot(self, device_key: str) -> bool | None:
+        """Remove a conflicted migrated slot if its registry device is deleted."""
+        async with self.client_lock:
+            for group_key, slot_index in self._conflicted_slots:
+                slot = self._location_slots[group_key][slot_index]
+                group_parts = group_key.split(UID_SEPARATOR)
+                expected_key = UID_SEPARATOR.join(
+                    (
+                        self.entry_id,
+                        *group_parts[:4],
+                        stable_location(slot["location"], index=slot_index),
+                    )
+                )
+                if expected_key != device_key:
+                    continue
+
+                slots = self._location_slots[group_key]
+                slots.pop(slot_index)
+                if not slots:
+                    self._location_slots.pop(group_key)
+                try:
+                    await self._slot_store.async_save(self._serialize_location_slots())
+                except (OSError, WriteError) as err:
+                    self._location_slots.setdefault(group_key, {})[slot_index] = slot
+                    _LOGGER.warning(
+                        "Failed to remove conflicted OpenRGB slot %s: %s",
+                        device_key,
+                        err,
+                    )
+                    return False
+
+                self._slots_dirty = False
+                self._conflicted_slots.discard((group_key, slot_index))
+                return True
+
+        return None
 
     def _client_update(self) -> None:
         try:
@@ -229,6 +319,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         never take over each other's slot when their paths change.
         """
         grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
+        previous_conflicted_slots = self._conflicted_slots
+        all_conflicted_slots: set[tuple[str, int]] = set()
+        matched_slots: set[tuple[str, int]] = set()
         device_map: dict[str, Device] = {}
 
         for device in devices:
@@ -268,26 +361,12 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             conflicting_items: set[int] = set()
 
             for slot_index, slot in slots.items():
-                saved_name = slot["name"]
-                if not slot.get("name_from_registry") or saved_name is None:
-                    continue
-                exact_items = {
-                    item_idx
-                    for item_idx, (_, device) in enumerate(items)
-                    if device.name == saved_name
-                }
-                suffix_items = {
-                    item_idx
-                    for item_idx, (raw_location, device) in enumerate(items)
-                    if raw_location == slot["location"]
-                    and device.name != saved_name
-                    and _names_match(slot, device.name)
-                }
-                if exact_items and suffix_items:
+                if conflict_items := _conflicting_migration_items(slot, items):
                     conflicted_slots.add(slot_index)
-                    conflicting_items.update(exact_items | suffix_items)
+                    all_conflicted_slots.add((group_key, slot_index))
+                    conflicting_items.update(conflict_items)
 
-            slot_matches: list[tuple[int, int, int]] = []
+            slot_matches: list[tuple[int, int, int, int]] = []
             for slot_index, slot in sorted(slots.items()):
                 if slot_index in conflicted_slots:
                     continue
@@ -295,38 +374,48 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     exact_name = (
                         slot["name"] is not None and slot["name"] == device.name
                     )
-                    if raw_location == slot["location"] and (
-                        slot["name"] is None or exact_name
-                    ):
-                        slot_matches.append((0, slot_index, item_idx))
-                    elif exact_name:
-                        slot_matches.append((1, slot_index, item_idx))
-                    elif (
-                        slot["name"] is not None
-                        and _names_match(slot, device.name)
+                    if (
+                        priority := _slot_match_priority(slot, raw_location, device)
+                    ) is None:
+                        continue
+
+                    selection_order = (
+                        -item_idx
+                        if slot.get("name_from_registry")
                         and raw_location == slot["location"]
-                    ):
-                        slot_matches.append((2, slot_index, item_idx))
-                    elif slot["name"] is not None and _names_match(slot, device.name):
-                        slot_matches.append((3, slot_index, item_idx))
+                        and exact_name
+                        else item_idx
+                    )
+                    slot_matches.append(
+                        (priority, slot_index, selection_order, item_idx)
+                    )
 
             # Exact names across the group take precedence over migration suffixes.
-            for _, slot_index, item_idx in sorted(slot_matches):
+            for _, slot_index, _, item_idx in sorted(slot_matches):
                 if slot_index in active_slots or item_idx in matched_items:
                     continue
                 raw_location, device = items[item_idx]
                 slot = slots[slot_index]
                 matched_items.add(item_idx)
                 active_slots.add(slot_index)
-                if persist_changes and (
+                matched_slots.add((group_key, slot_index))
+                duplicate_migration_match = (
                     slot.get("name_from_registry")
-                    or slot["name"] != device.name
-                    or slot["location"] != raw_location
-                ):
-                    slots[slot_index] = {
-                        "location": raw_location,
-                        "name": device.name,
-                    }
+                    and sum(
+                        candidate_location == raw_location
+                        and candidate.name == device.name
+                        for candidate_location, candidate in items
+                    )
+                    > 1
+                )
+                updated_slot: StoredSlot = {
+                    "location": raw_location,
+                    "name": device.name,
+                }
+                if duplicate_migration_match or slot.get("device_id") is not None:
+                    updated_slot["device_id"] = device.id
+                if persist_changes and updated_slot != slot:
+                    slots[slot_index] = updated_slot
                     self._slots_dirty = True
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
@@ -348,6 +437,14 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 active_slots.add(slot_index)
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
+        self._conflicted_slots = all_conflicted_slots | {
+            (group_key, slot_index)
+            for group_key, slot_index in previous_conflicted_slots
+            if (group_key, slot_index) not in matched_slots
+            and group_key in self._location_slots
+            and slot_index in self._location_slots[group_key]
+            and self._location_slots[group_key][slot_index].get("name_from_registry")
+        }
         return device_map
 
     def _get_device_key(self, device: Device, index: int = 0) -> str:

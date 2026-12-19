@@ -1058,9 +1058,9 @@ async def test_device_key_refreshes_path_before_peer_reuses_old_path(
     mock_config_entry: MockConfigEntry,
     mock_openrgb_client: MagicMock,
     mock_openrgb_device: MagicMock,
-    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a disconnected peer cannot claim a path persisted for its peer."""
+    """Test a peer cannot claim a persisted path after a failed write."""
     first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
     first.id = 0
     second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
@@ -1071,24 +1071,73 @@ async def test_device_key_refreshes_path_before_peer_reuses_old_path(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    first.metadata.location = "HID: /dev/hidraw31"
-    mock_openrgb_client.devices = [first]
-    freezer.tick(SCAN_INTERVAL * 3)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
+    key_0 = _key(mock_config_entry, "none", "hid_0")
+    key_1 = _key(mock_config_entry, "none", "hid_1")
+    entity_0 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    entity_1 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_1)
+    assert entity_0 is not None
+    assert entity_1 is not None
+
+    storage_key = f"{DOMAIN}.{mock_config_entry.entry_id}"
+    original_async_save = Store.async_save
+    fail_next_save = False
+
+    async def _flaky_save(self: Store[Any], *args: Any, **kwargs: Any) -> None:
+        nonlocal fail_next_save
+        if self.key == storage_key and fail_next_save:
+            fail_next_save = False
+            raise WriteError("disk full")
+        await original_async_save(self, *args, **kwargs)
+
+    with patch.object(Store, "async_save", autospec=True, side_effect=_flaky_save):
+        fail_next_save = True
+        first.metadata.location = "HID: /dev/hidraw31"
+        mock_openrgb_client.devices = [first]
+        await mock_config_entry.runtime_data.async_refresh()
+
+        second.metadata.location = "HID: /dev/hidraw14"
+        mock_openrgb_client.devices = [first, second]
+        await mock_config_entry.runtime_data.async_refresh()
+
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_ON
+    assert state_1 and state_1.state == STATE_ON
+
+    first.set_color.reset_mock()
+    second.set_color.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_0,
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
+        },
+        blocking=True,
+    )
+    assert first.set_color.called
+    assert not second.set_color.called
+
+    first.set_color.reset_mock()
+    second.set_color.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity_1,
+            LightServiceArgument.RGB_COLOR: (0, 255, 0),
+        },
+        blocking=True,
+    )
+    assert second.set_color.called
+    assert not first.set_color.called
 
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
-
-    second.metadata.location = "HID: /dev/hidraw14"
-    mock_openrgb_client.devices = [first, second]
-    freezer.tick(SCAN_INTERVAL * 3)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    data = mock_config_entry.runtime_data.data
-    assert data[_key(mock_config_entry, "none", "hid_0")] is first
-    assert data[_key(mock_config_entry, "none", "hid_1")] is second
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_ON
+    assert state_1 and state_1.state == STATE_ON
 
 
 async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
@@ -1633,11 +1682,20 @@ async def test_migrated_suffix_conflict_stays_unavailable_until_unambiguous(
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    migrated_key = _key(mock_config_entry, "none", "hid_0")
-    assert migrated_key not in mock_config_entry.runtime_data.data
     assert hass.states.get(entity.entity_id) is None
 
-    mock_openrgb_client.devices = [model]
+    mock_openrgb_client.devices = []
+    await mock_config_entry.runtime_data.async_refresh()
+
+    migrated_key = _key(mock_config_entry, "none", "hid_0")
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, migrated_key), mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+    assert await async_remove_config_entry_device(hass, mock_config_entry, device_entry)
+    device_registry.async_remove_device(device_entry.id)
+
+    mock_openrgb_client.devices = [model, model_2]
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1654,6 +1712,63 @@ async def test_migrated_suffix_conflict_stays_unavailable_until_unambiguous(
     )
     assert model.set_color.called
     assert not model_2.set_color.called
+
+
+async def test_migrated_duplicate_path_keeps_v2_selected_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a migrated duplicate key keeps the device previously selected by v2."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    first.name = "Model"
+    last = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    last.id = 1
+    last.name = "Model"
+    mock_openrgb_client.devices = [first, last]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_key = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_key, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_key)},
+        name="Model",
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def _assert_entity_targets_last_device() -> None:
+        first.set_color.reset_mock()
+        last.set_color.reset_mock()
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            LightService.TURN_ON,
+            {
+                TargetKey.ENTITY_ID: entity.entity_id,
+                LightServiceArgument.RGB_COLOR: (255, 0, 0),
+            },
+            blocking=True,
+        )
+        assert last.set_color.called
+        assert not first.set_color.called
+
+    await _assert_entity_targets_last_device()
+
+    mock_openrgb_client.devices = [last, first]
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await _assert_entity_targets_last_device()
 
 
 async def test_serialized_device_keeps_key_when_name_changes(

@@ -312,5 +312,11 @@ async def async_remove_config_entry_device(
         if identifier in coordinator.data:
             return False
 
+        if (
+            removed := await coordinator.async_remove_conflicted_slot(identifier)
+        ) is not None:
+            if not removed:
+                return False
+
     # Device is not connected or is not an OpenRGB device, allow removal
     return True
