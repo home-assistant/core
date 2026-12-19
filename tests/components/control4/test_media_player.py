@@ -21,7 +21,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
-from . import setup_integration
+from . import mock_director_variables, setup_integration
 
 
 @pytest.fixture
@@ -284,3 +284,44 @@ async def test_media_player_turn_off(
 
     mock_c4_room.set_room_off.assert_awaited_once()
     mock_c4_room.set_video_and_audio_source.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_c4_account")
+@pytest.mark.parametrize(
+    ("current_volume", "volume_level"),
+    [
+        pytest.param("35", 0.35, id="numeric_string"),
+        pytest.param("", None, id="empty_string"),
+        pytest.param("Unknown", None, id="text"),
+        pytest.param(None, None, id="none"),
+    ],
+)
+async def test_media_player_non_numeric_volume(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_c4_director: MagicMock,
+    current_volume: str | None,
+    volume_level: float | None,
+) -> None:
+    """Test a room reporting a non-numeric volume still loads."""
+    mock_director_variables(
+        mock_c4_director,
+        {
+            1: {
+                "POWER_STATE": True,
+                "CURRENT_VOLUME": current_volume,
+                "IS_MUTED": False,
+                "CURRENT_VIDEO_DEVICE": 100,
+                "CURRENT MEDIA INFO": {},
+                "PLAYING": False,
+                "PAUSED": False,
+                "STOPPED": False,
+            }
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get("media_player.living_room")
+    assert state is not None
+    assert state.state == MediaPlayerState.ON
+    assert state.attributes.get("volume_level") == volume_level
