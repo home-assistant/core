@@ -289,7 +289,11 @@ class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
         self._cancel_refresh = None
         try:
             await self.executor.async_execute_commands(
-                [Command(name=refresh) for refresh in self.entity_description.refresh]
+                [
+                    Command(name=refresh)
+                    for refresh in self.entity_description.refresh
+                    if self.device.supports_command(refresh)
+                ]
             )
         except HomeAssistantError as err:
             LOGGER.debug("Refresh for %s failed: %s", self.entity_id, err)

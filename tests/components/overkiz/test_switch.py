@@ -289,6 +289,51 @@ async def test_zone_switch_refreshes_states_later(
     )
 
 
+async def test_zone_switch_refreshes_supported_states_only(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a refresh command the device does not have is left out."""
+
+    def remove_cooling_profile_refresh(setup: Setup) -> None:
+        for device in setup.devices:
+            device.definition.commands = CommandDefinitions(
+                [
+                    command
+                    for command in device.definition.commands.values()
+                    if command.command_name
+                    != OverkizCommand.REFRESH_PASS_APC_COOLING_PROFILE
+                ]
+            )
+
+    await setup_overkiz_integration(
+        fixture=ZONE_HEATING.fixture, mutate=remove_cooling_profile_refresh
+    )
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ZONE_HEATING.entity_id},
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_HEATING.device_url,
+        commands=[
+            ("refreshTargetTemperature", None),
+            ("refreshPassAPCHeatingProfile", None),
+        ],
+    )
+
+
 async def test_zone_switch_refresh_cancelled_on_unload(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
