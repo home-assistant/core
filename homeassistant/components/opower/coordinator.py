@@ -74,8 +74,8 @@ class _StatisticSeries:
     last_start: float | None
     # Cost on a day/hour account: stored bill rows may precede interval rows
     after_bills: bool = False
-    # Intermediate realtime backfill/revision: anchor strictly before start so
-    # the first incoming row can be inserted or replaced.
+    # Intermediate realtime backfill/revision: derive the pre-row total from
+    # the first resumed row so the first incoming row can be inserted/replaced.
     replace_first: bool = False
 
 
@@ -136,27 +136,18 @@ def _has_interval_costs(rows: list[Any]) -> bool | None:
     return None if rows[0].get("sum") else False
 
 
-def _resume_records(
-    records: list[Any],
-    start: float,
-    after_bills: bool,
-    replace_first: bool = False,
-) -> list[Any]:
+def _resume_records(records: list[Any], start: float, after_bills: bool) -> list[Any]:
     """Return the stored rows (oldest first) a statistic resumes from.
 
-    Rows before start are only there to tell bills apart (or, with
-    replace_first, to anchor strictly before start so the first incoming row
-    can be inserted or replaced). With after_bills, interval cost rows that
-    follow a bill don't replace it, so they resume after the last bill. A bill
-    has no row within BILL_SPACING before or after it; a longer gap after an
-    interval row is just missing interval costs.
+    Rows before start are only there to tell bills apart. With after_bills,
+    interval cost rows that follow a bill don't replace it, so they resume after
+    the last bill. A bill has no row within BILL_SPACING before or after it; a
+    longer gap after an interval row is just missing interval costs.
     """
     first = next(
         (index for index, record in enumerate(records) if record["start"] >= start),
         len(records),
     )
-    if replace_first:
-        return records[first - 1 :] if first > 0 else []
     if not after_bills:
         return records[first:]
     for index in range(len(records) - 1, first, -1):
@@ -181,22 +172,6 @@ def _overlaps_intervals(
 ) -> bool:
     """Whether [start_ts, end_ts) overlaps any interval in intervals."""
     return any(c_start < end_ts and start_ts < c_end for c_start, c_end in intervals)
-
-
-def _filter_unverified(
-    realtime_reads: list[CostRead],
-    verified_intervals: list[tuple[float, float]],
-) -> list[CostRead]:
-    """Return realtime reads not overlapping any verified interval."""
-    return [
-        read
-        for read in realtime_reads
-        if not _overlaps_intervals(
-            read.start_time.timestamp(),
-            read.end_time.timestamp(),
-            verified_intervals,
-        )
-    ]
 
 
 def _aggregate_realtime_usage_reads(
@@ -347,38 +322,49 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             )
 
         now = dt_util.utcnow()
-        is_full_update = (
-            not has_realtime_accounts
-            or self._last_full_update is None
-            or self.data is None
-            or now - self._last_full_update >= FULL_UPDATE_INTERVAL
+        if (
+            has_realtime_accounts
+            and self._last_full_update is not None
+            and self.data is not None
+            and now - self._last_full_update < FULL_UPDATE_INTERVAL
+        ):
+            (
+                last_changed_per_account,
+                updated_accounts,
+            ) = await self._insert_realtime_statistics(accounts)
+            updated_at = dt_util.utcnow()
+            result: dict[str, OpowerData] = {}
+            for account in accounts:
+                account_id = account.utility_account_id
+                prev = self.data.get(account_id)
+                result[account_id] = OpowerData(
+                    account=account,
+                    forecast=prev.forecast if prev else None,
+                    last_changed=last_changed_per_account.get(account_id),
+                    last_updated=(
+                        updated_at
+                        if account_id in updated_accounts or prev is None
+                        else prev.last_updated
+                    ),
+                )
+            return result
+
+        try:
+            forecasts_list = await self.api.async_get_forecast()
+        except ApiException as err:
+            _LOGGER.error("Error getting forecasts: %s", err)
+            raise
+
+        forecasts = {f.account.utility_account_id: f for f in forecasts_list}
+        _LOGGER.debug("Updating sensor data with: %s", forecasts)
+
+        # Because Opower provides historical usage/cost with a delay of a couple of days
+        # we need to insert data into statistics.
+        last_changed_per_account, full_complete = await self._insert_statistics(
+            accounts
         )
-
-        if is_full_update:
-            try:
-                forecasts_list = await self.api.async_get_forecast()
-            except ApiException as err:
-                _LOGGER.error("Error getting forecasts: %s", err)
-                raise
-
-            forecasts: dict[str, Forecast | None] = {
-                f.account.utility_account_id: f for f in forecasts_list
-            }
-            _LOGGER.debug("Updating sensor data with: %s", forecasts)
-
-            # Because Opower provides historical usage/cost with a delay of a
-            # couple of days we need to insert data into statistics.
-            last_changed_per_account, full_complete = await self._insert_statistics(
-                accounts
-            )
-            if full_complete:
-                self._last_full_update = now
-        else:
-            forecasts = {
-                account_id: data.forecast for account_id, data in self.data.items()
-            }
-            last_changed_per_account = await self._insert_realtime_statistics(accounts)
-
+        if full_complete:
+            self._last_full_update = now
         return {
             account.utility_account_id: OpowerData(
                 account=account,
@@ -585,8 +571,9 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     (read.start_time.timestamp(), read.end_time.timestamp())
                     for read in cost_reads
                 ]
-                realtime_extra = await self._async_get_realtime_extra(
-                    account, verified_intervals
+                realtime_extra = (
+                    await self._async_get_realtime_extra(account, verified_intervals)
+                    or []
                 )
                 if realtime_extra:
                     # Merge unpriced realtime reads into cost_reads only (not
@@ -611,8 +598,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             )
             if not cost_reads and not bill_costs:
                 _LOGGER.debug("No recent usage/cost data. Skipping update")
-                if last_consumption_start is None:
-                    full_complete = False
                 continue
 
             # Usage for every read; cost only for the reads the utility has priced.
@@ -720,8 +705,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                         account.utility_account_id, consumption_written
                     ),
                 )
-            elif last_consumption_start is None:
-                full_complete = False
 
         return last_changed_per_account, full_complete
 
@@ -747,43 +730,52 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 if not _overlaps_intervals(ts, ts + 3600, verified_intervals)
             }
 
-    async def _async_get_realtime_reads(self, account: Account) -> list[CostRead]:
-        """Fetch and aggregate complete hourly realtime usage reads."""
-        realtime_usage_reads = await self.api.async_get_realtime_usage_reads(account)
+    async def _async_get_realtime_extra(
+        self,
+        account: Account,
+        verified_intervals: list[tuple[float, float]],
+    ) -> list[CostRead] | None:
+        """Fetch complete hourly realtime reads not overlapping verified_intervals.
+
+        Returns None on transient API/connection errors.
+        """
+        try:
+            realtime_usage_reads = await self.api.async_get_realtime_usage_reads(
+                account
+            )
+        except (ApiException, CannotConnect) as err:
+            _LOGGER.debug(
+                "Error getting realtime usage reads for %s; skipping: %s",
+                account.utility_account_id,
+                err,
+            )
+            return None
         realtime_reads = _aggregate_realtime_usage_reads(realtime_usage_reads)
         _LOGGER.debug(
             "Got %s realtime usage reads (%s complete hourly reads)",
             len(realtime_usage_reads),
             len(realtime_reads),
         )
-        return realtime_reads
-
-    async def _async_get_realtime_extra(
-        self,
-        account: Account,
-        verified_intervals: list[tuple[float, float]],
-    ) -> list[CostRead]:
-        """Fetch complete hourly realtime reads not overlapping verified_intervals."""
-        try:
-            realtime_reads = await self._async_get_realtime_reads(account)
-        except (ApiException, CannotConnect) as err:
-            _LOGGER.debug(
-                "Error getting realtime usage reads for %s; falling back to historical: %s",
-                account.utility_account_id,
-                err,
+        return [
+            read
+            for read in realtime_reads
+            if not _overlaps_intervals(
+                read.start_time.timestamp(),
+                read.end_time.timestamp(),
+                verified_intervals,
             )
-            return []
-        return _filter_unverified(realtime_reads, verified_intervals)
+        ]
 
     async def _insert_realtime_statistics(
         self, accounts: list[Account]
-    ) -> dict[str, datetime]:
+    ) -> tuple[dict[str, datetime], set[str]]:
         """Insert realtime usage statistics on intermediate hourly ticks."""
         last_changed_per_account = {
             account_id: data.last_changed
             for account_id, data in (self.data or {}).items()
             if data.last_changed is not None
         }
+        updated_accounts: set[str] = set()
         for account in accounts:
             if account.read_resolution in (ReadResolution.BILLING, ReadResolution.DAY):
                 continue
@@ -791,6 +783,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 account, *self._statistic_prefixes(account)
             )
             consumption_statistic_id = consumption_metadata["statistic_id"]
+            if not (
+                verified_intervals := self._verified_intervals.get(
+                    consumption_statistic_id
+                )
+            ):
+                continue
             return_statistic_id = return_metadata["statistic_id"]
             last_stats = await get_instance(self.hass).async_add_executor_job(
                 self._get_last_stats,
@@ -804,36 +802,12 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             if last_consumption_start is None:
                 continue
             last_return_start = last_starts[return_statistic_id]
-            last_consumption_dt = dt_util.utc_from_timestamp(last_consumption_start)
-            last_changed_per_account[account.utility_account_id] = max(
-                last_consumption_dt,
-                last_changed_per_account.get(
-                    account.utility_account_id, last_consumption_dt
-                ),
+            unverified = await self._async_get_realtime_extra(
+                account, verified_intervals
             )
-            try:
-                realtime_reads = await self._async_get_realtime_reads(account)
-            except (ApiException, CannotConnect) as err:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="realtime_usage_error",
-                    translation_placeholders={"error": str(err)},
-                ) from err
-
-            if not realtime_reads:
+            if unverified is None:
                 continue
-            latest_realtime_ts = realtime_reads[-1].start_time.timestamp()
-            if latest_realtime_ts < last_consumption_start:
-                _LOGGER.debug(
-                    "Realtime reads for %s end before its last statistic; skipping",
-                    consumption_statistic_id,
-                )
-                continue
-
-            unverified = _filter_unverified(
-                realtime_reads,
-                self._verified_intervals.get(consumption_statistic_id, []),
-            )
+            updated_accounts.add(account.utility_account_id)
             if not unverified:
                 continue
 
@@ -866,10 +840,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     replace_first=True,
                 ),
             ]
-            if (
-                last_return_start is not None
-                and latest_realtime_ts >= last_return_start
-            ):
+            if last_return_start is not None:
                 all_series.append(
                     _StatisticSeries(
                         return_metadata,
@@ -890,7 +861,7 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                     ),
                 )
 
-        return last_changed_per_account
+        return last_changed_per_account, updated_accounts
 
     async def _async_costs_only_on_bills(
         self,
@@ -1013,8 +984,6 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
                 stats_by_start[series_start].get(series.metadata["statistic_id"], []),
                 series_start.timestamp(),
                 series.after_bills,
-                series.replace_first
-                and series.rows[0][0].timestamp() <= cast(float, series.last_start),
             )
             if not records:
                 baselines.append(None)
@@ -1022,16 +991,27 @@ class OpowerCoordinator(DataUpdateCoordinator[dict[str, OpowerData]]):
             # A stored row the response has no new value for (unpriced, or the
             # read is missing) is written back, so the sums after it stay right
             new_starts = {start.timestamp() for start, _ in series.rows}
+            after: float | None
+            if series.replace_first and series_start == series.rows[0][0]:
+                total = float(records[0].get("sum") or 0.0) - float(
+                    records[0].get("state") or 0.0
+                )
+                after = None
+                kept_records = records
+            else:
+                total = float(records[0].get("sum") or 0.0)
+                after = records[0]["start"]
+                kept_records = records[1:]
             baselines.append(
                 _Baseline(
-                    float(records[0].get("sum") or 0.0),
-                    records[0]["start"],
+                    total,
+                    after,
                     [
                         (
                             dt_util.utc_from_timestamp(record["start"]),
                             float(record.get("state") or 0.0),
                         )
-                        for record in records[1:]
+                        for record in kept_records
                         if record["start"] not in new_starts
                     ],
                 )
