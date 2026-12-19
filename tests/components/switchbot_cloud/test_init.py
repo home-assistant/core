@@ -17,6 +17,7 @@ from switchbot_api import (
     Remote,
     SwitchBotAuthenticationError,
     SwitchBotConnectionError,
+    SwitchBotDeviceOfflineError,
 )
 
 from homeassistant.components import cloud
@@ -777,6 +778,110 @@ async def test_motion_sensor_webhook_auth_failure_starts_reauth(
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
     assert flows[0]["context"]["entry_id"] == entry.entry_id
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SwitchBotConnectionError,
+        SwitchBotDeviceOfflineError,
+        TimeoutError,
+    ],
+)
+async def test_motion_sensor_webhook_refresh_error_preserves_state_and_continues(
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    mock_get_webook_configuration: AsyncMock,
+    mock_delete_webhook: AsyncMock,
+    mock_setup_webhook: AsyncMock,
+    hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+    error: type[Exception],
+) -> None:
+    """Test non-auth refresh errors keep cached state and do not wedge refreshes."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+        Device(
+            deviceId="motion-sensor-2",
+            deviceName="motion-sensor-name-2",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    statuses = {
+        "motion-sensor-1": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-1",
+        },
+        "motion-sensor-2": {
+            "brightness": "dim",
+            "moveDetected": False,
+            "deviceId": "motion-sensor-2",
+        },
+    }
+    fail_sensor_1 = False
+
+    async def _get_status(device_id: str) -> dict[str, str | bool]:
+        if fail_sensor_1 and device_id == "motion-sensor-1":
+            raise error
+        return statuses[device_id]
+
+    mock_get_status.side_effect = _get_status
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_1 = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_1 = "binary_sensor.motion_sensor_name_1_light"
+    light_entity_2 = "binary_sensor.motion_sensor_name_2_light"
+    assert hass.states.get(motion_entity_1).state == "off"
+    assert hass.states.get(light_entity_1).state == "off"
+
+    fail_sensor_1 = True
+    statuses["motion-sensor-2"].update({"brightness": "bright", "moveDetected": True})
+    mock_get_status.reset_mock()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-1", "DETECTED", 123456789),
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(motion_entity_1).state == "on"
+    assert hass.states.get(light_entity_1).state == "off"
+    assert hass.config_entries.flow.async_progress() == []
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json=_motion_webhook("motion-sensor-2", "DETECTED", 123456790),
+    )
+    await asyncio.sleep(0)
+
+    assert hass.states.get(light_entity_2).state == "off"
+
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(light_entity_2).state == "on"
 
 
 async def test_motion_sensor_webhook_overlapping_deliveries(
