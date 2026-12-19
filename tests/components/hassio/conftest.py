@@ -1,6 +1,7 @@
 """Fixtures for Hass.io."""
 
 from collections.abc import AsyncGenerator, Generator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import replace
 import os
 from pathlib import Path
@@ -13,13 +14,16 @@ from aiohasupervisor.models import AddonsStats, AddonState, InstalledAddonComple
 from aiohttp import web
 from aiohttp.test_utils import TestClient
 import pytest
+from pytest_homeassistant.common import async_test_home_assistant
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 import pytest_socket
 
+from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.hassio.const import ENV_SUPERVISOR_SOCKET
 from homeassistant.components.http.config import _DEFAULT_CONFIG as HTTP_DEFAULT_CONFIG
 from homeassistant.components.http.const import CONF_SERVER_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +52,21 @@ def http_supervisor_default_port() -> Generator[None]:
         patch("homeassistant.components.http.server._DEFAULT_CONFIG", default_80),
     ):
         yield
+
+
+@pytest.fixture
+def container_instance() -> AbstractAsyncContextManager[
+    tuple[HomeAssistant, er.EntityRegistry]
+]:
+    """Provide a separate Container instance and its entity registry."""
+
+    @asynccontextmanager
+    async def setup() -> AsyncGenerator[tuple[HomeAssistant, er.EntityRegistry]]:
+        async with async_test_home_assistant(load_registries=False) as hass:
+            assert await async_load_base_functionality(hass)
+            yield hass, er.async_get(hass)
+
+    return setup()
 
 
 @pytest.fixture
