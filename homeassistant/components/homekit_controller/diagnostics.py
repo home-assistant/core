@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from aiohomekit.model.characteristics.characteristic_types import CharacteristicsTypes
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import (
@@ -14,8 +14,7 @@ from homeassistant.helpers.device_registry import (
     DeviceEntry,
 )
 
-from .connection import HKDevice
-from .const import KNOWN_DEVICES
+from .connection import HomeKitControllerConfigEntry
 
 REDACTED_CHARACTERISTICS = [
     CharacteristicsTypes.SERIAL_NUMBER,
@@ -31,14 +30,14 @@ REDACTED_STATE = ["access_token", "entity_picture"]
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: HomeKitControllerConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
     return _async_get_diagnostics(hass, entry)
 
 
 async def async_get_device_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry, device: AnyDeviceEntry
+    hass: HomeAssistant, entry: HomeKitControllerConfigEntry, device: AnyDeviceEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a device entry."""
     if isinstance(device, ChildDeviceEntry):
@@ -119,12 +118,11 @@ def _async_get_diagnostics_for_device(
 
 @callback
 def _async_get_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry | None = None
+    hass: HomeAssistant,
+    entry: HomeKitControllerConfigEntry,
+    device: DeviceEntry | None = None,
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    hkid = entry.data["AccessoryPairingID"]
-    connection: HKDevice = hass.data[KNOWN_DEVICES][hkid]
-
     data: dict[str, Any] = {
         "config-entry": {
             "title": entry.title,
@@ -132,6 +130,11 @@ def _async_get_diagnostics(
             "data": async_redact_data(entry.data, REDACTED_CONFIG_ENTRY_KEYS),
         }
     }
+
+    if entry.state is not ConfigEntryState.LOADED:
+        return data
+
+    connection = entry.runtime_data
 
     # This is the raw data as returned by homekit
     # It is roughly equivalent to what is in .storage/homekit_controller-entity-map

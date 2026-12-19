@@ -187,6 +187,7 @@ async def test_offline_device_raises(
         await hass.async_block_till_done()
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hasattr(config_entry, "runtime_data")
 
     is_connected = True
 
@@ -380,3 +381,34 @@ async def test_ble_device_polls_after_reload(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_get_characteristics.assert_called()
+
+
+async def test_device_remove_refused_when_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    get_next_aid: Callable[[], int],
+) -> None:
+    """Test removing a device is refused, not crashing, while the entry is unloaded."""
+    assert await async_setup_component(hass, "config", {})
+    helper: Helper = await setup_test_component(
+        hass, get_next_aid(), create_alive_service
+    )
+    config_entry = helper.config_entry
+    dead_device_entry = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={("homekit_controller:accessory-id", "E9:88:E7:B8:B4:40:aid:1")},
+    )
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(dead_device_entry.id)
+    assert not response["success"]
+    assert (
+        response["error"]["message"]
+        == "Failed to remove device entry, rejected by integration"
+    )
+    assert device_registry.async_get(dead_device_entry.id)
