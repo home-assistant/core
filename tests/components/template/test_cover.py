@@ -1824,7 +1824,7 @@ async def test_flow_preview(
         {
             "name": "My template",
             "state": "{{ 'open' }}",
-            "set_cover_position": [],
+            "position_options": {"set_cover_position": []},
             "speed_options": {"supported_speeds": TEST_SPEEDS},
         },
     )
