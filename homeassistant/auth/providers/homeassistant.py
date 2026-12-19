@@ -309,8 +309,9 @@ class HassAuthProvider(AuthProvider):
 
     async def async_add_auth(self, username: str, password: str) -> None:
         """Call add_auth on data."""
-        # Hashed first, so the username is checked and added in one go and two
-        # requests for the same username can't both add it.
+        # Checked before hashing to not hash for a taken username, and again
+        # when adding, as another request may have added it meanwhile.
+        await self.async_validate_new_username(username)
         await self.async_add_hashed_auth(
             username, await self.async_hash_password(password)
         )
@@ -325,10 +326,12 @@ class HassAuthProvider(AuthProvider):
             self.data.hash_password, password, True
         )
 
-    @callback
-    def async_validate_new_username(self, username: str) -> None:
+    async def async_validate_new_username(self, username: str) -> None:
         """Raise InvalidUsername if the username can't be added."""
-        assert self.data is not None
+        if self.data is None:
+            await self.async_initialize()
+            assert self.data is not None
+
         self.data.validate_new_username(username)
 
     async def async_add_hashed_auth(
@@ -343,10 +346,12 @@ class HassAuthProvider(AuthProvider):
         try:
             await self.data.async_save()
         except Exception:
-            # Not kept either, so removing it again doesn't depend on saving.
             # Removing its user may have removed it already.
             with suppress(InvalidUser):
                 self.data.async_remove_auth(username)
+            # An earlier save may have stored it already.
+            with suppress(Exception):
+                await self.data.async_save()
             raise
 
     async def async_remove_auth(self, username: str) -> None:

@@ -211,6 +211,41 @@ async def test_create_auth_unlinks_when_the_password_isnt_saved(
     await auth_provider.async_validate_login("test-user2", "test-pass")
 
 
+async def test_create_auth_cancelled_while_saving(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    auth_provider: prov_ha.HassAuthProvider,
+) -> None:
+    """Test a create cancelled while saving the password leaves nothing behind."""
+    client = await hass_ws_client(hass)
+    user = MockUser().add_to_hass(hass)
+
+    cancelled = asyncio.Event()
+
+    async def cancel_first_save(data: prov_ha.Data) -> None:
+        if not cancelled.is_set():
+            cancelled.set()
+            # Like Home Assistant stopping while the password is saved.
+            raise asyncio.CancelledError
+
+    with patch.object(prov_ha.Data, "async_save", cancel_first_save):
+        await client.send_json(
+            {
+                "id": 5,
+                "type": "config/auth_provider/homeassistant/create",
+                "user_id": user.id,
+                "username": "test-user2",
+                "password": "test-pass",
+            }
+        )
+        await cancelled.wait()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert user.credentials == []
+    with pytest.raises(prov_ha.InvalidAuth):
+        await auth_provider.async_validate_login("test-user2", "test-pass")
+
+
 async def test_create_auth_concurrent(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -467,17 +502,20 @@ async def test_create_auth_duplicate_username(
         "data": {"users": [{"username": "test-user"}]},
     }
 
-    await client.send_json(
-        {
-            "id": 5,
-            "type": "config/auth_provider/homeassistant/create",
-            "user_id": user.id,
-            "username": "test-user",
-            "password": "test-pass",
-        }
-    )
+    with patch.object(prov_ha.Data, "hash_password") as hash_password:
+        await client.send_json(
+            {
+                "id": 5,
+                "type": "config/auth_provider/homeassistant/create",
+                "user_id": user.id,
+                "username": "test-user",
+                "password": "test-pass",
+            }
+        )
+        result = await client.receive_json()
 
-    result = await client.receive_json()
+    hash_password.assert_not_called()
+    assert user.credentials == []
     assert not result["success"], result
     assert result["error"] == {
         "code": "home_assistant_error",

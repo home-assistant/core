@@ -76,9 +76,10 @@ async def websocket_create(
             )
             return
 
+        # Checked before hashing and linking, so a taken username costs no hash
+        # and doesn't get linked.
+        await provider.async_validate_new_username(msg["username"])
         hashed_password = await provider.async_hash_password(msg["password"])
-        # Checked before linking, so a taken username doesn't get linked.
-        provider.async_validate_new_username(msg["username"])
         credentials = await provider.async_get_or_create_credentials(
             {"username": msg["username"]}
         )
@@ -88,7 +89,8 @@ async def websocket_create(
         # that is removed again.
         try:
             await provider.async_add_hashed_auth(msg["username"], hashed_password)
-        except Exception:
+        # Also when cancelled at shutdown, which waits for the rollback.
+        except BaseException:
             await hass.auth.async_remove_credentials(credentials)
             raise
 
