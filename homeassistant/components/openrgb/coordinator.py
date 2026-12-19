@@ -248,57 +248,57 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             matched_items: set[int] = set()
             active_slots: set[int] = set()
 
-            # Pass 1: match each remembered slot at most once against live paths
+            slot_matches: list[tuple[int, int, int]] = []
             for slot_index, slot in sorted(slots.items()):
                 for item_idx, (raw_location, device) in enumerate(items):
-                    if (
-                        item_idx not in matched_items
-                        and raw_location == slot["location"]
-                        and _names_match(slot, device.name)
+                    exact_name = (
+                        slot["name"] is not None and slot["name"] == device.name
+                    )
+                    if raw_location == slot["location"] and (
+                        slot["name"] is None or exact_name
                     ):
-                        matched_items.add(item_idx)
-                        active_slots.add(slot_index)
-                        if (
-                            slot.get("name_from_registry")
-                            or slot["name"] != device.name
-                        ):
-                            slots[slot_index] = {
-                                "location": raw_location,
-                                "name": device.name,
-                            }
-                            self._slots_dirty = True
-                        device_map[self._get_device_key(device, index=slot_index)] = (
-                            device
-                        )
-                        break
+                        slot_matches.append((0, slot_index, item_idx))
+                    elif exact_name:
+                        slot_matches.append((1, slot_index, item_idx))
+                    elif (
+                        slot["name"] is not None
+                        and _names_match(slot, device.name)
+                        and raw_location == slot["location"]
+                    ):
+                        slot_matches.append((2, slot_index, item_idx))
+                    elif slot["name"] is not None and _names_match(slot, device.name):
+                        slot_matches.append((3, slot_index, item_idx))
 
-            # Pass 2: assign unmatched live devices to a free slot, preferring one
-            # last held by a device with the same name and never taking a slot
-            # remembered for a differently named device
+            # Exact names across the group take precedence over migration suffixes.
+            for _, slot_index, item_idx in sorted(slot_matches):
+                if slot_index in active_slots or item_idx in matched_items:
+                    continue
+                raw_location, device = items[item_idx]
+                slot = slots[slot_index]
+                matched_items.add(item_idx)
+                active_slots.add(slot_index)
+                if slot.get("name_from_registry") or slot["name"] != device.name:
+                    slots[slot_index] = {
+                        "location": raw_location,
+                        "name": device.name,
+                    }
+                    self._slots_dirty = True
+                device_map[self._get_device_key(device, index=slot_index)] = device
+
+            # Assign remaining devices to the first free slot.
             for item_idx, (raw_location, device) in enumerate(items):
                 if item_idx in matched_items:
                     continue
-                same_name = [
-                    idx
-                    for idx, slot in slots.items()
-                    if idx not in active_slots
-                    and slot["name"] is not None
-                    and _names_match(slot, device.name)
-                ]
-                if same_name:
-                    slot_index = min(same_name)
-                else:
-                    slot_index = 0
-                    while slot_index in active_slots or (
-                        slot_index in slots and slots[slot_index]["name"] is not None
-                    ):
-                        slot_index += 1
-                active_slots.add(slot_index)
-
+                slot_index = 0
+                while slot_index in active_slots or (
+                    slot_index in slots and slots[slot_index]["name"] is not None
+                ):
+                    slot_index += 1
                 new_slot: StoredSlot = {"location": raw_location, "name": device.name}
                 if slots.get(slot_index) != new_slot:
                     slots[slot_index] = new_slot
                     self._slots_dirty = True
+                active_slots.add(slot_index)
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
         return device_map

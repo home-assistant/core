@@ -1484,6 +1484,58 @@ async def test_migrate_v2_to_v3_preserves_suffixed_dram_names(
     assert state_2 and state_2.state == STATE_ON
 
 
+async def test_migrated_suffix_slot_prefers_exact_device_name(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a migrated suffixed slot stays with its exact controller name."""
+    model = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw31")
+    model.name = "Model"
+    model_2 = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw32")
+    model_2.id = 1
+    model_2.name = "Model 2"
+    mock_openrgb_client.devices = [model, model_2]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_key = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_key, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_key)},
+        name="Model 2",
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    migrated_key = _key(mock_config_entry, "none", "hid_0")
+    migrated_entity = entity_registry.async_get(entity.entity_id)
+    assert migrated_entity and migrated_entity.unique_id == migrated_key
+
+    model.set_color.reset_mock()
+    model_2.set_color.reset_mock()
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_ON,
+        {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            LightServiceArgument.RGB_COLOR: (255, 0, 0),
+        },
+        blocking=True,
+    )
+
+    assert model_2.set_color.called
+    assert not model.set_color.called
+
+
 async def test_serialized_device_keeps_key_when_name_changes(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
