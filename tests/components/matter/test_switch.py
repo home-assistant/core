@@ -828,6 +828,19 @@ async def test_evse_discharging_switch_not_discovered_without_v2x(
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize(
+    "attributes", [{**EVSE_V2X_ATTRIBUTES, "1/153/65529": [1, 2, 5, 6, 7, 4]}]
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_evse_discharging_switch_not_discovered_without_command(
+    hass: HomeAssistant,
+) -> None:
+    """Test the discharging switch is not created without the EnableDischarging command."""
+    assert hass.states.get("switch.evse_enable_discharging") is None
+    assert hass.states.get("switch.evse_enable_charging")
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 @pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
 async def test_evse_discharging_switch(
     hass: HomeAssistant,

@@ -578,7 +578,7 @@ DISCOVERY_SCHEMAS = [
         ),
         optional_attributes=(clusters.EnergyEvse.Attributes.CircuitCapacity,),
         featuremap_contains=clusters.EnergyEvse.Bitmaps.Feature.kV2x,
-        value_contains=clusters.EnergyEvse.Commands.EnableDischarging.command_id,
+        secondary_value_contains=clusters.EnergyEvse.Commands.EnableDischarging.command_id,
         allow_multi=True,
     ),
     MatterDiscoverySchema(

@@ -726,6 +726,18 @@ async def test_evse_v2x_sensors(
 
 
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
+@pytest.mark.parametrize("attributes", [{**EVSE_V2X_ATTRIBUTES, "1/153/67": None}])
+@pytest.mark.usefixtures("matter_node")
+async def test_evse_session_energy_discharged_null_at_startup(
+    hass: HomeAssistant,
+) -> None:
+    """Test the session energy discharged sensor is created when null at startup."""
+    state = hass.states.get("sensor.evse_session_energy_discharged")
+    assert state
+    assert state.state == "unknown"
+
+
+@pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
     matter_client: MagicMock,
