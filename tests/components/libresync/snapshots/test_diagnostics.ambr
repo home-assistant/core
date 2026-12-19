@@ -1,0 +1,78 @@
+# serializer version: 1
+# name: test_diagnostics
+  dict({
+    'client': dict({
+      'connected': dict({
+        'control': True,
+        'media': True,
+      }),
+      'counters': dict({
+        'control_frames': 412,
+        'control_resyncs': 0,
+        'control_unknown': 0,
+        'media_frames': 96,
+        'media_not_registered': 0,
+        'media_refused': 0,
+        'media_resyncs': 0,
+        'media_unknown': 1,
+      }),
+      'host': '<redacted>',
+      'state': dict({
+        'audio_state': 2,
+        'available': True,
+        'eq_preset': 2,
+        'manual_eq': False,
+        'model': 'Stereo Hub',
+        'muted': False,
+        'now_playing': dict({
+          'album': False,
+          'app': True,
+          'artist': True,
+          'artwork_url_scheme': 'https',
+          'duration_ms': 200000,
+          'title': True,
+        }),
+        'play_state': 2,
+        'position_ms': None,
+        'power': True,
+        'room_correction': True,
+        'serial': '<redacted>',
+        'source': dict({
+          'index': 0,
+          'name': 'Streaming',
+        }),
+        'sources': list([
+          dict({
+            'index': 1,
+            'name': 'USB',
+          }),
+          dict({
+            'index': 6,
+            'name': 'HDMI',
+          }),
+          dict({
+            'index': 0,
+            'name': 'Streaming',
+          }),
+        ]),
+        'speakers_active': None,
+        'volume': 28,
+      }),
+      'unknown_frames': '**REDACTED**',
+      'unknown_signatures': dict({
+        'control': dict({
+        }),
+        'media': dict({
+          '0070': 1,
+        }),
+      }),
+    }),
+    'entry': dict({
+      'data': dict({
+        'host': '**REDACTED**',
+      }),
+      'title': 'Stereo',
+      'unique_id': 'uuid:1a2b3c4d-5e6f-11f0-9193-0123456789ab',
+    }),
+  })
+# ---
