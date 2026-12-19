@@ -1,7 +1,7 @@
 """Test the victron_gx init."""
 
-from pathlib import Path
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest

@@ -1,7 +1,7 @@
 """The victron_gx integration."""
 
-from functools import partial
 import asyncio
+from functools import partial
 import logging
 from pathlib import Path
 
