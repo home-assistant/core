@@ -18,12 +18,7 @@ from homeassistant.components.zone import (
     async_is_improved_presence_detection_enabled,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_GPS_ACCURACY,
-    STATE_HOME,
-    EntityStateAttribute,
-)
+from homeassistant.const import STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -31,13 +26,14 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
-from .const import ATTR_DEVICE_NAME, SIGNAL_LOCATION_UPDATE
+from .const import ATTR_DEVICE_ID, ATTR_DEVICE_NAME, SIGNAL_LOCATION_UPDATE
 from .helpers import device_info
 
 _LOGGER = logging.getLogger(__name__)
 
 ATTR_BATTERY = "battery"
 ATTR_GPS = "gps"
+ATTR_GPS_ACCURACY = "gps_accuracy"
 ATTR_LOCATION_NAME = "location_name"
 ATTR_SPEED = "speed"
 ATTR_ALTITUDE = "altitude"

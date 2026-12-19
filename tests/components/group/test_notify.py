@@ -334,7 +334,9 @@ class MockNotifyEntity(MockEntity, NotifyEntity):
             self._attr_supported_features = NotifyEntityFeature.TITLE
         self.send_message_mock_calls = MagicMock()
 
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a notification message."""
         self.send_message_mock_calls(message, title=title)
 

@@ -170,9 +170,8 @@ class LmConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors=errors,
             )
 
-        placeholders: dict[str, str] | None = None
         if self._discovered:
-            self.context["title_placeholders"] = placeholders = {
+            self.context["title_placeholders"] = {
                 "name": self._discovered[CONF_MACHINE]
             }
 
@@ -194,7 +193,6 @@ class LmConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
-            description_placeholders=placeholders,
         )
 
     async def async_step_accept_policy(

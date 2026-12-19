@@ -268,7 +268,7 @@ async def websocket_ping_node(
     matter: MatterAdapter,
     node: MatterNode,
 ) -> None:
-    """Ping node on the currently known IP-adress(es)."""
+    """Ping node on the currently known IP address(es)."""
     result = await matter.matter_client.ping_node(node_id=node.node_id)
     connection.send_result(msg[ID], result)
 

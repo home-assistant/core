@@ -22,6 +22,9 @@
     }
   },
   "device": {
+    "heating_circuit": {
+      "name": "Heating circuit {circuit}"
+    },
     "room": {
       "name": "Room {room}"
     }
@@ -759,6 +762,9 @@
       "supply_temperature": {
         "name": "Supply temperature"
       },
+      "target_supply_temperature": {
+        "name": "Target supply temperature"
+      },
       "target_temperature": {
         "name": "Target temperature"
       },
@@ -842,17 +848,50 @@
     "circulation_schedule_not_supported": {
       "message": "This device does not support a domestic hot water circulation schedule"
     },
+    "holiday_end_before_start": {
+      "message": "The holiday end date must not be before the start date"
+    },
+    "holiday_not_cancelled": {
+      "message": "Unable to cancel the holiday program: {error}"
+    },
+    "holiday_not_scheduled": {
+      "message": "Unable to schedule the holiday program: {error}"
+    },
+    "holiday_not_supported": {
+      "message": "This device does not support the {program} program"
+    },
+    "hot_water_schedule_not_set": {
+      "message": "Unable to set the domestic hot water schedule: {error}"
+    },
+    "hot_water_schedule_not_supported": {
+      "message": "This device does not support a domestic hot water schedule"
+    },
     "program_not_activated": {
       "message": "Unable to activate ViCare program {program}"
     },
     "program_not_deactivated": {
       "message": "Unable to deactivate ViCare program {program}"
     },
+    "program_not_selectable": {
+      "message": "The {preset} preset follows the ViCare schedule and cannot be selected"
+    },
     "program_unknown": {
       "message": "Cannot translate preset {preset} into a valid ViCare program"
     },
     "quickmode_not_activated": {
       "message": "Unable to activate ViCare quickmode {quickmode}. Only one quickmode can be active at a time; another one may already be running."
+    },
+    "schedule_mode_not_supported": {
+      "message": "Mode {mode} is not supported by this device, supported modes: {modes}"
+    },
+    "schedule_slots_overlap": {
+      "message": "The slots on {day} overlap, which this device does not allow"
+    },
+    "schedule_time_off_grid": {
+      "message": "Time {time} is not a multiple of {resolution} minutes, which this device requires"
+    },
+    "schedule_too_many_slots": {
+      "message": "This device allows at most {max_entries} slots per day, but {day} has more"
     }
   },
   "issues": {
@@ -868,12 +907,58 @@
         "cycles_5_25": "5/25 cycles",
         "on": "[%key:common::state::on%]"
       }
+    },
+    "holiday_program": {
+      "options": {
+        "holiday": "[%key:component::vicare::entity::binary_sensor::holiday::name%]",
+        "holiday_at_home": "[%key:component::vicare::entity::binary_sensor::holiday_at_home::name%]"
+      }
+    },
+    "hot_water_mode": {
+      "options": {
+        "normal": "Normal",
+        "on": "[%key:common::state::on%]",
+        "temp_2": "Temp. 2",
+        "top": "Top section"
+      }
     }
   },
   "services": {
+    "cancel_holiday": {
+      "description": "Cancels a scheduled or running holiday program of the heating device.",
+      "fields": {
+        "program": {
+          "description": "[%key:component::vicare::services::schedule_holiday::fields::program::description%]",
+          "name": "[%key:component::vicare::services::schedule_holiday::fields::program::name%]"
+        }
+      },
+      "name": "Cancel holiday"
+    },
     "get_circulation_schedule": {
       "description": "Gets the domestic hot water circulation pump schedule.",
       "name": "Get circulation schedule"
+    },
+    "get_hot_water_schedule": {
+      "description": "Gets the domestic hot water heating schedule.",
+      "name": "Get hot water schedule"
+    },
+    "schedule_holiday": {
+      "description": "Schedules a holiday program of the heating device. It applies to all heating circuits of the device.",
+      "fields": {
+        "end_date": {
+          "description": "Last day of the holiday.",
+          "name": "End date"
+        },
+        "program": {
+          "description": "The holiday program to use. Not every device supports holiday at home.",
+          "name": "Program"
+        },
+        "start_date": {
+          "description": "First day of the holiday.",
+          "name": "Start date"
+        }
+      },
+      "name": "Schedule holiday"
     },
     "set_circulation_schedule": {
       "description": "Sets the domestic hot water circulation pump schedule.",
@@ -908,6 +993,40 @@
         }
       },
       "name": "Set circulation schedule"
+    },
+    "set_hot_water_schedule": {
+      "description": "Sets the domestic hot water heating schedule.",
+      "fields": {
+        "friday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::friday%]"
+        },
+        "monday": {
+          "description": "Hot water slots for this day. Each slot has a from and to time (use 00:00 or 24:00 as end time for the end of the day) and a mode supported by the device. Days not passed keep their current schedule.",
+          "name": "[%key:common::time::monday%]"
+        },
+        "saturday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::saturday%]"
+        },
+        "sunday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::sunday%]"
+        },
+        "thursday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::thursday%]"
+        },
+        "tuesday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::tuesday%]"
+        },
+        "wednesday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::wednesday%]"
+        }
+      },
+      "name": "Set hot water schedule"
     },
     "set_vicare_mode": {
       "description": "Sets the mode of the climate device as defined by Viessmann.",
