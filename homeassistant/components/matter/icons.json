@@ -1,6 +1,12 @@
 {
   "entity": {
     "binary_sensor": {
+      "evse_discharging_status": {
+        "default": "mdi:home-battery-outline",
+        "state": {
+          "on": "mdi:home-battery"
+        }
+      },
       "muted": {
         "default": "mdi:bell-off"
       }
