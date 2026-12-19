@@ -678,96 +678,6 @@ DISCOVERY_SCHEMAS = [
         # don't discover this entry if the installed chime sounds list is empty
         secondary_value_is_not=[],
     ),
-    # Keep the legacy vendor-specific select entities until HA 2026.11.0,
-    # so existing users can migrate before we remove them in favor of the
-    # generic number slider.
-    MatterDiscoverySchema(
-        platform=Platform.SELECT,
-        entity_description=MatterSelectEntityDescription(
-            key="AqaraBooleanStateConfigurationCurrentSensitivityLevel",
-            entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["10 mm", "20 mm", "30 mm"],
-            device_to_ha={
-                # CurrentSensitivityLevel=0 / highest
-                0: "10 mm",
-                # CurrentSensitivityLevel=1 / medium
-                1: "20 mm",
-                # CurrentSensitivityLevel=2 / lowest
-                2: "30 mm",
-            }.get,
-            ha_to_device={
-                "10 mm": 0,
-                "20 mm": 1,
-                "30 mm": 2,
-            }.get,
-        ),
-        entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4447,),
-        product_id=(8194,),
-        allow_multi=True,
-    ),
-    MatterDiscoverySchema(
-        platform=Platform.SELECT,
-        entity_description=MatterSelectEntityDescription(
-            key="AqaraOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
-            entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
-        ),
-        entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4447,),
-        product_id=(
-            8197,
-            8195,
-        ),
-        allow_multi=True,
-    ),
-    MatterDiscoverySchema(
-        platform=Platform.SELECT,
-        entity_description=MatterSelectEntityDescription(
-            key="HeimanOccupancySensorBooleanStateConfigurationCurrentSensitivityLevel",
-            entity_category=EntityCategory.CONFIG,
-            entity_registry_enabled_default=False,
-            translation_key="sensitivity_level",
-            options=["low", "standard", "high"],
-            device_to_ha={
-                0: "low",
-                1: "standard",
-                2: "high",
-            }.get,
-            ha_to_device={
-                "low": 0,
-                "standard": 1,
-                "high": 2,
-            }.get,
-        ),
-        entity_class=MatterAttributeSelectEntity,
-        required_attributes=(
-            clusters.BooleanStateConfiguration.Attributes.CurrentSensitivityLevel,
-        ),
-        vendor_id=(4619,),
-        product_id=(4097,),
-        allow_multi=True,
-    ),
     MatterDiscoverySchema(
         platform=Platform.SELECT,
         entity_description=MatterMapSelectEntityDescription(
@@ -872,16 +782,16 @@ DISCOVERY_SCHEMAS = [
             entity_category=EntityCategory.CONFIG,
             options=["stretch", "pulse", "dash", "flash"],
             device_to_ha={
-                1: "stretch",
-                2: "pulse",
-                3: "dash",
-                4: "flash",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch: "stretch",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse: "pulse",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning: "dash",
+                custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink: "flash",
             }.get,
             ha_to_device={
-                "stretch": 1,
-                "pulse": 2,
-                "dash": 3,
-                "flash": 4,
+                "stretch": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kStretch,
+                "pulse": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kPulse,
+                "dash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kRunning,
+                "flash": custom_clusters.AqaraLightingCluster.Enums.MusicSyncEffectIDEnum.kBlink,
             }.get,
         ),
         entity_class=MatterAttributeSelectEntity,
