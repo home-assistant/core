@@ -1181,11 +1181,24 @@ async def _disconnect_by_sdk_reconnect(
     client.update.side_effect = [OpenRGBDisconnected(), None]
 
 
+async def _disconnect_by_failed_update(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+) -> None:
+    """Poll once while the SDK reconnects but its following update fails."""
+    client.update.side_effect = OpenRGBDisconnected()
+    await _poll(hass, entry, freezer)
+    client.update.side_effect = None
+
+
 @pytest.mark.parametrize(
     "disconnect",
     [
         pytest.param(_disconnect_by_poll, id="poll"),
         pytest.param(_disconnect_by_sdk_reconnect, id="sdk_reconnect"),
+        pytest.param(_disconnect_by_failed_update, id="failed_update"),
     ],
 )
 async def test_device_key_new_model_at_disconnected_path_gets_new_slot(

@@ -246,6 +246,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     self._client_update
                 )
             except CONNECTION_ERRORS as err:
+                # Devices may change before the next successful update
+                self._bound_slots.clear()
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
                     translation_key="communication_error",
