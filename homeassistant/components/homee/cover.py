@@ -80,8 +80,9 @@ def get_cover_features(
 
     # Check for up/down position settable.
     attribute = node.get_attribute_by_type(AttributeType.POSITION)
-    if attribute is not None and attribute.editable:
-        features |= CoverEntityFeature.SET_POSITION
+    if attribute is not None:
+        if attribute.editable:
+            features |= CoverEntityFeature.SET_POSITION
 
     if node.get_attribute_by_type(AttributeType.SLAT_ROTATION_IMPULSE) is not None:
         features |= (
