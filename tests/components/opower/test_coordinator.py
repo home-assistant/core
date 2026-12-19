@@ -15,7 +15,10 @@ from pytest_homeassistant.components.recorder.common import async_wait_recording
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.opower.const import DOMAIN
-from homeassistant.components.opower.coordinator import OpowerCoordinator
+from homeassistant.components.opower.coordinator import (
+    OpowerCoordinator,
+    OpowerStatisticsCoordinator,
+)
 from homeassistant.components.recorder import Recorder, get_instance
 from homeassistant.components.recorder.models import (
     StatisticData,
@@ -66,7 +69,7 @@ async def test_coordinator_first_run(
         ),
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     await async_wait_recording_done(hass)
@@ -113,7 +116,7 @@ async def test_coordinator_subsequent_run(
             provided_cost=-0.1,
         ),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -187,7 +190,7 @@ async def test_coordinator_uses_import_export_registers(
         ),
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -252,7 +255,7 @@ async def test_coordinator_falls_back_to_sign_split(
         ),
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -299,14 +302,14 @@ async def test_coordinator_subsequent_run_no_energy_data(
             provided_cost=0.5,
         ),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
     # Second run with no data
     mock_opower_api.async_get_cost_reads.return_value = []
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     assert "No recent usage/cost data. Skipping update" in caplog.text
@@ -358,7 +361,7 @@ async def test_coordinator_migration(
     # Don't need new cost reads for this test
     mock_opower_api.async_get_cost_reads.return_value = []
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -391,13 +394,14 @@ async def test_coordinator_migration(
 
 
 @pytest.mark.parametrize(
-    ("method", "aggregate_type"),
+    ("coordinator_cls", "method", "aggregate_type"),
     [
-        ("async_get_accounts", None),
-        ("async_get_forecast", None),
-        ("async_get_cost_reads", AggregateType.BILL),
-        ("async_get_cost_reads", AggregateType.DAY),
-        ("async_get_cost_reads", AggregateType.HOUR),
+        (OpowerCoordinator, "async_get_accounts", None),
+        (OpowerCoordinator, "async_get_forecast", None),
+        (OpowerStatisticsCoordinator, "async_get_accounts", None),
+        (OpowerStatisticsCoordinator, "async_get_cost_reads", AggregateType.BILL),
+        (OpowerStatisticsCoordinator, "async_get_cost_reads", AggregateType.DAY),
+        (OpowerStatisticsCoordinator, "async_get_cost_reads", AggregateType.HOUR),
     ],
 )
 async def test_coordinator_api_exceptions(
@@ -405,11 +409,16 @@ async def test_coordinator_api_exceptions(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_opower_api: AsyncMock,
+    coordinator_cls: type[OpowerCoordinator | OpowerStatisticsCoordinator],
     method: str,
     aggregate_type: AggregateType | None,
 ) -> None:
     """Test the coordinator handles API exceptions during data fetching."""
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator: OpowerCoordinator | OpowerStatisticsCoordinator = (
+        OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
+        if coordinator_cls is OpowerStatisticsCoordinator
+        else OpowerCoordinator(hass, mock_config_entry)
+    )
 
     if method == "async_get_cost_reads":
 
@@ -443,7 +452,7 @@ async def test_coordinator_updates_with_finer_grained_data(
     mock_opower_api: AsyncMock,
 ) -> None:
     """Test that coarse data is updated when finer-grained data becomes available."""
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
 
     # Mock accounts to return only one account to simplify
     account = mock_opower_api.async_get_accounts.return_value[0]
@@ -533,7 +542,7 @@ async def test_coordinator_migration_empty_source_stats(
     statistic_id = CONSUMPTION_ID
     target_id = RETURN_ID
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
 
     with patch(
         "homeassistant.components.opower.coordinator.statistics_during_period",
@@ -603,7 +612,7 @@ async def test_coordinator_migration_negative_state(
     await async_wait_recording_done(hass)
 
     mock_opower_api.async_get_cost_reads.return_value = []
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -640,7 +649,7 @@ async def test_coordinator_no_new_cost_reads_after_initial_load(
             provided_cost=0.5,
         ),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -677,7 +686,7 @@ async def test_coordinator_initial_import_keeps_older_billing_history(
     returns nothing for both. There are no statistics to overwrite on the first
     import, so the bill reads it does return must still be stored.
     """
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
 
@@ -746,7 +755,7 @@ async def test_coordinator_subsequent_run_fetches_only_account_resolution(
         CostRead(start_time=t1, end_time=t2, consumption=1.5, provided_cost=0.5),
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -801,7 +810,7 @@ async def test_coordinator_subsequent_run_time_gaps(
         ),
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -855,7 +864,7 @@ async def test_coordinator_unpriced_reads_get_their_cost_later(
         read(9, 2.0, None),
         read(10, 3.0, None),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -964,7 +973,7 @@ async def test_coordinator_reaches_back_for_lagging_cost(
         )
         for days_back, cost in first_run_reads
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -997,7 +1006,7 @@ async def test_coordinator_usage_without_cost_is_not_migrated(
         )
 
     mock_opower_api.async_get_cost_reads.return_value = [read(8)]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1057,7 +1066,7 @@ async def test_coordinator_priced_reads_ending_early_leave_cost_alone(
         _hour_read(9, 2.0, 0.6),
         _hour_read(10, 3.0, 0.7),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1129,7 +1138,7 @@ async def test_coordinator_resumes_when_only_the_opposite_statistic_has_a_row_at
         _hour_read(9, 1.0, 0.7),
         _hour_read(10, 1.0, 0.7),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
@@ -1154,7 +1163,7 @@ async def test_coordinator_cleared_cost_keeps_compensation_sums(
         _hour_read(9, 1.0, 0.3),
         _hour_read(10, 1.0, -0.2),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1188,7 +1197,7 @@ async def test_coordinator_withdrawn_price_keeps_stored_cost(
         _hour_read(9, 1.0, 0.6),
         _hour_read(10, 1.0, 0.7),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1218,7 +1227,7 @@ async def test_coordinator_statistics_removed_during_update(
     mock_opower_api.async_get_accounts.return_value = [account]
 
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, None)]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1244,7 +1253,7 @@ async def test_coordinator_empty_response_keeps_last_changed(
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.5)]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1272,7 +1281,7 @@ async def test_coordinator_consumption_backfill_leaves_cost_alone(
         _hour_read(9, 2.0, 0.6),
         _hour_read(10, 3.0, 0.7),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1304,7 +1313,7 @@ async def test_coordinator_usage_only_account_creates_no_cost_statistics(
         _hour_read(8, 1.0, None),
         _hour_read(9, 2.0, None),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1327,7 +1336,7 @@ async def test_coordinator_recorder_jobs_per_account(
         _hour_read(8, 1.0, 0.5),
         _hour_read(9, 2.0, None),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1364,7 +1373,7 @@ async def test_coordinator_never_priced_hour_does_not_stall_cost(
     """Test an hour the utility never prices doesn't stop the priced hours after it."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     for last_hour in (9, 10, 11, 12):
         mock_opower_api.async_get_cost_reads.return_value = [
             _hour_read(hour, 1.0, None if hour == 9 else 0.5)
@@ -1396,7 +1405,7 @@ async def test_coordinator_cleared_return_is_rewritten_for_the_whole_window(
         _hour_read(9, 2.0, None),
         _hour_read(10, -1.0, None),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1425,7 +1434,7 @@ async def test_coordinator_consumption_removed_during_update_waits(
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, None)]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1460,7 +1469,7 @@ async def test_coordinator_consumption_backfill_leaves_return_alone(
         _hour_read(9, -1.0, None),
         _hour_read(10, 1.0, None),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1491,7 +1500,7 @@ async def test_coordinator_consumption_backfill_continues_return(
     mock_opower_api.async_get_cost_reads.return_value = [
         _hour_read(hour, -1.0, None) for hour in (1, 2, 3)
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1562,7 +1571,7 @@ async def test_coordinator_cleared_statistic_at_an_unpriced_hour(
         _hour_read(hour, 1.0, cost)
         for hour, cost in zip((8, 9, 10), costs, strict=True)
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1599,7 +1608,7 @@ async def test_coordinator_opposite_without_a_row_at_the_resume_hour(
         _hour_read(9, 1.0, -0.6),
         _hour_read(10, 1.0, -0.7),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1646,7 +1655,7 @@ async def test_coordinator_backfill_rebuilds_cleared_cost_with_compensation_kept
     mock_opower_api.async_get_cost_reads.return_value = [
         _hour_read(hour, 1.0, 0.5) for hour in (8, 9, 10)
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1677,7 +1686,7 @@ async def test_coordinator_backfill_with_a_newer_kept_statistic(
     mock_opower_api.async_get_cost_reads.return_value = [
         _hour_read(hour, -1.0, None) for hour in (8, 9, 10)
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1726,7 +1735,7 @@ async def test_coordinator_compensation_newer_than_cost(
         _hour_read(11, 1.0, 0.7),
         _hour_read(12, 1.0, 0.8),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {COST_ID, COMPENSATION_ID})
@@ -1759,7 +1768,7 @@ async def test_coordinator_reaches_back_for_lagging_hourly_cost(
         )
         for days_back, cost in ((40, 1.0), (0, None))
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1800,7 +1809,7 @@ async def test_coordinator_resumes_from_a_far_back_row(
         _hour_read(8, 1.0, 0.5),
         _hour_read(9, 1.0, -0.3),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {COMPENSATION_ID})
@@ -1853,7 +1862,7 @@ async def test_coordinator_migrates_cost_before_a_consumption_backfill(
     )
     await async_wait_recording_done(hass)
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     instance = get_instance(hass)
     with patch.object(
         instance, "async_add_executor_job", wraps=instance.async_add_executor_job
@@ -1896,7 +1905,7 @@ async def test_coordinator_read_missing_from_a_later_response(
         _hour_read(9, 2.0, 0.2),
         _hour_read(10, 3.0, 0.3),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -1926,7 +1935,7 @@ async def test_coordinator_duplicate_read_in_a_response(
         _hour_read(9, 2.0, 0.2),
         _hour_read(10, 3.0, 0.3),
     ]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CONSUMPTION_ID, COST_ID})
@@ -2033,7 +2042,7 @@ async def test_coordinator_bill_costs(
     """Test costs come from bills when the hourly reads have none."""
     account = mock_opower_api.async_get_accounts.return_value[0]
     mock_opower_api.async_get_accounts.return_value = [account]
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     # March has a net metering credit and April isn't rated yet
     bills = [_bill(1, 50.0), _bill(2, 60.0), _bill(3, -10.0), _bill(4, None)]
     _mock_reads(mock_opower_api, bills, _hours(4, 1, 3))
@@ -2112,7 +2121,7 @@ async def test_coordinator_bill_costs_after_zero_interval_costs(
         [_bill(3, 60.0), _bill(4, 70.0), _bill(5, 80.0)],
         _hours(4, 15, 5, fine_cost),
     )
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     assert [start for start, _ in _bill_fetches(mock_opower_api)] == [_la(4, 15, 2)]
@@ -2171,7 +2180,7 @@ async def test_coordinator_cost_outage_keeps_interval_costs(
     await async_wait_recording_done(hass)
 
     _mock_reads(mock_opower_api, [_bill(4, 70.0)], [*_hours(4, 15, 5), *idle_reads])
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
     # The idle hour is now the last stored cost, and it cost $0
@@ -2201,7 +2210,7 @@ async def test_coordinator_lagging_interval_costs_without_new_reads(
     await async_wait_recording_done(hass)
 
     _mock_reads(mock_opower_api, [_bill(4, 70.0)], [])
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     assert _bill_fetches(mock_opower_api) == []
@@ -2230,7 +2239,7 @@ async def test_coordinator_interval_costs_continue_after_last_bill(
         [],
         [*_hours(3, 1, 1, 0.5), *_hours(3, 9, 3, 0.5)],
     )
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -2300,7 +2309,7 @@ async def test_coordinator_interval_cost_gap_filled_in(
             for start in days
         ],
     )
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     assert await _rows(hass, COST_ID) == [
@@ -2319,7 +2328,7 @@ async def test_coordinator_initial_import_with_only_bills_defers_unrated_bill(
     mock_opower_api.async_get_accounts.return_value = [account]
     bills = [_bill(1, 50.0), _bill(2, 0.0)]
     _mock_reads(mock_opower_api, bills, [])
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -2353,7 +2362,7 @@ async def test_coordinator_bill_right_after_zero_interval_costs_skipped(
 
     bills = [_bill(4, 70.0), _bill(5, 80.0)]
     _mock_reads(mock_opower_api, bills, _hours(5, 1, 3))
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -2392,7 +2401,7 @@ async def test_coordinator_bill_right_after_single_zero_cost_row_skipped(
 
     bills = [_bill(4, 70.0), _bill(5, 80.0)]
     _mock_reads(mock_opower_api, bills, _hours(5, 1, 3))
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
@@ -2449,7 +2458,7 @@ async def test_coordinator_bill_costs_backfill_cleared_statistic(
 
     bills = [_bill(1, 50.0), _bill(2, 60.0), _bill(3, 70.0), _bill(4, 80.0)]
     _mock_reads(mock_opower_api, bills, _hours(4, 15, 3))
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     assert [start for start, _ in _bill_fetches(mock_opower_api)] == [None]
@@ -2486,13 +2495,13 @@ async def test_coordinator_realtime_update_interval(
     mock_opower_api: AsyncMock,
 ) -> None:
     """Test polling interval is 1h for realtime-capable utilities and 12h otherwise."""
-    assert OpowerCoordinator(hass, mock_config_entry).update_interval == timedelta(
-        hours=12
-    )
+    assert OpowerStatisticsCoordinator(
+        hass, mock_config_entry, mock_opower_api
+    ).update_interval == timedelta(hours=12)
     mock_opower_api.utility = ConEd()
-    assert OpowerCoordinator(hass, mock_config_entry).update_interval == timedelta(
-        hours=1
-    )
+    assert OpowerStatisticsCoordinator(
+        hass, mock_config_entry, mock_opower_api
+    ).update_interval == timedelta(hours=1)
 
 
 @pytest.mark.usefixtures("recorder_mock")
@@ -2529,7 +2538,7 @@ async def test_coordinator_realtime_usage_merges_and_fills_gaps(
         + partial_hour_12  # Incomplete hour skipped
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     await coordinator._async_update_data()
 
@@ -2577,7 +2586,7 @@ async def test_coordinator_realtime_usage_api_error_falls_back(
         status=503, url="https://cned.opower.com", message="unavailable"
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
@@ -2604,17 +2613,15 @@ async def test_coordinator_realtime_skipped_for_day_resolution(
         )
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     assert coordinator.update_interval == timedelta(hours=1)
     await coordinator._async_update_data()
     mock_opower_api.async_get_realtime_usage_reads.assert_not_called()
     assert coordinator.update_interval == timedelta(hours=12)
 
     # A manual refresh within 12h still runs a full refresh for DAY-only entries
-    mock_opower_api.async_get_forecast.reset_mock()
     mock_opower_api.async_get_cost_reads.reset_mock()
     await coordinator._async_update_data()
-    mock_opower_api.async_get_forecast.assert_awaited_once()
     assert mock_opower_api.async_get_cost_reads.await_count > 0
     mock_opower_api.async_get_realtime_usage_reads.assert_not_called()
 
@@ -2687,7 +2694,7 @@ async def test_coordinator_realtime_usage_dst_fallback(
     realtime_reads.append(realtime_reads[0])
     mock_opower_api.async_get_realtime_usage_reads.return_value = realtime_reads
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_COST_ID})
@@ -2748,7 +2755,7 @@ async def test_coordinator_realtime_excludes_reads_inside_daily_interval(
         inside_hour, 0.5
     ) + _quarter_hour_reads(after_hour, 0.25)
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -2822,7 +2829,7 @@ async def test_coordinator_realtime_import_export_aggregation(
         for q, (consumption, imported, exported) in enumerate(quarter_specs)
     ]
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator._async_update_data()
 
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID, CNED_RETURN_ID})
@@ -2854,7 +2861,7 @@ async def test_coordinator_realtime_skips_empty_initial_import_and_retries_histo
         10, 0.5
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -2943,7 +2950,7 @@ async def test_coordinator_realtime_hourly_tick_skips_historical_and_reuses_fore
         9, 0.5
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     first_data = coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -2952,15 +2959,13 @@ async def test_coordinator_realtime_hourly_tick_skips_historical_and_reuses_fore
         dt_util.as_utc(datetime(2023, 1, 1, 0)) if has_gas_reads else None
     )
     assert coordinator.update_interval == timedelta(hours=1)
-    assert mock_opower_api.async_get_forecast.await_count == 1
     assert mock_opower_api.async_get_cost_reads.await_count > 0
     assert (
         first_data[gas_account.utility_account_id].last_changed
         == expected_gas_last_changed
     )
 
-    # Intermediate hourly tick (+1h): no forecast, no historical reads, realtime only for elec
-    mock_opower_api.async_get_forecast.reset_mock()
+    # Intermediate hourly tick (+1h): no historical reads, realtime only for elec
     mock_opower_api.async_get_cost_reads.reset_mock()
     mock_opower_api.async_get_realtime_usage_reads.reset_mock()
     mock_opower_api.async_get_realtime_usage_reads.return_value = (
@@ -2971,18 +2976,9 @@ async def test_coordinator_realtime_hourly_tick_skips_historical_and_reuses_fore
     freezer.tick(timedelta(hours=1))
     hourly_data = coordinator.data = await coordinator._async_update_data()
 
-    mock_opower_api.async_get_forecast.assert_not_called()
     mock_opower_api.async_get_cost_reads.assert_not_called()
     mock_opower_api.async_get_realtime_usage_reads.assert_awaited_once_with(
         elec_account
-    )
-    assert (
-        hourly_data[elec_account.utility_account_id].forecast
-        == first_data[elec_account.utility_account_id].forecast
-    )
-    assert (
-        hourly_data[gas_account.utility_account_id].forecast
-        == first_data[gas_account.utility_account_id].forecast
     )
     assert (
         hourly_data[gas_account.utility_account_id].last_changed
@@ -3011,7 +3007,6 @@ async def test_coordinator_realtime_hourly_tick_skips_historical_and_reuses_fore
     # Full refresh resumes at 12h after the initial full refresh
     freezer.tick(timedelta(hours=11))
     await coordinator._async_update_data()
-    assert mock_opower_api.async_get_forecast.await_count == 1
     assert mock_opower_api.async_get_cost_reads.await_count > 0
 
 
@@ -3034,7 +3029,7 @@ async def test_coordinator_realtime_hourly_tick_fills_gaps_and_revises(
         11, 1.0
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
 
@@ -3110,7 +3105,7 @@ async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.5, 0.2)]
     mock_opower_api.async_get_realtime_usage_reads.return_value = []
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     first_data = coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -3124,11 +3119,7 @@ async def test_coordinator_realtime_hourly_tick_api_error_skips_account(
     mock_opower_api.async_get_realtime_usage_reads.side_effect = realtime_by_account
     hourly_data = coordinator.data = await coordinator._async_update_data()
 
-    # Cached forecast/last_updated for the failed account are preserved; second account updates
-    assert (
-        hourly_data[first_account.utility_account_id].forecast
-        == first_data[first_account.utility_account_id].forecast
-    )
+    # Cached last_updated for the failed account is preserved; second account updates
     assert (
         hourly_data[first_account.utility_account_id].last_updated
         == first_data[first_account.utility_account_id].last_updated
@@ -3165,7 +3156,7 @@ async def test_coordinator_realtime_post_advance_full_refresh_api_error(
         9, 0.5
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -3199,7 +3190,7 @@ async def test_coordinator_realtime_extra_not_in_fine_reads_for_bill_costs(
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.1)]
     mock_opower_api.async_get_realtime_usage_reads.return_value = []
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -3236,7 +3227,7 @@ async def test_coordinator_realtime_established_account_empty_full_refresh(
         9, 0.5
     )
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
@@ -3251,7 +3242,6 @@ async def test_coordinator_realtime_established_account_empty_full_refresh(
 
     # +1h intermediate tick runs realtime-only (does not retry full refresh) and keeps hour 8 verified
     freezer.tick(timedelta(hours=1))
-    mock_opower_api.async_get_forecast.reset_mock()
     mock_opower_api.async_get_cost_reads.reset_mock()
     mock_opower_api.async_get_realtime_usage_reads.return_value = (
         _quarter_hour_reads(8, 9.99)
@@ -3260,7 +3250,6 @@ async def test_coordinator_realtime_established_account_empty_full_refresh(
     )
     coordinator.data = await coordinator._async_update_data()
 
-    mock_opower_api.async_get_forecast.assert_not_called()
     mock_opower_api.async_get_cost_reads.assert_not_called()
     stats = await _get_stats(hass, {CNED_CONSUMPTION_ID})
     assert [s["state"] for s in stats[CNED_CONSUMPTION_ID]] == pytest.approx(
@@ -3284,13 +3273,15 @@ async def test_coordinator_realtime_restart_empty_full_refresh_waits_for_verifie
     # Seed stored verified hour 8 before restart
     mock_opower_api.async_get_cost_reads.return_value = [_hour_read(8, 1.0, 0.1)]
     mock_opower_api.async_get_realtime_usage_reads.return_value = []
-    initial_coordinator = OpowerCoordinator(hass, mock_config_entry)
+    initial_coordinator = OpowerStatisticsCoordinator(
+        hass, mock_config_entry, mock_opower_api
+    )
     await initial_coordinator.async_shutdown()
     await initial_coordinator._async_update_data()
     await async_wait_recording_done(hass)
 
     # Restart: new coordinator has empty in-memory caches; first full refresh gets empty history
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     mock_opower_api.async_get_cost_reads.return_value = []
     restart_data = coordinator.data = await coordinator._async_update_data()
@@ -3353,7 +3344,7 @@ async def test_coordinator_realtime_hourly_tick_revises_without_preceding_baseli
     ]
     mock_opower_api.async_get_realtime_usage_reads.return_value = []
 
-    coordinator = OpowerCoordinator(hass, mock_config_entry)
+    coordinator = OpowerStatisticsCoordinator(hass, mock_config_entry, mock_opower_api)
     await coordinator.async_shutdown()
     coordinator.data = await coordinator._async_update_data()
     await async_wait_recording_done(hass)
