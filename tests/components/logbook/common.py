@@ -11,6 +11,10 @@ from homeassistant.components.recorder.models import (
     ulid_to_bytes_or_none,
     uuid_hex_to_bytes_or_none,
 )
+from homeassistant.components.recorder.settings import (
+    DATA_SETTINGS_STORE,
+    RecorderSettingsStore,
+)
 from homeassistant.const import (
     ATTR_DOMAIN,
     ATTR_ENTITY_ID,
@@ -29,8 +33,9 @@ IDX_TO_NAME = dict(enumerate(EventAsRow._fields))
 
 
 def mock_recorder_loaded(hass: HomeAssistant) -> None:
-    """Mark the recorder as loaded, without a database."""
+    """Mark the recorder as loaded with its default settings, without a database."""
     hass.config.components.add("recorder")
+    hass.data[DATA_SETTINGS_STORE] = RecorderSettingsStore(hass)
 
 
 class MockRow:
