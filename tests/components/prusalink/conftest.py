@@ -16,6 +16,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
     """Mock a PrusaLink config entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        entry_id="01JTESTPRUSALINKENTRYID0000",
         data={"host": "http://example.com", "username": "dummy", "password": "dummypw"},
         version=1,
         minor_version=2,

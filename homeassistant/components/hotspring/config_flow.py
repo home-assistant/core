@@ -1,14 +1,14 @@
 """Config flow for Hot Spring."""
 
 from collections.abc import Mapping
-from typing import Any, override
+from typing import Any, Self, override
 
 from hotspring import (
     HotSpring,
     HotSpringConnectionError,
     HotSpringError,
     HotSpringSNADetectedError,
-    Spa,
+    SpaInfo,
 )
 import probatio
 
@@ -18,7 +18,7 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import TextSelector
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -32,22 +32,29 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 )
 
 
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> Spa:
+async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> SpaInfo:
     """Validate the user input allows us to connect."""
     api = HotSpring(data[CONF_HOST], session=async_get_clientsession(hass))
-    spa = await api.update()
-    if not spa.info.mac_address:
+    info = await api.get_device_info()
+    if not info.mac_address:
         raise HotSpringError("No MAC address found")
-    return spa
+    # Fall back to a full update to distinguish an SNA from an HNA with LoRA down.
+    if not info.is_hna:
+        await api.update()
+    return info
 
 
 class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Hot Spring."""
 
     VERSION = 1
-    discovered_host: str
-    discovered_spa: Spa
+    discovered_host: str | None = None
     discovered_title: str
+
+    @override
+    def is_matching(self, other_flow: Self) -> bool:
+        """Return True if other_flow is matching this flow."""
+        return other_flow.discovered_host == self.discovered_host
 
     @override
     async def async_step_user(
@@ -57,13 +64,13 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                spa = await validate_input(self.hass, user_input)
+                info = await validate_input(self.hass, user_input)
             except HotSpringSNADetectedError:
                 errors["base"] = "sna_device"
             except HotSpringConnectionError, HotSpringError:
                 errors["base"] = "cannot_connect"
             else:
-                await self.async_set_unique_id(spa.info.mac_address)
+                await self.async_set_unique_id(info.mac_address)
                 if self.source == SOURCE_RECONFIGURE:
                     self._abort_if_unique_id_mismatch()
                     return self.async_update_reload_and_abort(
@@ -74,7 +81,7 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
                     updates={CONF_HOST: user_input[CONF_HOST]}
                 )
                 return self.async_create_entry(
-                    title=spa.info.hostname or "Hot Spring Spa",
+                    title=info.hostname or "Hot Spring Spa",
                     data={
                         CONF_HOST: user_input[CONF_HOST],
                     },
@@ -105,19 +112,23 @@ class HotSpringConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle zeroconf discovery."""
         self.discovered_host = discovery_info.host
-        try:
-            self.discovered_spa = await validate_input(
-                self.hass, {CONF_HOST: discovery_info.host}
+        self._async_abort_entries_match({CONF_HOST: discovery_info.host})
+        if self.hass.config_entries.flow.async_has_matching_flow(self):
+            return self.async_abort(
+                reason="already_in_progress",
+                translation_domain=HOMEASSISTANT_DOMAIN,
             )
+        try:
+            info = await validate_input(self.hass, {CONF_HOST: discovery_info.host})
         except HotSpringSNADetectedError:
             return self.async_abort(reason="sna_device")
         except HotSpringConnectionError, HotSpringError:
             return self.async_abort(reason="cannot_connect")
 
-        await self.async_set_unique_id(self.discovered_spa.info.mac_address)
+        await self.async_set_unique_id(info.mac_address)
         self._abort_if_unique_id_configured(updates={CONF_HOST: discovery_info.host})
 
-        self.discovered_title = self.discovered_spa.info.hostname or "Hot Spring Spa"
+        self.discovered_title = info.hostname or "Hot Spring Spa"
         self.context["title_placeholders"] = {"name": self.discovered_title}
 
         # pylint: disable-next=home-assistant-step_id-match-method

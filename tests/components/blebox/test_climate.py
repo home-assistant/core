@@ -8,7 +8,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
@@ -98,7 +97,6 @@ async def test_init(
     ]
 
     assert EntityStateAttribute.DEVICE_CLASS not in state.attributes
-    assert ATTR_HVAC_MODE not in state.attributes
     assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
 
     assert state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP] == -54.3

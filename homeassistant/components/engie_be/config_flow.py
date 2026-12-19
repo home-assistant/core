@@ -100,10 +100,12 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @override
     async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        form_errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Handle the initial step."""
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = form_errors or {}
 
         if user_input is not None:
             errors = await self._async_start_authentication(user_input)
@@ -124,10 +126,12 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        form_errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Ask for the password and restart the MFA login."""
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = form_errors or {}
         reauth_entry = self._get_reauth_entry()
 
         if user_input is not None:
@@ -151,10 +155,12 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
+        self,
+        user_input: dict[str, Any] | None = None,
+        form_errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Handle reconfiguration of the integration."""
-        errors: dict[str, str] = {}
+        errors: dict[str, str] = form_errors or {}
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
@@ -190,18 +196,35 @@ class EngieBeConfigFlow(ConfigFlow, domain=DOMAIN):
             except EngieBeMfaError:
                 errors["base"] = "invalid_mfa_code"
             except EngieBeAuthenticationError:
-                errors["base"] = "invalid_auth"
+                return await self._async_return_to_credentials({"base": "invalid_auth"})
             except EngieBeCommunicationError:
-                errors["base"] = "cannot_connect"
+                return await self._async_return_to_credentials(
+                    {"base": "cannot_connect"}
+                )
             except EngieBeError:
                 LOGGER.exception("Unexpected error during MFA submission")
-                errors["base"] = "unknown"
+                return await self._async_return_to_credentials({"base": "unknown"})
             else:
                 return await self._async_finish_login(login, *tokens)
 
         return self.async_show_form(
             step_id="mfa", data_schema=_CODE_SCHEMA, errors=errors
         )
+
+    async def _async_return_to_credentials(
+        self, errors: dict[str, str]
+    ) -> ConfigFlowResult:
+        """Send the user back to the credentials step.
+
+        The library finishes the login flow on every submit error except
+        EngieBeMfaError, so only a fresh authentication can recover.
+        """
+        self._login = None
+        if self.source == SOURCE_REAUTH:
+            return await self.async_step_reauth_confirm(form_errors=errors)
+        if self.source == SOURCE_RECONFIGURE:
+            return await self.async_step_reconfigure(form_errors=errors)
+        return await self.async_step_user(form_errors=errors)
 
     async def _async_finish_login(
         self, login: _PendingLogin, access_token: str, refresh_token: str

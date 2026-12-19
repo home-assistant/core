@@ -437,7 +437,6 @@ class NetatmoDataHandler:
             signal_home = f"{HOME}-{home.entity_id}"
 
             await self.subscribe(HOME, signal_home, None, home_id=home.entity_id)
-            await self.subscribe(EVENT, signal_home, None, home_id=home.entity_id)
 
             self.setup_climate_schedule_select(home, signal_home)
             self.setup_rooms(home, signal_home)

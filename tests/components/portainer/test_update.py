@@ -16,18 +16,20 @@ from pyportainer.exceptions import (
 )
 from pyportainer.models.docker import (
     DockerContainer,
+    EndpointStatus,
     LocalImageInformation,
     PortainerImageUpdateStatus,
 )
 from pyportainer.models.docker_inspect import DockerInspect
 from pyportainer.models.image_pull import DockerImagePullEvent
-from pyportainer.models.portainer import PortainerSystemVersion
+from pyportainer.models.portainer import Endpoint, PortainerSystemVersion
 from pyportainer.watcher import PortainerImageWatcherResult
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_load_json_array_fixture,
+    load_json_array_fixture,
     load_json_value_fixture,
     snapshot_platform,
 )
@@ -35,13 +37,17 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.portainer.const import DOMAIN
 from homeassistant.components.portainer.coordinator import DEFAULT_SCAN_INTERVAL
-from homeassistant.components.update import UpdateEntityStateAttribute
+from homeassistant.components.update import (
+    UpdateEntityFeature,
+    UpdateEntityStateAttribute,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -49,7 +55,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from . import setup_integration
+from . import CONTAINER_IMAGE_CASES, mock_container_images, setup_integration
 
 ENTITY_ID = "update.funny_chatelet_image_update_available"
 SERVER_UPDATE_ENTITY_ID = "update.portainer_test_update"
@@ -64,6 +70,12 @@ OTHER_REPO_DIGEST = (
 RECREATED_CONTAINER_ID = (
     "0011facfb3b3ed4cd362c1e88fc89a53908ad05fb3a4103bca3f9b28292d14bf"
 )
+OFFLINE_ENDPOINTS = [
+    Endpoint.from_dict({**endpoint, "Status": EndpointStatus.DOWN})
+    for endpoint in cast(
+        list[dict[str, Any]], load_json_array_fixture("endpoints.json", DOMAIN)
+    )
+]
 
 
 @pytest.fixture(autouse=True)
@@ -751,3 +763,69 @@ async def test_update_registry_digest_matches_other_repo_digest(
         state.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
         == "sha256:b69959407d21"
     )
+
+
+@pytest.mark.parametrize(
+    ("config_image", "container_image", "is_portainer"), CONTAINER_IMAGE_CASES
+)
+async def test_update_portainer_container_not_installable(
+    hass: HomeAssistant,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    config_image: str | None,
+    container_image: str,
+    is_portainer: bool,
+) -> None:
+    """Test Portainer and its agent can't be updated through Portainer."""
+    mock_container_images(mock_portainer_client, config_image, container_image)
+
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_ON
+    assert (
+        bool(
+            state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+            & UpdateEntityFeature.INSTALL
+        )
+        is not is_portainer
+    )
+
+
+@pytest.mark.parametrize(
+    ("client_method", "return_value"),
+    [
+        pytest.param("get_containers", [], id="container_removed"),
+        pytest.param("get_endpoints", [], id="endpoint_removed"),
+        pytest.param("get_endpoints", OFFLINE_ENDPOINTS, id="endpoint_offline"),
+    ],
+)
+async def test_update_unavailable_without_container_data(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_portainer_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    client_method: str,
+    return_value: list[Any],
+) -> None:
+    """Test the update becomes unavailable when its container data is gone."""
+    with patch(
+        "homeassistant.components.portainer._PLATFORMS",
+        [Platform.UPDATE],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_ON
+
+    getattr(mock_portainer_client, client_method).return_value = return_value
+    freezer.tick(DEFAULT_SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_UNAVAILABLE

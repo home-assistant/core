@@ -1,5 +1,5 @@
 # serializer version: 1
-# name: test_todo_entity[todo.groceries-entry]
+# name: test_todo_entity[todo.anylist_groceries-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -9,11 +9,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': None,
+    'device_id': <DeviceEntry identifiers=[('any_list', 'user-123')]>,
     'disabled_by': None,
     'domain': 'todo',
     'entity_category': None,
-    'entity_id': 'todo.groceries',
+    'entity_id': 'todo.anylist_groceries',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -36,14 +36,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_todo_entity[todo.groceries-state]
+# name: test_todo_entity[todo.anylist_groceries-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Groceries',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'AnyList Groceries',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <TodoListEntityFeature: 71>,
     }),
     'context': <ANY>,
-    'entity_id': 'todo.groceries',
+    'entity_id': 'todo.anylist_groceries',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

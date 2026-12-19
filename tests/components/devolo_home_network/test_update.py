@@ -10,8 +10,13 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.devolo_home_network.const import (
     DOMAIN,
     FIRMWARE_UPDATE_INTERVAL,
+    SHORT_UPDATE_INTERVAL,
 )
-from homeassistant.components.update import DOMAIN as UPDATE_DOMAIN, UpdateService
+from homeassistant.components.update import (
+    DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
+    UpdateService,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
@@ -71,6 +76,16 @@ async def test_update_firmware(
     mock_device.firmware_version = FIRMWARE_UPDATE_AVAILABLE.new_firmware_version.split(
         "_"
     )[0]
+    freezer.tick(SHORT_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+    assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
+    assert mock_device.device.async_check_firmware_available.call_count == 1
+
     mock_device.device.async_check_firmware_available.return_value = (
         UpdateFirmwareCheck(result=UPDATE_NOT_AVAILABLE)
     )

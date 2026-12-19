@@ -30,6 +30,11 @@ def speech_started(timestamp_ms: int) -> dict[str, Any]:
     return {"type": "stt-vad-start", "timestamp": timestamp_ms}
 
 
+def speech_waiting(timestamp_ms: int) -> dict[str, Any]:
+    """What the app says when nobody has spoken since the wake word."""
+    return {"type": "stt-vad-waiting", "timestamp": timestamp_ms}
+
+
 def speech_ended(timestamp_ms: int) -> dict[str, Any]:
     """What the app says when the command is over."""
     return {"type": "stt-vad-end", "timestamp": timestamp_ms}

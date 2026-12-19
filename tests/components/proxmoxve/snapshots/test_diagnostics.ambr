@@ -171,6 +171,10 @@
         }),
       }),
     }),
+    'guest_agents': dict({
+      '100': 'responding',
+      '101': 'vm_not_running',
+    }),
     'software': dict({
       'pve1': dict({
         'pending_updates': 5,

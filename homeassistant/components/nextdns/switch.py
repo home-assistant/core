@@ -2,17 +2,21 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientError
 from aiohttp.client_exceptions import ClientConnectorError
 from nextdns import ApiError, InvalidApiKeyError, Settings
 
+from homeassistant.components.automation import automations_with_entity
+from homeassistant.components.script import scripts_with_entity
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
-from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EntityCategory, Platform
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.start import async_at_started
 
 from . import NextDnsConfigEntry
 from .const import DOMAIN
@@ -187,12 +191,6 @@ SWITCHES = (
         state=lambda data: data.cryptojacking_protection,
     ),
     NextDnsSwitchEntityDescription(
-        key="dga_protection",
-        translation_key="dga_protection",
-        entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.dga_protection,
-    ),
-    NextDnsSwitchEntityDescription(
         key="dns_data_exfiltration_protection",
         translation_key="dns_data_exfiltration_protection",
         entity_category=EntityCategory.CONFIG,
@@ -217,22 +215,10 @@ SWITCHES = (
         state=lambda data: data.google_safe_browsing,
     ),
     NextDnsSwitchEntityDescription(
-        key="idn_homograph_attacks_protection",
-        translation_key="idn_homograph_attacks_protection",
-        entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.idn_homograph_attacks_protection,
-    ),
-    NextDnsSwitchEntityDescription(
         key="threat_intelligence_feeds",
         translation_key="threat_intelligence_feeds",
         entity_category=EntityCategory.CONFIG,
         state=lambda data: data.threat_intelligence_feeds,
-    ),
-    NextDnsSwitchEntityDescription(
-        key="typosquatting_protection",
-        translation_key="typosquatting_protection",
-        entity_category=EntityCategory.CONFIG,
-        state=lambda data: data.typosquatting_protection,
     ),
     NextDnsSwitchEntityDescription(
         key="block_bypass_methods",
@@ -605,18 +591,126 @@ SWITCHES = (
 )
 
 
+DEPRECATED_SWITCHES = (
+    NextDnsSwitchEntityDescription(
+        key="dga_protection",
+        translation_key="dga_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.dga_protection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="idn_homograph_attacks_protection",
+        translation_key="idn_homograph_attacks_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.idn_homograph_attacks_protection,
+    ),
+    NextDnsSwitchEntityDescription(
+        key="typosquatting_protection",
+        translation_key="typosquatting_protection",
+        entity_category=EntityCategory.CONFIG,
+        state=lambda data: data.typosquatting_protection,
+    ),
+)
+
+
+@callback
+def _async_check_deprecated_switch(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    profile_id: str,
+    description: NextDnsSwitchEntityDescription,
+) -> bool:
+    """Return whether the deprecated switch should still be created."""
+    unique_id = f"{profile_id}_{description.key}"
+    issue_id = f"deprecated_entity_{unique_id}"
+    entity_id = entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+    if entity_id is None:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    items = [
+        f"- `{item}`"
+        for item in (
+            *automations_with_entity(hass, entity_id),
+            *scripts_with_entity(hass, entity_id),
+        )
+    ]
+    entity_entry = entity_registry.async_get(entity_id)
+
+    if TYPE_CHECKING:
+        assert entity_entry is not None
+
+    if entity_entry.disabled_by is er.RegistryEntryDisabler.USER and not items:
+        entity_registry.async_remove(entity_id)
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+        return False
+
+    placeholders = {"entity_id": entity_id}
+    if items:
+        placeholders["items"] = "\n".join(items)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        breaks_in_ha_version="2027.7.0",
+        config_entry_id=entity_entry.config_entry_id,
+        config_subentry_id=entity_entry.config_subentry_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="deprecated_entity_used" if items else "deprecated_entity",
+        translation_placeholders=placeholders,
+    )
+    return True
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: NextDnsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add NextDNS entities from a config_entry."""
+    entity_registry = er.async_get(hass)
+    starting = hass.state is not CoreState.running
+    deferred: list[tuple[str, NextDnsSwitchEntityDescription]] = []
+
     for subentry_id, profile_data in entry.runtime_data.profiles.items():
         coordinator = profile_data.settings
+        profile_id = coordinator.profile_id
+        if starting:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if entity_registry.async_get_entity_id(
+                    Platform.SWITCH, DOMAIN, f"{profile_id}_{description.key}"
+                )
+            ]
+            deferred.extend((profile_id, description) for description in deprecated)
+        else:
+            deprecated = [
+                description
+                for description in DEPRECATED_SWITCHES
+                if _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+            ]
         async_add_entities(
-            (NextDnsSwitch(coordinator, description) for description in SWITCHES),
+            (
+                NextDnsSwitch(coordinator, description)
+                for description in (*SWITCHES, *deprecated)
+            ),
             config_subentry_id=subentry_id,
         )
+
+    if deferred:
+        # Automations and scripts are only reliably known once Home Assistant has started.
+        @callback
+        def _async_check_deferred(_: HomeAssistant) -> None:
+            for profile_id, description in deferred:
+                _async_check_deprecated_switch(
+                    hass, entity_registry, profile_id, description
+                )
+
+        entry.async_on_unload(async_at_started(hass, _async_check_deferred))
 
 
 class NextDnsSwitch(NextDnsEntity, SwitchEntity):

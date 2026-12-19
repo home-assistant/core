@@ -15,6 +15,7 @@ from homeassistant.components.device_automation import (
 )
 from homeassistant.components.netatmo import DOMAIN
 from homeassistant.components.netatmo.const import (
+    ATTR_DEVICE_ID,
     CLIMATE_TRIGGERS,
     INDOOR_CAMERA_TRIGGERS,
     NETATMO_EVENT,
@@ -24,7 +25,6 @@ from homeassistant.components.netatmo.device_trigger import (
     SUBTYPES,
     async_validate_trigger_config,
 )
-from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -272,11 +272,13 @@ async def test_if_fires_on_event_legacy(
     ("platform", "camera_type", "event_type", "sub_type"),
     [
         ("climate", "Smart Valve", trigger, subtype)
-        for trigger, subtype in SUBTYPES.items()
+        for trigger, subtypes in SUBTYPES.items()
+        for subtype in subtypes
     ]
     + [
         ("climate", "Smart Thermostat", trigger, subtype)
-        for trigger, subtype in SUBTYPES.items()
+        for trigger, subtypes in SUBTYPES.items()
+        for subtype in subtypes
     ],
 )
 async def test_if_fires_on_event_with_subtype(

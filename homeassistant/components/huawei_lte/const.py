@@ -7,6 +7,7 @@ DOMAIN = "huawei_lte"
 
 HUAWEI_LTE_CONFIG: HassKey[ConfigType] = HassKey(DOMAIN)
 
+CONF_CONFIG_ENTRY_ID = "config_entry_id"
 CONF_MANUFACTURER = "manufacturer"
 CONF_TRACK_WIRED_CLIENTS = "track_wired_clients"
 CONF_UNAUTHENTICATED_MODE = "unauthenticated_mode"

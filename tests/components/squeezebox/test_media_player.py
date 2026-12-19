@@ -100,7 +100,11 @@ async def test_squeezebox_new_player_discovery(
 
 
 async def test_squeezebox_player_rediscovery(
-    hass: HomeAssistant, configured_player: MagicMock, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    lms: MagicMock,
+    player_factory: MagicMock,
+    configured_player: MagicMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test rediscovery of a squeezebox player."""
 
@@ -113,16 +117,49 @@ async def test_squeezebox_player_rediscovery(
     await hass.async_block_till_done()
     assert hass.states.get("media_player.test_player").state == STATE_UNAVAILABLE
 
+    # Discovery returns a new Player instance on every run
+    rediscovered_player = player_factory(TEST_MAC[0])
+    rediscovered_player.connected = False
+    lms.async_get_players.return_value = [rediscovered_player]
+    configured_player.async_update.reset_mock()
+
     # Make the player available again
     configured_player.connected = True
     freezer.tick(timedelta(seconds=DISCOVERY_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
+    rediscovered_player.async_update.assert_not_awaited()
+    configured_player.async_update.assert_awaited_once()
+
     freezer.tick(timedelta(seconds=PLAYER_UPDATE_INTERVAL))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("media_player.test_player").state == MediaPlayerState.IDLE
+
+
+async def test_squeezebox_discovery_skips_available_player(
+    hass: HomeAssistant,
+    lms: MagicMock,
+    player_factory: MagicMock,
+    configured_player: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test discovery does not query a known player that is available."""
+    rediscovered_player = player_factory(TEST_MAC[0])
+    lms.async_get_players.return_value = [
+        rediscovered_player,
+        player_factory(TEST_MAC[1]),
+    ]
+
+    freezer.tick(timedelta(seconds=DISCOVERY_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    rediscovered_player.async_update.assert_not_awaited()
+    rediscovered_player.async_query.assert_not_awaited()
+    assert hass.states.get("media_player.test_player").state == MediaPlayerState.IDLE
+    assert hass.states.get("media_player.test_player_2") is not None
 
 
 @pytest.mark.parametrize(

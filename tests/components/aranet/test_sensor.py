@@ -1,24 +1,19 @@
 """Test the Aranet sensors."""
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_info
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.aranet.const import DOMAIN
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.bluetooth.passive_update_processor import STORAGE_KEY
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
-    UnitOfRadiationConcentration,
-)
+from homeassistant.const import EntityStateAttribute, UnitOfRadiationConcentration
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import (
@@ -45,6 +40,7 @@ async def test_sensors_aranet_radiation(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test setting up creates the sensors for Aranet Radiation device."""
     entry = MockConfigEntry(
@@ -59,44 +55,8 @@ async def test_sensors_aranet_radiation(
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, VALID_ARANET_RADIATION_DATA_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 4
 
-    batt_sensor = hass.states.get("sensor.aranet_12345_battery")
-    batt_sensor_attrs = batt_sensor.attributes
-    assert batt_sensor.state == "100"
-    assert batt_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet\u2622 12345 Battery"
-    assert batt_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert batt_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    humid_sensor = hass.states.get("sensor.aranet_12345_radiation_total_dose")
-    humid_sensor_attrs = humid_sensor.attributes
-    assert humid_sensor.state == "0.011616"
-    assert (
-        humid_sensor_attrs[ATTR_FRIENDLY_NAME]
-        == "Aranet\u2622 12345 Radiation Total Dose"
-    )
-    assert humid_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "mSv"
-    assert humid_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    temp_sensor = hass.states.get("sensor.aranet_12345_radiation_dose_rate")
-    temp_sensor_attrs = temp_sensor.attributes
-    assert temp_sensor.state == "0.11"
-    assert (
-        temp_sensor_attrs[ATTR_FRIENDLY_NAME]
-        == "Aranet\u2622 12345 Radiation Dose Rate"
-    )
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "μSv/h"
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    interval_sensor = hass.states.get("sensor.aranet_12345_update_interval")
-    interval_sensor_attrs = interval_sensor.attributes
-    assert interval_sensor.state == "300"
-    assert (
-        interval_sensor_attrs[ATTR_FRIENDLY_NAME]
-        == "Aranet\u2622 12345 Update Interval"
-    )
-    assert interval_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "s"
-    assert interval_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Check device context for the battery sensor
     entity = entity_registry.async_get("sensor.aranet_12345_battery")
@@ -116,6 +76,7 @@ async def test_sensors_aranet2(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test setting up creates the sensors for Aranet2 device."""
     entry = MockConfigEntry(
@@ -130,35 +91,8 @@ async def test_sensors_aranet2(
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, VALID_ARANET2_DATA_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 4
 
-    batt_sensor = hass.states.get("sensor.aranet2_12345_battery")
-    batt_sensor_attrs = batt_sensor.attributes
-    assert batt_sensor.state == "79"
-    assert batt_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet2 12345 Battery"
-    assert batt_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert batt_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    humid_sensor = hass.states.get("sensor.aranet2_12345_humidity")
-    humid_sensor_attrs = humid_sensor.attributes
-    assert humid_sensor.state == "52.4"
-    assert humid_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet2 12345 Humidity"
-    assert humid_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humid_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    temp_sensor = hass.states.get("sensor.aranet2_12345_temperature")
-    temp_sensor_attrs = temp_sensor.attributes
-    assert temp_sensor.state == "24.8"
-    assert temp_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet2 12345 Temperature"
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    interval_sensor = hass.states.get("sensor.aranet2_12345_update_interval")
-    interval_sensor_attrs = interval_sensor.attributes
-    assert interval_sensor.state == "60"
-    assert interval_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet2 12345 Update Interval"
-    assert interval_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "s"
-    assert interval_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Check device context for the battery sensor
     entity = entity_registry.async_get("sensor.aranet2_12345_battery")
@@ -178,6 +112,7 @@ async def test_sensors_aranet4(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test setting up creates the sensors for Aranet4 device."""
     entry = MockConfigEntry(
@@ -192,58 +127,8 @@ async def test_sensors_aranet4(
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, VALID_DATA_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 7
 
-    batt_sensor = hass.states.get("sensor.aranet4_12345_battery")
-    batt_sensor_attrs = batt_sensor.attributes
-    assert batt_sensor.state == "89"
-    assert batt_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Battery"
-    assert batt_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert batt_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    co2_sensor = hass.states.get("sensor.aranet4_12345_carbon_dioxide")
-    co2_sensor_attrs = co2_sensor.attributes
-    assert co2_sensor.state == "650"
-    assert co2_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Carbon Dioxide"
-    assert co2_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "ppm"
-    assert co2_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    humid_sensor = hass.states.get("sensor.aranet4_12345_humidity")
-    humid_sensor_attrs = humid_sensor.attributes
-    assert humid_sensor.state == "34"
-    assert humid_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Humidity"
-    assert humid_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humid_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    temp_sensor = hass.states.get("sensor.aranet4_12345_temperature")
-    temp_sensor_attrs = temp_sensor.attributes
-    assert temp_sensor.state == "21.1"
-    assert temp_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Temperature"
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    press_sensor = hass.states.get("sensor.aranet4_12345_pressure")
-    press_sensor_attrs = press_sensor.attributes
-    assert press_sensor.state == "990.5"
-    assert press_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Pressure"
-    assert (
-        press_sensor_attrs[ATTR_DEVICE_CLASS] == SensorDeviceClass.ATMOSPHERIC_PRESSURE
-    )
-    assert press_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "hPa"
-    assert press_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    interval_sensor = hass.states.get("sensor.aranet4_12345_update_interval")
-    interval_sensor_attrs = interval_sensor.attributes
-    assert interval_sensor.state == "300"
-    assert interval_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Update Interval"
-    assert interval_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "s"
-    assert interval_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    status_sensor = hass.states.get("sensor.aranet4_12345_threshold")
-    status_sensor_attrs = status_sensor.attributes
-    assert status_sensor.state == "green"
-    assert status_sensor_attrs[ATTR_FRIENDLY_NAME] == "Aranet4 12345 Threshold"
-    assert status_sensor_attrs[ATTR_OPTIONS] == ["error", "green", "yellow", "red"]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Check device context for the battery sensor
     entity = entity_registry.async_get("sensor.aranet4_12345_battery")
@@ -263,6 +148,7 @@ async def test_sensors_aranetrn(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test setting up creates the sensors for Aranet Radon device."""
     entry = MockConfigEntry(
@@ -277,60 +163,8 @@ async def test_sensors_aranetrn(
     assert len(hass.states.async_all("sensor")) == 0
     inject_bluetooth_service_info(hass, VALID_ARANET_RADON_DATA_SERVICE_INFO)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("sensor")) == 7
 
-    batt_sensor = hass.states.get("sensor.aranetrn_12345_battery")
-    batt_sensor_attrs = batt_sensor.attributes
-    assert batt_sensor.state == "100"
-    assert batt_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Battery"
-    assert batt_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert batt_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    co2_sensor = hass.states.get(RADON_ENTITY_ID)
-    co2_sensor_attrs = co2_sensor.attributes
-    assert co2_sensor.state == "7"
-    assert co2_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Radon Concentration"
-    assert co2_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "Bq/m³"
-    assert co2_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    humid_sensor = hass.states.get("sensor.aranetrn_12345_humidity")
-    humid_sensor_attrs = humid_sensor.attributes
-    assert humid_sensor.state == "46.2"
-    assert humid_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Humidity"
-    assert humid_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humid_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    temp_sensor = hass.states.get("sensor.aranetrn_12345_temperature")
-    temp_sensor_attrs = temp_sensor.attributes
-    assert temp_sensor.state == "25.5"
-    assert temp_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Temperature"
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    press_sensor = hass.states.get("sensor.aranetrn_12345_pressure")
-    press_sensor_attrs = press_sensor.attributes
-    assert press_sensor.state == "1018.5"
-    assert press_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Pressure"
-    assert (
-        press_sensor_attrs[ATTR_DEVICE_CLASS] == SensorDeviceClass.ATMOSPHERIC_PRESSURE
-    )
-    assert press_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "hPa"
-    assert press_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    interval_sensor = hass.states.get("sensor.aranetrn_12345_update_interval")
-    interval_sensor_attrs = interval_sensor.attributes
-    assert interval_sensor.state == "600"
-    assert (
-        interval_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Update Interval"
-    )
-    assert interval_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "s"
-    assert interval_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
-
-    status_sensor = hass.states.get("sensor.aranetrn_12345_threshold")
-    status_sensor_attrs = status_sensor.attributes
-    assert status_sensor.state == "green"
-    assert status_sensor_attrs[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Threshold"
-    assert status_sensor_attrs[ATTR_OPTIONS] == ["error", "green", "yellow", "red"]
+    await snapshot_platform(hass, entity_registry, snapshot, entry.entry_id)
 
     # Check device context for the battery sensor
     entity = entity_registry.async_get("sensor.aranetrn_12345_battery")
@@ -398,11 +232,16 @@ async def test_radon_device_class_and_units(
     state = hass.states.get(entity_id)
     assert state is not None
     assert float(state.state) == pytest.approx(expected_value)
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.RADON
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
     assert (
-        state.attributes[ATTR_FRIENDLY_NAME]
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.RADON
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
         == f"{service_info.name} Radon Concentration"
     )
     entity = entity_registry.async_get(entity_id)
@@ -486,7 +325,7 @@ async def test_existing_radon_sensor(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert {
-        state.entity_id: state.attributes[ATTR_DEVICE_CLASS]
+        state.entity_id: state.attributes[EntityStateAttribute.DEVICE_CLASS]
         for state in hass.states.async_all("sensor")
     } == restored_device_classes
 
@@ -496,12 +335,17 @@ async def test_existing_radon_sensor(
     state = hass.states.get(RADON_ENTITY_ID)
     assert state is not None
     assert state.state == "7"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.RADON
     assert (
-        state.attributes[ATTR_UNIT_OF_MEASUREMENT]
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.RADON
+    )
+    assert (
+        state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
         == UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
     )
-    assert state.attributes[ATTR_FRIENDLY_NAME] == "AranetRn+ 12345 Radon Concentration"
+    assert (
+        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "AranetRn+ 12345 Radon Concentration"
+    )
     updated_entity = entity_registry.async_get(RADON_ENTITY_ID)
     assert updated_entity is not None
     assert updated_entity.id == entity.id

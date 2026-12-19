@@ -393,18 +393,28 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Remove a config entry from a device."""
     coordinator = entry.runtime_data
-    valid_identifiers: set[tuple[str, str]] = set()
+    valid_identifiers: set[tuple[str, str]] = {(DOMAIN, entry.entry_id)}
 
-    # The Portainer integration creates devices for both
-    # endpoints and containers. That's why we're doing it double
-    valid_identifiers.update(
-        (DOMAIN, f"{entry.entry_id}_{endpoint_id}") for endpoint_id in coordinator.data
-    )
-
-    valid_identifiers.update(
-        (DOMAIN, f"{entry.entry_id}_{container_name}")
-        for endpoint in coordinator.data.values()
-        for container_name in endpoint.containers
-    )
+    for endpoint_id, endpoint in coordinator.data.items():
+        prefix = f"{entry.entry_id}_{endpoint_id}"
+        valid_identifiers.add((DOMAIN, prefix))
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_{container_name}")
+            for container_name in endpoint.containers
+        )
+        # Keep legacy container identifiers protected for devices created
+        # before container identifiers included the endpoint ID.
+        valid_identifiers.update(
+            (DOMAIN, f"{entry.entry_id}_{container_name}")
+            for container_name in endpoint.containers
+        )
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_stack_{stack_data.stack.id}")
+            for stack_data in endpoint.stacks.values()
+        )
+        valid_identifiers.update(
+            (DOMAIN, f"{prefix}_volume_{volume_name}")
+            for volume_name in endpoint.volumes
+        )
 
     return not device.identifiers.intersection(valid_identifiers)

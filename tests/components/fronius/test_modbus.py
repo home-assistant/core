@@ -25,6 +25,7 @@ from homeassistant.components.fronius.coordinator import (
     FroniusModbusInverterUpdateCoordinator,
     FroniusModbusSettingsUpdateCoordinator,
 )
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.number import (
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
@@ -42,6 +43,7 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import MOCK_HOST, mock_responses, setup_fronius_integration
@@ -353,6 +355,37 @@ async def test_modbus_unavailable(
         )
         if "-modbus-" in entry.unique_id
     ]
+
+
+async def test_modbus_device_in_use(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_modbus_unavailable: MagicMock,
+) -> None:
+    """Test the entry loads HTTP-only when the device is in use on other settings."""
+    mock_modbus_unavailable.side_effect = ModbusDeviceInUseError("in use")
+    mock_responses(aioclient_mock, fixture_set="gen24_storage")
+    config_entry = await setup_fronius_integration(
+        hass, is_logger=False, unique_id="12345678"
+    )
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert not config_entry.runtime_data.modbus.inverter_coordinators
+
+
+async def test_unrelated_error_is_not_handled_as_device_in_use(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_modbus_unavailable: MagicMock,
+) -> None:
+    """Test only the dedicated error leaves the entry HTTP-only."""
+    mock_modbus_unavailable.side_effect = HomeAssistantError("other")
+    mock_responses(aioclient_mock, fixture_set="gen24_storage")
+    config_entry = await setup_fronius_integration(
+        hass, is_logger=False, unique_id="12345678"
+    )
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
 
 
 async def test_no_mppt_model(

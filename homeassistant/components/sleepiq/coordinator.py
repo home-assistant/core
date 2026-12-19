@@ -93,6 +93,7 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
         )
         self.client = client
         self.responsive_air_sleepers: list[SleepIQSleeper] = []
+        self.favorite_firmness_sleepers: list[SleepIQSleeper] = []
 
     @override
     async def _async_setup(self) -> None:
@@ -101,16 +102,22 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
         ]
         # Checked once: polling an unsupported endpoint makes the library log in again.
         try:
-            supported = await asyncio.gather(
-                *[sleeper.has_responsive_air() for sleeper in sleepers]
+            supported, favorite_supported = await asyncio.gather(
+                asyncio.gather(*[sleeper.has_responsive_air() for sleeper in sleepers]),
+                asyncio.gather(*[sleeper.has_favsleepnumber() for sleeper in sleepers]),
             )
         except SleepIQTimeoutException as err:
             raise UpdateFailedUnreachable(
-                f"Timed out checking SleepIQ Responsive Air support: {err}"
+                f"Timed out checking SleepIQ feature support: {err}"
             ) from err
         self.responsive_air_sleepers = [
             sleeper
             for sleeper, available in zip(sleepers, supported, strict=True)
+            if available
+        ]
+        self.favorite_firmness_sleepers = [
+            sleeper
+            for sleeper, available in zip(sleepers, favorite_supported, strict=True)
             if available
         ]
 
@@ -121,8 +128,7 @@ class SleepIQPauseUpdateCoordinator(DataUpdateCoordinator[None]):
                 *[bed.fetch_pause_mode() for bed in self.client.beds.values()],
                 *[
                     sleeper.fetch_favsleepnumber()
-                    for bed in self.client.beds.values()
-                    for sleeper in bed.sleepers
+                    for sleeper in self.favorite_firmness_sleepers
                 ],
                 *[
                     sleeper.fetch_responsive_air()

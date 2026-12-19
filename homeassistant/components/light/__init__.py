@@ -2,6 +2,7 @@
 
 import csv
 import dataclasses
+from functools import partial
 import logging
 import os
 from typing import Any, Self, cast
@@ -9,42 +10,41 @@ from typing import Any, Self, cast
 import probatio
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import (
-    SERVICE_TOGGLE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-)
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstantEnum,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import color as color_util
 
 from .const import (
-    ATTR_BRIGHTNESS,
-    ATTR_BRIGHTNESS_PCT,
-    ATTR_BRIGHTNESS_STEP,
-    ATTR_BRIGHTNESS_STEP_PCT,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_NAME,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_FLASH,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_PROFILE,
-    ATTR_RGB_COLOR,
-    ATTR_RGBW_COLOR,
-    ATTR_RGBWW_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_TRANSITION,
-    ATTR_WHITE,
-    ATTR_XY_COLOR,
+    _DEPRECATED_ATTR_BRIGHTNESS as _DEPRECATED_ATTR_BRIGHTNESS,
+    _DEPRECATED_ATTR_BRIGHTNESS_PCT as _DEPRECATED_ATTR_BRIGHTNESS_PCT,
+    _DEPRECATED_ATTR_BRIGHTNESS_STEP as _DEPRECATED_ATTR_BRIGHTNESS_STEP,
+    _DEPRECATED_ATTR_BRIGHTNESS_STEP_PCT as _DEPRECATED_ATTR_BRIGHTNESS_STEP_PCT,
+    _DEPRECATED_ATTR_COLOR_MODE as _DEPRECATED_ATTR_COLOR_MODE,
+    _DEPRECATED_ATTR_COLOR_NAME as _DEPRECATED_ATTR_COLOR_NAME,
+    _DEPRECATED_ATTR_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_EFFECT as _DEPRECATED_ATTR_EFFECT,
+    _DEPRECATED_ATTR_EFFECT_LIST as _DEPRECATED_ATTR_EFFECT_LIST,
+    _DEPRECATED_ATTR_FLASH as _DEPRECATED_ATTR_FLASH,
+    _DEPRECATED_ATTR_HS_COLOR as _DEPRECATED_ATTR_HS_COLOR,
+    _DEPRECATED_ATTR_MAX_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_MAX_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_MIN_COLOR_TEMP_KELVIN as _DEPRECATED_ATTR_MIN_COLOR_TEMP_KELVIN,
+    _DEPRECATED_ATTR_PROFILE as _DEPRECATED_ATTR_PROFILE,
+    _DEPRECATED_ATTR_RGB_COLOR as _DEPRECATED_ATTR_RGB_COLOR,
+    _DEPRECATED_ATTR_RGBW_COLOR as _DEPRECATED_ATTR_RGBW_COLOR,
+    _DEPRECATED_ATTR_RGBWW_COLOR as _DEPRECATED_ATTR_RGBWW_COLOR,
+    _DEPRECATED_ATTR_SUPPORTED_COLOR_MODES as _DEPRECATED_ATTR_SUPPORTED_COLOR_MODES,
+    _DEPRECATED_ATTR_TRANSITION as _DEPRECATED_ATTR_TRANSITION,
+    _DEPRECATED_ATTR_WHITE as _DEPRECATED_ATTR_WHITE,
+    _DEPRECATED_ATTR_XY_COLOR as _DEPRECATED_ATTR_XY_COLOR,
     COLOR_GROUP,
     COLOR_MODES_BRIGHTNESS,
     COLOR_MODES_COLOR,
@@ -96,6 +96,10 @@ from .services import async_setup_services
 ENTITY_ID_FORMAT = DOMAIN + ".{}"
 PLATFORM_SCHEMA = cv.PLATFORM_SCHEMA
 PLATFORM_SCHEMA_BASE = cv.PLATFORM_SCHEMA_BASE
+
+_DEPRECATED_SERVICE_TOGGLE = DeprecatedConstantEnum(LightService.TOGGLE, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_OFF = DeprecatedConstantEnum(LightService.TURN_OFF, "2028.2.0")
+_DEPRECATED_SERVICE_TURN_ON = DeprecatedConstantEnum(LightService.TURN_ON, "2028.2.0")
 
 
 __all__ = [
@@ -368,3 +372,9 @@ class Profiles:
             params.setdefault(LightServiceArgument.BRIGHTNESS, profile.brightness)
         if profile.transition is not None:
             params.setdefault(LightServiceArgument.TRANSITION, profile.transition)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

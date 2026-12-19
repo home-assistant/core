@@ -107,7 +107,9 @@ class HTML5NotifyEntity(HTML5Entity, NotifyEntity):
     _key = "device"
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to a device via notify.send_message action."""
         await self._webpush(
             title=title or ATTR_TITLE_DEFAULT,

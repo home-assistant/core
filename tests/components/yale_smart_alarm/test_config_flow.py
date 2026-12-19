@@ -125,7 +125,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -186,7 +186,7 @@ async def test_reauth_flow_error(
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -247,7 +247,7 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -294,7 +294,7 @@ async def test_reconfigure_username_exist(hass: HomeAssistant) -> None:
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
     entry2 = MockConfigEntry(
@@ -307,7 +307,7 @@ async def test_reconfigure_username_exist(hass: HomeAssistant) -> None:
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry2.add_to_hass(hass)
 
@@ -388,7 +388,7 @@ async def test_reconfigure_flow_error(
             "area_id": "1",
         },
         version=2,
-        minor_version=2,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 

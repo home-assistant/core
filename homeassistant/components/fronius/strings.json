@@ -74,6 +74,26 @@
       "ac_power_limit_reference": {
         "name": "AC power limit reference"
       },
+      "battery_mode": {
+        "name": "Battery mode",
+        "state": {
+          "battery_full": "Battery full",
+          "calibrate": "Calibrating",
+          "charge_boost": "Charge boost",
+          "deplete_recovery": "Deplete recovery",
+          "disabled": "[%key:common::state::disabled%]",
+          "grid_support": "Grid support",
+          "nearly_depleted": "Nearly depleted",
+          "non_operable_temperature": "Not operable (temperature)",
+          "non_operable_voltage": "Not operable (voltage)",
+          "normal": "[%key:common::state::normal%]",
+          "preheating": "Preheating",
+          "service": "Service",
+          "startup": "Startup",
+          "stopped_temperature": "Stopped (temperature)",
+          "suspended": "Suspended"
+        }
+      },
       "battery_power_limit_reference": {
         "name": "Battery power limit reference"
       },

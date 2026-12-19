@@ -112,6 +112,33 @@ from .conftest import ConfigEntryFactoryType, RtspEventMock
                 "data_value": "1",
             }
         ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Alarm",
+                "source_name": "source",
+                "source_idx": "CO2",
+                "data_type": "active",
+                "data_value": "1",
+            }
+        ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Masking",
+                "source_name": "sensor_name",
+                "source_idx": "D6310",
+                "data_type": "active",
+                "data_value": "0",
+            }
+        ),
+        (
+            {
+                "topic": "tnsaxis:AirQualityMonitor/Vaping",
+                "source_name": "sensor_name",
+                "source_idx": "D6310",
+                "data_type": "active",
+                "data_value": "1",
+            }
+        ),
     ],
 )
 async def test_binary_sensors(

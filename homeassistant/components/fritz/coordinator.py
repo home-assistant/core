@@ -30,6 +30,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
+from homeassistant.util.json import JsonArrayType, JsonObjectType
 
 from .const import (
     CONF_OLD_DISCOVERY,
@@ -187,6 +188,8 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._wifi_network_indexes: set[int] = set()
         self._guest_wifi_registered = False
         self._port_mapping_indexes: set[int] = set()
+        self._mesh_topology_raw: JsonObjectType | None = None
+        self._hosts_attributes_raw: JsonArrayType | None = None
 
     async def async_setup(self, options: Mapping[str, Any] | None = None) -> None:
         """Wrap up FritzboxTools class setup."""
@@ -263,10 +266,13 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._current_firmware = normalize_version(info.software_version)
 
         (
+            installed_firmware,
             self._update_available,
             self._latest_firmware,
             self._release_url,
         ) = self._update_device_info()
+        if installed_firmware:
+            self._current_firmware = installed_firmware
 
         if self.fritz_status.has_wan_support:
             self.device_conn_type = self.fritz_status.connection_service
@@ -501,6 +507,16 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         return self._release_url
 
     @property
+    def hosts_attributes_raw(self) -> JsonArrayType | None:
+        """Return the hosts attributes, as received from the device."""
+        return self._hosts_attributes_raw
+
+    @property
+    def mesh_topology_raw(self) -> JsonObjectType | None:
+        """Return mesh topology, as received from the device."""
+        return self._mesh_topology_raw
+
+    @property
     def mac(self) -> str:
         """Return device Mac address."""
         if not self._unique_id:
@@ -559,6 +575,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                         self.fritz_hosts.get_hosts_attributes
                     ),
                 )
+                self._hosts_attributes_raw = cast(JsonArrayType, hosts_attributes)
             except FritzActionError:
                 hosts_info = cast(
                     list[HostInfo],
@@ -616,14 +633,18 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
         return hosts
 
-    def _update_device_info(self) -> tuple[bool, str | None, str | None]:
+    def _update_device_info(self) -> tuple[str | None, bool, str | None, str | None]:
         """Retrieve latest device information from the FRITZ!Box."""
         info = self.connection.call_action("UserInterface1", "GetInfo")
         version = normalize_version(info.get("NewX_AVM-DE_Version"))
         release_url = info.get("NewX_AVM-DE_InfoURL")
-        return bool(version), version, release_url
+        device_info = self.connection.call_action("DeviceInfo1", "GetInfo")
+        installed = normalize_version(device_info.get("NewSoftwareVersion"))
+        return installed, bool(version), version, release_url
 
-    async def _async_update_device_info(self) -> tuple[bool, str | None, str | None]:
+    async def _async_update_device_info(
+        self,
+    ) -> tuple[str | None, bool, str | None, str | None]:
         """Retrieve latest device information from the FRITZ!Box."""
         return await self.hass.async_add_executor_job(self._update_device_info)
 
@@ -684,10 +705,21 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
 
         LOGGER.debug("Checking host info for FRITZ!Box device %s", self.host)
         (
+            installed_firmware,
             self._update_available,
             self._latest_firmware,
             self._release_url,
         ) = await self._async_update_device_info()
+        if installed_firmware and installed_firmware != self._current_firmware:
+            self._current_firmware = installed_firmware
+            device_registry = dr.async_get(self.hass)
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, self.unique_id), self.config_entry.entry_id
+            )
+            if device is not None:
+                device_registry.async_update_device(
+                    device.id, sw_version=installed_firmware
+                )
 
     async def async_scan_devices(self, now: datetime | None = None) -> None:
         """Scan for new network devices."""
@@ -702,6 +734,8 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
             consider_home = _default_consider_home
 
         new_device = False
+        self._mesh_topology_raw = None
+        self._hosts_attributes_raw = None
 
         if not self.fritz_status.device_has_mesh_support or (
             self._options
@@ -729,6 +763,7 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
                 )
             ) or not isinstance(topology, dict):
                 raise Exception("Mesh supported but empty topology reported")  # noqa: TRY002
+            self._mesh_topology_raw = cast(JsonObjectType, topology)
         except FritzActionError:
             self.mesh_role = MeshRoles.SLAVE
             # Avoid duplicating device trackers

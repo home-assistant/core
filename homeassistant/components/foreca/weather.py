@@ -298,6 +298,7 @@ class ForecaWeather(
             "snow_accumulation": self._snow(hour.snow_accum),
             "snow_depth": self._snow(hour.snow_depth),
             "solar_radiation": hour.solar_radiation,
+            "symbol": hour.symbol,
             "thunderstorm_probability": hour.thunder_prob,
             "visibility": self._visibility(hour.visibility),
         }
@@ -319,6 +320,7 @@ class ForecaWeather(
             "solar_radiation_sum": day.solar_radiation_sum,
             "sunrise": _from_epoch(day.sunrise_epoch),
             "sunset": _from_epoch(day.sunset_epoch),
+            "symbol": day.symbol,
             "confidence": _CONFIDENCE.get(day.confidence or ""),
             "temperature_ensemble": _percentiles(
                 day.max_temp_ensemble, self._temperature

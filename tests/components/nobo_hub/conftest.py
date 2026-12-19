@@ -67,6 +67,7 @@ def mock_config_entry(
     """Return a mock Nobø Ecohub config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         title="My Eco Hub",
         unique_id=SERIAL,
         data={

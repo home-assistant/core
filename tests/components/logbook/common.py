@@ -28,6 +28,11 @@ from homeassistant.util import dt as dt_util
 IDX_TO_NAME = dict(enumerate(EventAsRow._fields))
 
 
+def mock_recorder_loaded(hass: HomeAssistant) -> None:
+    """Mark the recorder as loaded, without a database."""
+    hass.config.components.add("recorder")
+
+
 class MockRow:
     """Minimal row mock."""
 

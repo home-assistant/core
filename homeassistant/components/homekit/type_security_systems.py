@@ -14,7 +14,7 @@ from homeassistant.components.alarm_control_panel import (
     AlarmControlPanelState,
 )
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityStateAttribute,
@@ -106,7 +106,7 @@ class SecuritySystem(HomeAccessory):
         super().__init__(*args, category=CATEGORY_ALARM_SYSTEM)
         state = self.hass.states.get(self.entity_id)
         assert state
-        self._alarm_code = self.config.get(ATTR_CODE)
+        self._alarm_code = self.config.get(CONF_CODE)
         self._skipped: set[tuple[str, int]] = set()
         self._unannounced: set[Characteristic] = set()
 

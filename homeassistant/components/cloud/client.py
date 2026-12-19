@@ -11,6 +11,7 @@ from typing import Any, Literal, override
 import aiohttp
 from hass_nabucasa.client import CloudClient as Interface, RemoteActivationNotAllowed
 from hass_nabucasa.const import DISPATCH_REMOTE_BACKEND_UP
+from hass_nabucasa.iot import REPAIR_CLOUD_MESSAGE
 from hass_nabucasa.remote import REPAIR_CLIENT_CERTIFICATE_ERROR
 from webrtc_models import RTCIceServer
 
@@ -20,17 +21,23 @@ from homeassistant.components.alexa import (
     smart_home as alexa_smart_home,
 )
 from homeassistant.components.google_assistant import smart_home as ga
+from homeassistant.components.hassio import get_supervisor_client
+from homeassistant.components.hassio.update_helper import update_core  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.web_rtc import async_register_ice_servers
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import Context, HassJob, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import SERVER_SOFTWARE
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.system_info import async_get_system_info
+from homeassistant.util import dt as dt_util
 from homeassistant.util.aiohttp import MockRequest, serialize_response
 
 from . import alexa_config, google_config
@@ -45,6 +52,7 @@ from .prefs import CloudPreferences
 _LOGGER = logging.getLogger(__name__)
 
 VALID_REPAIR_TRANSLATION_KEYS = {
+    REPAIR_CLOUD_MESSAGE,
     "connection_error",
     "no_subscription",
     REPAIR_CLIENT_CERTIFICATE_ERROR,
@@ -359,6 +367,10 @@ class CloudClient(Interface):
                 "alias": self.cloud.remote.alias,
             },
             "version": HA_VERSION,
+            "installation_type": (await async_get_system_info(self._hass))[
+                "installation_type"
+            ],
+            "language": self._hass.config.language,
             "instance_id": self.prefs.instance_id,
             "name": self._hass.config.location_name,
         }
@@ -484,3 +496,106 @@ class CloudClient(Interface):
     async def async_delete_repair_issue(self, identifier: str) -> None:
         """Delete a repair issue."""
         async_delete_issue(hass=self._hass, domain=DOMAIN, issue_id=identifier)
+
+    @override
+    async def async_reboot_host(self) -> dict[str, Any]:
+        """Reboot the host.
+
+        The reboot ends the cloud connection, so the outcome is returned before
+        the reboot starts.
+        """
+        if not is_hassio(self._hass):
+            return {"result": "not_supported"}
+
+        self._hass.async_create_background_task(
+            get_supervisor_client(self._hass).host.reboot(),
+            "cloud_reboot_host",
+            eager_start=False,
+        )
+        return {"result": "requested"}
+
+    @override
+    async def async_update_core(self, *, backup: bool) -> dict[str, Any]:
+        """Refresh the available updates and update Core to the latest version.
+
+        A failed backup stops the update. So does backup or restore work that
+        is in progress, because the update restarts Core.
+
+        Core restarts during the update, so the outcome is returned before the
+        update starts.
+        """
+        response: dict[str, Any] = {"version": HA_VERSION}
+        if not is_hassio(self._hass):
+            return response | {"result": "not_supported"}
+
+        supervisor_client = get_supervisor_client(self._hass)
+        await supervisor_client.reload_updates()
+        info = await supervisor_client.homeassistant.info()
+        if not info.update_available:
+            return response | {"result": "up_to_date"}
+
+        response["version_latest"] = info.version_latest
+
+        # Imported here like the hassio update helper does, to keep backup out of
+        # startup.
+        from homeassistant.components.backup import (  # noqa: PLC0415
+            IdleEvent,
+            async_get_manager as async_get_backup_manager,
+        )
+
+        def backup_manager_busy() -> bool:
+            try:
+                backup_manager = async_get_backup_manager(self._hass)
+            except HomeAssistantError:
+                # Without the backup integration there is no backup to wait for
+                return False
+            return not isinstance(backup_manager.last_event, IdleEvent)
+
+        if backup_manager_busy():
+            return response | {"result": "busy"}
+
+        if backup:
+            # pylint: disable-next=home-assistant-component-root-import
+            from homeassistant.components.hassio.backup import backup_core_before_update  # noqa: PLC0415
+
+            backup_started = dt_util.utcnow()
+            try:
+                await backup_core_before_update(self._hass)
+            except HomeAssistantError as err:
+                return response | {"result": "backup_failed", "error": str(err)}
+
+            # The helper does not return the backup it created, so the newest
+            # backup counts only when it is from this request.
+            backups, _ = await async_get_backup_manager(self._hass).async_get_backups()
+            latest_backup = max(
+                backups.values(),
+                key=lambda backup: dt_util.parse_datetime(
+                    backup.date, raise_on_error=True
+                ),
+                default=None,
+            )
+            if (
+                latest_backup is None
+                or dt_util.parse_datetime(latest_backup.date, raise_on_error=True)
+                < backup_started
+            ):
+                return response | {
+                    "result": "backup_failed",
+                    "error": "The new backup was not found",
+                }
+            response["backup"] = {
+                "backup_id": latest_backup.backup_id,
+                "name": latest_backup.name,
+                "stored_in_cloud": f"{DOMAIN}.{DOMAIN}" in latest_backup.agents,
+            }
+
+            # Another backup can have started while the backups were listed.
+            if backup_manager_busy():
+                return response | {"result": "busy"}
+
+        self._hass.async_create_background_task(
+            update_core(self._hass, info.version_latest, False),
+            "cloud_update_core",
+            eager_start=False,
+        )
+        return response | {"result": "updating"}

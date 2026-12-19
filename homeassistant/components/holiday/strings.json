@@ -100,7 +100,7 @@
               "country": "[%key:component::holiday::config::step::user::data_description::country%]"
             },
             "description": "The country {country} configured for {title} is no longer supported by the holidays library, so the calendar can't be set up.\n\nSelect a supported country.",
-            "title": "Update {title}"
+            "title": "[%key:component::holiday::issues::unsupported_categories::fix_flow::step::options::title%]"
           },
           "options": {
             "data": {
@@ -118,7 +118,7 @@
               "province": "[%key:component::holiday::config::step::options::data_description::province%]"
             },
             "description": "Select the province and categories for {country}.",
-            "title": "Update {title}"
+            "title": "[%key:component::holiday::issues::unsupported_categories::fix_flow::step::options::title%]"
           }
         }
       },
@@ -146,7 +146,7 @@
               "province": "[%key:component::holiday::config::step::options::data_description::province%]"
             },
             "description": "The province {province} configured for {title} is no longer supported for {country} by the holidays library, so the calendar can't be set up.\n\nSelect a supported province.",
-            "title": "Update {title}"
+            "title": "[%key:component::holiday::issues::unsupported_categories::fix_flow::step::options::title%]"
           }
         }
       },

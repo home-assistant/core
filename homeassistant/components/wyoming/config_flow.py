@@ -169,7 +169,19 @@ class WyomingConfigFlow(ConfigFlow, domain=DOMAIN):
         # The satellite will use its own MAC as the zeroconf name by default.
         unique_id = f"{discovery_info.name}_{self._name}"
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured()
+        # The service answered at the discovered address, so follow it when it
+        # changes (e.g. a new DHCP lease), unless another entry already uses
+        # that address. The entry's update listener reloads it.
+        updates: dict[str, Any] | None = {
+            CONF_HOST: service.host,
+            CONF_PORT: service.port,
+        }
+        if any(
+            entry.unique_id != unique_id
+            for entry in self._iter_entries(service.host, service.port)
+        ):
+            updates = None
+        self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
 
         self.context["title_placeholders"] = {"name": self._name}
 

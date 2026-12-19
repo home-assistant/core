@@ -83,7 +83,9 @@ class LaMetricNotifyEntity(LaMetricEntity, NotifyEntity):
 
     @lametric_exception_handler
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to the LaMetric device."""
         await self.coordinator.lametric.notify(
             notification=Notification(

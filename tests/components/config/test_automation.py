@@ -74,13 +74,56 @@ async def test_get_automation_config(
 
 
 @pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.parametrize(
+    ("updated_config", "entity_id", "stored_keys"),
+    [
+        pytest.param(
+            {"triggers": [], "actions": [], "conditions": []},
+            "automation.automation_1",
+            ["id", "triggers", "conditions", "actions"],
+            id="plural_keys",
+        ),
+        pytest.param(
+            {
+                "action": [],
+                "condition": [],
+                "trigger": [],
+                "description": "Written with singular keys",
+                "alias": "Singular",
+            },
+            "automation.singular",
+            ["id", "alias", "description", "trigger", "condition", "action"],
+            id="singular_keys",
+        ),
+        pytest.param(
+            {
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": {
+                        "trigger_event": "test_event",
+                        "service_to_call": "test.automation",
+                        "a_number": 5,
+                    },
+                },
+                "trigger": [],
+                "alias": "Blueprint",
+            },
+            "automation.blueprint",
+            ["id", "alias", "trigger", "use_blueprint"],
+            id="blueprint_singular_key",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("setup_automation")
 async def test_update_automation_config(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    updated_config: dict[str, Any],
+    entity_id: str,
+    stored_keys: list[str],
 ) -> None:
-    """Test updating automation config."""
+    """Test updating automation config stores the keys as they are written."""
     with patch.object(config, "SECTIONS", [automation]):
         await async_setup_component(hass, DOMAIN, {})
 
@@ -93,26 +136,64 @@ async def test_update_automation_config(
 
     resp = await client.post(
         "/api/config/automation/config/moon",
-        data=json.dumps({"triggers": [], "actions": [], "conditions": []}),
+        data=json.dumps(updated_config),
     )
     await hass.async_block_till_done()
-    assert sorted(hass.states.async_entity_ids("automation")) == [
-        "automation.automation_1",
-    ]
-    assert hass.states.get("automation.automation_1").state == STATE_ON
+    assert sorted(hass.states.async_entity_ids("automation")) == [entity_id]
+    assert hass.states.get(entity_id).state == STATE_ON
 
     assert resp.status == HTTPStatus.OK
     result = await resp.json()
     assert result == {"result": "ok"}
 
     new_data = hass_config_store["automations.yaml"]
-    assert list(new_data[1]) == ["id", "triggers", "conditions", "actions"]
-    assert new_data[1] == {
-        "id": "moon",
+    assert list(new_data[1]) == stored_keys
+    assert new_data[1] == {"id": "moon", **updated_config}
+
+
+@pytest.mark.parametrize("automation_config", [{}])
+@pytest.mark.usefixtures("setup_automation")
+async def test_update_automation_config_keeps_legacy_service(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_config_store: dict[str, Any],
+) -> None:
+    """Test the legacy key service of an action is stored as it was sent."""
+    with patch.object(config, "SECTIONS", [automation]):
+        await async_setup_component(hass, DOMAIN, {})
+
+    client = await hass_client()
+    hass_config_store["automations.yaml"] = [{"id": "sun"}, {"id": "moon"}]
+    updated_config = {
         "triggers": [],
         "conditions": [],
-        "actions": [],
+        "actions": [
+            {"service": "test.automation", "data": {"brightness": 1}},
+            {
+                "if": [],
+                "then": [{"service": "test.automation"}],
+                "else": {"service": "test.automation"},
+            },
+            {"repeat": {"count": 2, "sequence": [{"service": "test.automation"}]}},
+        ],
     }
+
+    resp = await client.post(
+        "/api/config/automation/config/moon",
+        data=json.dumps(updated_config),
+    )
+    await hass.async_block_till_done()
+
+    assert resp.status == HTTPStatus.OK
+    stored = hass_config_store["automations.yaml"][1]
+    assert stored == {"id": "moon", **updated_config}
+    assert list(stored["actions"][0]) == ["service", "data"]
+    assert hass.states.get("automation.automation_1").state == STATE_ON
+
+    resp = await client.get("/api/config/automation/config/moon")
+
+    assert resp.status == HTTPStatus.OK
+    assert await resp.json() == {"id": "moon", **updated_config}
 
 
 _EVENT_TRIGGER = {"trigger": "event", "event_type": "test_event"}
@@ -501,6 +582,27 @@ def input_paths_blueprint() -> Iterator[None]:
             {"use_blueprint": {"path": "not_found.yaml", "input": {}}},
             id="blueprint_not_found",
         ),
+        pytest.param(
+            {
+                "trigger": {"trigger": "automation"},
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT,
+                },
+            },
+            id="blueprint_singular_instance_key_error",
+        ),
+        pytest.param(
+            {
+                "trigger": [],
+                "triggers": [],
+                "use_blueprint": {
+                    "path": "test_event_service.yaml",
+                    "input": _BLUEPRINT_INPUT,
+                },
+            },
+            id="blueprint_singular_and_plural_trigger_keys",
+        ),
     ],
 )
 @pytest.mark.usefixtures("setup_automation", "input_paths_blueprint")
@@ -539,19 +641,13 @@ async def test_update_automation_config_with_error(
     assert result["message"].removeprefix("Message malformed: ") not in caplog.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An unexpected exception of a trigger, condition or action validator"
-        " is not handled when an automation is saved"
-    ),
-)
 @pytest.mark.parametrize("automation_config", [{}])
 @pytest.mark.usefixtures("setup_automation")
 async def test_update_automation_config_validator_unexpected_error(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     hass_config_store: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test updating automation config with a validator raising an unexpected error."""
     mock_integration(hass, MockModule("test"))
@@ -599,16 +695,18 @@ async def test_update_automation_config_validator_unexpected_error(
         ],
     }
     assert hass_config_store["automations.yaml"] == [{"id": "moon"}]
-
-
-_LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason=(
-        "An error at the legacy key service is reported at action until "
-        "SERVICE_SCHEMA reports it at service"
-    ),
-)
+    # The config is validated again to collect all its errors
+    assert [
+        (record.name, record.getMessage(), record.exc_info[0])
+        for record in caplog.records
+        if record.exc_info
+    ] == [
+        (
+            "homeassistant.helpers.script",
+            "Unexpected error validating trigger: {'trigger': 'test'}",
+            KeyError,
+        )
+    ]
 
 
 @pytest.mark.parametrize("automation_config", [{}])
@@ -619,7 +717,6 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             _input_paths_instance({"my_actions": [{"service": 5}]}),
             ["use_blueprint", "input", "my_actions", 0, "service"],
             id="input_with_legacy_service_action",
-            marks=_LEGACY_SERVICE_XFAIL,
         ),
         pytest.param(
             {
@@ -630,7 +727,22 @@ _LEGACY_SERVICE_XFAIL = pytest.mark.xfail(
             },
             ["use_blueprint", "input", "service_to_call"],
             id="input_at_legacy_service_key",
-            marks=_LEGACY_SERVICE_XFAIL,
+        ),
+        pytest.param(
+            {
+                "trigger": [],
+                "action": [{"service": "test.automation"}, {"service": 5}],
+            },
+            ["action", 1, "service"],
+            id="singular_key_legacy_service",
+        ),
+        pytest.param(
+            {
+                "triggers": [],
+                "actions": [{"if": [], "then": [{"delay": 1}, {"service": 5}]}],
+            },
+            ["actions", 0, "then", 1, "service"],
+            id="nested_legacy_service",
         ),
     ],
 )

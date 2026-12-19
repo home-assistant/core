@@ -1,7 +1,5 @@
 """Tests for Victron GX MQTT button entities."""
 
-from __future__ import annotations
-
 from unittest.mock import patch
 
 import pytest

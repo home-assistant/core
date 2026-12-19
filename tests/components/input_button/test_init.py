@@ -5,9 +5,15 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockUser, mock_component, mock_restore_cache
+from pytest_homeassistant.common import (
+    MockUser,
+    import_and_test_deprecated_constant_enum,
+    mock_component,
+    mock_restore_cache,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components import input_button
 from homeassistant.components.input_button import (
     DOMAIN,
     InputButtonEntityStateAttribute,
@@ -383,3 +389,10 @@ async def test_setup_no_config(hass: HomeAssistant, hass_admin_user: MockUser) -
         )
 
     assert count_start == len(hass.states.async_entity_ids())
+
+
+def test_deprecated_constants(caplog: pytest.LogCaptureFixture) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, input_button, InputButtonService.PRESS, "SERVICE_", "2028.2.0"
+    )

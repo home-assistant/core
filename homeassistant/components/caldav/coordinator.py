@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, cast, override
 
 from caldav.calendarobjectresource import CalendarObjectResource
 from caldav.collection import Calendar
+from caldav.lib.error import DAVError
+from caldav.lib.http_sync import requests as caldav_requests
 
 from homeassistant.components.calendar import (
     CalendarEvent,
@@ -14,6 +16,7 @@ from homeassistant.components.calendar import (
     extract_offset,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -87,7 +90,16 @@ class CalDavUpdateCoordinator(DataUpdateCoordinator[CalendarEvent | None]):
         self, hass: HomeAssistant, start_date: datetime, end_date: datetime
     ) -> list[CalendarEvent]:
         """Get all events in a specific time frame."""
-        return await hass.async_add_executor_job(self._get_events, start_date, end_date)
+        try:
+            return await hass.async_add_executor_job(
+                self._get_events, start_date, end_date
+            )
+        except (
+            caldav_requests.exceptions.ConnectionError,
+            caldav_requests.exceptions.Timeout,
+            DAVError,
+        ) as err:
+            raise HomeAssistantError(f"CalDAV fetch error: {err}") from err
 
     def _get_events(
         self, start_date: datetime, end_date: datetime

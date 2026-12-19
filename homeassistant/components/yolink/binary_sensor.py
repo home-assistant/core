@@ -55,7 +55,7 @@ SENSOR_DEVICE_TYPE = [
 
 def parse_data_leak_sensor_state(device: YoLinkDevice, data: dict) -> bool | None:
     """Parse leak sensor state."""
-    if device.device_type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR:
+    if device.type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR:
         if (state := data.get("state")) is None or (
             value := state.get("waterDetection")
         ) is None:
@@ -70,7 +70,7 @@ def parse_data_leak_sensor_state(device: YoLinkDevice, data: dict) -> bool | Non
 
 def is_leak_sensor_state_available(device: YoLinkDevice, data: dict) -> bool:
     """Check leak sensor state availability."""
-    if device.device_type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR:
+    if device.type == ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR:
         if (
             (alarms := data.get("alarm")) is not None
             and isinstance(alarms, list)
@@ -88,7 +88,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
     YoLinkBinarySensorEntityDescription(
         key="door_state",
         device_class=BinarySensorDeviceClass.DOOR,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_DOOR_SENSOR,
+        exists_fn=lambda device: device.type == ATTR_DEVICE_DOOR_SENSOR,
         value=lambda device, data: (
             value == "open" if (value := data.get("state")) is not None else None
         ),
@@ -96,7 +96,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
     YoLinkBinarySensorEntityDescription(
         key="motion_state",
         device_class=BinarySensorDeviceClass.MOTION,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_MOTION_SENSOR,
+        exists_fn=lambda device: device.type == ATTR_DEVICE_MOTION_SENSOR,
         value=lambda device, data: (
             value == "alert" if (value := data.get("state")) is not None else None
         ),
@@ -105,8 +105,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
         key="leak_state",
         device_class=BinarySensorDeviceClass.MOISTURE,
         exists_fn=lambda device: (
-            device.device_type
-            in [ATTR_DEVICE_LEAK_SENSOR, ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR]
+            device.type in [ATTR_DEVICE_LEAK_SENSOR, ATTR_DEVICE_MULTI_CAPS_LEAK_SENSOR]
         ),
         value=parse_data_leak_sensor_state,
         is_available=is_leak_sensor_state_available,
@@ -114,7 +113,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
     YoLinkBinarySensorEntityDescription(
         key="vibration_state",
         device_class=BinarySensorDeviceClass.VIBRATION,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_VIBRATION_SENSOR,
+        exists_fn=lambda device: device.type == ATTR_DEVICE_VIBRATION_SENSOR,
         value=lambda device, data: (
             value == "alert" if (value := data.get("state")) is not None else None
         ),
@@ -122,7 +121,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
     YoLinkBinarySensorEntityDescription(
         key="co_detected",
         device_class=BinarySensorDeviceClass.CO,
-        exists_fn=lambda device: device.device_type == ATTR_DEVICE_CO_SMOKE_SENSOR,
+        exists_fn=lambda device: device.type == ATTR_DEVICE_CO_SMOKE_SENSOR,
         value=lambda device, data: (
             state.get("gasAlarm") if (state := data.get("state")) is not None else None
         ),
@@ -131,7 +130,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
         key="smoke_detected",
         device_class=BinarySensorDeviceClass.SMOKE,
         exists_fn=lambda device: (
-            device.device_type in [ATTR_DEVICE_CO_SMOKE_SENSOR, ATTR_DEVICE_SMOKE_ALARM]
+            device.type in [ATTR_DEVICE_CO_SMOKE_SENSOR, ATTR_DEVICE_SMOKE_ALARM]
         ),
         value=lambda device, data: (
             state.get("smokeAlarm") is True or state.get("denseSmokeAlarm") is True
@@ -143,7 +142,7 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
         key="pipe_leak_detected",
         device_class=BinarySensorDeviceClass.MOISTURE,
         exists_fn=lambda device: (
-            device.device_type
+            device.type
             in [
                 ATTR_DEVICE_WATER_METER_CONTROLLER,
                 ATTR_DEVICE_MULTI_WATER_METER_CONTROLLER,
@@ -159,8 +158,8 @@ SENSOR_TYPES: tuple[YoLinkBinarySensorEntityDescription, ...] = (
         key="water_running",
         translation_key="water_running",
         exists_fn=lambda device: (
-            device.device_type == ATTR_DEVICE_WATER_METER_CONTROLLER
-            and device.device_model_name
+            device.type == ATTR_DEVICE_WATER_METER_CONTROLLER
+            and device.model_name
             in [DEV_MODEL_WATER_METER_YS5018_EC, DEV_MODEL_WATER_METER_YS5018_UC]
         ),
         should_update_entity=lambda value: value is not None,
@@ -183,7 +182,7 @@ async def async_setup_entry(
     binary_sensor_device_coordinators = [
         device_coordinator
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in SENSOR_DEVICE_TYPE
+        if device_coordinator.device.type in SENSOR_DEVICE_TYPE
     ]
     async_add_entities(
         YoLinkBinarySensorEntity(
@@ -209,9 +208,7 @@ class YoLinkBinarySensorEntity(YoLinkEntity, BinarySensorEntity):
         """Init YoLink Sensor."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = (
-            f"{coordinator.device.device_id} {self.entity_description.key}"
-        )
+        self._attr_unique_id = f"{coordinator.device.id} {self.entity_description.key}"
 
     @callback
     @override

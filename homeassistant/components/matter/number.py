@@ -28,7 +28,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import color as color_util
 
-from .const import MATTER_MAX_MIREDS
+from .const import MATTER_MAX_MIREDS, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .models import MatterDiscoverySchema
@@ -88,7 +88,7 @@ class MatterRangeNumberEntityDescription(
 
     # attribute descriptors to get the min and max value
     min_attribute: type[ClusterAttributeDescriptor] | None = None
-    max_attribute: type[ClusterAttributeDescriptor]
+    max_attribute: type[ClusterAttributeDescriptor] | None = None
     step_attribute: type[ClusterAttributeDescriptor] | None = None
 
     # Functions to format the min, max and step values for display or conversion
@@ -171,13 +171,17 @@ class MatterRangeNumber(MatterEntity, NumberEntity):
         elif self.entity_description.native_min_value is not None:
             self._attr_native_min_value = self.entity_description.native_min_value
 
-        # get max from the attribute and convert it
-        max_value = self.get_matter_attribute_value(
-            self.entity_description.max_attribute
-        )
-        if max_value is not None:
-            max_convert = self.entity_description.format_max_value
-            self._attr_native_max_value = max_convert(max_value)
+        # max case 1: get max from the attribute and convert it
+        if self.entity_description.max_attribute:
+            max_value = self.get_matter_attribute_value(
+                self.entity_description.max_attribute
+            )
+            if max_value is not None:
+                max_convert = self.entity_description.format_max_value
+                self._attr_native_max_value = max_convert(max_value)
+        # max case 2: get the max from entity_description
+        elif self.entity_description.native_max_value is not None:
+            self._attr_native_max_value = self.entity_description.native_max_value
 
         # step is optional on the cluster, the NumberEntity default of 1 applies otherwise
         if self.entity_description.step_attribute:
@@ -814,6 +818,91 @@ DISCOVERY_SCHEMAS = [
     ),
     MatterDiscoverySchema(
         platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMin",
+            translation_key="dimming_range_min",
+            native_min_value=1,
+            native_max_value=99,
+            max_attribute=custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(1, min(99, x - 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraLedStripDimmingRangeMax",
+            translation_key="dimming_range_max",
+            native_min_value=2,
+            native_max_value=100,
+            min_attribute=custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(2, x + 1)),
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingInitialBrightness",
+            translation_key="initial_brightness",
+            native_min_value=0,
+            native_max_value=50,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            native_step=1,
+            mode=NumberMode.SLIDER,
+            entity_category=EntityCategory.CONFIG,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.InitialBrightness,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="AqaraLightingTransitionCurvature",
+            translation_key="transition_curvature",
+            native_min_value=0.2,
+            native_max_value=6,
+            native_step=0.01,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            device_to_ha=lambda x: None if x is None else round(x, 2),
+            ha_to_device=float,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.AqaraLightingCluster.Attributes.LightingCurvePower,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
         entity_description=MatterNumberEntityDescription(
             key="AqaraLedStripMusicSyncSensitivity",
             translation_key="music_sync_sensitivity",
@@ -826,8 +915,152 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumber,
         required_attributes=(
-            custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncSensitivity,
+            custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
         ),
         vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="AqaraAmbientSensingInstallHeight",
+            translation_key="mounting_height",
+            device_class=NumberDeviceClass.DISTANCE,
+            native_unit_of_measurement=UnitOfLength.MILLIMETERS,
+            native_min_value=1500,
+            native_max_value=4000,
+            native_step=10,
+            mode=NumberMode.BOX,
+            entity_category=EntityCategory.CONFIG,
+            min_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight
+            ),
+            max_attribute=(
+                custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight
+            ),
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallHeightSetting,
+        ),
+        optional_attributes=(
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MinInstallHeight,
+            custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.MaxInstallHeight,
+        ),
+        vendor_id=(4447,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMinBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_min",
+            native_min_value=10,
+            native_max_value=100,
+            max_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+            format_max_value=lambda x: max(10, min(100, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterRangeNumberEntityDescription(
+            key="ZimiSenoaMaxBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_max",
+            native_min_value=10,
+            native_max_value=100,
+            min_attribute=custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+            format_min_value=lambda x: min(100, max(10, x)),
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+            ha_to_device=int,
+        ),
+        entity_class=MatterRangeNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MaxBrightness,
+        ),
+        optional_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaProxIdleBrightness",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_brightness_idle",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSenoaCluster.Attributes.ProxIdleBrightness,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOnSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_on_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OnSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSenoaOffSoftTone",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="all_buttons_led_off_white_tone",
+            native_min_value=0,
+            native_max_value=100,
+            native_step=1,
+            native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.OffSoftTone,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.NUMBER,
+        entity_description=MatterNumberEntityDescription(
+            key="ZimiSwitchAutoOffTime",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="auto_off_time",
+            native_min_value=1,
+            native_max_value=86400,
+            native_step=1,
+            native_unit_of_measurement=UnitOfTime.SECONDS,
+            device_class=NumberDeviceClass.DURATION,
+            mode=NumberMode.BOX,
+        ),
+        entity_class=MatterNumber,
+        required_attributes=(
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffTimeSecond,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
     ),
 ]

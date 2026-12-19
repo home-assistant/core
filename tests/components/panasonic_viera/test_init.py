@@ -1,20 +1,24 @@
 """Test the Panasonic Viera setup process."""
 
-from unittest.mock import Mock, patch
+from typing import Any
+from unittest.mock import AsyncMock, Mock, patch
 
+import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, mock_platform
 
 from homeassistant.components.panasonic_viera.const import (
     ATTR_DEVICE_INFO,
     ATTR_UDN,
+    CONF_ON_ACTION,
     DEFAULT_NAME,
     DOMAIN,
 )
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_MAC, STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, CONF_MAC, STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
@@ -333,3 +337,131 @@ async def test_setup_entry_device_connections(
     )
     assert device is not None
     assert device.connections == expected_connections
+
+
+FAKE_DOMAIN = "fake_integration"
+
+
+@pytest.fixture
+def call_device_action(
+    hass: HomeAssistant, device_registry: dr.DeviceRegistry
+) -> tuple[AsyncMock, str]:
+    """Mock a device action platform whose schema converts the config."""
+    hass.config.components.add(FAKE_DOMAIN)
+    fake_entry = MockConfigEntry(domain=FAKE_DOMAIN)
+    fake_entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=fake_entry.entry_id, identifiers={(FAKE_DOMAIN, "power")}
+    )
+    call_action = AsyncMock()
+    mock_platform(
+        hass,
+        f"{FAKE_DOMAIN}.device_action",
+        Mock(
+            ACTION_SCHEMA=cv.DEVICE_ACTION_BASE_SCHEMA.extend(
+                {
+                    probatio.Required("type"): "wake",
+                    probatio.Required("level"): probatio.Coerce(int),
+                }
+            ),
+            async_call_action_from_config=call_action,
+            spec=["ACTION_SCHEMA", "async_call_action_from_config"],
+        ),
+    )
+    return call_action, device.id
+
+
+async def _setup_with_on_action(
+    hass: HomeAssistant, on_action: list[dict[str, Any]]
+) -> MockConfigEntry:
+    """Set up a config entry with a turn on action."""
+    mock_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_DEVICE_INFO[ATTR_UDN],
+        data={
+            **MOCK_CONFIG_DATA,
+            ATTR_DEVICE_INFO: MOCK_DEVICE_INFO,
+            CONF_ON_ACTION: on_action,
+        },
+    )
+    mock_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
+    return mock_entry
+
+
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_device_action_validated(
+    hass: HomeAssistant, call_device_action: tuple[AsyncMock, str]
+) -> None:
+    """Test the turn on action runs the device action as validated by its platform."""
+    call_action, device_id = call_device_action
+    await _setup_with_on_action(
+        hass,
+        [
+            {
+                "domain": FAKE_DOMAIN,
+                "device_id": device_id,
+                "type": "wake",
+                "level": "5",
+            }
+        ],
+    )
+
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        RemoteService.TURN_ON,
+        {TargetKey.ENTITY_ID: "remote.panasonic_viera_tv"},
+        blocking=True,
+    )
+
+    call_action.assert_awaited_once()
+    assert call_action.call_args.args[1] == {
+        "domain": FAKE_DOMAIN,
+        "device_id": device_id,
+        "type": "wake",
+        "level": 5,
+    }
+
+
+@pytest.mark.parametrize(
+    ("action", "error"),
+    [
+        pytest.param(
+            {"device_id": "unknown", "type": "wake", "level": "5"},
+            "Unknown device 'unknown'",
+            id="unknown_device",
+        ),
+        pytest.param(
+            {"type": "wake", "level": "high"},
+            "expected int at '[0].level'. Got 'high'",
+            id="invalid_platform_schema",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_remote")
+async def test_turn_on_action_invalid(
+    hass: HomeAssistant,
+    call_device_action: tuple[AsyncMock, str],
+    caplog: pytest.LogCaptureFixture,
+    action: dict[str, str],
+    error: str,
+) -> None:
+    """Test an invalid turn on action is reported at setup and not used."""
+    call_action, device_id = call_device_action
+    mock_entry = await _setup_with_on_action(
+        hass, [{"domain": FAKE_DOMAIN, "device_id": device_id, **action}]
+    )
+
+    assert mock_entry.state is ConfigEntryState.LOADED
+    assert "Invalid turn_on_action for 0.0.0.0" in caplog.text
+    assert error in caplog.text
+
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        RemoteService.TURN_ON,
+        {TargetKey.ENTITY_ID: "remote.panasonic_viera_tv"},
+        blocking=True,
+    )
+
+    call_action.assert_not_called()

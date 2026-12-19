@@ -130,6 +130,16 @@ def seed_hybrid_inverter(
     unit.holding[0x1042] = 0x0800  # 0x105B, the charge cut-off, is served
     unit.holding[0x1043] = 0x000F
     unit.holding[0x105B] = 95  # charge cut-off -> 95%
+    unit.holding[0x1101] = 0x1800
+    unit.holding[0x1103] = 0x000F
+    unit.holding[0x1120] = 8
+    unit.holding[0x112B] = 0b10
+    unit.holding[0x112C] = 70
+
+
+def answer_self_use_saves(unit: MockModbusUnit) -> None:
+    """Report every save of the time-of-use rule view as done."""
+    unit.on_write(lambda event: unit.holding.update({0x112F: 0}))
 
 
 def seed_battery_tower(unit: MockModbusUnit, groups: int) -> None:

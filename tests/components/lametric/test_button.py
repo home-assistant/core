@@ -4,6 +4,8 @@ from unittest.mock import MagicMock
 
 from demetriek import LaMetricConnectionError, LaMetricError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.lametric.const import DOMAIN
@@ -11,6 +13,7 @@ from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
+    Platform,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -23,21 +26,20 @@ pytestmark = [
 ]
 
 
+@pytest.mark.parametrize("init_integration", [Platform.BUTTON], indirect=True)
 async def test_button_app_next(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
+    mock_config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
 ) -> None:
     """Test the LaMetric next app button."""
-    state = hass.states.get("button.frenck_s_lametric_next_app")
-    assert state
-    assert state.state == STATE_UNKNOWN
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
     entry = entity_registry.async_get("button.frenck_s_lametric_next_app")
     assert entry
-    assert entry.unique_id == "SA110405124500W00BS9-app_next"
-    assert entry.entity_category == EntityCategory.CONFIG
 
     assert entry.device_id
     device_entry = device_registry.async_get(entry.device_id)

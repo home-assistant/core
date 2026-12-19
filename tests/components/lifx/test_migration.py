@@ -86,6 +86,7 @@ async def test_migrate_current_entry_to_version_2(
 
     assert await entry.async_migrate(hass)
     assert entry.version == 2
+    assert entry.minor_version == 2
     assert entry.unique_id == SERIAL
     assert entry.data == {CONF_HOST: IP_ADDRESS, CONF_SERIAL: SERIAL}
 
@@ -198,11 +199,181 @@ async def test_migrate_removes_the_legacy_shared_entry(
     assert hass.config_entries.async_entries(DOMAIN) == []
 
 
-async def test_migrate_version_2_entry_is_noop(hass: HomeAssistant) -> None:
-    """Test migration leaves a version 2 entry unchanged."""
+@pytest.mark.parametrize(
+    (
+        "pref_disable_new_entities",
+        "main_disabled_by",
+        "disabled_by",
+        "hidden_by",
+        "expected_disabled_by",
+        "expected_hidden_by",
+    ),
+    [
+        pytest.param(
+            False,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            None,
+            er.RegistryEntryHider.INTEGRATION,
+            id="disabled-by-default",
+        ),
+        pytest.param(
+            False,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            er.RegistryEntryHider.USER,
+            None,
+            er.RegistryEntryHider.USER,
+            id="hidden-by-user",
+        ),
+        pytest.param(
+            False,
+            None,
+            er.RegistryEntryDisabler.USER,
+            None,
+            er.RegistryEntryDisabler.USER,
+            None,
+            id="disabled-by-user",
+        ),
+        pytest.param(
+            True,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            id="new-entities-disabled",
+        ),
+        pytest.param(
+            False,
+            er.RegistryEntryDisabler.USER,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            id="main-disabled-by-user",
+        ),
+        pytest.param(
+            False,
+            er.RegistryEntryDisabler.INTEGRATION,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            er.RegistryEntryDisabler.INTEGRATION,
+            None,
+            id="main-disabled-by-integration",
+        ),
+    ],
+)
+async def test_migrate_components_from_disabled_to_hidden(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    pref_disable_new_entities: bool,
+    main_disabled_by: er.RegistryEntryDisabler | None,
+    disabled_by: er.RegistryEntryDisabler,
+    hidden_by: er.RegistryEntryHider | None,
+    expected_disabled_by: er.RegistryEntryDisabler | None,
+    expected_hidden_by: er.RegistryEntryHider | None,
+) -> None:
+    """Test components disabled by default are enabled and hidden instead."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=1,
+        unique_id=SERIAL,
+        data={CONF_HOST: IP_ADDRESS, CONF_SERIAL: SERIAL},
+        pref_disable_new_entities=pref_disable_new_entities,
+    )
+    entry.add_to_hass(hass)
+    main = entity_registry.async_get_or_create(
+        LIGHT_DOMAIN, DOMAIN, SERIAL, config_entry=entry, disabled_by=main_disabled_by
+    )
+    components = [
+        entity_registry.async_get_or_create(
+            LIGHT_DOMAIN,
+            DOMAIN,
+            f"{SERIAL}_{key}",
+            config_entry=entry,
+            disabled_by=disabled_by,
+            hidden_by=hidden_by,
+        )
+        for key in ("uplight", "downlight")
+    ]
+    # The signal strength sensor is disabled by default too, and stays so
+    rssi = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        f"{SERIAL}_rssi",
+        config_entry=entry,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+
+    assert await entry.async_migrate(hass)
+
+    assert entry.version == 2
+    assert entry.minor_version == 2
+    for component in components:
+        migrated = entity_registry.async_get(component.entity_id)
+        assert migrated.disabled_by is expected_disabled_by
+        assert migrated.hidden_by is expected_hidden_by
+    main_entry = entity_registry.async_get(main.entity_id)
+    assert main_entry.disabled_by is main_disabled_by
+    assert main_entry.hidden_by is None
+    rssi_entry = entity_registry.async_get(rssi.entity_id)
+    assert rssi_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert rssi_entry.hidden_by is None
+
+
+async def test_migrate_components_of_a_disabled_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test migrated components of a disabled device come back with it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=1,
+        unique_id=SERIAL,
+        data={CONF_HOST: IP_ADDRESS, CONF_SERIAL: SERIAL},
+    )
+    entry.add_to_hass(hass)
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, SERIAL)},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    main = entity_registry.async_get_or_create(
+        LIGHT_DOMAIN, DOMAIN, SERIAL, config_entry=entry, device_id=device.id
+    )
+    component = entity_registry.async_get_or_create(
+        LIGHT_DOMAIN,
+        DOMAIN,
+        f"{SERIAL}_uplight",
+        config_entry=entry,
+        device_id=device.id,
+        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
+    )
+    assert main.disabled_by is er.RegistryEntryDisabler.DEVICE
+
+    assert await entry.async_migrate(hass)
+
+    migrated = entity_registry.async_get(component.entity_id)
+    assert migrated.disabled_by is er.RegistryEntryDisabler.DEVICE
+    assert migrated.hidden_by is er.RegistryEntryHider.INTEGRATION
+
+    device_registry.async_update_device(device.id, disabled_by=None)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(component.entity_id).disabled_by is None
+
+
+async def test_migrate_current_entry_is_noop(hass: HomeAssistant) -> None:
+    """Test migration leaves an entry at the current version unchanged."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=LIFXConfigFlow.VERSION,
+        minor_version=LIFXConfigFlow.MINOR_VERSION,
         unique_id=SERIAL,
         data={CONF_HOST: IP_ADDRESS, CONF_SERIAL: SERIAL},
     )
@@ -210,5 +381,6 @@ async def test_migrate_version_2_entry_is_noop(hass: HomeAssistant) -> None:
 
     assert await entry.async_migrate(hass)
     assert entry.version == 2
+    assert entry.minor_version == 2
     assert entry.unique_id == SERIAL
     assert entry.data == {CONF_HOST: IP_ADDRESS, CONF_SERIAL: SERIAL}

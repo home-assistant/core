@@ -19,14 +19,10 @@ from solaredged import (
     SolarEdgeError,
 )
 
-from homeassistant.components.modbus import async_get_unit
+from homeassistant.components.modbus import ModbusDeviceInUseError, async_get_unit
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import (
-    ConfigEntryError,
-    ConfigEntryNotReady,
-    HomeAssistantError,
-)
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -78,7 +74,7 @@ async def async_setup_entry(
         unit = async_get_unit(
             hass, entry, create_modbus_params(entry.data), entry.data[CONF_UNIT_ID]
         )
-    except HomeAssistantError as err:
+    except ModbusDeviceInUseError as err:
         # The device is already in use over different link settings, which one
         # shared connection cannot honour.
         raise ConfigEntryError(

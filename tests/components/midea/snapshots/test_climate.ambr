@@ -221,7 +221,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('midea', '12345678')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'climate',
     'entity_category': None,
     'entity_id': 'climate.heat_pump_wi_fi_controller_zone_2_thermostat',

@@ -209,6 +209,7 @@ class GASelector(KNXSelectorBase):
 
     `dpt_required` optional dpt only apply to dpt-class lists, enums are always required.
     `valid_dpt` is used in frontend to filter dropdown menu - no validation is done.
+    Combined with a dpt-class list it names additional DPTs outside of these classes.
     `dpa_write` / `dpa_state` are KNX Information Model datapoint application
     identifiers used by entity suggestion providers to assign addresses from
     project data to that key - no validation is done and they are not serialized.

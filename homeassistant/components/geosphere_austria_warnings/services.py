@@ -4,7 +4,7 @@ from typing import cast
 
 import probatio
 
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import (
     HomeAssistant,
     ServiceCall,
@@ -22,7 +22,7 @@ from .warnings import serialize_warnings
 
 SERVICE_GET_WARNINGS_SCHEMA = probatio.Schema(
     {
-        probatio.Required(ATTR_CONFIG_ENTRY_ID): ConfigEntrySelector(
+        probatio.Required(CommonServiceArgument.CONFIG_ENTRY_ID): ConfigEntrySelector(
             {"integration": DOMAIN}
         )
     }
@@ -40,7 +40,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             service.async_get_config_entry(
                 hass,
                 DOMAIN,
-                call.data[ATTR_CONFIG_ENTRY_ID],
+                call.data[CommonServiceArgument.CONFIG_ENTRY_ID],
             ),
         )
         coordinator = entry.runtime_data

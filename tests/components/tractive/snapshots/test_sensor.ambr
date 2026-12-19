@@ -416,6 +416,7 @@
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'infrequent',
         'normal',
+        'occasional',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -456,6 +457,7 @@
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'infrequent',
         'normal',
+        'occasional',
       ]),
     }),
     'context': <ANY>,

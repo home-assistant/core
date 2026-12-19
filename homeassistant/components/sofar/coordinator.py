@@ -1,22 +1,29 @@
 """Data update coordinator for Sofar devices."""
 
 from collections.abc import Awaitable, Callable
+import contextlib
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import override
 
-from modbus_connection import ModbusConnectionError, ModbusError, ModbusTimeoutError
+from modbus_connection import (
+    ModbusConnectionError,
+    ModbusError,
+    ModbusTimeoutError,
+    ModbusUnit,
+)
 from sofar_modbus import (
     BATTERY_PACKS,
     READING_COMPONENTS,
     BatteryTowerSilentError,
+    InverterSilentError,
     SofarInverter,
     UpdateReport,
 )
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
@@ -25,7 +32,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import ATTR_MANUFACTURER, DOMAIN
+from .const import ATTR_MANUFACTURER, DOMAIN, SILENT_POLLS_BEFORE_RECONNECT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,6 +51,8 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         device: SofarInverter,
         poll: Callable[[], Awaitable[UpdateReport]],
         interval: timedelta,
+        *,
+        link: ModbusUnit | None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
@@ -55,7 +64,16 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
         )
         self.device = device
         self._poll = poll
+        self._link = link
+        self._silent_polls = 0
+        if link is not None:
+            entry.async_on_unload(link.on_connection_lost(self._reset_silent_polls))
         self._failing: set[str] = set()
+
+    @callback
+    def _reset_silent_polls(self) -> None:
+        """Reset the silent poll count."""
+        self._silent_polls = 0
 
     @property
     def device_info(self) -> dr.DeviceInfo:
@@ -81,16 +99,32 @@ class SofarDataUpdateCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_domain=DOMAIN,
                 translation_key="battery_tower_unreachable",
             ) from err
+        except InverterSilentError as err:
+            self._silent_polls += 1
+            if (
+                self._link is not None
+                and self._silent_polls >= SILENT_POLLS_BEFORE_RECONNECT
+            ):
+                _LOGGER.debug("%s: reconnecting a silent link", self.name)
+                self._silent_polls = 0
+                with contextlib.suppress(ModbusConnectionError):
+                    await self._link.disconnect()
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="inverter_unreachable",
+            ) from err
         except (ModbusConnectionError, ModbusTimeoutError) as err:
             raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="inverter_unreachable",
             ) from err
         except ModbusError as err:
+            self._silent_polls = 0
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="modbus_error",
             ) from err
+        self._silent_polls = 0
         if self.device.unrecognized:
             raise ConfigEntryError(
                 translation_domain=DOMAIN,

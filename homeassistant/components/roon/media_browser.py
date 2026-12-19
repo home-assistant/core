@@ -115,6 +115,10 @@ def library_payload(roon_server, zone_id, media_content_id):
     result_header = roon_server.roonapi.browse_browse(opts)
     _LOGGER.debug("Result header %s", result_header)
 
+    # roonapi returns an error message for a stale item key, or None on a timeout
+    if not isinstance(result_header, dict):
+        raise UnknownMediaType(f"Browse failed: {result_header}")
+
     header = result_header["list"]
     title = header.get("title")
 

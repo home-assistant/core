@@ -12,11 +12,11 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
 from homeassistant.components.rest_command import DOMAIN
+from homeassistant.components.rest_command.services import RestCommandService
 from homeassistant.const import (
     CONTENT_TYPE_JSON,
     CONTENT_TYPE_TEXT_PLAIN,
     HTTP_DIGEST_AUTHENTICATION,
-    SERVICE_RELOAD,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -42,7 +42,7 @@ async def test_reload(hass: HomeAssistant, setup_component: ComponentSetup) -> N
         autospec=True,
         return_value=new_config,
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, RestCommandService.RELOAD, blocking=True)
 
     assert hass.services.has_service(DOMAIN, "new_test")
     assert not hass.services.has_service(DOMAIN, "get_test")
@@ -61,10 +61,10 @@ async def test_reload_without_domain_config(
         autospec=True,
         return_value={},
     ):
-        await hass.services.async_call(DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(DOMAIN, RestCommandService.RELOAD, blocking=True)
 
     assert not hass.services.has_service(DOMAIN, "get_test")
-    assert hass.services.has_service(DOMAIN, SERVICE_RELOAD)
+    assert hass.services.has_service(DOMAIN, RestCommandService.RELOAD)
 
 
 async def test_setup_tests(

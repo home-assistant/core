@@ -27,6 +27,7 @@ class MusicAssistantQueueSwitchDescription(SwitchEntityDescription):
 
     is_on_fn: Callable[[PlayerQueue], bool]
     set_fn: Callable[[MusicAssistantClient, str, bool], Awaitable[None]]
+    available_fn: Callable[[PlayerQueue], bool] = lambda _: True
 
 
 QUEUE_SWITCHES: Final = (
@@ -37,6 +38,7 @@ QUEUE_SWITCHES: Final = (
         set_fn=lambda mass, queue_id, enabled: mass.player_queues.crossfade(
             queue_id, enabled
         ),
+        available_fn=lambda queue: queue.crossfade_available,
     ),
     MusicAssistantQueueSwitchDescription(
         key="queue_autoplay",
@@ -216,10 +218,11 @@ class MusicAssistantQueueSwitch(MusicAssistantEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return if the player and its queue are available."""
+        """Return if the player, its queue and the queue setting are available."""
         return (
             super().available
-            and self.mass.player_queues.get(self.player_id) is not None
+            and (queue := self.mass.player_queues.get(self.player_id)) is not None
+            and self.entity_description.available_fn(queue)
         )
 
     @property

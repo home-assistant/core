@@ -105,6 +105,28 @@ async def test_satellite_with_wake_word(hass: HomeAssistant) -> None:
         assert not service.platforms
 
 
+class HangingConnectMockAsyncTcpClient(MockAsyncTcpClient):
+    """Mock client whose connection attempt never completes."""
+
+    async def __aenter__(self):
+        """Hang like a connection to an unreachable host."""
+        await asyncio.Event().wait()
+
+
+async def test_load_info_timeout_covers_connect(hass: HomeAssistant) -> None:
+    """Test the info timeout also applies to a connection that never completes."""
+    with patch(
+        "homeassistant.components.wyoming.data.AsyncTcpClient",
+        HangingConnectMockAsyncTcpClient([STT_INFO.event()]),
+    ):
+        async with asyncio.timeout(5):
+            info = await load_wyoming_info(
+                "localhost", 1234, retries=1, retry_wait=0, timeout=0.05
+            )
+
+    assert info is None
+
+
 class SlowMockAsyncTcpClient(MockAsyncTcpClient):
     """Mock client that delays its response to simulate a busy satellite."""
 

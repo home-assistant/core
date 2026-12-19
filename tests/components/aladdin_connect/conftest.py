@@ -70,7 +70,7 @@ def mock_setup_entry() -> AsyncMock:
 def mock_config_entry() -> MockConfigEntry:
     """Define a mock config entry fixture."""
     return MockConfigEntry(
-        version=1,
+        version=2,
         minor_version=1,
         domain=DOMAIN,
         title="Aladdin Connect",

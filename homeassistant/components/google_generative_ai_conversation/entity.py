@@ -286,6 +286,8 @@ def _format_schema(schema: dict[str, Any]) -> Schema:
                 continue
             if schema.get("type") not in ("string", "number", "integer"):
                 continue
+        elif key == "enum":
+            val = [item for item in val if item is not None]
         elif key == "items":
             val = _format_schema(val)
         elif key == "properties":
@@ -577,32 +579,25 @@ async def _transform_stream(
                 if part.text:
                     if part.thought:
                         chunk["thinking_content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="thought",
-                                    index=thinking_content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type: Literal["thought", "text"] = "thought"
+                        part_index = thinking_content_index
                         thinking_content_index += len(part.text)
                     else:
                         chunk["content"] = part.text
-                        if part.thought_signature:
-                            part_details.append(
-                                PartDetails(
-                                    part_type="text",
-                                    index=content_index,
-                                    length=len(part.text),
-                                    thought_signature=base64.b64encode(
-                                        part.thought_signature
-                                    ).decode("utf-8"),
-                                )
-                            )
+                        part_type = "text"
+                        part_index = content_index
                         content_index += len(part.text)
+                    if part.thought_signature:
+                        part_details.append(
+                            PartDetails(
+                                part_type=part_type,
+                                index=part_index,
+                                length=len(part.text),
+                                thought_signature=base64.b64encode(
+                                    part.thought_signature
+                                ).decode("utf-8"),
+                            )
+                        )
 
                 if part.function_call:
                     tool_call = part.function_call
@@ -818,6 +813,15 @@ class GoogleGenerativeAILLMBaseEntity(Entity):
             )
 
             if not chat_log.unresponded_tool_results:
+                break
+
+            if not chat_request:
+                # The model replied to the tool results without any content.
+                # A chat only sends the new parts of a turn, so there is
+                # nothing to send: end the turn with a silent response.
+                chat_log.async_add_assistant_content_without_tools(
+                    conversation.AssistantContent(agent_id=self.entity_id, content="")
+                )
                 break
 
     def create_generate_content_config(

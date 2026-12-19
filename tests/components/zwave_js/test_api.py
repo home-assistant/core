@@ -1735,13 +1735,23 @@ async def test_provision_smart_start_node(
     assert msg["success"]
 
     assert len(client.async_send_command.call_args_list) == 1
+    # The entry must contain every field from the QR code
     assert client.async_send_command.call_args[0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            additional_properties={"name": "test"},
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "name": "test",
+        },
     }
 
     client.async_send_command.reset_mock()
@@ -1756,6 +1766,10 @@ async def test_provision_smart_start_node(
             ENTRY_ID: entry.entry_id,
             QR_PROVISIONING_INFORMATION: {
                 **valid_qr_info,
+                SUPPORTED_PROTOCOLS: [
+                    Protocols.ZWAVE,
+                    Protocols.ZWAVE_LONG_RANGE,
+                ],
             },
             PROTOCOL: Protocols.ZWAVE_LONG_RANGE,
             DEVICE_NAME: "test_name",
@@ -1780,17 +1794,26 @@ async def test_provision_smart_start_node(
         "productType": 1,
         "productId": 1,
     }
+    # The entry must contain every field from the QR code, the picked protocol and the device ID
     assert client.async_send_command.call_args_list[1][0][0] == {
         "command": "controller.provision_smart_start_node",
-        "entry": ProvisioningEntry(
-            dsk="test",
-            security_classes=[SecurityClass.S2_UNAUTHENTICATED],
-            protocol=Protocols.ZWAVE_LONG_RANGE,
-            additional_properties={
-                "name": "test",
-                "device_id": device.id,
-            },
-        ).to_dict(),
+        "entry": {
+            "version": 1,
+            "securityClasses": [0],
+            "dsk": "test",
+            "status": 0,
+            "genericDeviceClass": 1,
+            "specificDeviceClass": 1,
+            "installerIconType": 1,
+            "manufacturerId": 1,
+            "productType": 1,
+            "productId": 1,
+            "applicationVersion": "test",
+            "supportedProtocols": [0, 1],
+            "protocol": 1,
+            "name": "test",
+            "device_id": device.id,
+        },
     }
 
     # Test QR provisioning information with S2 version throws error
@@ -5390,148 +5413,6 @@ async def test_is_any_ota_firmware_update_in_progress(
             ID: 4,
             TYPE: "zwave_js/is_any_ota_firmware_update_in_progress",
             ENTRY_ID: "invalid_entry",
-        }
-    )
-    msg = await ws_client.receive_json()
-
-    assert not msg["success"]
-    assert msg["error"]["code"] == ERR_NOT_FOUND
-
-
-async def test_check_for_config_updates(
-    hass: HomeAssistant, client, integration, hass_ws_client: WebSocketGenerator
-) -> None:
-    """Test that the check_for_config_updates WS API call works."""
-    entry = integration
-    ws_client = await hass_ws_client(hass)
-
-    # Test we can get log configuration
-    client.async_send_command.return_value = {
-        "updateAvailable": True,
-        "newVersion": "test",
-        "installedVersion": "test",
-    }
-    await ws_client.send_json(
-        {
-            ID: 1,
-            TYPE: "zwave_js/check_for_config_updates",
-            ENTRY_ID: entry.entry_id,
-        }
-    )
-    msg = await ws_client.receive_json()
-    assert msg["result"]
-    assert msg["success"]
-
-    config_update = msg["result"]
-    assert config_update["update_available"]
-    assert config_update["new_version"] == "test"
-
-    # Test FailedZWaveCommand is caught
-    with patch(
-        "zwave_js_server.model.driver.Driver.async_check_for_config_updates",
-        side_effect=FailedZWaveCommand("failed_command", 1, "error message"),
-    ):
-        await ws_client.send_json(
-            {
-                ID: 2,
-                TYPE: "zwave_js/check_for_config_updates",
-                ENTRY_ID: entry.entry_id,
-            }
-        )
-        msg = await ws_client.receive_json()
-
-        assert not msg["success"]
-        assert msg["error"]["code"] == "zwave_error"
-        assert msg["error"]["message"] == "zwave_error: Z-Wave error 1 - error message"
-
-    # Test sending command with not loaded entry fails
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-
-    await ws_client.send_json(
-        {
-            ID: 3,
-            TYPE: "zwave_js/check_for_config_updates",
-            ENTRY_ID: entry.entry_id,
-        }
-    )
-    msg = await ws_client.receive_json()
-
-    assert not msg["success"]
-    assert msg["error"]["code"] == ERR_NOT_LOADED
-
-    await ws_client.send_json(
-        {
-            ID: 4,
-            TYPE: "zwave_js/check_for_config_updates",
-            ENTRY_ID: "INVALID",
-        }
-    )
-    msg = await ws_client.receive_json()
-
-    assert not msg["success"]
-    assert msg["error"]["code"] == ERR_NOT_FOUND
-
-
-async def test_install_config_update(
-    hass: HomeAssistant, client, integration, hass_ws_client: WebSocketGenerator
-) -> None:
-    """Test that the install_config_update WS API call works."""
-    entry = integration
-    ws_client = await hass_ws_client(hass)
-
-    # Test we can get log configuration
-    client.async_send_command.return_value = {"success": True}
-    await ws_client.send_json(
-        {
-            ID: 1,
-            TYPE: "zwave_js/install_config_update",
-            ENTRY_ID: entry.entry_id,
-        }
-    )
-    msg = await ws_client.receive_json()
-    assert msg["result"]
-    assert msg["success"]
-
-    # Test FailedZWaveCommand is caught
-    with patch(
-        "zwave_js_server.model.driver.Driver.async_install_config_update",
-        side_effect=FailedZWaveCommand("failed_command", 1, "error message"),
-    ):
-        await ws_client.send_json(
-            {
-                ID: 2,
-                TYPE: "zwave_js/install_config_update",
-                ENTRY_ID: entry.entry_id,
-            }
-        )
-        msg = await ws_client.receive_json()
-
-        assert not msg["success"]
-        assert msg["error"]["code"] == "zwave_error"
-        assert msg["error"]["message"] == "zwave_error: Z-Wave error 1 - error message"
-
-    # Test sending command with not loaded entry fails
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-
-    await ws_client.send_json(
-        {
-            ID: 3,
-            TYPE: "zwave_js/install_config_update",
-            ENTRY_ID: entry.entry_id,
-        }
-    )
-    msg = await ws_client.receive_json()
-
-    assert not msg["success"]
-    assert msg["error"]["code"] == ERR_NOT_LOADED
-
-    await ws_client.send_json(
-        {
-            ID: 4,
-            TYPE: "zwave_js/install_config_update",
-            ENTRY_ID: "INVALID",
         }
     )
     msg = await ws_client.receive_json()

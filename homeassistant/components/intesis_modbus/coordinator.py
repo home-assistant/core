@@ -1,5 +1,6 @@
 """Data update coordinators for Intesis Modbus gateways."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -12,7 +13,7 @@ from modbus_connection.model import UpdateReport
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -20,7 +21,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_WRONG_MODEL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +43,27 @@ class IntesisData:
 
     gateway: IntesisCoordinator
     unit: IntesisUnitCoordinator
+
+
+@callback
+def async_create_reconfigure_issue(
+    hass: HomeAssistant,
+    entry: IntesisConfigEntry,
+    issue: str,
+    placeholders: Mapping[str, str] | None = None,
+) -> None:
+    """Raise a repair issue that is fixed by reconfiguring the entry."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{issue}_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=issue,
+        translation_placeholders={"name": entry.title, **(placeholders or {})},
+    )
 
 
 class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
@@ -74,6 +96,9 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
         try:
             report: UpdateReport = await self.device.async_update()
         except WrongGatewayError as err:
+            async_create_reconfigure_issue(
+                self.hass, self.config_entry, ISSUE_WRONG_MODEL
+            )
             raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="wrong_model"
             ) from err
@@ -81,6 +106,10 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="modbus_error"
             ) from err
+        # The gateway answered as the model of the entry
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{ISSUE_WRONG_MODEL}_{self.config_entry.entry_id}"
+        )
         self.last_report = report
         if not report.updated:
             raise UpdateFailed(

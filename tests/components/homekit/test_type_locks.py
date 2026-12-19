@@ -23,7 +23,7 @@ from homeassistant.components.lock import (
     LockState,
 )
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -39,7 +39,7 @@ from homeassistant.util import dt as dt_util
 async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) -> None:
     """Test if accessory and HA are updated accordingly."""
     code = "1234"
-    config = {ATTR_CODE: code}
+    config = {CONF_CODE: code}
     entity_id = "lock.kitchen_door"
 
     hass.states.async_set(entity_id, None)
@@ -133,7 +133,7 @@ async def test_lock_unlock(hass: HomeAssistant, hk_driver, events: list[Event]) 
     assert events[-1].data[ATTR_VALUE] is None
 
 
-@pytest.mark.parametrize("config", [{}, {ATTR_CODE: None}])
+@pytest.mark.parametrize("config", [{}, {CONF_CODE: None}])
 async def test_no_code(
     hass: HomeAssistant, hk_driver, config, events: list[Event]
 ) -> None:
@@ -181,7 +181,7 @@ async def test_lock_with_linked_doorbell_sensor(hass: HomeAssistant, hk_driver) 
         entity_id,
         2,
         {
-            ATTR_CODE: code,
+            CONF_CODE: code,
             CONF_LINKED_DOORBELL_SENSOR: doorbell_entity_id,
         },
     )
@@ -293,7 +293,7 @@ async def test_lock_with_linked_doorbell_event(hass: HomeAssistant, hk_driver) -
         entity_id,
         2,
         {
-            ATTR_CODE: code,
+            CONF_CODE: code,
             CONF_LINKED_DOORBELL_SENSOR: doorbell_entity_id,
         },
     )
@@ -426,7 +426,7 @@ async def test_lock_with_a_missing_linked_doorbell_sensor(
         entity_id,
         2,
         {
-            ATTR_CODE: code,
+            CONF_CODE: code,
             CONF_LINKED_DOORBELL_SENSOR: doorbell_entity_id,
         },
     )

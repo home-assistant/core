@@ -18,7 +18,7 @@
           "pin": "[%key:common::config_flow::data::pin%]"
         },
         "data_description": {
-          "pin": "The 6-digit Bluetooth PIN configured on the charger."
+          "pin": "[%key:component::besen::config::step::user::data_description::pin%]"
         },
         "description": "Enter the 6-digit Bluetooth PIN for this charger.",
         "title": "Set up Besen"

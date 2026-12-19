@@ -24,7 +24,7 @@
           "two_fa_channel": "Channel"
         },
         "description": "A second factor is required to complete the login. Select the channel through which you want to receive your second factor.",
-        "title": "Two-factor authentication"
+        "title": "[%key:component::picnic::config::step::2fa::title%]"
       },
       "user": {
         "data": {

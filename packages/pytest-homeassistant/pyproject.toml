@@ -28,7 +28,7 @@ dependencies = [
   "pytest-xdist==3.8.0",
   "requests-mock==1.12.1",
   "respx==0.23.1",
-  "syrupy==7.0.3",
+  "syrupy==7.0.4",
 ]
 
 [project.entry-points.pytest11]
@@ -39,12 +39,12 @@ bluetooth = [
   "aiohasupervisor==0.11.0",
   "aiousbwatcher==1.1.2",
   "bluetooth-adapters==2.4.0",
-  "bluetooth-auto-recovery==1.6.4",
+  "bluetooth-auto-recovery==1.7.2",
   "bluetooth-data-tools==1.29.24",
-  "habluetooth==7.2.1",
+  "habluetooth==9.0.0",
   "serialx==1.15.1",
 ]
-infrared = ["infrared-protocols==10.9.0"]
+infrared = ["infrared-protocols==10.10.0"]
 radio-frequency = ["rf-protocols==4.3.0"]
 
 [project.urls]

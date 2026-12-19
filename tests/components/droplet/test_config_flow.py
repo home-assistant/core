@@ -8,13 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.droplet.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER, SOURCE_ZEROCONF
-from homeassistant.const import (
-    ATTR_CODE,
-    CONF_CODE,
-    CONF_DEVICE_ID,
-    CONF_IP_ADDRESS,
-    CONF_PORT,
-)
+from homeassistant.const import CONF_CODE, CONF_DEVICE_ID, CONF_IP_ADDRESS, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -397,7 +391,7 @@ async def test_confirm_cannot_connect(
     mock_droplet_discovery.try_connect.return_value = False
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {ATTR_CODE: MOCK_CODE}
+        result["flow_id"], {CONF_CODE: MOCK_CODE}
     )
     assert result.get("type") is FlowResultType.FORM
     assert result.get("errors")["base"] == "cannot_connect"
@@ -405,6 +399,6 @@ async def test_confirm_cannot_connect(
     mock_droplet_discovery.try_connect.return_value = True
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], user_input={ATTR_CODE: MOCK_CODE}
+        result["flow_id"], user_input={CONF_CODE: MOCK_CODE}
     )
     assert result.get("type") is FlowResultType.CREATE_ENTRY, result

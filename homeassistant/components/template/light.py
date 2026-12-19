@@ -279,6 +279,15 @@ def async_create_preview_light(
     )
 
 
+def _effective_color_temp_range(
+    min_kelvin: int | None, max_kelvin: int | None
+) -> tuple[int, int]:
+    """Return the color temperature range, the default range when inverted."""
+    if min_kelvin is None or max_kelvin is None or min_kelvin > max_kelvin:
+        return DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN
+    return min_kelvin, max_kelvin
+
+
 def _string_to_list(result: str) -> list[float]:
     for char in "()[] ":
         result = result.replace(char, "")
@@ -522,6 +531,7 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
             self._temperature_validator = self._validate_temperature
         # The raw result is cached to revalidate it when the min/max range changes
         self._rendered_temperature: Any = Undefined
+        self._range_before_render: tuple[int, int] | None = None
         self.setup_template(
             self._temperature_option,
             "_attr_color_temp_kelvin",
@@ -896,6 +906,41 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         )
 
     @callback
+    def _discard_temperature_excluded(self, previous_range: tuple[int, int]) -> None:
+        """Discard a temperature the previous range allowed and the range excludes.
+
+        A temperature already outside the previous range is kept, an optimistic
+        temperature is not limited to the range.
+        """
+        temperature = self._attr_color_temp_kelvin
+        if temperature is None:
+            return
+        previous_min, previous_max = previous_range
+        min_kelvin, max_kelvin = self._color_temp_range
+        if (
+            previous_min <= temperature <= previous_max
+            and not min_kelvin <= temperature <= max_kelvin
+        ):
+            self._attr_color_temp_kelvin = None
+
+    @callback
+    @override
+    def _async_render_complete(self) -> None:
+        """Discard an optimistic temperature the rendered range excludes."""
+        if (previous_range := self._range_before_render) is None:
+            return
+        self._range_before_render = None
+        # Checked once per render, the bounds update one at a time
+        if self._rendered_temperature is Undefined:
+            self._discard_temperature_excluded(previous_range)
+
+    @callback
+    def _remember_range_before_render(self) -> None:
+        """Remember the range before the first bound update of a render."""
+        if self._range_before_render is None:
+            self._range_before_render = self._color_temp_range
+
+    @callback
     def _revalidate_temperature(self) -> None:
         """Revalidate the rendered temperature after the range changed."""
         if self._rendered_temperature is Undefined:
@@ -914,11 +959,9 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
     @property
     def _color_temp_range(self) -> tuple[int, int]:
         """Return the color temperature range, the default range when inverted."""
-        min_kelvin = self._attr_min_color_temp_kelvin
-        max_kelvin = self._attr_max_color_temp_kelvin
-        if min_kelvin is None or max_kelvin is None or min_kelvin > max_kelvin:
-            return DEFAULT_MIN_KELVIN, DEFAULT_MAX_KELVIN
-        return min_kelvin, max_kelvin
+        return _effective_color_temp_range(
+            self._attr_min_color_temp_kelvin, self._attr_max_color_temp_kelvin
+        )
 
     @property
     @override
@@ -1003,6 +1046,7 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         self, render: Any, convert: Callable[[int], int] | None = None
     ) -> None:
         """Update the min kelvin from the template."""
+        self._remember_range_before_render()
         if render is None or isinstance(render, TemplateError):
             self._attr_min_color_temp_kelvin = DEFAULT_MIN_KELVIN
             self._revalidate_temperature()
@@ -1024,6 +1068,7 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
         self, render: Any, convert: Callable[[int], int] | None = None
     ) -> None:
         """Update the max kelvin from the template."""
+        self._remember_range_before_render()
         if render is None or isinstance(render, TemplateError):
             self._attr_max_color_temp_kelvin = DEFAULT_MAX_KELVIN
             self._revalidate_temperature()
@@ -1076,19 +1121,55 @@ class AbstractTemplateLight(AbstractTemplateEntity, LightEntity, RestoreEntity):
     def restore_extra_data(self, extra_data: LightExtraStoredData) -> None:
         """Restore the extra data."""
         self._attr_is_on = extra_data.is_on
-        self._attr_brightness = extra_data.brightness
-        self._attr_color_mode = extra_data.color_mode
-        self._attr_color_temp_kelvin = extra_data.color_temp_kelvin
-        self._attr_effect_list = extra_data.effect_list
-        self._attr_effect = extra_data.effect
-        self._attr_hs_color = extra_data.hs_color
-        self._attr_max_color_temp_kelvin = extra_data.max_color_temp_kelvin
-        self._attr_min_color_temp_kelvin = extra_data.min_color_temp_kelvin
-        self._attr_rgb_color = extra_data.rgb_color
-        self._attr_rgbw_color = extra_data.rgbw_color
-        self._attr_rgbww_color = extra_data.rgbww_color
-        self._attr_supported_color_modes = extra_data.supported_color_modes
-        self._attr_xy_color = extra_data.xy_color
+        # Supported color modes are derived from the configured actions
+        if (
+            self._attr_supported_color_modes
+            and len(self._attr_supported_color_modes) > 1
+            and extra_data.color_mode in self._attr_supported_color_modes
+        ):
+            self._attr_color_mode = extra_data.color_mode
+        for option, attribute, value in (
+            (CONF_LEVEL, "_attr_brightness", extra_data.brightness),
+            (
+                self._temperature_option,
+                "_attr_color_temp_kelvin",
+                extra_data.color_temp_kelvin,
+            ),
+            (CONF_EFFECT_LIST, "_attr_effect_list", extra_data.effect_list),
+            (CONF_EFFECT, "_attr_effect", extra_data.effect),
+            (CONF_HS, "_attr_hs_color", extra_data.hs_color),
+            (
+                CONF_MIN_MIREDS,
+                "_attr_max_color_temp_kelvin",
+                extra_data.max_color_temp_kelvin,
+            ),
+            (
+                CONF_MAX_MIREDS,
+                "_attr_min_color_temp_kelvin",
+                extra_data.min_color_temp_kelvin,
+            ),
+            (
+                CONF_MIN_KELVIN,
+                "_attr_min_color_temp_kelvin",
+                extra_data.min_color_temp_kelvin,
+            ),
+            (
+                CONF_MAX_KELVIN,
+                "_attr_max_color_temp_kelvin",
+                extra_data.max_color_temp_kelvin,
+            ),
+            (CONF_RGB, "_attr_rgb_color", extra_data.rgb_color),
+            (CONF_RGBW, "_attr_rgbw_color", extra_data.rgbw_color),
+            (CONF_RGBWW, "_attr_rgbww_color", extra_data.rgbww_color),
+            (CONF_XY, "_attr_xy_color", extra_data.xy_color),
+        ):
+            if self.option_restorable(option):
+                setattr(self, attribute, value)
+        self._discard_temperature_excluded(
+            _effective_color_temp_range(
+                extra_data.min_color_temp_kelvin, extra_data.max_color_temp_kelvin
+            )
+        )
 
 
 class StateLightEntity(TemplateEntity, AbstractTemplateLight):

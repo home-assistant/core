@@ -8,7 +8,7 @@ from modbus_connection import ModbusError
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .coordinator import HARDWARE_COMPONENTS, POLLED_COMPONENTS, E3dcConfigEntry
+from .coordinator import POLLED_COMPONENTS, E3dcConfigEntry
 
 TO_REDACT = {"serial_number"}
 
@@ -35,9 +35,7 @@ async def async_get_config_entry_diagnostics(
     identity = device.identity
     raw = read_error = None
     try:
-        raw = await device.async_read_raw(
-            ("identity", *POLLED_COMPONENTS, *HARDWARE_COMPONENTS)
-        )
+        raw = await device.async_read_raw(("identity", *POLLED_COMPONENTS))
     except ModbusError as err:
         read_error = type(err).__name__
     if raw is not None and (holding := raw.get("holding")) is not None:

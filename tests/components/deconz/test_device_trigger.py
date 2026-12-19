@@ -24,8 +24,10 @@ from homeassistant.components.device_automation import (
     InvalidDeviceAutomationConfig,
 )
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+
+# pylint: disable-next=home-assistant-component-root-import
+from homeassistant.components.sensor.device_trigger import CONF_BATTERY_LEVEL
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     ATTR_ENTITY_ID,
     CONF_DEVICE_ID,
     CONF_DOMAIN,
@@ -137,7 +139,7 @@ async def test_get_triggers(
             CONF_DOMAIN: SENSOR_DOMAIN,
             ATTR_ENTITY_ID: battery_sensor_entry.id,
             CONF_PLATFORM: "device",
-            CONF_TYPE: ATTR_BATTERY_LEVEL,
+            CONF_TYPE: CONF_BATTERY_LEVEL,
             "metadata": {"secondary": True},
         },
     ]
@@ -232,7 +234,7 @@ async def test_get_triggers_for_alarm_event(
             CONF_DOMAIN: SENSOR_DOMAIN,
             ATTR_ENTITY_ID: bat_entity.id,
             CONF_PLATFORM: "device",
-            CONF_TYPE: ATTR_BATTERY_LEVEL,
+            CONF_TYPE: CONF_BATTERY_LEVEL,
             "metadata": {"secondary": True},
         },
     ]

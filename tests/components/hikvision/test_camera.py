@@ -256,3 +256,31 @@ async def test_camera_callback_removed_with_entity(
     await hass.async_block_till_done()
 
     camera.remove_update_callback.assert_called_once_with(*added[0])
+
+
+async def test_camera_ignores_update_queued_before_it_was_disabled(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a disabled camera does not write state from a late pyhik callback."""
+    camera = mock_hikcamera.return_value
+    await setup_integration(hass, mock_config_entry)
+
+    # pyhik calls back from a copy of its callbacks, so one taken just before
+    # the entity is disabled can still be called after it is removed.
+    callback_func = camera.add_update_callback.call_args_list[0][0][0]
+    entity_registry.async_update_entity(
+        "camera.front_camera", disabled_by=er.RegistryEntryDisabler.USER
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("camera.front_camera") is None
+
+    camera.stream_connected = False
+    callback_func("stream disconnected")
+    await hass.async_block_till_done()
+
+    assert "is incorrectly being triggered for updates" not in caplog.text
+    assert hass.states.get("camera.front_camera") is None

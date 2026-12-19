@@ -72,20 +72,22 @@ async def test_state_update(
 ) -> None:
     """Ensure the sensor state changes after updating the data."""
     device_slug = slugify(mock_request_status.return_value["UPSNAME"])
-    state = hass.states.get(f"sensor.{device_slug}_load")
-    assert state
-    assert state.state != STATE_UNAVAILABLE
-    assert state.state == "14.0"
+    load_id = f"sensor.{device_slug}_load"
+    power_id = f"sensor.{device_slug}_output_power"
 
-    mock_request_status.return_value = MOCK_STATUS | {"LOADPCT": "15.0 Percent"}
+    assert hass.states.is_state(load_id, "14.0")
+    assert hass.states.is_state(power_id, "46.2")
+
+    mock_request_status.return_value = MOCK_STATUS | {
+        "LOADPCT": "15.0 Percent",
+        "DERIVED_POWER": "49.5 Watts",
+    }
     future = utcnow() + timedelta(minutes=2)
     async_fire_time_changed(hass, future)
     await hass.async_block_till_done()
 
-    state = hass.states.get(f"sensor.{device_slug}_load")
-    assert state
-    assert state.state != STATE_UNAVAILABLE
-    assert state.state == "15.0"
+    assert hass.states.is_state(load_id, "15.0")
+    assert hass.states.is_state(power_id, "49.5")
 
 
 async def test_manual_update_entity(
@@ -111,6 +113,7 @@ async def test_manual_update_entity(
     mock_request_status.return_value = MOCK_STATUS | {
         "LOADPCT": "15.0 Percent",
         "BCHARGE": "99.0 Percent",
+        "DERIVED_POWER": "49.5 Watts",
     }
     # Now, we fast-forward the time to pass the debouncer cooldown, but put it
     # before the normal update interval to see if the manual update works.

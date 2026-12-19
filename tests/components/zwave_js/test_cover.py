@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from zwave_js_server.const import (
     CURRENT_STATE_PROPERTY,
     CURRENT_VALUE_PROPERTY,
+    TARGET_STATE_PROPERTY,
     CommandClass,
     SetValueStatus,
 )
@@ -29,10 +30,11 @@ from homeassistant.components.cover import (
     CoverServiceArgument,
     CoverState,
 )
-from homeassistant.components.zwave_js.const import LOGGER
-from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher
+from homeassistant.components.zwave_js.const import DOMAIN, LOGGER
+from homeassistant.components.zwave_js.helpers import ZwaveValueMatcher, get_device_id
 from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .common import replace_value_of_zwave_value
 
@@ -706,6 +708,34 @@ async def test_blind_cover(
     """Test a blind cover entity."""
     state = hass.states.get(BLIND_COVER_ENTITY)
 
+    assert state
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
+
+
+async def test_graber_blind_cover(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    iblinds_v2_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Graber/Bali/Spring Fashion cover is discovered as a blind cover."""
+    node_state = copy.deepcopy(iblinds_v2_state)
+    node_state["manufacturerId"] = 0x026E
+    node_state["productId"] = 0x5A31
+    node_state["productType"] = 0x4353
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        f"{client.driver.controller.home_id}.{node.node_id}"
+        f"-{CommandClass.SWITCH_MULTILEVEL}-0-{CURRENT_VALUE_PROPERTY}",
+    )
+    assert entity_id
+    state = hass.states.get(entity_id)
     assert state
     assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == CoverDeviceClass.BLIND
 
@@ -2552,3 +2582,136 @@ async def test_window_covering_cover_moving_state_no_position(
     )
     state = hass.states.get(entity_id)
     assert state.state not in (CoverState.OPENING, CoverState.CLOSING)
+
+
+async def test_window_covering_position_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    window_covering_outbound_bottom: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Window Covering CC position value is discovered as a cover."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{window_covering_outbound_bottom.node_id}"
+        f"-{CommandClass.WINDOW_COVERING}-0-{CURRENT_VALUE_PROPERTY}"
+        f"-{WindowCoveringPropertyKey.OUTBOUND_BOTTOM}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
+        == "cover.node_2_outbound_bottom"
+    )
+
+
+async def test_window_covering_position_and_slat_discovery(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    window_covering_outbound_bottom_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test the position value is primary on a node with position and slat values."""
+    node_state = copy.deepcopy(window_covering_outbound_bottom_state)
+    position_values = node_state["values"][:5]
+    assert {value["commandClass"] for value in position_values} == {
+        CommandClass.WINDOW_COVERING
+    }
+    node_state["values"].extend(
+        _rekey_window_covering_value(
+            value, WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE
+        )
+        for value in position_values
+    )
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    value_id_prefix = (
+        f"{client.driver.controller.home_id}.{node.node_id}"
+        f"-{CommandClass.WINDOW_COVERING}-0-{CURRENT_VALUE_PROPERTY}"
+    )
+    entity_id = entity_registry.async_get_entity_id(
+        COVER_DOMAIN,
+        DOMAIN,
+        f"{value_id_prefix}-{WindowCoveringPropertyKey.OUTBOUND_BOTTOM}",
+    )
+    assert entity_id
+    assert (
+        entity_registry.async_get_entity_id(
+            COVER_DOMAIN,
+            DOMAIN,
+            f"{value_id_prefix}-{WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE}",
+        )
+        is None
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    supported_features = state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+    assert supported_features & CoverEntityFeature.SET_POSITION
+    assert supported_features & CoverEntityFeature.SET_TILT_POSITION
+
+
+async def test_window_covering_slat_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    iblinds_v3: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Window Covering CC slat value without position is discovered."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{iblinds_v3.node_id}"
+        f"-{CommandClass.WINDOW_COVERING}-0-{CURRENT_VALUE_PROPERTY}"
+        f"-{WindowCoveringPropertyKey.HORIZONTAL_SLATS_ANGLE}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
+        == "cover.blind_west_bed_1_horizontal_slats_angle"
+    )
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param(CURRENT_STATE_PROPERTY, GDC_COVER_ENTITY, id="current_state"),
+        # targetState is only a required value of the barrier schema.
+        pytest.param(TARGET_STATE_PROPERTY, None, id="target_state"),
+    ],
+)
+async def test_motorized_barrier_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    gdc_zw062: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test only the Barrier Operator CC current state is discovered as a cover."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{gdc_zw062.node_id}"
+        f"-{CommandClass.BARRIER_OPERATOR}-0-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(COVER_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+async def test_motorized_barrier_without_target_state(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    gdc_zw062_state: dict[str, Any],
+    integration: MockConfigEntry,
+) -> None:
+    """Test a Barrier Operator CC node without target state gets no cover."""
+    node_state = copy.deepcopy(gdc_zw062_state)
+    target_state_value = node_state["values"].pop(6)
+    assert target_state_value["commandClass"] == CommandClass.BARRIER_OPERATOR
+    assert target_state_value["property"] == TARGET_STATE_PROPERTY
+    node = Node(client, node_state)
+    client.driver.controller.emit("node added", {"node": node})
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, node), config_entry_id=integration.entry_id
+    )
+    assert hass.states.async_all(COVER_DOMAIN) == []

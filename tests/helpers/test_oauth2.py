@@ -78,10 +78,37 @@ def test_build_authorize_url_keeps_endpoint_query() -> None:
     )
 
 
-async def test_token_request_passes_headers(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+@pytest.mark.parametrize(
+    ("headers", "expected_headers"),
+    [
+        pytest.param(None, {"Accept": "application/json"}, id="default"),
+        pytest.param(
+            {"Authorization": "Basic Y2xpZW50OnNlY3JldA=="},
+            {
+                "Authorization": "Basic Y2xpZW50OnNlY3JldA==",
+                "Accept": "application/json",
+            },
+            id="extra_headers",
+        ),
+        pytest.param(
+            {"Accept": "application/vnd.example+json"},
+            {"Accept": "application/vnd.example+json"},
+            id="caller_accept_canonical_casing",
+        ),
+        pytest.param(
+            {"accept": "application/vnd.example+json"},
+            {"Accept": "application/vnd.example+json"},
+            id="caller_accept_lowercase",
+        ),
+    ],
+)
+async def test_token_request_headers(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    headers: dict[str, str] | None,
+    expected_headers: dict[str, str],
 ) -> None:
-    """Test extra headers reach the token endpoint."""
+    """Test token request headers include Accept JSON by default."""
     aioclient_mock.post(TOKEN_URL, json={"access_token": "at"})
 
     result = await oauth2.async_token_request(
@@ -89,13 +116,12 @@ async def test_token_request_passes_headers(
         TOKEN_URL,
         {"grant_type": "refresh_token"},
         domain="test",
-        headers={"Authorization": "Basic Y2xpZW50OnNlY3JldA=="},
+        headers=headers,
     )
 
     assert result == {"access_token": "at"}
-    assert aioclient_mock.mock_calls[0][3] == {
-        "Authorization": "Basic Y2xpZW50OnNlY3JldA=="
-    }
+    assert len(aioclient_mock.mock_calls) == 1
+    assert CIMultiDict(aioclient_mock.mock_calls[0][3]) == CIMultiDict(expected_headers)
 
 
 async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
@@ -116,7 +142,10 @@ async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
         )
 
     session.post.assert_awaited_once_with(
-        TOKEN_URL, data={}, headers=None, allow_redirects=False
+        TOKEN_URL,
+        data={},
+        headers=CIMultiDict({"Accept": "application/json"}),
+        allow_redirects=False,
     )
     response.release.assert_called_once()
     assert exc_info.value.status == 307

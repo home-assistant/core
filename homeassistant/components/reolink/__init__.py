@@ -7,7 +7,7 @@ from random import uniform
 from time import time as time_now
 from typing import Any
 
-from reolink_aio.api import DUAL_LENS_DUAL_MOTION_MODELS, RETRY_ATTEMPTS
+from reolink_aio.api import RETRY_ATTEMPTS
 from reolink_aio.const import UNKNOWN
 from reolink_aio.exceptions import (
     CredentialsInvalidError,
@@ -276,11 +276,12 @@ async def async_setup_entry(
         config_entry_id=config_entry.entry_id,
         identifiers={(DOMAIN, host.unique_id)},
         connections={(dr.CONNECTION_NETWORK_MAC, host.api.mac_address)},
+        name=host.api.nvr_name,
     )
 
-    if host.api.is_nvr and host.api.model in DUAL_LENS_DUAL_MOTION_MODELS:
+    if host.api.is_nvr:
         # ensure the camera devices are setup before
-        # their lens child devices
+        # their lens child devices or chime sub-devices that use via_device
         for channel in host.api.stream_channels:
             if host.api.supported(channel, "UID"):
                 camera_dev_id = f"{host.unique_id}_{host.api.camera_uid(channel)}"
@@ -290,22 +291,8 @@ async def async_setup_entry(
                 config_entry_id=config_entry.entry_id,
                 identifiers={(DOMAIN, camera_dev_id)},
                 via_device_id=host_device.id,
+                name=host.api.camera_name(channel),
             )
-
-    # ensure the camera devices that chimes connect through are setup
-    # before the chime sub-devices that use via_device
-    for chime in host.api.chime_list:
-        if chime.channel is None or not host.api.is_nvr:
-            continue  # chime connected directly to the host device
-        if host.api.supported(chime.channel, "UID"):
-            camera_dev_id = f"{host.unique_id}_{host.api.camera_uid(chime.channel)}"
-        else:
-            camera_dev_id = f"{host.unique_id}_ch{chime.channel}"
-        device_registry.async_get_or_create(
-            config_entry_id=config_entry.entry_id,
-            identifiers={(DOMAIN, camera_dev_id)},
-            via_device_id=host_device.id,
-        )
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 

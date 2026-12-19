@@ -43,7 +43,7 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
                     user_input[CONF_PASSWORD],
                     True,
                 )
-            except ConnectionError:
+            except OSError:
                 errors["base"] = "cannot_connect"
             except InvalidPassword:
                 errors["base"] = "invalid_auth"

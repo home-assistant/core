@@ -45,7 +45,7 @@
         "data_description": {
           "password": "[%key:component::my_pv::common::password_description%]"
         },
-        "title": "{name} password"
+        "title": "[%key:component::my_pv::config::step::auth::title%]"
       },
       "reconfigure": {
         "data": {
@@ -63,7 +63,7 @@
         "data_description": {
           "password": "[%key:component::my_pv::common::password_description%]"
         },
-        "title": "{name} password"
+        "title": "[%key:component::my_pv::config::step::auth::title%]"
       },
       "user": {
         "data": {
@@ -206,7 +206,7 @@
       "message": "The device could not complete the requested action."
     },
     "unsupported_device": {
-      "message": "This my-PV device is not supported."
+      "message": "[%key:component::my_pv::config::abort::unsupported_device%]"
     }
   }
 }

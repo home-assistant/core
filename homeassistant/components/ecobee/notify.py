@@ -1,6 +1,6 @@
 """Support for Ecobee Send Message service."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.notify import NotifyEntity
 from homeassistant.core import HomeAssistant
@@ -36,6 +36,8 @@ class EcobeeNotifyEntity(EcobeeBaseEntity, NotifyEntity):
         )
 
     @override
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         self.data.ecobee.send_message(self.thermostat_index, message)

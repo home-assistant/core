@@ -17,6 +17,13 @@ PAT_TOKEN_URL = SMARTTHINGS_ACCOUNT_URL + "/tokens"
 DEVELOPER_CENTER_URL = "https://developer.smartthings.com/console"
 MANAGE_PLANS_URL = DEVELOPER_CENTER_URL + "/service-integrations/manage-plans"
 
+# Hub hardware types whose manufacturer is known. The V3 hub is not listed
+# because the same hardware was sold by both Samsung and Aeotec.
+HUB_MANUFACTURERS = {
+    "V2_HUB": "Samsung Electronics",
+    "V4_HUB": "Aeotec",
+}
+
 SCOPES = [
     "r:devices:*",
     "w:devices:*",

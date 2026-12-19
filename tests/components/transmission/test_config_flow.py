@@ -293,6 +293,7 @@ async def test_reauth_flow_errors(
     entry = MockConfigEntry(
         domain=transmission.DOMAIN,
         data=MOCK_CONFIG_DATA,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

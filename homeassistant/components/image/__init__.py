@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 from datetime import datetime, timedelta
+from functools import partial
 import logging
 from typing import Final, override
 
@@ -20,6 +21,10 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -28,13 +33,13 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_FILENAME,
+    _DEPRECATED_ATTR_FILENAME as _DEPRECATED_ATTR_FILENAME,
+    _DEPRECATED_SERVICE_SNAPSHOT as _DEPRECATED_SERVICE_SNAPSHOT,
     DATA_COMPONENT,
     DEFAULT_CONTENT_TYPE,
     DOMAIN,
     GET_IMAGE_TIMEOUT,
     IMAGE_TIMEOUT,
-    SERVICE_SNAPSHOT,
     ImageEntityStateAttribute,
     ImageService,
     ImageServiceArgument,
@@ -334,3 +339,9 @@ class ImageStreamView(ImageView):
     ) -> web.StreamResponse:
         """Serve image stream."""
         return await async_get_still_stream(request, image_entity)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

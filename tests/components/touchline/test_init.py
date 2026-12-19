@@ -15,17 +15,29 @@ from homeassistant.components.touchline.coordinator import UPDATE_INTERVAL
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.setup import async_setup_component
 
-from .conftest import CONTROLLER_STATUS, ROOM_STATUS, TEST_UNIQUE_ID, make_state
+from .conftest import (
+    CONTROLLER_STATUS,
+    ROOM_STATUS,
+    TEST_UNIQUE_ID,
+    TEST_URL,
+    make_state,
+)
 
 
 @pytest.mark.usefixtures("init_integration")
 async def test_load_unload_entry(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_touchline_controller_class: MagicMock,
 ) -> None:
     """Test loading and unloading the config entry."""
     assert mock_config_entry.state is ConfigEntryState.LOADED
+    mock_touchline_controller_class.assert_called_once_with(
+        url=TEST_URL, client=get_async_client(hass, verify_ssl=False)
+    )
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -38,13 +50,13 @@ async def test_load_unload_entry(
     [
         pytest.param(
             TouchlineConnectionError,
-            "The Touchline controller at 1.2.3.4 cannot be reached",
+            "The Touchline controller at http://1.2.3.4 cannot be reached",
             id="unreachable",
         ),
         pytest.param(
             TouchlineResponseError,
             "An error occurred while communicating with the Touchline controller"
-            " at 1.2.3.4",
+            " at http://1.2.3.4",
             id="invalid-response",
         ),
     ],
@@ -93,7 +105,7 @@ async def test_setup_retry_on_missing_id(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert (
         mock_config_entry.reason
-        == "The Touchline controller at 1.2.3.4 returned no ID for thermostat 0"
+        == "The Touchline controller at http://1.2.3.4 returned no ID for thermostat 0"
     )
 
 

@@ -115,7 +115,7 @@ async def test_humidifier(hass: HomeAssistant, hk_driver, events: list[Event]) -
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -213,7 +213,7 @@ async def test_dehumidifier(
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -278,7 +278,7 @@ async def test_hygrostat_power_state(
 
     char_active_iid = acc.char_active.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -302,7 +302,7 @@ async def test_hygrostat_power_state(
         hass, HUMIDIFIER_DOMAIN, HumidifierService.TURN_OFF
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -353,7 +353,7 @@ async def test_hygrostat_get_humidity_range(
 
     char_target_humidity_iid = acc.char_target_humidity.to_HAP()[HAP_REPR_IID]
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -372,7 +372,7 @@ async def test_hygrostat_get_humidity_range(
     assert acc.char_target_humidity.value == 40.0
     assert events[-1].data[ATTR_VALUE] == "RelativeHumidityHumidifierThreshold to 12.0%"
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -511,7 +511,7 @@ async def test_humidifier_as_dehumidifier(
         acc.char_target_humidifier_dehumidifier.to_HAP()[HAP_REPR_IID]
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -559,7 +559,7 @@ async def test_dehumidifier_as_humidifier(
         acc.char_target_humidifier_dehumidifier.to_HAP()[HAP_REPR_IID]
     )
 
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {

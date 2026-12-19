@@ -15,8 +15,8 @@ from rokuecp import (
 from homeassistant.components.roku.const import DOMAIN
 from homeassistant.components.roku.coordinator import SCAN_INTERVAL
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
@@ -49,7 +49,7 @@ async def test_application_state(
 
     state = hass.states.get("select.my_roku_3_application")
     assert state
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "Home",
         "Amazon Video on Demand",
         "Free FrameChannel Service",
@@ -171,7 +171,7 @@ async def test_channel_state(
     """Test the creation and values of the Roku selects."""
     state = hass.states.get("select.living_room_58_onn_roku_tv_channel")
     assert state
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "99.1",
         "QVC (1.3)",
         "WhatsOn (1.1)",

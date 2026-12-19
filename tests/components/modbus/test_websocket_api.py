@@ -20,8 +20,8 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from homeassistant import config as hass_config
 from homeassistant.components.modbus import async_get_unit
 from homeassistant.components.modbus.const import DATA_MODBUS_HUBS
+from homeassistant.components.modbus.services import ModbusService
 from homeassistant.config_entries import ConfigFlow
-from homeassistant.const import SERVICE_RELOAD
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -367,7 +367,7 @@ async def test_a_yaml_hub_a_reload_leaves_behind_is_not_listed(
 
     yaml_path = get_fixture_path(fixture, "modbus")
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
-        await hass.services.async_call("modbus", SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call("modbus", ModbusService.RELOAD, blocking=True)
         await hass.async_block_till_done()
 
     client = await hass_ws_client(hass)

@@ -756,7 +756,7 @@ class MarketplaceManager:
                 is_fixable=True,
                 issue_domain=issue.issue_domain,
                 severity=IssueSeverity.WARNING,
-                translation_key="restart_required",
+                translation_key=issue.translation_key or "restart_required",
                 translation_placeholders=issue.translation_placeholders,
             )
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)

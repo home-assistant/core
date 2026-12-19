@@ -8,6 +8,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -27,10 +28,31 @@ async def test_light(
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test states of the light entities."""
+    mock_v2c_client.get_data.return_value.light_led = 100
+    mock_v2c_client.get_data.return_value.logo_led = 1
+
     with patch("homeassistant.components.v2c.PLATFORMS", [Platform.LIGHT]):
         await init_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_light_led_reported_brightness(
+    hass: HomeAssistant,
+    mock_v2c_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that the reported Light LED percentage is converted to brightness."""
+    mock_v2c_client.get_data.return_value.light_led = 50
+    mock_v2c_client.get_data.return_value.logo_led = 1
+
+    with patch("homeassistant.components.v2c.PLATFORMS", [Platform.LIGHT]):
+        await init_integration(hass, mock_config_entry)
+
+    state = hass.states.get("light.evse_1_1_1_1_light_led")
+    assert state is not None
+    assert state.attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -46,28 +68,29 @@ async def test_light_turn_on_off(
     await hass.services.async_call(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
-        {TargetKey.ENTITY_ID: "light.evse_1_1_1_1_light_led"},
-        blocking=True,
-    )
-
-    mock_v2c_client.light_led.assert_called_once_with(100)
-
-    await hass.services.async_call(
-        LIGHT_DOMAIN,
-        LightService.TURN_OFF,
         {TargetKey.ENTITY_ID: "light.evse_1_1_1_1_logo_led"},
         blocking=True,
     )
 
-    mock_v2c_client.logo_led.assert_called_once_with(0)
+    mock_v2c_client.logo_led.assert_called_once_with(1)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        LightService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "light.evse_1_1_1_1_light_led"},
+        blocking=True,
+    )
+
+    mock_v2c_client.light_led.assert_called_once_with(0)
 
 
-async def test_logo_led_set_brightness(
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_light_led_set_brightness(
     hass: HomeAssistant,
     mock_v2c_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test setting Logo LED brightness."""
+    """Test setting Light LED brightness."""
     with patch("homeassistant.components.v2c.PLATFORMS", [Platform.LIGHT]):
         await init_integration(hass, mock_config_entry)
 
@@ -75,21 +98,22 @@ async def test_logo_led_set_brightness(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
         {
-            TargetKey.ENTITY_ID: "light.evse_1_1_1_1_logo_led",
+            TargetKey.ENTITY_ID: "light.evse_1_1_1_1_light_led",
             LightServiceArgument.BRIGHTNESS: 128,
         },
         blocking=True,
     )
 
-    mock_v2c_client.logo_led.assert_called_once_with(50)
+    mock_v2c_client.light_led.assert_called_once_with(50)
 
 
-async def test_logo_led_set_low_brightness(
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_light_led_set_low_brightness(
     hass: HomeAssistant,
     mock_v2c_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test setting Logo LED low brightness."""
+    """Test setting Light LED low brightness."""
     with patch("homeassistant.components.v2c.PLATFORMS", [Platform.LIGHT]):
         await init_integration(hass, mock_config_entry)
 
@@ -97,13 +121,13 @@ async def test_logo_led_set_low_brightness(
         LIGHT_DOMAIN,
         LightService.TURN_ON,
         {
-            TargetKey.ENTITY_ID: "light.evse_1_1_1_1_logo_led",
+            TargetKey.ENTITY_ID: "light.evse_1_1_1_1_light_led",
             LightServiceArgument.BRIGHTNESS: 1,
         },
         blocking=True,
     )
 
-    mock_v2c_client.logo_led.assert_called_once_with(1)
+    mock_v2c_client.light_led.assert_called_once_with(1)
 
 
 async def test_light_led_disabled_by_default(

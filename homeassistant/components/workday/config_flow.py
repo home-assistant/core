@@ -138,7 +138,7 @@ def add_province_and_language_to_schema(
     return probatio.Schema(
         {
             **schema.schema,
-            probatio.Optional(SECTION_COUNTRY_SETTINGS, default={}): section(
+            probatio.Required(SECTION_COUNTRY_SETTINGS): section(
                 probatio.Schema(country_settings_schema), {"collapsed": True}
             ),
         }
@@ -206,7 +206,7 @@ DATA_SCHEMA_OPT = probatio.Schema(
         probatio.Optional(CONF_OFFSET, default=DEFAULT_OFFSET): NumberSelector(
             NumberSelectorConfig(min=-10, max=10, step=1, mode=NumberSelectorMode.BOX)
         ),
-        probatio.Optional(SECTION_CUSTOM_HOLIDAYS, default={}): section(
+        probatio.Required(SECTION_CUSTOM_HOLIDAYS): section(
             probatio.Schema(
                 {
                     probatio.Optional(CONF_ADD_HOLIDAYS, default=[]): SelectSelector(

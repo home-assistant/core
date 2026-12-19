@@ -10,7 +10,7 @@ from homeassistant.components.lock import (
     LockServiceArgument,
     LockState,
 )
-from homeassistant.const import ATTR_CODE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import CONF_CODE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import State, callback
 
 from .accessories import TYPES
@@ -67,7 +67,7 @@ class Lock(HomeDoorbellAccessory):
     def __init__(self, *args: Any) -> None:
         """Initialize a Lock accessory object."""
         super().__init__(*args, category=CATEGORY_DOOR_LOCK)
-        self._code = self.config.get(ATTR_CODE)
+        self._code = self.config.get(CONF_CODE)
         state = self.hass.states.get(self.entity_id)
         assert state is not None
 

@@ -1,5 +1,6 @@
 """Test the Tesla Fleet media player platform."""
 
+from copy import deepcopy
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -19,7 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import assert_entities, assert_entities_alt, setup_platform
-from .const import COMMAND_OK, VEHICLE_DATA_ALT
+from .const import COMMAND_OK, VEHICLE_DATA, VEHICLE_DATA_ALT
 
 
 async def test_media_player(
@@ -186,3 +187,39 @@ async def test_media_player_services(
         )
         state = hass.states.get(entity_id)
         call.assert_called_once()
+
+
+async def test_media_player_zero_values(
+    hass: HomeAssistant,
+    mock_vehicle_data: AsyncMock,
+    normal_config_entry: MockConfigEntry,
+) -> None:
+    """Test a muted volume and a track start are reported as 0, not unknown."""
+
+    vehicle_data = deepcopy(VEHICLE_DATA)
+    media_info = vehicle_data["response"]["vehicle_state"]["media_info"]
+    media_info["audio_volume"] = 0
+    media_info["now_playing_elapsed"] = 0
+    mock_vehicle_data.return_value = vehicle_data
+
+    await setup_platform(hass, normal_config_entry, [Platform.MEDIA_PLAYER])
+
+    entity_id = "media_player.test_media_player"
+    state = hass.states.get(entity_id)
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_POSITION] == 0
+
+    # Raising the volume from muted must send a non-zero volume to the car,
+    # i.e. a single step must not be truncated back to 0
+    with patch(
+        "tesla_fleet_api.tesla.VehicleFleet.adjust_volume",
+        return_value=COMMAND_OK,
+    ) as call:
+        await hass.services.async_call(
+            MEDIA_PLAYER_DOMAIN,
+            MediaPlayerService.VOLUME_UP,
+            {TargetKey.ENTITY_ID: entity_id},
+            blocking=True,
+        )
+    # One step up from 0 is exactly one increment (in notches) on the car's scale
+    call.assert_called_once_with(pytest.approx(media_info["audio_volume_increment"]))

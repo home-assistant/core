@@ -14,10 +14,9 @@ from clx.xms.exceptions import (
 import probatio
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
     PLATFORM_SCHEMA as NOTIFY_PLATFORM_SCHEMA,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_API_KEY, CONF_SENDER
 from homeassistant.core import HomeAssistant
@@ -69,8 +68,8 @@ class SinchNotificationService(BaseNotificationService):
     @override
     def send_message(self, message: str = "", **kwargs: Any) -> None:
         """Send a message to a user."""
-        targets = kwargs.get(ATTR_TARGET, self.default_recipients)
-        data = kwargs.get(ATTR_DATA) or {}
+        targets = kwargs.get(NotifyServiceArgument.TARGET, self.default_recipients)
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
         sender = data.get(ATTR_SENDER, self.sender)
 

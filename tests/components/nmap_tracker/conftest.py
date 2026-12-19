@@ -1,6 +1,8 @@
 """Fixtures for the Nmap Tracker integration tests."""
 
-from collections.abc import Generator
+import asyncio
+from collections.abc import Callable, Generator
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -56,3 +58,35 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
     )
     entry.add_to_hass(hass)
     return entry
+
+
+@pytest.fixture
+def overlapping_entry(mock_config_entry: MockConfigEntry) -> MockConfigEntry:
+    """Return a second entry scanning the same network."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        options=mock_config_entry.options,
+        version=1,
+        minor_version=2,
+    )
+
+
+@pytest.fixture
+def blocked_scan(
+    hass: HomeAssistant,
+) -> Generator[tuple[asyncio.Event, Event, Callable[..., object]]]:
+    """Block a scan until the test releases it."""
+    scan_started = asyncio.Event()
+    release_scan = Event()
+
+    def scan_without_client(
+        *, hosts: str, arguments: str, timeout: int
+    ) -> dict[str, dict[str, object]]:
+        hass.loop.call_soon_threadsafe(scan_started.set)
+        release_scan.wait()
+        return {"scan": {}}
+
+    try:
+        yield scan_started, release_scan, scan_without_client
+    finally:
+        release_scan.set()

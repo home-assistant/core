@@ -229,6 +229,26 @@
     'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
   })
 # ---
+# name: test_device_registry[88-6]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'disabled_by': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'velbus',
+        '88-6',
+      ),
+    }),
+    'labels': set({
+    }),
+    'name': 'RGBW',
+    'name_by_user': None,
+    'parent_device_id': <DeviceEntry identifiers=[('velbus', '88')]>,
+  })
+# ---
 # name: test_device_registry[88-9]
   DeviceRegistryEntrySnapshot({
     'area_id': None,

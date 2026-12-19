@@ -157,6 +157,36 @@ async def test_sensor_state_madrid_timezone(
         assert es_state.attributes["unit_of_measurement"] == "€/kWh"
 
 
+@pytest.mark.usefixtures("hass_madrid")
+@pytest.mark.parametrize(
+    ("now_utc", "expected_es_state"),
+    [
+        pytest.param("2025-10-26T00:01:00Z", "34260200.0", id="first_02h_cest"),
+        pytest.param("2025-10-26T01:01:00Z", "34260300.0", id="repeated_02h_cet"),
+    ],
+)
+async def test_sensor_state_dst_fall_back(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_pyomie: MagicMock,
+    mock_omie_results_oct26_dst: OMIEResults,
+    now_utc: str,
+    expected_es_state: str,
+) -> None:
+    """Test both occurrences of the repeated hour on the DST fall-back day."""
+    mock_config_entry.add_to_hass(hass)
+    mock_pyomie.spot_price.side_effect = spot_price_fetcher(
+        {"2025-10-26": mock_omie_results_oct26_dst}
+    )
+
+    with freeze_time(now_utc):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (es_state := hass.states.get("sensor.omie_spain_spot_price"))
+    assert es_state.state == expected_es_state
+
+
 @pytest.mark.parametrize(
     "raise_exc", [Exception("something bad"), aiohttp.ClientError("Connection timeout")]
 )

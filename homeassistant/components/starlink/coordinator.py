@@ -1,6 +1,5 @@
 """Contains the shared Coordinator for Starlink systems."""
 
-import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -129,39 +128,35 @@ class StarlinkUpdateCoordinator(DataUpdateCoordinator[StarlinkData]):
 
     @override
     async def _async_update_data(self) -> StarlinkData:
-        async with asyncio.timeout(4):
-            try:
-                return await self.hass.async_add_executor_job(self._get_starlink_data)
-            except GrpcError as exc:
-                raise UpdateFailed from exc
+        try:
+            return await self.hass.async_add_executor_job(self._get_starlink_data)
+        except GrpcError as exc:
+            raise UpdateFailed from exc
 
     async def async_stow_starlink(self, stow: bool) -> None:
         """Set whether Starlink system tied to this coordinator should be stowed."""
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(
-                    set_stow_state, not stow, self.channel_context
-                )
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(
+                set_stow_state, not stow, self.channel_context
+            )
+        except GrpcError as exc:
+            raise HomeAssistantError from exc
 
     async def async_reboot_starlink(self) -> None:
         """Reboot the Starlink system tied to this coordinator."""
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(reboot, self.channel_context)
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(reboot, self.channel_context)
+        except GrpcError as exc:
+            raise HomeAssistantError from exc
 
     async def async_set_gps_enabled(self, enable: bool) -> None:
         """Set whether Starlink system uses GPS for position data."""
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(
-                    set_gps_config, enable, self.channel_context
-                )
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(
+                set_gps_config, enable, self.channel_context
+            )
+        except GrpcError as exc:
+            raise HomeAssistantError from exc
 
     async def async_set_sleep_schedule_enabled(self, sleep_schedule: bool) -> None:
         """Set whether Starlink system uses the configured sleep schedule."""
@@ -169,17 +164,16 @@ class StarlinkUpdateCoordinator(DataUpdateCoordinator[StarlinkData]):
             raise HomeAssistantError(
                 "Sleep configuration is not supported on this Starlink plan"
             )
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(
-                    set_sleep_config,
-                    self.data.sleep[0],
-                    self.data.sleep[1],
-                    sleep_schedule,
-                    self.channel_context,
-                )
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(
+                set_sleep_config,
+                self.data.sleep[0],
+                self.data.sleep[1],
+                sleep_schedule,
+                self.channel_context,
+            )
+        except GrpcError as exc:
+            raise HomeAssistantError from exc
 
     async def async_set_sleep_start(self, start: int) -> None:
         """Set Starlink system sleep schedule start time."""
@@ -187,17 +181,16 @@ class StarlinkUpdateCoordinator(DataUpdateCoordinator[StarlinkData]):
             raise HomeAssistantError(
                 "Sleep configuration is not supported on this Starlink plan"
             )
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(
-                    set_sleep_config,
-                    start,
-                    self.data.sleep[1],
-                    self.data.sleep[2],
-                    self.channel_context,
-                )
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(
+                set_sleep_config,
+                start,
+                self.data.sleep[1],
+                self.data.sleep[2],
+                self.channel_context,
+            )
+        except GrpcError as exc:
+            raise HomeAssistantError from exc
 
     async def async_set_sleep_duration(self, end: int) -> None:
         """Set Starlink system sleep schedule end time."""
@@ -210,14 +203,13 @@ class StarlinkUpdateCoordinator(DataUpdateCoordinator[StarlinkData]):
             # If the duration pushed us into the next day,
             # add one days worth to correct that.
             duration += 1440
-        async with asyncio.timeout(4):
-            try:
-                await self.hass.async_add_executor_job(
-                    set_sleep_config,
-                    self.data.sleep[0],
-                    duration,
-                    self.data.sleep[2],
-                    self.channel_context,
-                )
-            except GrpcError as exc:
-                raise HomeAssistantError from exc
+        try:
+            await self.hass.async_add_executor_job(
+                set_sleep_config,
+                self.data.sleep[0],
+                duration,
+                self.data.sleep[2],
+                self.channel_context,
+            )
+        except GrpcError as exc:
+            raise HomeAssistantError from exc

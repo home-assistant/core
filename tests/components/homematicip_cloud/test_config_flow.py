@@ -346,6 +346,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     """Test reauth flow re-registers and updates the auth token."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         unique_id="ABC123",
         data={HMIPC_HAPID: "ABC123", HMIPC_AUTHTOKEN: "old_token", HMIPC_NAME: "hmip"},
     )
@@ -412,6 +413,7 @@ async def test_reauth_flow_register_failure(hass: HomeAssistant) -> None:
     """Test reauth flow keeps form alive when registration fails."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         unique_id="ABC123",
         data={HMIPC_HAPID: "ABC123", HMIPC_AUTHTOKEN: "old_token", HMIPC_NAME: "hmip"},
     )
@@ -487,6 +489,7 @@ async def test_reauth_flow_connection_error(hass: HomeAssistant) -> None:
     """Test reauth flow with connection error shows form again."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         unique_id="ABC123",
         data={HMIPC_HAPID: "ABC123", HMIPC_AUTHTOKEN: "old_token", HMIPC_NAME: "hmip"},
     )

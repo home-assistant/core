@@ -51,7 +51,7 @@ DEVICE_CONFIG_DESCRIPTIONS: tuple[YoLinkNumberTypeConfigEntityDescription, ...] 
         native_max_value=16,
         mode=NumberMode.SLIDER,
         native_step=1.0,
-        exists_fn=lambda device: device.device_type in SUPPORT_SET_VOLUME_DEVICES,
+        exists_fn=lambda device: device.type in SUPPORT_SET_VOLUME_DEVICES,
         should_update_entity=lambda value: value is not None,
         value=get_volume_value,
     ),
@@ -68,7 +68,7 @@ async def async_setup_entry(
     config_device_coordinators = [
         device_coordinator
         for device_coordinator in device_coordinators.values()
-        if device_coordinator.device.device_type in NUMBER_TYPE_CONF_SUPPORT_DEVICES
+        if device_coordinator.device.type in NUMBER_TYPE_CONF_SUPPORT_DEVICES
     ]
     async_add_entities(
         YoLinkNumberTypeConfigEntity(
@@ -96,7 +96,7 @@ class YoLinkNumberTypeConfigEntity(YoLinkEntity, NumberEntity):
         """Init YoLink device number type config entities."""
         super().__init__(config_entry, coordinator)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.device.device_id} {description.key}"
+        self._attr_unique_id = f"{coordinator.device.id} {description.key}"
 
     @callback
     @override
@@ -117,7 +117,7 @@ class YoLinkNumberTypeConfigEntity(YoLinkEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         if (
-            self.coordinator.device.device_type == ATTR_DEVICE_SPEAKER_HUB
+            self.coordinator.device.type == ATTR_DEVICE_SPEAKER_HUB
             and self.entity_description.key == OPTIONS_VOLUME
         ):
             await self.update_speaker_hub_volume(value)

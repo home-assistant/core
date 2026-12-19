@@ -4,12 +4,12 @@ from homeassistant.components.alexa.const import DOMAIN, EVENT_ALEXA_SMART_HOME
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from tests.components.logbook.common import MockRow, mock_humanify
+from tests.components.logbook.common import MockRow, mock_humanify, mock_recorder_loaded
 
 
 async def test_humanify_alexa_event(hass: HomeAssistant) -> None:
     """Test humanifying Alexa event."""
-    hass.config.components.add("recorder")
+    mock_recorder_loaded(hass)
     await async_setup_component(hass, DOMAIN, {})
     await async_setup_component(hass, "logbook", {})
     await hass.async_block_till_done()

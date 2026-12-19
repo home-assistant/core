@@ -9,10 +9,11 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
-from yolink.client import YoLinkClient
 from yolink.const import ATTR_DEVICE_TH_SENSOR, ATTR_DEVICE_WATER_METER_CONTROLLER
 from yolink.device import YoLinkDevice, YoLinkDeviceMode
+from yolink.devices import create_device
 from yolink.exception import YoLinkClientError
+from yolink.http_client import YoLinkHttpClient
 from yolink.model import BRDP
 
 from homeassistant.components.yolink.const import DEV_MODEL_WATER_METER_YS5018_UC
@@ -29,9 +30,9 @@ def _mock_device(
     execute: AsyncMock,
 ) -> YoLinkDevice:
     """Create a YoLink device with a mocked API client."""
-    client = MagicMock(spec=YoLinkClient)
+    client = MagicMock(spec=YoLinkHttpClient)
     client.execute = execute
-    return YoLinkDevice(
+    device = create_device(
         YoLinkDeviceMode(
             deviceId=device_id,
             name=device_name,
@@ -41,6 +42,8 @@ def _mock_device(
         ),
         client,
     )
+    assert device is not None
+    return device
 
 
 @pytest.mark.usefixtures("setup_credentials", "mock_auth_manager")

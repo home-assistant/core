@@ -19,8 +19,8 @@ from .conftest import Fixture, MockPyViCare
     "entity_id",
     [
         "burner",
-        "circulation_pump",
-        "frost_protection",
+        "heating_circuit_0_circulation_pump",
+        "heating_circuit_0_frost_protection",
     ],
 )
 async def test_binary_sensors(

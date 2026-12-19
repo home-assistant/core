@@ -141,17 +141,3 @@ async def test_setup_missing_access_token_triggers_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
-
-
-async def test_setup_requires_data_api_reauth(hass: HomeAssistant) -> None:
-    """Ensure legacy entries trigger reauth to configure Data API."""
-    hass.config.components.add("recorder")
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_ACCESS_TOKEN: "legacy-token"},
-        unique_id="legacy",
-    )
-    entry.add_to_hass(hass)
-
-    await hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_ERROR

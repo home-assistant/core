@@ -63,7 +63,8 @@ _BLOCKED_ATTRIBUTES = tcv.BlockedTemplateAttributes(
     attributes=(
         EventEntityCapabilityAttribute,
         EventEntityStateAttribute,
-    )
+    ),
+    allowed_attributes=(EventEntityStateAttribute.PRESS_COUNT,),
 )
 
 EVENT_YAML_SCHEMA = EVENT_COMMON_SCHEMA.extend(

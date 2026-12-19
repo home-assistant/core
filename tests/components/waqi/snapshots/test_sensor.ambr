@@ -636,7 +636,7 @@
     'config_subentry_id': <ConfigSubentry subentry_type='station' title='de Jongweg, Utrecht'>,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('waqi', '4584')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'sensor',
     'entity_category': None,
     'entity_id': 'sensor.de_jongweg_utrecht_visibility_using_nephelometry',

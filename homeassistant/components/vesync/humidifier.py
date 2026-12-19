@@ -188,11 +188,6 @@ class VeSyncHumidifierHA(VeSyncBaseEntity[VeSyncHumidifier], HumidifierEntity):
             )
         await self._async_send_command(self.device.set_mode(self._get_vs_mode(mode)))
 
-        if mode == MODE_SLEEP:
-            # We successfully changed the mode. Consider it
-            # a success even if display operation fails.
-            await self.device.toggle_display(False)
-
         self.async_write_ha_state()
 
     @override

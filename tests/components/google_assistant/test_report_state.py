@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 from http import HTTPStatus
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -71,6 +72,37 @@ async def test_report_state(
                 "states": {
                     "light.kitchen": {"on": True, "online": True},
                     "light.kitchen_2": {"on": True, "online": True},
+                },
+            }
+        }
+
+    # Test that multiple changes of the same entity are coalesced into the last one
+    with patch.object(
+        BASIC_CONFIG, "async_report_state_all", AsyncMock()
+    ) as mock_report:
+        hass.states.async_set("light.living_room", "on")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.kitchen_2", "off")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.living_room", "off")
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.living_room", "on")
+        await hass.async_block_till_done()
+
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=report_state.REPORT_STATE_WINDOW)
+        )
+        await hass.async_block_till_done()
+
+        assert len(mock_report.mock_calls) == 1
+        assert mock_report.mock_calls[0][1][0] == {
+            "devices": {
+                "states": {
+                    "light.living_room": {"on": True, "online": True},
+                    "light.kitchen_2": {"on": False, "online": True},
                 },
             }
         }
@@ -318,3 +350,54 @@ async def test_report_state_disabled_during_initial_report(
         await hass.async_block_till_done()
 
     assert len(mock_report.mock_calls) == 1
+
+
+async def test_report_state_waits_for_in_flight_report(hass: HomeAssistant) -> None:
+    """Test changes during an in-flight report are sent after it completes."""
+    hass.states.async_set("light.ceiling", "off")
+    calls_during_report: list[int] = []
+
+    async def slow_report(message: dict[str, Any]) -> None:
+        if message == {
+            "devices": {"states": {"light.ceiling": {"on": True, "online": True}}}
+        }:
+            # Change again and let the report window elapse before finishing
+            hass.states.async_set("light.ceiling", "off")
+            async_fire_time_changed(
+                hass,
+                utcnow() + timedelta(seconds=2 * report_state.REPORT_STATE_WINDOW),
+            )
+            await hass.async_block_till_done()
+            calls_during_report.append(mock_report.call_count)
+
+    with (
+        patch.object(
+            BASIC_CONFIG, "async_report_state_all", AsyncMock(side_effect=slow_report)
+        ) as mock_report,
+        patch.object(report_state, "INITIAL_REPORT_DELAY", 0),
+    ):
+        unsub = report_state.async_enable_report_state(hass, BASIC_CONFIG)
+        async_fire_time_changed(hass, utcnow())
+        await hass.async_block_till_done()
+
+        hass.states.async_set("light.ceiling", "on")
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=report_state.REPORT_STATE_WINDOW)
+        )
+        await hass.async_block_till_done()
+
+        # No second report was started while the first one was in flight
+        assert calls_during_report == [2]
+        assert mock_report.call_count == 2
+
+        async_fire_time_changed(
+            hass, utcnow() + timedelta(seconds=3 * report_state.REPORT_STATE_WINDOW)
+        )
+        await hass.async_block_till_done()
+
+        unsub()
+
+    assert mock_report.call_count == 3
+    assert mock_report.mock_calls[2][1][0] == {
+        "devices": {"states": {"light.ceiling": {"on": False, "online": True}}}
+    }

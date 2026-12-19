@@ -10,7 +10,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('homee', '00055511EECC-homeegrams')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'switch',
     'entity_category': None,
     'entity_id': 'switch.homeegrams_test_hg_1',

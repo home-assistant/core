@@ -368,6 +368,7 @@ async def test_dhcp_adds_mac_if_not_present(
         domain=DOMAIN,
         unique_id="TEST123456789",
         data={CONF_HOST: "192.168.1.100"},
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -405,6 +406,7 @@ async def test_dhcp_preserves_existing_mac(
             CONF_HOST: "192.168.1.100",
             CONF_MAC: "existing11aabb",  # Existing MAC that should be preserved
         },
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

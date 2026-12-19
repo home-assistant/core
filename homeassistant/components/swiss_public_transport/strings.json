@@ -8,10 +8,10 @@
     },
     "error": {
       "bad_config": "Request failed due to bad config: Check the stationboard linked above if your station names are valid",
-      "cannot_connect": "Cannot connect to server",
+      "cannot_connect": "[%key:component::swiss_public_transport::config::abort::cannot_connect%]",
       "too_many_stations": "Too many stations, only up to 3 stations are allowed per stationboard.",
       "too_many_via_stations": "Too many via stations, only up to 5 via stations are allowed per connection.",
-      "unknown": "An unknown error was raised by python-opendata-transport"
+      "unknown": "[%key:component::swiss_public_transport::config::abort::unknown%]"
     },
     "step": {
       "connection": {

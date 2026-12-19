@@ -6,7 +6,6 @@ from aiowebostv import WebOsClient
 
 from homeassistant.components import notify as hass_notify, ssdp
 from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
     CONF_CLIENT_SECRET,
     CONF_HOST,
     CONF_NAME,
@@ -19,7 +18,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, PLATFORMS
+from .const import CONF_CONFIG_ENTRY_ID, DOMAIN, PLATFORMS
 from .coordinator import WebOsTvConfigEntry, WebOsTvDataUpdateCoordinator
 from .services import async_setup_services
 
@@ -85,7 +84,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: WebOsTvConfigEntry) -> N
             DOMAIN,
             {
                 CONF_NAME: entry.title,
-                ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+                CONF_CONFIG_ENTRY_ID: entry.entry_id,
             },
             {},
         )

@@ -198,12 +198,16 @@ def async_format_manifest(manifest: Manifest) -> Manifest:
 
 @callback
 def _async_get_issues(
-    hass: HomeAssistant, domain: str, issue_keys_to_redact: Iterable[str] | None
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    issue_keys_to_redact: Iterable[str] | None,
 ) -> list[dict[str, Any]]:
-    """Return the issues of a domain, redacted by its diagnostics platform."""
+    """Return the issues of a config entry, redacted by its diagnostics platform."""
     data_issues: list[dict[str, Any]] = []
     for (issue_domain, _), issue in ir.async_get(hass).issues.items():
-        if issue_domain != domain:
+        if issue_domain != config_entry.domain:
+            continue
+        if issue.config_entry_id not in (None, config_entry.entry_id):
             continue
         issue_data = issue.to_json()
         if issue_keys_to_redact is not None:
@@ -311,9 +315,7 @@ class DownloadDiagnosticsView(http.HomeAssistantView):
 
         filename = f"{config_entry.domain}-{config_entry.entry_id}"
 
-        data_issues = _async_get_issues(
-            hass, config_entry.domain, info.issue_keys_to_redact
-        )
+        data_issues = _async_get_issues(hass, config_entry, info.issue_keys_to_redact)
 
         if not device_diagnostics:
             # Config entry diagnostics

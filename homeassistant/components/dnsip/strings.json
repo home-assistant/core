@@ -74,7 +74,7 @@
           "resolver": "[%key:component::dnsip::config::step::user::sections::additional_options::data_description::resolver%]",
           "resolver_ipv6": "[%key:component::dnsip::config::step::user::sections::additional_options::data_description::resolver_ipv6%]"
         },
-        "description": "Optionally change resolvers and ports."
+        "description": "[%key:component::dnsip::config::step::user::sections::additional_options::description%]"
       }
     }
   }

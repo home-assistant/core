@@ -325,6 +325,60 @@ async def test_sensor_update_failure(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
+    ("raknet_error", "nethernet_error", "available"),
+    [
+        pytest.param(TimeoutError(), None, True, id="raknet_failure"),
+        pytest.param(None, OSError("HTTP 404"), True, id="nethernet_failure"),
+        pytest.param(TimeoutError(), OSError("HTTP 404"), False, id="both_failure"),
+    ],
+)
+async def test_bedrock_sensor_update_transport_failure(
+    hass: HomeAssistant,
+    bedrock_mock_config_entry: MockConfigEntry,
+    raknet_error: Exception | None,
+    nethernet_error: Exception | None,
+    available: bool,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test Bedrock sensor update when RakNet and/or NetherNet transports fail."""
+    bedrock_mock_config_entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "homeassistant.components.minecraft_server.api.BedrockServer.lookup",
+            return_value=BedrockServer(host=TEST_HOST, port=TEST_PORT),
+        ),
+        patch(
+            "homeassistant.components.minecraft_server.api.BedrockServer.async_status",
+            return_value=TEST_BEDROCK_STATUS_RESPONSE,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(bedrock_mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    with (
+        patch(
+            "mcstatus.server.BedrockRakNetClient.read_status_async",
+            side_effect=raknet_error,
+            return_value=TEST_BEDROCK_STATUS_RESPONSE,
+        ),
+        patch(
+            "mcstatus.server.BedrockNetherNetClient.read_status_async",
+            side_effect=nethernet_error,
+            return_value=TEST_BEDROCK_STATUS_RESPONSE,
+        ),
+    ):
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        for entity_id in BEDROCK_SENSOR_ENTITIES:
+            assert (hass.states.get(entity_id).state != STATE_UNAVAILABLE) is available
+    assert "Unexpected error fetching" not in caplog.text
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
     ("server_type", "server", "lookup_function_name", "status_response"),
     [
         (

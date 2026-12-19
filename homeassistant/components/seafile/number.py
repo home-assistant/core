@@ -2,6 +2,8 @@
 
 from typing import override
 
+from aioseafile import HISTORY_KEEP_DAYS_NONE, LibraryHistoryMode
+
 from homeassistant.components.number import (
     NumberDeviceClass,
     NumberEntity,
@@ -30,6 +32,21 @@ HISTORY_DAYS_DESCRIPTION = NumberEntityDescription(
     mode=NumberMode.BOX,
 )
 
+# Files are only deleted when auto deletion is enabled in seafevents.conf,
+# which the API doesn't expose.
+AUTO_DELETE_DAYS_DESCRIPTION = NumberEntityDescription(
+    key="auto_delete_days",
+    translation_key="auto_delete_days",
+    device_class=NumberDeviceClass.DURATION,
+    entity_category=EntityCategory.CONFIG,
+    entity_registry_enabled_default=False,
+    native_min_value=0,
+    native_max_value=3650,
+    native_step=1,
+    native_unit_of_measurement=UnitOfTime.DAYS,
+    mode=NumberMode.BOX,
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -38,31 +55,40 @@ async def async_setup_entry(
 ) -> None:
     """Set up Seafile numbers."""
     coordinator = entry.runtime_data
-    added_subentry_ids: set[str] = set()
+    history_subentry_ids: set[str] = set()
+    auto_delete_subentry_ids: set[str] = set()
 
     @callback
-    def _async_add_history_days_numbers() -> None:
-        """Add a number for each library that has a history limit."""
+    def _async_add_numbers() -> None:
+        """Add the numbers of each library whose settings the account can change."""
         for subentry in entry.get_subentries_of_type(SUBENTRY_TYPE_LIBRARY):
+            library_id = subentry.data[CONF_LIBRARY_ID]
+            numbers: list[NumberEntity] = []
             if (
-                subentry.subentry_id in added_subentry_ids
-                or subentry.data[CONF_LIBRARY_ID] not in coordinator.data.history_limits
+                subentry.subentry_id not in history_subentry_ids
+                and library_id in coordinator.data.history_limits
             ):
-                continue
-            added_subentry_ids.add(subentry.subentry_id)
-            async_add_entities(
-                [
+                history_subentry_ids.add(subentry.subentry_id)
+                numbers.append(
                     SeafileHistoryDaysNumber(
                         coordinator, subentry, HISTORY_DAYS_DESCRIPTION
                     )
-                ],
-                config_subentry_id=subentry.subentry_id,
-            )
+                )
+            if (
+                subentry.subentry_id not in auto_delete_subentry_ids
+                and library_id in coordinator.data.auto_delete_days
+            ):
+                auto_delete_subentry_ids.add(subentry.subentry_id)
+                numbers.append(
+                    SeafileAutoDeleteDaysNumber(
+                        coordinator, subentry, AUTO_DELETE_DAYS_DESCRIPTION
+                    )
+                )
+            if numbers:
+                async_add_entities(numbers, config_subentry_id=subentry.subentry_id)
 
-    _async_add_history_days_numbers()
-    entry.async_on_unload(
-        coordinator.async_add_listener(_async_add_history_days_numbers)
-    )
+    _async_add_numbers()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_numbers))
 
 
 class SeafileHistoryDaysNumber(SeafileEntity, NumberEntity):
@@ -74,7 +100,12 @@ class SeafileHistoryDaysNumber(SeafileEntity, NumberEntity):
         """Return if the library keeps a period of history."""
         return (
             super().available
-            and self.coordinator.data.history_limits.get(self.library_id, 0) > 0
+            and LibraryHistoryMode.from_keep_days(
+                self.coordinator.data.history_limits.get(
+                    self.library_id, HISTORY_KEEP_DAYS_NONE
+                )
+            )
+            is LibraryHistoryMode.LIMITED
         )
 
     @property
@@ -87,3 +118,27 @@ class SeafileHistoryDaysNumber(SeafileEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Change the days of history the library keeps."""
         await self.coordinator.async_set_history_limit(self.library_id, int(value))
+
+
+class SeafileAutoDeleteDaysNumber(SeafileEntity, NumberEntity):
+    """Set after how many days unchanged files are deleted from a Seafile library."""
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the auto-delete days of the library are known."""
+        return (
+            super().available
+            and self.library_id in self.coordinator.data.auto_delete_days
+        )
+
+    @property
+    @override
+    def native_value(self) -> int:
+        """Return after how many days unchanged files are deleted, 0 is never."""
+        return self.coordinator.data.auto_delete_days[self.library_id]
+
+    @override
+    async def async_set_native_value(self, value: float) -> None:
+        """Change after how many days unchanged files are deleted."""
+        await self.coordinator.async_set_auto_delete_days(self.library_id, int(value))

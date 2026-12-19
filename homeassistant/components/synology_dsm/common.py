@@ -43,6 +43,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import (
     CONF_BACKUP_PATH,
     CONF_DEVICE_TOKEN,
+    CONF_MONITOR_EXTERNAL_USB,
+    DEFAULT_MONITOR_EXTERNAL_USB,
     DEFAULT_TIMEOUT,
     DOMAIN,
     EXCEPTION_DETAILS,
@@ -235,6 +237,13 @@ class SynoApi:
             self._with_hardware = False
             self.dsm.reset(SynoCoreHardware.API_KEY)
             LOGGER.debug("Disabled fetching hardware data during setup: %s", ex)
+
+        # disable USB polling
+        if not self._entry.options.get(
+            CONF_MONITOR_EXTERNAL_USB, DEFAULT_MONITOR_EXTERNAL_USB
+        ):
+            self._with_external_usb = False
+            LOGGER.debug("Fetching of usb data is disabled by configuration")
 
         await self._fetch_device_configuration()
 

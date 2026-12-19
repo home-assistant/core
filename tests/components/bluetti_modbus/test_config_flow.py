@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bluetti_modbus.const import CONF_UNIT_ID, DOMAIN
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.config_entries import (
     SOURCE_IGNORE,
     SOURCE_USER,
@@ -213,7 +214,7 @@ class _ConflictingUnit:
     """An async context manager standing in for a claimed, incompatible link."""
 
     async def __aenter__(self) -> None:
-        raise HomeAssistantError("already in use with different link settings")
+        raise ModbusDeviceInUseError("already in use with different link settings")
 
     async def __aexit__(self, *exc_info: object) -> None:
         return None
@@ -235,6 +236,29 @@ async def test_user_flow_link_settings_in_use(
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "link_settings_in_use"}
+
+    result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_user_flow_unrelated_error_is_not_link_settings_in_use(
+    hass: HomeAssistant, mock_modbus_unit: MockModbusUnit
+) -> None:
+    """Only the dedicated error is reported as link settings in use."""
+    with patch(
+        "homeassistant.components.bluetti_modbus.config_flow.async_get_temporary_unit",
+        side_effect=HomeAssistantError("other"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        flow_id = result["flow_id"]
+        result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unknown"}
 
     result = await hass.config_entries.flow.async_configure(flow_id, _user_input())
     await hass.async_block_till_done()

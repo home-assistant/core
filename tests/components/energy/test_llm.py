@@ -38,6 +38,12 @@ BATTERY_SOURCE = {
     "stat_energy_to": "sensor.battery_in",
     "power_config": {"stat_rate_inverted": "sensor.battery_power"},
 }
+HEAT_SOURCE = {
+    "stat_energy_from": "sensor.heat_meter",
+    "stat_cost": None,
+    "entity_energy_price": None,
+    "number_energy_price": 0.12,
+}
 FIXED_COST = {
     "id": "standing_charge",
     "type": "grid",
@@ -52,10 +58,12 @@ EMPTY_PREFERENCES = {
     "battery_sources": [],
     "gas_sources": [],
     "water_sources": [],
+    "heat_sources": [],
     "home_sources": [],
     "device_consumption": [],
     "device_consumption_water": [],
     "device_consumption_gas": [],
+    "device_consumption_heat": [],
     "fixed_costs": [],
 }
 
@@ -157,6 +165,7 @@ def _fields(schema: Any) -> set[str]:
         ),
         ("gas_sources", data.GAS_SOURCE_SCHEMA, None),
         ("water_sources", data.WATER_SOURCE_SCHEMA, None),
+        ("heat_sources", data.HEAT_SOURCE_SCHEMA, None),
         ("home_sources", data.HOME_SOURCE_SCHEMA, None),
         ("fixed_costs", data.FIXED_COST_SCHEMA, None),
     ],
@@ -426,6 +435,7 @@ async def test_update_preferences_round_trip(
                 {"type": "grid", **GRID_SOURCE},
                 {"type": "solar", **SOLAR_SOURCE},
                 {"type": "battery", **BATTERY_SOURCE},
+                {"type": "heat", **HEAT_SOURCE},
             ],
             "fixed_costs": [FIXED_COST],
         }

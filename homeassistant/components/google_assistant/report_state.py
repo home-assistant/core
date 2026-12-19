@@ -1,6 +1,5 @@
 """Google Report State implementation."""
 
-from collections import deque
 import logging
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -43,29 +42,21 @@ def async_enable_report_state(
     checker = None
     unsub_pending: CALLBACK_TYPE | None = None
     stopped = False
-    pending: deque[dict[str, Any]] = deque([{}])
+    pending: dict[str, Any] = {}
 
     async def report_states(now=None):
         """Report the states."""
         nonlocal pending
         nonlocal unsub_pending
 
-        pending.append({})
+        states, pending = pending, {}
+        await google_config.async_report_state_all({"devices": {"states": states}})
 
-        # We will report all batches except last one because those are finalized.
-        while len(pending) > 1:
-            await google_config.async_report_state_all(
-                {"devices": {"states": pending.popleft()}}
-            )
-
-        # If things got queued up in last batch while we were
-        # reporting, schedule ourselves again
-        if pending[0]:
-            unsub_pending = async_call_later(
-                hass, REPORT_STATE_WINDOW, report_states_job
-            )
-        else:
-            unsub_pending = None
+        unsub_pending = (
+            async_call_later(hass, REPORT_STATE_WINDOW, report_states_job)
+            if pending
+            else None
+        )
 
     report_states_job = HassJob(report_states)
 
@@ -131,13 +122,8 @@ def async_enable_report_state(
 
         _LOGGER.debug("Scheduling report state for %s: %s", changed_entity, entity_data)
 
-        # If a significant change is already scheduled and we
-        # have another significant one,
-        # let's create a new batch of changes
-        if changed_entity in pending[-1]:
-            pending.append({})
-
-        pending[-1][changed_entity] = entity_data
+        # Only the latest state of each entity within the window is reported
+        pending[changed_entity] = entity_data
 
         if unsub_pending is None:
             unsub_pending = async_call_later(

@@ -12,19 +12,13 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.imou.const import (
-    API_URLS,
     CONF_API_URL,
     CONF_APP_ID,
     CONF_APP_SECRET,
     DOMAIN,
 )
-from homeassistant.config_entries import (
-    SOURCE_DHCP,
-    SOURCE_USER,
-    ConfigEntryDisabler,
-    ConfigEntryState,
-)
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER, ConfigEntryDisabler
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
@@ -433,11 +427,10 @@ async def test_reconfigure_flow_success(
     mock_imou_openapi_client.async_close.assert_awaited_once()
 
 
-@pytest.mark.usefixtures("mock_imou_ha_device_manager")
-async def test_reconfigure_migrates_legacy_region_before_saving(
+async def test_reconfigure_disabled_legacy_entry_aborts(
     hass: HomeAssistant,
 ) -> None:
-    """A disabled legacy entry keeps the region chosen while it is reconfigured."""
+    """Test reconfiguring a disabled legacy entry aborts without migrating it."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={**CONFIG_ENTRY_DATA, CONF_API_URL: "eu"},
@@ -447,41 +440,13 @@ async def test_reconfigure_migrates_legacy_region_before_saving(
     )
     entry.add_to_hass(hass)
 
-    with (
-        patch(
-            "homeassistant.components.imou.ImouOpenApiClient",
-            autospec=True,
-        ) as client_cls,
-        patch(
-            "homeassistant.components.imou.config_flow.ImouOpenApiClient",
-            new=client_cls,
-        ),
-    ):
-        result = await entry.start_reconfigure_flow(hass)
+    result = await entry.start_reconfigure_flow(hass)
 
-        assert entry.minor_version == 2
-        assert entry.data[CONF_API_URL] == "na"
-
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            user_input={CONF_APP_SECRET: NEW_APP_SECRET, CONF_API_URL: "eu"},
-        )
-
-        assert result["type"] is FlowResultType.ABORT
-        assert result["reason"] == "reconfigure_successful"
-        assert entry.data[CONF_API_URL] == "eu"
-
-        await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
-        await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.LOADED
-    assert entry.data[CONF_API_URL] == "eu"
-    client_cls.assert_called_with(
-        CONFIG_ENTRY_DATA[CONF_APP_ID],
-        NEW_APP_SECRET,
-        API_URLS["eu"],
-        session=async_get_clientsession(hass),
-    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "entry_disabled"
+    assert result["translation_domain"] == HOMEASSISTANT_DOMAIN
+    assert entry.minor_version == 1
+    assert entry.data == {**CONFIG_ENTRY_DATA, CONF_API_URL: "eu"}
 
 
 @pytest.mark.parametrize(

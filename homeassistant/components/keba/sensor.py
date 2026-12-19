@@ -15,6 +15,7 @@ from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from . import KebaHandler
 from .const import DOMAIN
+from .entity import KebaEntity
 
 
 async def async_setup_platform(
@@ -86,10 +87,8 @@ async def async_setup_platform(
     async_add_entities(sensors)
 
 
-class KebaSensor(SensorEntity):
+class KebaSensor(KebaEntity, SensorEntity):
     """The entity class for KEBA charging stations sensors."""
-
-    _attr_should_poll = False
 
     def __init__(
         self,
@@ -98,11 +97,10 @@ class KebaSensor(SensorEntity):
         description: SensorEntityDescription,
     ) -> None:
         """Initialize the KEBA Sensor."""
-        self._keba = keba
+        super().__init__(keba, entity_type)
         self.entity_description = description
 
         self._attr_name = f"{keba.device_name} {description.name}"
-        self._attr_unique_id = f"{keba.device_id}_{entity_type}"
 
         self._attributes: dict[str, str] = {}
 
@@ -126,12 +124,3 @@ class KebaSensor(SensorEntity):
             self._attributes["current_i3"] = str(self._keba.get_value("I3"))
         elif self.entity_description.key == "Curr user":
             self._attributes["max_current_hardware"] = self._keba.get_value("Curr HW")
-
-    def update_callback(self) -> None:
-        """Schedule a state update."""
-        self.async_schedule_update_ha_state(True)
-
-    @override
-    async def async_added_to_hass(self) -> None:
-        """Add update callback after being added to hass."""
-        self._keba.add_update_listener(self.update_callback)

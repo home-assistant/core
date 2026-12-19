@@ -137,6 +137,7 @@ from .common import (  # noqa: E402, isort:skip
     async_test_home_assistant,
     get_test_config_dir,
     mock_storage,
+    _patch_entity_registry_enabled_default,
     patch_yaml_files,
     extract_stack_to_frame,
 )
@@ -468,10 +469,11 @@ def verify_cleanup(
     # before moving on to the next test.
     tasks = asyncio.all_tasks(event_loop) - tasks_before
     for task in tasks:
+        call_graph = asyncio.format_call_graph(task)
         if expected_lingering_tasks:
-            _LOGGER.warning("Lingering task after test %r", task)
+            _LOGGER.warning("Lingering task after test %r\n%s", task, call_graph)
         else:
-            pytest.fail(f"Lingering task after test {task!r}")
+            pytest.fail(f"Lingering task after test {task!r}\n{call_graph}")
         task.cancel()
     if tasks:
         event_loop.run_until_complete(asyncio.wait(tasks))
@@ -715,16 +717,7 @@ def hass_config_dir() -> str:
 @pytest.fixture
 def entity_registry_enabled_by_default() -> Generator[None]:
     """Test fixture that ensures all entities are enabled in the registry."""
-    with (
-        patch(
-            "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-        patch(
-            "homeassistant.components.device_tracker.config_entry.ScannerEntity.entity_registry_enabled_default",
-            return_value=True,
-        ),
-    ):
+    with _patch_entity_registry_enabled_default():
         yield
 
 
@@ -1578,9 +1571,18 @@ def mock_async_zeroconf(mock_zeroconf: MagicMock) -> Generator[MagicMock]:
         "homeassistant.components.zeroconf.HaAsyncZeroconf", spec=AsyncZeroconf
     ) as mock_aiozc:
         zc = mock_aiozc.return_value
-        zc.async_unregister_service = AsyncMock()
-        zc.async_register_service = AsyncMock()
-        zc.async_update_service = AsyncMock()
+
+        async def _broadcast_result(*args: Any, **kwargs: Any) -> Any:
+            # zeroconf's async_*_service resolve to the broadcast task, which
+            # pyhap awaits a second time; a completed future accepts both
+            # awaits and stays safe for callers that await only once.
+            future = asyncio.get_running_loop().create_future()
+            future.set_result(None)
+            return future
+
+        zc.async_unregister_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_register_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_update_service = AsyncMock(side_effect=_broadcast_result)
         zc.zeroconf = Mock(spec=Zeroconf)
         zc.zeroconf.async_wait_for_start = AsyncMock()
         # DNSCache has strong Cython type checks, and MagicMock does not work

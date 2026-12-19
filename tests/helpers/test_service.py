@@ -1169,7 +1169,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                         "selector": {
                             "number": {
                                 "mode": "box",
-                                "step": 1.0,
+                                "step": "any",
                             }
                         },
                     },
@@ -1197,7 +1197,7 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
                 "selector": {
                     "number": {
                         "mode": "box",
-                        "step": 1.0,
+                        "step": "any",
                     }
                 },
             },
@@ -1229,6 +1229,91 @@ async def test_async_get_all_descriptions_filter(hass: HomeAssistant) -> None:
     assert descriptions == {
         "test_domain": {"test_service": test_service_schema},
     }
+
+
+@pytest.mark.parametrize(
+    "service_descriptions",
+    [
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                duration:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  selector:
+                    duration:
+            """,
+            id="field",
+        ),
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                advanced:
+                  visible:
+                    field: mode
+                    operator: greater_than
+                    value: 1
+                  fields:
+                    duration:
+                      selector:
+                        duration:
+            """,
+            id="section",
+        ),
+        pytest.param(
+            """
+            test_service:
+              fields:
+                mode:
+                  selector:
+                    text:
+                advanced:
+                  fields:
+                    duration:
+                      visible:
+                        field: mode
+                        operator: greater_than
+                        value: 1
+                      selector:
+                        duration:
+            """,
+            id="field_in_section",
+        ),
+    ],
+)
+async def test_async_get_all_descriptions_invalid_visible(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    service_descriptions: str,
+) -> None:
+    """Test async_get_all_descriptions with an invalid visible condition."""
+    domain = "test_domain"
+
+    hass.services.async_register(domain, "test_service", lambda call: None)
+    mock_integration(hass, MockModule(domain), top_level_files={"services.yaml"})
+    assert await async_setup_component(hass, domain, {})
+
+    def load_yaml(fname, secrets=None):
+        with io.StringIO(service_descriptions) as file:
+            return parse_yaml(file)
+
+    with patch("annotatedyaml.loader.load_yaml", side_effect=load_yaml):
+        descriptions = await service.async_get_all_descriptions(hass)
+
+    assert descriptions == {"test_domain": {"test_service": {"fields": {}}}}
+    assert (
+        "Unable to parse services.yaml for the test_domain integration" in caplog.text
+    )
 
 
 async def test_async_get_all_descriptions_failing_integration(

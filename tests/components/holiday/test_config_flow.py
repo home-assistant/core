@@ -282,6 +282,8 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="Germany, BW",
         data={"country": "DE", "province": "BW"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -310,6 +312,8 @@ async def test_reconfigure_with_categories(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="Unites States, TX",
         data={"country": "US", "province": "TX"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -342,6 +346,8 @@ async def test_reconfigure_incorrect_language(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="Germany, BW",
         data={"country": "DE", "province": "BW"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -370,12 +376,16 @@ async def test_reconfigure_entry_exists(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="Germany, BW",
         data={"country": "DE", "province": "BW"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     entry2 = MockConfigEntry(
         domain=DOMAIN,
         title="Germany, NW",
         data={"country": "DE", "province": "NW"},
+        version=1,
+        minor_version=2,
     )
     entry2.add_to_hass(hass)
 
@@ -493,6 +503,8 @@ async def test_options_entry_exists(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         title="United States, TX",
         data={CONF_COUNTRY: "US", CONF_PROVINCE: "TX"},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
     entry2 = MockConfigEntry(
@@ -500,6 +512,8 @@ async def test_options_entry_exists(hass: HomeAssistant) -> None:
         title="United States, TX",
         data={CONF_COUNTRY: "US", CONF_PROVINCE: "TX"},
         options={CONF_CATEGORIES: [UNOFFICIAL]},
+        version=1,
+        minor_version=2,
     )
     entry2.add_to_hass(hass)
 
@@ -567,7 +581,10 @@ async def test_options_country_options(hass: HomeAssistant) -> None:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={CONF_COUNTRY: "AL"},
+        options={CONF_ISLAMIC_SHOW_ESTIMATED: True},
         title="Albania",
+        version=1,
+        minor_version=2,
     )
     config_entry.add_to_hass(hass)
 
@@ -591,6 +608,8 @@ async def test_reconfigure_shows_saved_options(hass: HomeAssistant) -> None:
         title="Sweden",
         data={CONF_COUNTRY: "SE"},
         options={CONF_INCLUDE_SUNDAYS: True},
+        version=1,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

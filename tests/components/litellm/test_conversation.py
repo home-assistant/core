@@ -24,13 +24,14 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import conversation
+from homeassistant.components.litellm.const import CONF_WEB_SEARCH
 from homeassistant.components.litellm.coordinator import UPDATE_INTERVAL_DISCONNECTED
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er, intent
 from homeassistant.helpers.llm import ToolInput, ToolResult
 
-from . import setup_integration
+from . import get_subentry_id, setup_integration
 
 from tests.components.conversation import MockChatLog, mock_chat_log  # noqa: F401
 
@@ -305,3 +306,92 @@ async def test_function_call(
         mock_openai_client.chat.completions.create.call_args.kwargs["messages"]
         == snapshot
     )
+
+
+@pytest.mark.parametrize(
+    ("web_search", "expected_tools"),
+    [
+        (True, [{"type": "web_search"}]),
+        (False, None),
+    ],
+    ids=["web_search_enabled", "web_search_disabled"],
+)
+async def test_web_search_tool(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+    web_search: bool,
+    expected_tools: list[dict[str, str]] | None,
+) -> None:
+    """Test the web search tool is sent to the proxy when enabled."""
+    await setup_integration(hass, mock_config_entry)
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=AGENT_ID,
+    )
+
+    assert (
+        mock_openai_client.chat.completions.create.call_args.kwargs.get("tools")
+        == expected_tools
+    )
+
+
+async def test_web_search_missing_setting(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+) -> None:
+    """Test subentries without web search configured default to disabled."""
+    await setup_integration(hass, mock_config_entry)
+    subentry_id = get_subentry_id(mock_config_entry, "conversation")
+    subentry = mock_config_entry.subentries[subentry_id]
+    hass.config_entries.async_update_subentry(
+        mock_config_entry,
+        subentry,
+        data={
+            key: value for key, value in subentry.data.items() if key != CONF_WEB_SEARCH
+        },
+    )
+    await hass.async_block_till_done()
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=AGENT_ID,
+    )
+
+    assert (
+        mock_openai_client.chat.completions.create.call_args.kwargs.get("tools") is None
+    )
+
+
+@pytest.mark.parametrize("enable_assist", [True])
+@pytest.mark.parametrize("web_search", [True])
+async def test_web_search_with_assist(
+    hass: HomeAssistant,
+    mock_chat_log: MockChatLog,  # noqa: F811
+    mock_config_entry: MockConfigEntry,
+    mock_openai_client: AsyncMock,
+) -> None:
+    """Test web search and Assist tools are both sent to the proxy."""
+    await setup_integration(hass, mock_config_entry)
+
+    await conversation.async_converse(
+        hass,
+        "hello",
+        mock_chat_log.conversation_id,
+        Context(),
+        agent_id=AGENT_ID,
+    )
+
+    tools = mock_openai_client.chat.completions.create.call_args.kwargs["tools"]
+    assert {"type": "web_search"} in tools
+    assert any(tool["type"] == "function" for tool in tools)

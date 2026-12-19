@@ -27,6 +27,7 @@ from homeassistant.components.openai_conversation.const import (
     RECOMMENDED_DECISION_MODEL,
 )
 from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.const import ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -193,8 +194,8 @@ async def test_generate_data(
     ("model", "verbosity", "expected_verbosity"),
     [
         pytest.param("gpt-4o-mini", "low", None, id="without-verbosity"),
-        pytest.param("gpt-5-mini", "low", "low", id="low-verbosity"),
-        pytest.param("gpt-5-mini", "high", "high", id="high-verbosity"),
+        pytest.param("gpt-5.4-mini", "low", "low", id="low-verbosity"),
+        pytest.param("gpt-5.4-mini", "high", "high", id="high-verbosity"),
     ],
 )
 async def test_generate_structured_data(
@@ -421,6 +422,29 @@ async def test_generate_data_with_attachments(
 
 
 @pytest.mark.usefixtures("mock_init_component")
+async def test_codex_image_generation_unsupported(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that the Codex AI Task entity only advertises data and attachment support."""
+    subentry = next(
+        entry
+        for entry in mock_config_entry.subentries.values()
+        if entry.subentry_type == "ai_task_data"
+    )
+    hass.config_entries.async_update_subentry(
+        mock_config_entry, subentry, data={CONF_CHAT_MODEL: "gpt-5.3-codex"}
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("ai_task.openai_ai_task")
+    assert state is not None
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+        ai_task.AITaskEntityFeature.GENERATE_DATA
+        | ai_task.AITaskEntityFeature.SUPPORT_ATTACHMENTS
+    )
+
+
+@pytest.mark.usefixtures("mock_init_component")
 @pytest.mark.freeze_time("2025-06-14 22:59:00")
 @pytest.mark.parametrize(
     ("subentry_options", "extra_tool_options"),
@@ -428,11 +452,6 @@ async def test_generate_data_with_attachments(
         pytest.param({CONF_STORE_RESPONSES: False}, {}, id="default-image-model"),
         pytest.param(
             {CONF_REASONING_EFFORT: "none"}, {"complexity": "low"}, id="none-effort"
-        ),
-        pytest.param(
-            {CONF_CHAT_MODEL: "gpt-5", CONF_REASONING_EFFORT: "minimal"},
-            {"complexity": "low"},
-            id="minimal-effort",
         ),
         pytest.param(
             {
@@ -446,7 +465,11 @@ async def test_generate_data_with_attachments(
             {CONF_REASONING_EFFORT: "max"}, {"complexity": "high"}, id="max-effort"
         ),
         pytest.param(
-            {CONF_IMAGE_MODEL: "gpt-image-2.5-flare", CONF_REASONING_EFFORT: "medium"},
+            {
+                CONF_IMAGE_MODEL: "gpt-image-2.5-flare",
+                CONF_REASONING_EFFORT: "medium",
+                CONF_STORE_RESPONSES: True,
+            },
             {},
             id="gpt-image-2.5-flare",
         ),
@@ -455,17 +478,6 @@ async def test_generate_data_with_attachments(
             {},
             id="gpt-image-2",
         ),
-        pytest.param(
-            {CONF_IMAGE_MODEL: "gpt-image-1.5", CONF_STORE_RESPONSES: True},
-            {"input_fidelity": "high"},
-            id="gpt-image-1.5",
-        ),
-        pytest.param(
-            {CONF_IMAGE_MODEL: "gpt-image-1"},
-            {"input_fidelity": "high"},
-            id="gpt-image-1",
-        ),
-        pytest.param({CONF_IMAGE_MODEL: "gpt-image-1-mini"}, {}, id="gpt-image-1-mini"),
     ],
 )
 async def test_generate_image(

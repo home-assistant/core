@@ -13,7 +13,10 @@ from probatio.humanize import humanize_error
 from homeassistant.const import CONF_SELECTOR
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import condition, config_validation as cv, selector
+from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA
 from homeassistant.util.yaml import load_yaml_dict
+
+from .field_visibility import visible_field_validator
 
 
 def exists(value: Any) -> Any:
@@ -120,6 +123,7 @@ FIELD_SCHEMA = probatio.Schema(
         # key is context key, value is field name in schema
         # Validated in validate_field_schema
         probatio.Optional("context"): {str: str},
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     }
 )
 
@@ -128,7 +132,9 @@ CONDITION_SCHEMA = probatio.Any(
         probatio.Schema(
             {
                 probatio.Optional("target"): selector.TargetSelector.CONFIG_SCHEMA,
-                probatio.Optional("fields"): probatio.Schema({str: FIELD_SCHEMA}),
+                probatio.Optional("fields"): probatio.All(
+                    probatio.Schema({str: FIELD_SCHEMA}), visible_field_validator
+                ),
             }
         ),
         validate_field_schema,

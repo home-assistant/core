@@ -38,7 +38,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.components.valve import DOMAIN as VALVE_DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import (
-    ATTR_CODE,
+    CONF_CODE,
     CONF_NAME,
     CONF_PORT,
     CONF_TYPE,
@@ -285,7 +285,7 @@ CLIMATE_SCHEMA = BASIC_INFO_SCHEMA.extend(
 )
 
 CODE_SCHEMA = BASIC_INFO_SCHEMA.extend(
-    {probatio.Optional(ATTR_CODE, default=None): probatio.Any(None, cv.string)}
+    {probatio.Optional(CONF_CODE, default=None): probatio.Any(None, cv.string)}
 )
 
 LOCK_SCHEMA = CODE_SCHEMA.extend(

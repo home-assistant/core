@@ -1,23 +1,30 @@
 """The tests for the calendar component."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from datetime import timedelta
 from http import HTTPStatus
 import re
+from types import ModuleType
 from typing import Any
 
 from freezegun import freeze_time
 import probatio
 import pytest
-from pytest_homeassistant.common import MockUser, async_fire_time_changed
+from pytest_homeassistant.common import (
+    MockUser,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant,
+)
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components import calendar
 from homeassistant.components.calendar import (
     DOMAIN,
     CalendarEntity,
     CalendarEntityDescription,
     CalendarService,
+    CalendarServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceNotSupported
@@ -843,6 +850,43 @@ async def test_websocket_subscribe_updates_on_state_change(
     assert "New Event" in summaries
 
 
+async def test_websocket_subscribe_updates_on_reported_change(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    test_entities: list[MockCalendarEntity],
+) -> None:
+    """Test that subscribers receive updates when a calendar reports a change."""
+    client = await hass_ws_client(hass)
+    start = dt_util.now()
+
+    await client.send_json_auto_id(
+        {
+            "type": "calendar/event/subscribe",
+            "entity_id": "calendar.calendar_1",
+            "start": start.isoformat(),
+            "end": (start + timedelta(days=1)).isoformat(),
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"]
+    await client.receive_json()
+
+    entity = test_entities[0]
+    entity.create_event(
+        start=start + timedelta(hours=2),
+        end=start + timedelta(hours=3),
+        summary="New Event",
+    )
+    entity.async_update_event_listeners()
+    await hass.async_block_till_done()
+
+    msg = await client.receive_json()
+    assert {event["summary"] for event in msg["event"]["events"]} == {
+        "Future Event",
+        "New Event",
+    }
+
+
 async def test_websocket_subscribe_entity_not_found(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -926,12 +970,20 @@ async def test_websocket_subscribe_invalid_timespan(
     assert "Start must be before end" in msg["error"]["message"]
 
 
+@pytest.mark.parametrize(
+    "notify",
+    [
+        pytest.param(MockCalendarEntity.async_write_ha_state, id="state_write"),
+        pytest.param(MockCalendarEntity.async_update_event_listeners, id="report"),
+    ],
+)
 async def test_websocket_subscribe_debounces_rapid_updates(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     test_entities: list[MockCalendarEntity],
+    notify: Callable[[MockCalendarEntity], None],
 ) -> None:
-    """Test that rapid state writes are debounced for event listeners."""
+    """Test that rapid state writes and reports are debounced for event listeners."""
     client = await hass_ws_client(hass)
 
     start = dt_util.now()
@@ -963,7 +1015,7 @@ async def test_websocket_subscribe_debounces_rapid_updates(
             end=start + timedelta(hours=i + 3),
             summary=f"Rapid Event {i}",
         )
-        entity.async_write_ha_state()
+        notify(entity)
 
     await hass.async_block_till_done()
 
@@ -1103,3 +1155,78 @@ async def test_websocket_subscribe_unauthorized(
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "CREATE_EVENT_SERVICE",
+            "CalendarService.CREATE_EVENT",
+            CalendarService.CREATE_EVENT,
+            id="CREATE_EVENT_SERVICE",
+        ),
+        pytest.param(
+            "EVENT_DURATION",
+            "CalendarServiceArgument.DURATION",
+            CalendarServiceArgument.DURATION,
+            id="EVENT_DURATION",
+        ),
+        pytest.param(
+            "EVENT_END_DATE",
+            "CalendarServiceArgument.END_DATE",
+            CalendarServiceArgument.END_DATE,
+            id="EVENT_END_DATE",
+        ),
+        pytest.param(
+            "EVENT_END_DATETIME",
+            "CalendarServiceArgument.END_DATE_TIME",
+            CalendarServiceArgument.END_DATE_TIME,
+            id="EVENT_END_DATETIME",
+        ),
+        pytest.param(
+            "EVENT_IN",
+            "CalendarServiceArgument.IN",
+            CalendarServiceArgument.IN,
+            id="EVENT_IN",
+        ),
+        pytest.param(
+            "EVENT_START_DATE",
+            "CalendarServiceArgument.START_DATE",
+            CalendarServiceArgument.START_DATE,
+            id="EVENT_START_DATE",
+        ),
+        pytest.param(
+            "EVENT_START_DATETIME",
+            "CalendarServiceArgument.START_DATE_TIME",
+            CalendarServiceArgument.START_DATE_TIME,
+            id="EVENT_START_DATETIME",
+        ),
+        pytest.param(
+            "SERVICE_GET_EVENTS",
+            "CalendarService.GET_EVENTS",
+            CalendarService.GET_EVENTS,
+            id="SERVICE_GET_EVENTS",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "module",
+    [pytest.param(calendar, id="root"), pytest.param(calendar.const, id="const")],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    constant_name: str,
+    replacement_name: str,
+    replacement: CalendarService | CalendarServiceArgument,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        constant_name,
+        replacement_name,
+        replacement,
+        "2028.2.0",
+    )

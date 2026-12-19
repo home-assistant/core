@@ -9,7 +9,7 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "quality_scale": "bronze",
-  "requirements": ["grandstream-home-api==0.1.7"],
+  "requirements": ["grandstream-home-api==0.1.10"],
   "zeroconf": [
     {
       "name": "gds_*",

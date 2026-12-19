@@ -9,6 +9,6 @@
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "quality_scale": "silver",
-  "requirements": ["pyomie==1.1.3"],
+  "requirements": ["pyomie==1.2.4"],
   "single_config_entry": true
 }

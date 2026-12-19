@@ -20,19 +20,10 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import tplink
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_MODE,
-    ATTR_COLOR_TEMP_KELVIN,
-    ATTR_EFFECT,
-    ATTR_EFFECT_LIST,
-    ATTR_HS_COLOR,
-    ATTR_MAX_COLOR_TEMP_KELVIN,
-    ATTR_MIN_COLOR_TEMP_KELVIN,
-    ATTR_RGB_COLOR,
-    ATTR_SUPPORTED_COLOR_MODES,
-    ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
+    LightEntityCapabilityAttribute,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -185,17 +176,20 @@ async def test_color_light(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
-    assert attributes.get(ATTR_EFFECT) is None
+    assert attributes.get(LightEntityStateAttribute.EFFECT) is None
 
-    assert attributes[ATTR_COLOR_MODE] == "hs"
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 4000
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 9000
-    assert attributes[ATTR_HS_COLOR] == (10, 30)
-    assert attributes[ATTR_RGB_COLOR] == (255, 191, 178)
-    assert attributes[ATTR_XY_COLOR] == (0.42, 0.336)
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 9000
+    assert attributes[LightEntityStateAttribute.HS_COLOR] == (10, 30)
+    assert attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 191, 178)
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.42, 0.336)
 
     await hass.services.async_call(
         LIGHT_DOMAIN, LightService.TURN_OFF, BASE_PAYLOAD, blocking=True
@@ -312,12 +306,15 @@ async def test_color_light_with_active_effect(
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
     # If effect is active, only the brightness can be controlled
-    assert attributes.get(ATTR_EFFECT) is not None
-    assert attributes[ATTR_COLOR_MODE] == "brightness"
+    assert attributes.get(LightEntityStateAttribute.EFFECT) is not None
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
 
     await hass.services.async_call(
         LIGHT_DOMAIN, LightService.TURN_OFF, BASE_PAYLOAD, blocking=True
@@ -400,12 +397,12 @@ async def test_color_light_no_temp(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "hs"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["hs"]
-    assert attributes[ATTR_HS_COLOR] == (10, 30)
-    assert attributes[ATTR_RGB_COLOR] == (255, 191, 178)
-    assert attributes[ATTR_XY_COLOR] == (0.42, 0.336)
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "hs"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["hs"]
+    assert attributes[LightEntityStateAttribute.HS_COLOR] == (10, 30)
+    assert attributes[LightEntityStateAttribute.RGB_COLOR] == (255, 191, 178)
+    assert attributes[LightEntityStateAttribute.XY_COLOR] == (0.42, 0.336)
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -473,10 +470,13 @@ async def test_color_temp_light_color(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
 
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp", "hs"]
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp",
+        "hs",
+    ]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -563,13 +563,15 @@ async def test_color_temp_light_no_color(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "color_temp"
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "color_temp"
 
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["color_temp"]
-    assert attributes[ATTR_MAX_COLOR_TEMP_KELVIN] == 9000
-    assert attributes[ATTR_MIN_COLOR_TEMP_KELVIN] == 4000
-    assert attributes[ATTR_COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "color_temp"
+    ]
+    assert attributes[LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN] == 9000
+    assert attributes[LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN] == 4000
+    assert attributes[LightEntityStateAttribute.COLOR_TEMP_KELVIN] == 4000
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -649,9 +651,11 @@ async def test_brightness_only_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_BRIGHTNESS] == 128
-    assert attributes[ATTR_COLOR_MODE] == "brightness"
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["brightness"]
+    assert attributes[LightEntityStateAttribute.BRIGHTNESS] == 128
+    assert attributes[LightEntityStateAttribute.COLOR_MODE] == "brightness"
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == [
+        "brightness"
+    ]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -699,7 +703,7 @@ async def test_on_off_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "on"
     attributes = state.attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["onoff"]
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["onoff"]
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -740,7 +744,7 @@ async def test_off_at_start_light(hass: HomeAssistant) -> None:
     state = hass.states.get(entity_id)
     assert state.state == "off"
     attributes = state.attributes
-    assert attributes[ATTR_SUPPORTED_COLOR_MODES] == ["onoff"]
+    assert attributes[LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES] == ["onoff"]
 
 
 async def test_dimmer_turn_on_fix(hass: HomeAssistant) -> None:
@@ -815,8 +819,12 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Effect1"
-    assert state.attributes[ATTR_EFFECT_LIST] == ["Off", "Effect1", "Effect2"]
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Effect1"
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] == [
+        "Off",
+        "Effect1",
+        "Effect2",
+    ]
 
     # Ensure setting color temp when an effect
     # is in progress calls set_effect to clear the effect
@@ -845,7 +853,7 @@ async def test_smart_strip_effects(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "Effect2"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "Effect2"
 
     # Test setting light effect off
     await hass.services.async_call(
@@ -858,7 +866,7 @@ async def test_smart_strip_effects(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "off"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "off"
     light.set_state.assert_not_called()
 
     # Test setting light effect to invalid value
@@ -873,7 +881,7 @@ async def test_smart_strip_effects(
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == "off"
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == "off"
     assert "Invalid effect Effect3 for" in caplog.text
 
     light_effect.effect = LightEffect.LIGHT_EFFECTS_OFF
@@ -882,7 +890,7 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT] == EFFECT_OFF
+    assert state.attributes[LightEntityStateAttribute.EFFECT] == EFFECT_OFF
 
     light.state = LightState(light_on=False)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
@@ -890,7 +898,7 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
     await hass.services.async_call(
         LIGHT_DOMAIN,
@@ -908,7 +916,7 @@ async def test_smart_strip_effects(
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_EFFECT_LIST] is None
+    assert state.attributes[LightEntityCapabilityAttribute.EFFECT_LIST] is None
 
 
 async def test_smart_strip_custom_random_effect(hass: HomeAssistant) -> None:
@@ -1017,7 +1025,7 @@ async def test_smart_strip_custom_random_effect(hass: HomeAssistant) -> None:
 
     state = hass.states.get(entity_id)
     assert state.state == STATE_OFF
-    assert state.attributes[ATTR_EFFECT] is None
+    assert state.attributes[LightEntityStateAttribute.EFFECT] is None
 
     await hass.services.async_call(
         LIGHT_DOMAIN,

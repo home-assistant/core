@@ -16,7 +16,13 @@ from pyhap.camera import (
     SETUP_TYPES,
     STREAMING_STATUS,
 )
-from pyhap.const import STANDALONE_AID
+from pyhap.const import (
+    HAP_REPR_AID,
+    HAP_REPR_CHARS,
+    HAP_REPR_IID,
+    HAP_REPR_VALUE,
+    STANDALONE_AID,
+)
 from pyhap.hds_recording import RecordingPacket
 from pyhap.hksv_recording import (
     AudioCodecConfiguration,
@@ -2260,18 +2266,42 @@ async def _live_camera(hass: HomeAssistant, driver: HomeDriver) -> Camera:
     return acc
 
 
-def _streaming_status(acc: Camera) -> str:
-    return (
-        acc.get_service("CameraRTPStreamManagement")
-        .get_characteristic("StreamingStatus")
-        .get_value()
+async def _streaming_status(acc: Camera) -> str:
+    # StreamingStatus is delegate-backed: its value is computed on read.
+    char = acc.get_service("CameraRTPStreamManagement").get_characteristic(
+        "StreamingStatus"
+    )
+    response = await acc.driver.async_get_characteristics(
+        [f"{acc.aid}.{char.to_HAP()[HAP_REPR_IID]}"], "mock_addr"
+    )
+    return next(
+        char_rep[HAP_REPR_VALUE]
+        for char_rep in response[HAP_REPR_CHARS]
+        if HAP_REPR_VALUE in char_rep
     )
 
 
-def _set_camera_active(acc: Camera, active: int) -> None:
-    acc.get_service("CameraOperatingMode").get_characteristic(
+async def _set_camera_active(run_driver: HomeDriver, acc: Camera, active: int) -> None:
+    # HomeKitCameraActive is delegate-backed: the write must go through the
+    # driver's write path for its handler to run, and that path needs the
+    # accessory registered on the driver.
+    if run_driver.accessory is not acc:
+        run_driver.add_accessory(acc)
+    char = acc.get_service("CameraOperatingMode").get_characteristic(
         "HomeKitCameraActive"
-    ).client_update_value(active)
+    )
+    await run_driver.async_set_characteristics(
+        {
+            HAP_REPR_CHARS: [
+                {
+                    HAP_REPR_AID: acc.aid,
+                    HAP_REPR_IID: char.to_HAP()[HAP_REPR_IID],
+                    HAP_REPR_VALUE: active,
+                }
+            ]
+        },
+        "mock_addr",
+    )
 
 
 @pytest.mark.usefixtures("no_state_file", "recording_transport")
@@ -2284,14 +2314,14 @@ async def test_camera_secure_video_turned_off(
     """Test turning the camera off in the Home app ends live streams."""
     acc = await _live_camera(hass, run_driver)
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 1)
+    await _set_camera_active(run_driver, acc, 1)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_not_awaited()
 
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
     live_ffmpeg.close.assert_awaited_once_with()
-    assert _streaming_status(acc) == STREAM_AVAILABLE
+    assert await _streaming_status(acc) == STREAM_AVAILABLE
     session_info = acc.sessions[MOCK_START_STREAM_SESSION_UUID]
     assert not await acc.reconfigure_stream(session_info, {})
 
@@ -2315,7 +2345,7 @@ async def test_camera_secure_video_turned_off_while_starting(
     acc = await _live_camera(hass, run_driver)
 
     async def open_and_turn_off(**kwargs: Any) -> bool:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return True
 
     live_ffmpeg.open.side_effect = open_and_turn_off
@@ -2334,7 +2364,7 @@ async def test_camera_secure_video_turned_off_during_snapshot(
     acc = await _secure_video_camera(hass, run_driver)
 
     async def image_and_turn_off(*args: Any, **kwargs: Any) -> camera.Image:
-        _set_camera_active(acc, 0)
+        await _set_camera_active(run_driver, acc, 0)
         return camera.Image("image/jpeg", b"jpeg")
 
     with (
@@ -2414,10 +2444,10 @@ async def test_camera_secure_video_turned_off_new_session_keeps_slot(
 
     live_ffmpeg.close.side_effect = close_while_new_session_starts
     await _async_start_streaming(hass, acc)
-    _set_camera_active(acc, 0)
+    await _set_camera_active(run_driver, acc, 0)
     await hass.async_block_till_done()
 
-    assert _streaming_status(acc) == STREAM_STREAMING
+    assert await _streaming_status(acc) == STREAM_STREAMING
 
 
 @pytest.mark.parametrize(

@@ -32,6 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
         raise ConfigEntryNotReady from err
 
     entry.runtime_data = controller
+    entry.async_on_unload(controller.disconnect)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

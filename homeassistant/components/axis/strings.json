@@ -31,6 +31,33 @@
       }
     }
   },
+  "entity": {
+    "binary_sensor": {
+      "air_quality_alarm": {
+        "name": "{event_id} alarm"
+      },
+      "masking": {
+        "name": "Sensor masked"
+      },
+      "vaping": {
+        "name": "Vaping or smoking"
+      }
+    },
+    "sensor": {
+      "heat_index": {
+        "name": "Heat index"
+      },
+      "humidex": {
+        "name": "Humidex"
+      },
+      "nox_index": {
+        "name": "NOx index"
+      },
+      "voc_index": {
+        "name": "VOC index"
+      }
+    }
+  },
   "options": {
     "step": {
       "configure_stream": {

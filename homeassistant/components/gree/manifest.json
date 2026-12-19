@@ -33,6 +33,6 @@
   "iot_class": "local_polling",
   "loggers": ["greeclimate"],
   "quality_scale": "bronze",
-  "requirements": ["greeclimate==4.3.1"],
+  "requirements": ["greeclimate==4.3.6"],
   "single_config_entry": true
 }

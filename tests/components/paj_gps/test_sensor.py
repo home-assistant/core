@@ -1,7 +1,5 @@
 """Tests for PAJ GPS sensor platform."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch

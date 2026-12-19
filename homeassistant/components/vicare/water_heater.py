@@ -1,20 +1,11 @@
 """Viessmann ViCare water_heater device."""
 
-from collections.abc import Callable
 from contextlib import suppress
-from datetime import time
 import logging
 from typing import Any, override
 
 from PyViCare.PyViCareHeatingDevice import HeatingCircuit as PyViCareHeatingCircuit
-from PyViCare.PyViCareUtils import (
-    PyViCareCommandError,
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
-    PyViCareNotSupportedFeatureError,
-    PyViCareRateLimitError,
-)
+from PyViCare.PyViCareUtils import PyViCareNotSupportedFeatureError
 
 from homeassistant.components.water_heater import (
     WaterHeaterEntity,
@@ -23,12 +14,21 @@ from homeassistant.components.water_heater import (
 )
 from homeassistant.const import ATTR_MODE, PRECISION_TENTHS, UnitOfTemperature
 from homeassistant.core import HomeAssistant, ServiceResponse
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .entity import ViCareEntity
-from .services import ATTR_FROM, ATTR_TO, HA_TO_VICARE_CIRCULATION_MODE, WEEKDAYS
+from .services import (
+    HA_TO_VICARE_CIRCULATION_MODE,
+    HA_TO_VICARE_HOT_WATER_MODE,
+    ScheduleConstraints,
+    read_schedule_data,
+    to_ha_schedule,
+    to_vicare_schedule,
+    validate_slots,
+    write_schedule,
+)
 from .types import ViCareConfigEntry, ViCareDevice
 from .utils import get_circuits
 
@@ -68,19 +68,9 @@ VICARE_TO_HA_CIRCULATION_MODE = {
     value: key for key, value in HA_TO_VICARE_CIRCULATION_MODE.items()
 }
 
-VICARE_API_ERRORS = (
-    PyViCareDeviceCommunicationError,
-    PyViCareInternalServerError,
-    PyViCareInvalidDataError,
-    PyViCareRateLimitError,
-)
-
-
-def _to_vicare_time(value: time) -> str:
-    """Format a slot time for ViCare, which marks the end of the day as 24:00."""
-    if value == time.max:
-        return "24:00"
-    return value.strftime("%H:%M")
+VICARE_TO_HA_HOT_WATER_MODE = {
+    value: key for key, value in HA_TO_VICARE_HOT_WATER_MODE.items()
+}
 
 
 def _build_entities(
@@ -173,26 +163,16 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
 
     def get_circulation_schedule(self) -> ServiceResponse:
         """Return the DHW circulation pump schedule."""
-        schedule = self._get_circulation_schedule()
-        return {
-            day: [
-                {
-                    ATTR_FROM: f"{slot['start']}:00",
-                    ATTR_TO: f"{slot['end']}:00",
-                    ATTR_MODE: VICARE_TO_HA_CIRCULATION_MODE[slot["mode"]],
-                }
-                for slot in sorted(
-                    schedule[day[:3]], key=lambda entry: entry["position"]
-                )
-            ]
-            for day in WEEKDAYS
-        }
+        return to_ha_schedule(
+            self._get_circulation_schedule(), VICARE_TO_HA_CIRCULATION_MODE
+        )
 
     def set_circulation_schedule(self, **slots_by_day: list[dict[str, Any]]) -> None:
         """Set the DHW circulation pump schedule, keeping days not passed."""
         schedule = self._get_circulation_schedule()
-        supported_modes = self._read_circulation(
-            self._api.getDomesticHotWaterCirculationScheduleModes
+        supported_modes = read_schedule_data(
+            self._api.getDomesticHotWaterCirculationScheduleModes,
+            "circulation_schedule_not_supported",
         )
         for slots in slots_by_day.values():
             for slot in slots:
@@ -211,46 +191,54 @@ class ViCareWater(ViCareEntity, WaterHeaterEntity):
                             ),
                         },
                     )
-        new_schedule = {day[:3]: schedule[day[:3]] for day in WEEKDAYS}
-        for day, slots in slots_by_day.items():
-            new_schedule[day[:3]] = [
-                {
-                    "start": _to_vicare_time(slot[ATTR_FROM]),
-                    "end": _to_vicare_time(slot[ATTR_TO]),
-                    "mode": HA_TO_VICARE_CIRCULATION_MODE[slot[ATTR_MODE]],
-                    "position": position,
-                }
-                for position, slot in enumerate(slots)
-            ]
-        try:
-            self._api.setDomesticHotWaterCirculationSchedule(new_schedule)
-        except PyViCareCommandError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="circulation_schedule_not_set",
-                translation_placeholders={"error": err.message},
-            ) from err
-        except VICARE_API_ERRORS as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+        new_schedule = to_vicare_schedule(
+            schedule, slots_by_day, HA_TO_VICARE_CIRCULATION_MODE
+        )
+        write_schedule(
+            lambda: self._api.setDomesticHotWaterCirculationSchedule(new_schedule),
+            "circulation_schedule_not_set",
+        )
 
     def _get_circulation_schedule(self) -> dict[str, Any]:
         """Return the raw circulation schedule or raise if unsupported."""
-        return self._read_circulation(self._api.getDomesticHotWaterCirculationSchedule)
+        return read_schedule_data(
+            self._api.getDomesticHotWaterCirculationSchedule,
+            "circulation_schedule_not_supported",
+        )
 
-    def _read_circulation[T](self, read: Callable[[], T]) -> T:
-        """Read circulation data, translating unsupported features and API errors."""
-        try:
-            return read()
-        except PyViCareNotSupportedFeatureError as err:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="circulation_schedule_not_supported",
-            ) from err
-        except VICARE_API_ERRORS as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="api_error",
-            ) from err
+    def get_hot_water_schedule(self) -> ServiceResponse:
+        """Return the domestic hot water schedule."""
+        return to_ha_schedule(
+            read_schedule_data(
+                self._api.getDomesticHotWaterSchedule,
+                "hot_water_schedule_not_supported",
+            ),
+            VICARE_TO_HA_HOT_WATER_MODE,
+        )
+
+    def set_hot_water_schedule(self, **slots_by_day: list[dict[str, Any]]) -> None:
+        """Set the domestic hot water schedule, keeping days not passed."""
+        schedule = read_schedule_data(
+            self._api.getDomesticHotWaterSchedule, "hot_water_schedule_not_supported"
+        )
+        constraints = read_schedule_data(
+            self._get_hot_water_schedule_constraints,
+            "hot_water_schedule_not_supported",
+        )
+        validate_slots(slots_by_day, constraints, HA_TO_VICARE_HOT_WATER_MODE)
+        new_schedule = to_vicare_schedule(
+            schedule, slots_by_day, HA_TO_VICARE_HOT_WATER_MODE
+        )
+        write_schedule(
+            lambda: self._api.setDomesticHotWaterSchedule(new_schedule),
+            "hot_water_schedule_not_set",
+        )
+
+    def _get_hot_water_schedule_constraints(self) -> ScheduleConstraints:
+        """Return the limits the device sets for the hot water schedule."""
+        return ScheduleConstraints(
+            modes=self._api.getDomesticHotWaterScheduleModes(),
+            max_entries=self._api.getDomesticHotWaterScheduleMaxEntries(),
+            overlap_allowed=self._api.getDomesticHotWaterScheduleOverlapAllowed(),
+            resolution=self._api.getDomesticHotWaterScheduleResolution(),
+        )

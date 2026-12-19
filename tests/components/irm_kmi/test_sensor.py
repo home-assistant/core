@@ -350,12 +350,6 @@ async def test_rainfall_frame_covering_now(
             "7.2",
             id="belgium",
         ),
-        pytest.param(
-            "forecast_nl_with_rain_on_radar.json",
-            "2023-12-28T15:25:00+01:00",
-            "0.15",
-            id="netherlands",
-        ),
     ],
 )
 async def test_rainfall_is_always_in_millimeters_per_hour(

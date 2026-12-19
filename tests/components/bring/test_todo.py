@@ -15,8 +15,8 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.bring.const import DOMAIN
 from homeassistant.components.todo import (
     DOMAIN as TODO_DOMAIN,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform, TargetKey
@@ -79,7 +79,7 @@ async def test_add_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.ADD_ITEM,
+        TodoService.ADD_ITEM,
         service_data={
             TodoServiceArgument.ITEM: "Äpfel",
             TodoServiceArgument.DESCRIPTION: "rot",
@@ -113,7 +113,7 @@ async def test_add_item_exception(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.ADD_ITEM,
+            TodoService.ADD_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "Äpfel",
                 TodoServiceArgument.DESCRIPTION: "rot",
@@ -141,7 +141,7 @@ async def test_update_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data={
             TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
             TodoServiceArgument.RENAME: "Paprika",
@@ -179,7 +179,7 @@ async def test_update_item_exception(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
                 TodoServiceArgument.RENAME: "Paprika",
@@ -208,7 +208,7 @@ async def test_rename_item(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.UPDATE_ITEM,
+        TodoService.UPDATE_ITEM,
         service_data={
             TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
             TodoServiceArgument.RENAME: "Gurke",
@@ -254,7 +254,7 @@ async def test_rename_item_exception(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.UPDATE_ITEM,
+            TodoService.UPDATE_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de",
                 TodoServiceArgument.RENAME: "Gurke",
@@ -283,7 +283,7 @@ async def test_delete_items(
 
     await hass.services.async_call(
         TODO_DOMAIN,
-        TodoServices.REMOVE_ITEM,
+        TodoService.REMOVE_ITEM,
         service_data={TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"},
         target={TargetKey.ENTITY_ID: "todo.einkauf"},
         blocking=True,
@@ -318,7 +318,7 @@ async def test_delete_items_exception(
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
             TODO_DOMAIN,
-            TodoServices.REMOVE_ITEM,
+            TodoService.REMOVE_ITEM,
             service_data={
                 TodoServiceArgument.ITEM: "b5d0790b-5f32-4d5c-91da-e29066f167de"
             },

@@ -68,6 +68,20 @@ DESCRIPTIONS: tuple[TeslemetryButtonEntityDescription, ...] = (
         available_firmware="2025.38",
     ),
     TeslemetryButtonEntityDescription(
+        key="start_battery_preconditioning",
+        func=lambda self: handle_vehicle_command(
+            self.hass, self.config_entry, self.api.manual_preconditioning_start()
+        ),
+        available_firmware="2026.44",
+    ),
+    TeslemetryButtonEntityDescription(
+        key="stop_battery_preconditioning",
+        func=lambda self: handle_vehicle_command(
+            self.hass, self.config_entry, self.api.manual_preconditioning_stop()
+        ),
+        available_firmware="2026.44",
+    ),
+    TeslemetryButtonEntityDescription(
         key="boombox",
         func=lambda self: handle_vehicle_command(
             self.hass, self.config_entry, self.api.remote_boombox(0)

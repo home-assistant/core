@@ -600,7 +600,8 @@ async def test_local_abort_on_duplicate_entry(hass: HomeAssistant) -> None:
     MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": TEST_TOKEN,
@@ -715,7 +716,8 @@ async def test_cloud_reauth_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -760,7 +762,8 @@ async def test_cloud_reauth_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -802,7 +805,8 @@ async def test_local_reauth_legacy(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "username": TEST_EMAIL,
@@ -855,7 +859,8 @@ async def test_local_reauth_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -906,7 +911,8 @@ async def test_local_reauth_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID2,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -951,7 +957,8 @@ async def test_cloud_reconfigure_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -995,7 +1002,8 @@ async def test_cloud_reconfigure_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -1037,7 +1045,8 @@ async def test_local_reconfigure_success(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -1085,7 +1094,8 @@ async def test_local_reconfigure_wrong_account(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID2,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "host": TEST_HOST,
             "token": "old_token",
@@ -1130,7 +1140,8 @@ async def test_reconfigure_switch_cloud_to_local(hass: HomeAssistant) -> None:
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
-        version=2,
+        version=1,
+        minor_version=3,
         data={
             "username": TEST_EMAIL,
             "password": TEST_PASSWORD,
@@ -2058,7 +2069,7 @@ async def test_somfy_reauth_success(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
         version=1,
-        minor_version=2,
+        minor_version=3,
         data={
             "hub": "somfy",
             "api_type": "cloud",
@@ -2122,7 +2133,7 @@ async def test_somfy_reauth_wrong_account(
         domain=DOMAIN,
         unique_id=TEST_GATEWAY_ID,
         version=1,
-        minor_version=2,
+        minor_version=3,
         data={
             "hub": "somfy",
             "api_type": "cloud",

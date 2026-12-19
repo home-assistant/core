@@ -13,7 +13,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .const import BASKET_PAGE_SIZE, CONF_REFRESH_TOKEN, DOMAIN
+from .const import CONF_REFRESH_TOKEN, DOMAIN
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -23,15 +23,11 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 class FarmadData:
     """Runtime data of the Mijn Farmad Apotheek integration.
 
-    The products map, per pharmacy, the CNK codes of that
-    pharmacy's order history to their descriptions, so ordering
-    a known CNK at the same pharmacy needs no catalog search.
     The lock serializes the draft handling of the order action,
     so concurrent orders cannot invalidate each other.
     """
 
     client: FarmadClient
-    products: dict[str, dict[str, str]]
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -57,24 +53,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
     client = FarmadClient(
         session=async_get_clientsession(hass),
         access_token=entry.data[CONF_ACCESS_TOKEN],
-        refresh_token=entry.data.get(CONF_REFRESH_TOKEN),
+        refresh_token=entry.data[CONF_REFRESH_TOKEN],
         on_token_refresh=persist_tokens,
     )
-    products: dict[str, dict[str, str]] = {}
     try:
-        account = await client.async_get_account()
-        for apb in account.entitled_pharmacies:
-            history = products.setdefault(apb, {})
-            skip = 0
-            while baskets := await client.async_get_baskets(
-                apb, skip=skip, take=BASKET_PAGE_SIZE
-            ):
-                for basket in baskets:
-                    for line in basket.items:
-                        history.setdefault(line.cnk, line.description_nl)
-                if len(baskets) < BASKET_PAGE_SIZE:
-                    break
-                skip += BASKET_PAGE_SIZE
+        await client.async_get_account()
     except FarmadAuthenticationError as err:
         await client.async_close()
         raise ConfigEntryAuthFailed(
@@ -87,7 +70,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> No
             translation_key="setup_failed",
         ) from err
 
-    entry.runtime_data = FarmadData(client=client, products=products)
+    entry.runtime_data = FarmadData(client=client)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FarmadConfigEntry) -> None:

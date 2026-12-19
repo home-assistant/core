@@ -1,7 +1,7 @@
 """Demo platform that offers a fake notify entity."""
 
 from dataclasses import dataclass
-from typing import override
+from typing import Any, override
 
 from homeassistant.components import persistent_notification
 from homeassistant.components.notify import (
@@ -68,7 +68,9 @@ class DemoNotify(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send out a persistent notification."""
         persistent_notification.async_create(
             self.hass, message, title or "Demo notification"

@@ -1,10 +1,18 @@
 """Provides the constants needed for component."""
 
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
 import probatio
 
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 
 if TYPE_CHECKING:
@@ -35,20 +43,8 @@ class HumidifierAction(StrEnum):
     OFF = "off"
 
 
-ATTR_ACTION = "action"
-ATTR_AVAILABLE_MODES = "available_modes"
-ATTR_CURRENT_HUMIDITY = "current_humidity"
-ATTR_HUMIDITY = "humidity"
-ATTR_MAX_HUMIDITY = "max_humidity"
-ATTR_MIN_HUMIDITY = "min_humidity"
-ATTR_TARGET_HUMIDITY_STEP = "target_humidity_step"
-
 DEFAULT_MIN_HUMIDITY = 0
 DEFAULT_MAX_HUMIDITY = 100
-
-
-SERVICE_SET_MODE = "set_mode"
-SERVICE_SET_HUMIDITY = "set_humidity"
 
 
 class HumidifierEntityCapabilityAttribute(StrEnum):
@@ -102,3 +98,40 @@ class HumidifierServiceArgument(StrEnum):
 
     HUMIDITY = "humidity"
     MODE = "mode"
+
+
+_DEPRECATED_ATTR_ACTION = DeprecatedConstantEnum(
+    HumidifierEntityStateAttribute.ACTION, "2028.2.0"
+)
+_DEPRECATED_ATTR_AVAILABLE_MODES = DeprecatedConstantEnum(
+    HumidifierEntityCapabilityAttribute.AVAILABLE_MODES, "2028.2.0"
+)
+_DEPRECATED_ATTR_CURRENT_HUMIDITY = DeprecatedConstantEnum(
+    HumidifierEntityStateAttribute.CURRENT_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_HUMIDITY = DeprecatedConstant(
+    HumidifierEntityStateAttribute.HUMIDITY,
+    "HumidifierEntityStateAttribute.HUMIDITY or HumidifierServiceArgument.HUMIDITY",
+    "2028.2.0",
+)
+_DEPRECATED_ATTR_MAX_HUMIDITY = DeprecatedConstantEnum(
+    HumidifierEntityCapabilityAttribute.MAX_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_MIN_HUMIDITY = DeprecatedConstantEnum(
+    HumidifierEntityCapabilityAttribute.MIN_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_TARGET_HUMIDITY_STEP = DeprecatedConstantEnum(
+    HumidifierEntityCapabilityAttribute.TARGET_HUMIDITY_STEP, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_HUMIDITY = DeprecatedConstantEnum(
+    HumidifierService.SET_HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_SERVICE_SET_MODE = DeprecatedConstantEnum(
+    HumidifierService.SET_MODE, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

@@ -14,6 +14,8 @@ from homeassistant.components.homekit.accessories import (
     HomeDriver,
 )
 from homeassistant.components.homekit.const import (
+    ATTR_BATTERY_CHARGING,
+    ATTR_BATTERY_LEVEL,
     ATTR_DISPLAY_NAME,
     ATTR_HW_VERSION,
     ATTR_INTEGRATION,
@@ -39,8 +41,6 @@ from homeassistant.components.homekit.const import (
 )
 from homeassistant.components.homekit.util import format_version
 from homeassistant.const import (
-    ATTR_BATTERY_CHARGING,
-    ATTR_BATTERY_LEVEL,
     ATTR_ENTITY_ID,
     ATTR_SERVICE,
     STATE_OFF,

@@ -7,7 +7,7 @@ from typing import Any, override
 from mysensors import BaseAsyncGateway, Sensor
 from mysensors.sensor import ChildSensor
 
-from homeassistant.const import ATTR_BATTERY_LEVEL, CONF_DEVICE, STATE_OFF, STATE_ON
+from homeassistant.const import CONF_DEVICE, STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -18,12 +18,6 @@ from .const import CHILD_CALLBACK, DOMAIN, NODE_CALLBACK, UPDATE_DELAY, DevId, G
 from .models import MySensorsConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
-
-ATTR_CHILD_ID = "child_id"
-ATTR_DESCRIPTION = "description"
-ATTR_DEVICE = "device"
-ATTR_NODE_ID = "node_id"
-ATTR_HEARTBEAT = "heartbeat"
 
 
 class MySensorNodeEntity(Entity):
@@ -85,8 +79,8 @@ class MySensorNodeEntity(Entity):
         node = self.gateway.sensors[self.node_id]
 
         return {
-            ATTR_HEARTBEAT: node.heartbeat,
-            ATTR_NODE_ID: self.node_id,
+            "heartbeat": node.heartbeat,
+            "node_id": self.node_id,
         }
 
     @callback
@@ -180,12 +174,12 @@ class MySensorsChildEntity(MySensorNodeEntity):
         """Return entity and device specific state attributes."""
         attr = super().extra_state_attributes
 
-        attr[ATTR_DEVICE] = self.config_entry.data[CONF_DEVICE]
+        attr["device"] = self.config_entry.data[CONF_DEVICE]
 
-        attr[ATTR_CHILD_ID] = self.child_id
-        attr[ATTR_DESCRIPTION] = self._child.description
+        attr["child_id"] = self.child_id
+        attr["description"] = self._child.description
         # We should deprecate the battery level attribute in the future.
-        attr[ATTR_BATTERY_LEVEL] = self._node.battery_level
+        attr["battery_level"] = self._node.battery_level
 
         set_req = self.gateway.const.SetReq
         for value_type, value in self._values.items():

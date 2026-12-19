@@ -32,18 +32,17 @@ from homeassistant.components.filter.sensor import (
 )
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.sensor import (
-    ATTR_STATE_CLASS,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_ENTITY_ID,
     CONF_NAME,
     SERVICE_RELOAD,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfTemperature,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
@@ -148,7 +147,9 @@ async def test_unit_of_measurement_reset(
     states = []
     for value, unit in readings:
         hass.states.async_set(
-            "sensor.test_monitored", value, {ATTR_UNIT_OF_MEASUREMENT: unit}
+            "sensor.test_monitored",
+            value,
+            {EntityStateAttribute.UNIT_OF_MEASUREMENT: unit},
         )
         await hass.async_block_till_done()
         states.append(hass.states.get("sensor.test").state)
@@ -408,9 +409,9 @@ async def test_history_time(recorder_mock: Recorder, hass: HomeAssistant) -> Non
 
 
 POWER_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: "W",
-    ATTR_DEVICE_CLASS: SensorDeviceClass.POWER,
-    ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: "W",
+    EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.POWER,
+    SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
 }
 
 
@@ -472,9 +473,14 @@ async def test_source_state_set_while_starting(
 
     state = hass.states.get("sensor.test")
     assert state.state == expected_state
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "W"
-    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.POWER
-    assert state.attributes[ATTR_STATE_CLASS] == SensorStateClass.MEASUREMENT
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS] == SensorDeviceClass.POWER
+    )
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.MEASUREMENT
+    )
 
 
 async def test_replayed_source_state_not_filtered_twice(
@@ -541,16 +547,22 @@ async def test_setup(
             1,
             {
                 "icon": "mdi:test",
-                ATTR_DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
-                ATTR_UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
-                ATTR_STATE_CLASS: SensorStateClass.MEASUREMENT,
+                EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TEMPERATURE,
+                EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfTemperature.CELSIUS,
+                SensorEntityCapabilityAttribute.STATE_CLASS: SensorStateClass.MEASUREMENT,
             },
         )
         await hass.async_block_till_done()
         state = hass.states.get("sensor.test")
         assert state.attributes["icon"] == "mdi:test"
-        assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.TEMPERATURE
-        assert state.attributes[ATTR_STATE_CLASS] is SensorStateClass.MEASUREMENT
+        assert (
+            state.attributes[EntityStateAttribute.DEVICE_CLASS]
+            == SensorDeviceClass.TEMPERATURE
+        )
+        assert (
+            state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+            is SensorStateClass.MEASUREMENT
+        )
         assert state.state == "1.0"
 
         entity_id = entity_registry.async_get_entity_id(
@@ -615,13 +627,16 @@ async def test_timestamp_state(recorder_mock: Recorder, hass: HomeAssistant) -> 
         hass.states.async_set(
             "sensor.test_monitored",
             "2022-02-01T23:04:05+00:00",
-            {ATTR_DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
+            {EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.TIMESTAMP},
         )
         await hass.async_block_till_done()
 
         state = hass.states.get("sensor.test")
         assert state.state == "2022-02-01T23:04:05+00:00"
-        assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+        assert (
+            state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+            == SensorDeviceClass.TIMESTAMP
+        )
 
 
 async def test_outlier(values: list[State]) -> None:

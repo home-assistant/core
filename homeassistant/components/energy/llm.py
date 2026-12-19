@@ -38,12 +38,14 @@ _SOURCE_KEYS = {
     "battery": "battery_sources",
     "gas": "gas_sources",
     "water": "water_sources",
+    "heat": "heat_sources",
     "home": "home_sources",
 }
 _DEVICE_KEYS = (
     "device_consumption",
     "device_consumption_water",
     "device_consumption_gas",
+    "device_consumption_heat",
 )
 
 # The tool parameters only declare the fields, so every LLM can fill them in.
@@ -176,6 +178,13 @@ _PARAMETERS = probatio.Schema(
             ),
         ): [_METER_SOURCE],
         probatio.Optional(
+            "heat_sources",
+            description=(
+                "Heat meters. stat_energy_from is the meter of the used heat, in "
+                f"energy units. {_COSTS_DESCRIPTION} The price is per kWh."
+            ),
+        ): [_METER_SOURCE],
+        probatio.Optional(
             "home_sources",
             description=(
                 "At most one meter of all the energy the home uses, in stat_energy_to."
@@ -191,11 +200,14 @@ _PARAMETERS = probatio.Schema(
             "device_consumption_gas", description=f"Gas {_DEVICE_DESCRIPTION}"
         ): [DEVICE_CONSUMPTION_SCHEMA],
         probatio.Optional(
+            "device_consumption_heat", description=f"Heat {_DEVICE_DESCRIPTION}"
+        ): [DEVICE_CONSUMPTION_SCHEMA],
+        probatio.Optional(
             "fixed_costs",
             description=(
                 "Fixed costs, like standing charges, that are charged at the start "
-                "of each period. type is grid, gas or water, and period is day, "
-                "month or year. The amount per period, in the currency of Home "
+                "of each period. type is grid, gas, water or heat, and period is "
+                "day, month or year. The amount per period, in the currency of Home "
                 "Assistant, is the number in number_amount or the state of the "
                 "entity in entity_amount. id identifies an existing fixed cost: "
                 "send it back to change that fixed cost and keep its history. "
@@ -271,9 +283,9 @@ class GetPreferencesTool(Tool):
     title = "Get energy preferences"
     description = (
         "Get the energy preferences that the energy dashboard uses: the grid, "
-        "solar, battery, gas, water and home energy sources, the devices that "
-        "track their electricity, water and gas consumption, and the fixed costs, "
-        "like standing charges, of the grid, gas and water."
+        "solar, battery, gas, water, heat and home energy sources, the devices "
+        "that track their electricity, water, gas and heat consumption, and the "
+        "fixed costs, like standing charges, of the grid, gas, water and heat."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

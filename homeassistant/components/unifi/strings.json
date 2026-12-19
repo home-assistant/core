@@ -34,7 +34,7 @@
       },
       "site": {
         "data": {
-          "site": "Site ID"
+          "site": "[%key:component::unifi::config::step::user::data::site%]"
         },
         "data_description": {
           "site": "The site ID of the UniFi Network site to manage."

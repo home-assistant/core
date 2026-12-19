@@ -208,8 +208,8 @@ async def _test_setup_and_signaling(
         )
         # Only the sessions of the failing camera are closed, the provider stays up
         teardown.assert_not_called()
-        # We use one ws_client mock for all sessions
-        assert ws_client.close.call_count == len(sessions)
+        # We use one ws_client mock for all sessions, plus the failed one
+        assert ws_client.close.call_count == len(sessions) + 1
         assert not provider._sessions
 
         await hass.config_entries.async_unload(config_entry.entry_id)
@@ -468,6 +468,79 @@ async def test_on_candidate(
     await camera.async_on_webrtc_candidate(session_id, RTCIceCandidateInit("candidate"))
     ws_client.send.assert_called_once_with(WebRTCCandidate("candidate"))
     assert caplog.record_tuples == []
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_on_candidate_during_stream_source_sync(
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test forwarding a candidate during the offer's stream source sync."""
+    camera = init_test_integration
+    session_id = "session_id"
+    streams = rest_client.streams.list.return_value
+
+    async def list_streams() -> dict[str, Stream]:
+        """Send a candidate before returning go2rtc's streams."""
+        await camera.async_on_webrtc_candidate(
+            session_id, RTCIceCandidateInit("candidate")
+        )
+        return streams
+
+    rest_client.streams.list.side_effect = list_streams
+
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, session_id, Mock())
+
+    # Even though the candidate was sent before go2rtc's streams were returned,
+    # it should still be forwarded to the go2rtc server.
+    ws_client.send.assert_any_call(WebRTCCandidate("candidate"))
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_session_closed_during_stream_source_sync(
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+) -> None:
+    """Test not sending the offer for a session closed during the sync."""
+    camera = init_test_integration
+    session_id = "session_id"
+    streams = rest_client.streams.list.return_value
+
+    async def list_streams() -> dict[str, Stream]:
+        """Close the session before returning go2rtc's streams."""
+        camera.close_webrtc_session(session_id)
+        return streams
+
+    rest_client.streams.list.side_effect = list_streams
+
+    await camera.async_handle_async_webrtc_offer(OFFER_SDP, session_id, Mock())
+
+    ws_client.close.assert_called_once()
+    ws_client.subscribe.assert_not_called()
+    ws_client.send.assert_not_called()
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize("error", [TimeoutError, asyncio.CancelledError])
+async def test_unexpected_error_during_stream_source_sync(
+    rest_client: AsyncMock,
+    ws_client: Mock,
+    init_test_integration: MockCamera,
+    error: type[BaseException],
+) -> None:
+    """Test closing the session when the sync fails unexpectedly or is cancelled."""
+    camera = init_test_integration
+    rest_client.streams.list.side_effect = error
+
+    with pytest.raises(error):
+        await camera.async_handle_async_webrtc_offer(OFFER_SDP, "session_id", Mock())
+
+    ws_client.close.assert_called_once()
+    provider = camera.webrtc_provider
+    assert isinstance(provider, WebRTCProvider)
+    assert not provider._sessions
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -1738,3 +1811,7 @@ async def test_offer_go2rtc_error_is_sent_not_logged(
         "message": "Unable to update the stream in go2rtc",
     }
     assert "secret" not in caplog.text
+
+    provider = camera.webrtc_provider
+    assert isinstance(provider, WebRTCProvider)
+    assert not provider._sessions

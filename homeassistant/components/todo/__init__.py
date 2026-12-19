@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+from functools import partial
 import logging
 from typing import Any
 
@@ -14,23 +15,28 @@ from homeassistant.const import CONF_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
-    ATTR_DESCRIPTION,
+    _DEPRECATED_ATTR_DESCRIPTION as _DEPRECATED_ATTR_DESCRIPTION,
+    _DEPRECATED_ATTR_DUE_DATE as _DEPRECATED_ATTR_DUE_DATE,
+    _DEPRECATED_ATTR_DUE_DATETIME as _DEPRECATED_ATTR_DUE_DATETIME,
+    _DEPRECATED_ATTR_ITEM as _DEPRECATED_ATTR_ITEM,
+    _DEPRECATED_ATTR_RENAME as _DEPRECATED_ATTR_RENAME,
+    _DEPRECATED_ATTR_STATUS as _DEPRECATED_ATTR_STATUS,
     ATTR_DUE,
-    ATTR_DUE_DATE,
-    ATTR_DUE_DATETIME,
-    ATTR_ITEM,
-    ATTR_RENAME,
-    ATTR_STATUS,
     DATA_COMPONENT,
     DOMAIN,
     TodoItemStatus,
     TodoListEntityFeature,
+    TodoService,
     TodoServiceArgument,
-    TodoServices,
+    _DEPRECATED_TodoServices as _DEPRECATED_TodoServices,
 )
 from .entity import TodoItem, TodoListEntity, api_items_factory, serialize_todo_item
 from .services import async_setup_services
@@ -58,6 +64,7 @@ __all__ = [
     "TodoItemStatus",
     "TodoListEntity",
     "TodoListEntityFeature",
+    "TodoService",
     "TodoServiceArgument",
     "TodoServices",
 ]
@@ -207,3 +214,9 @@ async def websocket_handle_todo_item_move(
         connection.send_error(msg["id"], "failed", str(ex))
     else:
         connection.send_result(msg["id"])
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

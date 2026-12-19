@@ -24,6 +24,10 @@
     }
   },
   "issues": {
+    "cloud_message": {
+      "description": "{body}",
+      "title": "{title}"
+    },
     "connection_error": {
       "description": "You do not have a connection to Home Assistant Link. Check your network.",
       "title": "No connection"

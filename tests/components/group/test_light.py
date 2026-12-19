@@ -11,7 +11,7 @@ from pytest_homeassistant.common import (
 )
 
 from homeassistant import config as hass_config
-from homeassistant.components.group import DOMAIN, SERVICE_RELOAD, light as group
+from homeassistant.components.group import DOMAIN, GroupService, light as group
 from homeassistant.components.light import (
     DOMAIN as LIGHT_DOMAIN,
     EFFECT_OFF,
@@ -1721,7 +1721,7 @@ async def test_reload(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
@@ -1759,7 +1759,7 @@ async def test_reload_with_platform_not_setup(hass: HomeAssistant) -> None:
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )
@@ -1794,7 +1794,7 @@ async def test_reload_with_base_integration_platform_not_setup(
     with patch.object(hass_config, "YAML_CONFIG_FILE", yaml_path):
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_RELOAD,
+            GroupService.RELOAD,
             {},
             blocking=True,
         )

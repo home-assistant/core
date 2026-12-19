@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_load_json_object_fixture
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 import requests
 from syrupy.assertion import SnapshotAssertion
 from tuya_device_handlers import TUYA_QUIRKS_REGISTRY
@@ -309,6 +311,7 @@ async def test_dynamic_remove_device(
     mock_manager: Manager,
     notification_helper: TuyaNotificationHelper,
     device_registry: dr.DeviceRegistry,
+    hass_client: ClientSessionGenerator,
 ) -> None:
     """Ensure remove device event works correctly."""
     # Initialize with two devices
@@ -321,6 +324,13 @@ async def test_dynamic_remove_device(
         device_registry, mock_config_entry.entry_id
     )
     assert len(all_entries) == 2
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [device["id"] for device in diagnostics["devices"]] == [
+        main_device.id,
+        second_device.id,
+    ]
 
     # Trigger remove second device from the manager
     await notification_helper.async_send_remove_device(second_device)
@@ -336,6 +346,10 @@ async def test_dynamic_remove_device(
         )
         in all_entries
     )
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [device["id"] for device in diagnostics["devices"]] == [main_device.id]
 
 
 async def test_fixtures_valid(hass: HomeAssistant) -> None:

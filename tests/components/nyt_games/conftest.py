@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
-from nyt_games.models import ConnectionsStats, WordleStats
+from nyt_games.models import ConnectionsStats, StrandsStats, WordleStats
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
 
@@ -41,6 +41,9 @@ def mock_nyt_games_client() -> Generator[AsyncMock]:
         client.get_user_id.return_value = 218886794
         client.get_connections.return_value = ConnectionsStats.from_json(
             load_fixture("connections.json", DOMAIN)
+        ).player.stats
+        client.get_strands.return_value = StrandsStats.from_json(
+            load_fixture("strands.json", DOMAIN)
         ).player.stats
         yield client
 

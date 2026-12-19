@@ -13,7 +13,7 @@ from homeassistant.components.myuplink.services import (
     MyUplinkService,
     MyUplinkServiceArgument,
 )
-from homeassistant.const import ATTR_DEVICE_ID
+from homeassistant.const import CommonServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceRegistry
@@ -39,7 +39,7 @@ async def test_set_services(
         DOMAIN,
         MyUplinkService.SET_DATAPOINT,
         {
-            ATTR_DEVICE_ID: device.id,
+            CommonServiceArgument.DEVICE_ID: device.id,
             MyUplinkServiceArgument.DATAPOINT_ID: 99999,
             MyUplinkServiceArgument.VALUE: "value",
         },
@@ -73,7 +73,7 @@ async def test_get_services(
         DOMAIN,
         MyUplinkService.GET_DATAPOINTS,
         {
-            ATTR_DEVICE_ID: device.id,
+            CommonServiceArgument.DEVICE_ID: device.id,
             MyUplinkServiceArgument.DATAPOINTS: [
                 {MyUplinkServiceArgument.DATAPOINT_ID: "40004"},
                 {MyUplinkServiceArgument.DATAPOINT_ID: "40008"},
@@ -108,7 +108,7 @@ async def test_set_service_api_errors(
             DOMAIN,
             MyUplinkService.SET_DATAPOINT,
             {
-                ATTR_DEVICE_ID: device.id,
+                CommonServiceArgument.DEVICE_ID: device.id,
                 MyUplinkServiceArgument.DATAPOINT_ID: 12345,
                 MyUplinkServiceArgument.VALUE: "test",
             },
@@ -138,7 +138,7 @@ async def test_get_service_api_errors(
             DOMAIN,
             MyUplinkService.GET_DATAPOINTS,
             {
-                ATTR_DEVICE_ID: device.id,
+                CommonServiceArgument.DEVICE_ID: device.id,
                 MyUplinkServiceArgument.DATAPOINTS: [
                     {MyUplinkServiceArgument.DATAPOINT_ID: "40004"},
                     {MyUplinkServiceArgument.DATAPOINT_ID: "40008"},
@@ -168,7 +168,7 @@ async def test_set_service_validation_errors(
         await hass.services.async_call(
             DOMAIN,
             MyUplinkService.SET_DATAPOINT,
-            {ATTR_DEVICE_ID: device.id},
+            {CommonServiceArgument.DEVICE_ID: device.id},
             blocking=True,
         )
     mock_myuplink_client.async_set_device_points.assert_not_called()
@@ -179,7 +179,7 @@ async def test_set_service_validation_errors(
             DOMAIN,
             MyUplinkService.SET_DATAPOINT,
             {
-                ATTR_DEVICE_ID: "invalid_device",
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
                 MyUplinkServiceArgument.DATAPOINT_ID: 12345,
                 MyUplinkServiceArgument.VALUE: "test",
             },
@@ -207,7 +207,7 @@ async def test_get_service_validation_errors(
             DOMAIN,
             MyUplinkService.GET_DATAPOINTS,
             {
-                ATTR_DEVICE_ID: device.id,
+                CommonServiceArgument.DEVICE_ID: device.id,
                 # MyUplinkServiceArgument.DATAPOINTS: [
                 #     {MyUplinkServiceArgument.DATAPOINT_ID: "40004"},
                 #     {MyUplinkServiceArgument.DATAPOINT_ID: "40008"},
@@ -224,7 +224,7 @@ async def test_get_service_validation_errors(
             DOMAIN,
             MyUplinkService.GET_DATAPOINTS,
             {
-                ATTR_DEVICE_ID: "invalid_device",
+                CommonServiceArgument.DEVICE_ID: "invalid_device",
                 MyUplinkServiceArgument.DATAPOINTS: [
                     {MyUplinkServiceArgument.DATAPOINT_ID: "40004"},
                     {MyUplinkServiceArgument.DATAPOINT_ID: "40008"},

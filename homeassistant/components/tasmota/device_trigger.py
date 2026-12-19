@@ -11,7 +11,6 @@ import probatio
 from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.components.homeassistant.triggers import event as event_trigger
 from homeassistant.components.homeassistant.triggers.event import EventTriggerArgument
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_DEVICE_ID, CONF_DOMAIN, CONF_PLATFORM, CONF_TYPE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -22,6 +21,7 @@ from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, TASMOTA_EVENT
+from .coordinator import TasmotaConfigEntry
 from .discovery import TASMOTA_DISCOVERY_ENTITY_UPDATED, clear_discovery_hash
 
 _LOGGER = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ class Trigger:
 async def async_setup_trigger(
     hass: HomeAssistant,
     tasmota_trigger: TasmotaTrigger,
-    config_entry: ConfigEntry,
+    config_entry: TasmotaConfigEntry,
     discovery_hash: DiscoveryHashType,
 ) -> None:
     """Set up a discovered Tasmota device trigger."""

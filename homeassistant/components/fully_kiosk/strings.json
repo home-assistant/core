@@ -7,6 +7,7 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
+      "invalid_discovery_info": "The device information payload does not contain a device ID",
       "unique_id_mismatch": "Please ensure you reconfigure the same device."
     },
     "error": {
@@ -35,7 +36,7 @@
           "verify_ssl": "[%key:common::config_flow::data::verify_ssl%]"
         },
         "data_description": {
-          "host": "The hostname or IP address of the device running your Fully Kiosk Browser application.",
+          "host": "[%key:component::fully_kiosk::config::step::user::data_description::host%]",
           "password": "[%key:component::fully_kiosk::common::data_description_password%]",
           "ssl": "[%key:component::fully_kiosk::common::data_description_ssl%]",
           "verify_ssl": "[%key:component::fully_kiosk::common::data_description_verify_ssl%]"
@@ -161,6 +162,20 @@
       "screensaver": {
         "name": "Screensaver"
       }
+    }
+  },
+  "exceptions": {
+    "communication_error": {
+      "message": "An error occurred while communicating with the Fully Kiosk Browser device."
+    },
+    "device_error": {
+      "message": "The Fully Kiosk Browser device returned an error."
+    },
+    "unsupported_media_type": {
+      "message": "Unsupported media type: {media_type}."
+    },
+    "update_failed": {
+      "message": "An error occurred while retrieving data from the Fully Kiosk Browser device."
     }
   },
   "services": {

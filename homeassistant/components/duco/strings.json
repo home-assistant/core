@@ -154,7 +154,7 @@
       "message": "Could not connect to the Duco device."
     },
     "connection_error": {
-      "message": "Could not connect to the Duco device."
+      "message": "[%key:component::duco::exceptions::cannot_connect::message%]"
     },
     "failed_to_set_bypass_supply_temperature_target": {
       "message": "Failed to set bypass supply target temperature."

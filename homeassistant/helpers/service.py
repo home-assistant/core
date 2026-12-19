@@ -59,6 +59,7 @@ from . import (
     target as target_helpers,
     template,
 )
+from .field_visibility import VISIBLE_SCHEMA
 from .selector import TargetSelector
 from .typing import ConfigType, TemplateVarsType, VolDictType, VolSchemaType
 
@@ -175,23 +176,32 @@ _FIELD_SCHEMA = probatio.Schema(
                 probatio.All(str, validate_supported_feature)
             ],
         },
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
 _SECTION_SCHEMA = probatio.Schema(
     {
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
         probatio.Required("fields"): probatio.Schema({str: _FIELD_SCHEMA}),
     },
     extra=probatio.ALLOW_EXTRA,
 )
 
+
+def _validate_field_or_section(value: Any) -> Any:
+    """Validate a section if the value has fields, otherwise a field."""
+    # An invalid section must not fall back to the field schema, which allows extra keys
+    if isinstance(value, dict) and "fields" in value:
+        return _SECTION_SCHEMA(value)
+    return _FIELD_SCHEMA(value)
+
+
 _SERVICE_SCHEMA = probatio.Schema(
     {
         probatio.Optional("target"): TargetSelector.CONFIG_SCHEMA,
-        probatio.Optional("fields"): probatio.Schema(
-            {str: probatio.Any(_SECTION_SCHEMA, _FIELD_SCHEMA)}
-        ),
+        probatio.Optional("fields"): probatio.Schema({str: _validate_field_or_section}),
     },
     extra=probatio.ALLOW_EXTRA,
 )

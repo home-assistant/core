@@ -184,6 +184,7 @@ async def test_form_exception_handling(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -228,6 +229,7 @@ async def test_reauth_flow_scenario(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -311,6 +313,7 @@ async def test_reauth_flow_scenarios(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -352,6 +355,7 @@ async def test_reauth_unique_id_mismatch(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )
@@ -493,6 +497,7 @@ async def test_reconfigure_unique_id_mismatch(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     mismatched_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )
@@ -809,12 +814,14 @@ async def test_configure_device_flow_exceptions(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_airos_client", "mock_async_get_firmware_data")
 async def test_dhcp_ip_changed_updates_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """DHCP event with new IP should update the config entry and reload."""
     mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     macaddress = mock_config_entry.unique_id.lower().replace(":", "").replace("-", "")
 

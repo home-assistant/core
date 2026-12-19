@@ -1,7 +1,7 @@
 """Constants for weather."""
 
-from collections.abc import Callable
 from enum import IntFlag, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Final
 
 from homeassistant.const import (
@@ -11,7 +11,14 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.helpers.deprecation import EnumWithDeprecatedMembers
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    EnumWithDeprecatedMembers,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.util.hass_dict import HassKey
 from homeassistant.util.unit_conversion import (
     DistanceConverter,
@@ -77,24 +84,6 @@ ATTR_FORECAST_UV_INDEX: Final = "uv_index"
 
 ROUNDING_PRECISION = 2
 
-ATTR_WEATHER_HUMIDITY = "humidity"
-ATTR_WEATHER_OZONE = "ozone"
-ATTR_WEATHER_DEW_POINT = "dew_point"
-ATTR_WEATHER_PRESSURE = "pressure"
-ATTR_WEATHER_PRESSURE_UNIT = "pressure_unit"
-ATTR_WEATHER_APPARENT_TEMPERATURE = "apparent_temperature"
-ATTR_WEATHER_TEMPERATURE = "temperature"
-ATTR_WEATHER_TEMPERATURE_UNIT = "temperature_unit"
-ATTR_WEATHER_VISIBILITY = "visibility"
-ATTR_WEATHER_VISIBILITY_UNIT = "visibility_unit"
-ATTR_WEATHER_WIND_BEARING = "wind_bearing"
-ATTR_WEATHER_WIND_GUST_SPEED = "wind_gust_speed"
-ATTR_WEATHER_WIND_SPEED = "wind_speed"
-ATTR_WEATHER_WIND_SPEED_UNIT = "wind_speed_unit"
-ATTR_WEATHER_PRECIPITATION_UNIT = "precipitation_unit"
-ATTR_WEATHER_CLOUD_COVERAGE = "cloud_coverage"
-ATTR_WEATHER_UV_INDEX = "uv_index"
-
 
 class WeatherEntityCapabilityAttribute(StrEnum):
     """Capability attributes for weather entities."""
@@ -154,7 +143,6 @@ class WeatherEntityStateAttribute(
 
 DOMAIN: Final = "weather"
 
-SERVICE_GET_FORECASTS: Final = "get_forecasts"
 DATA_COMPONENT: HassKey[EntityComponent[WeatherEntity]] = HassKey(DOMAIN)
 
 INTENT_GET_WEATHER = "HassGetWeather"
@@ -187,14 +175,6 @@ VALID_UNITS_WIND_SPEED: set[str] = {
     UnitOfSpeed.MILES_PER_HOUR,
 }
 
-UNIT_CONVERSIONS: dict[str, Callable[[float, str, str], float]] = {
-    WeatherEntityCapabilityAttribute.PRESSURE_UNIT: PressureConverter.convert,
-    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: TemperatureConverter.convert,
-    WeatherEntityCapabilityAttribute.VISIBILITY_UNIT: DistanceConverter.convert,
-    WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT: DistanceConverter.convert,
-    WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT: SpeedConverter.convert,
-}
-
 VALID_UNITS: dict[str, set[str]] = {
     WeatherEntityCapabilityAttribute.PRESSURE_UNIT: VALID_UNITS_PRESSURE,
     WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: VALID_UNITS_TEMPERATURE,
@@ -214,3 +194,76 @@ class WeatherServiceArgument(StrEnum):
     """Store keys for weather service arguments."""
 
     TYPE = "type"
+
+
+_DEPRECATED_ATTR_WEATHER_APPARENT_TEMPERATURE = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.APPARENT_TEMPERATURE, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_CLOUD_COVERAGE = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.CLOUD_COVERAGE, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_DEW_POINT = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.DEW_POINT, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_HUMIDITY = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.HUMIDITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_OZONE = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.OZONE, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_PRECIPITATION_UNIT = DeprecatedConstantEnum(
+    WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_PRESSURE = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.PRESSURE, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_PRESSURE_UNIT = DeprecatedConstantEnum(
+    WeatherEntityCapabilityAttribute.PRESSURE_UNIT, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_TEMPERATURE = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.TEMPERATURE, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_TEMPERATURE_UNIT = DeprecatedConstantEnum(
+    WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_UV_INDEX = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.UV_INDEX, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_VISIBILITY = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.VISIBILITY, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_VISIBILITY_UNIT = DeprecatedConstantEnum(
+    WeatherEntityCapabilityAttribute.VISIBILITY_UNIT, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_WIND_BEARING = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.WIND_BEARING, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_WIND_GUST_SPEED = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.WIND_GUST_SPEED, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_WIND_SPEED = DeprecatedConstantEnum(
+    WeatherEntityStateAttribute.WIND_SPEED, "2028.2.0"
+)
+_DEPRECATED_ATTR_WEATHER_WIND_SPEED_UNIT = DeprecatedConstantEnum(
+    WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT, "2028.2.0"
+)
+_DEPRECATED_SERVICE_GET_FORECASTS = DeprecatedConstantEnum(
+    WeatherService.GET_FORECASTS, "2028.2.0"
+)
+_DEPRECATED_UNIT_CONVERSIONS = DeprecatedConstant(
+    {
+        WeatherEntityCapabilityAttribute.PRESSURE_UNIT: PressureConverter.convert,
+        WeatherEntityCapabilityAttribute.TEMPERATURE_UNIT: TemperatureConverter.convert,
+        WeatherEntityCapabilityAttribute.VISIBILITY_UNIT: DistanceConverter.convert,
+        WeatherEntityCapabilityAttribute.PRECIPITATION_UNIT: DistanceConverter.convert,
+        WeatherEntityCapabilityAttribute.WIND_SPEED_UNIT: SpeedConverter.convert,
+    },
+    "the converters in homeassistant.util.unit_conversion",
+    "2028.2.0",
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

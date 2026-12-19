@@ -1,6 +1,7 @@
 """Provide functionality to keep track of devices."""
 
 import asyncio
+from functools import partial
 from typing import Any
 
 from homeassistant.components.labs import (
@@ -16,33 +17,36 @@ from homeassistant.const import STATE_HOME
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import discovery
+from homeassistant.helpers.deprecation import (
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.entity_component import EntityComponent
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util.hass_dict import HassKey
 
 from .const import (
-    ATTR_ATTRIBUTES,
-    ATTR_BATTERY,
-    ATTR_DEV_ID,
-    ATTR_GPS,
-    ATTR_HOST_NAME,
-    ATTR_IN_ZONES,
-    ATTR_IP,
-    ATTR_LOCATION_NAME,
-    ATTR_MAC,
-    ATTR_SOURCE_TYPE,
-    ATTR_TRACKING_TYPE,
+    _DEPRECATED_ATTR_ATTRIBUTES as _DEPRECATED_ATTR_ATTRIBUTES,
+    _DEPRECATED_ATTR_BATTERY as _DEPRECATED_ATTR_BATTERY,
+    _DEPRECATED_ATTR_DEV_ID as _DEPRECATED_ATTR_DEV_ID,
+    _DEPRECATED_ATTR_GPS as _DEPRECATED_ATTR_GPS,
+    _DEPRECATED_ATTR_HOST_NAME as _DEPRECATED_ATTR_HOST_NAME,
+    _DEPRECATED_ATTR_IN_ZONES as _DEPRECATED_ATTR_IN_ZONES,
+    _DEPRECATED_ATTR_IP as _DEPRECATED_ATTR_IP,
+    _DEPRECATED_ATTR_LOCATION_NAME as _DEPRECATED_ATTR_LOCATION_NAME,
+    _DEPRECATED_ATTR_MAC as _DEPRECATED_ATTR_MAC,
+    _DEPRECATED_ATTR_SOURCE_TYPE as _DEPRECATED_ATTR_SOURCE_TYPE,
+    _DEPRECATED_ATTR_TRACKING_TYPE as _DEPRECATED_ATTR_TRACKING_TYPE,
+    _DEPRECATED_CONF_NEW_DEVICE_DEFAULTS as _DEPRECATED_CONF_NEW_DEVICE_DEFAULTS,
+    _DEPRECATED_CONF_SCAN_INTERVAL as _DEPRECATED_CONF_SCAN_INTERVAL,
+    _DEPRECATED_CONF_TRACK_NEW as _DEPRECATED_CONF_TRACK_NEW,
+    _DEPRECATED_DEFAULT_TRACK_NEW as _DEPRECATED_DEFAULT_TRACK_NEW,
     CONF_ASSOCIATED_ZONE,
     CONF_CONSIDER_HOME,
-    CONF_NEW_DEVICE_DEFAULTS,
-    CONF_SCAN_INTERVAL,
-    CONF_TRACK_NEW,
     DEFAULT_CONSIDER_HOME,
-    DEFAULT_TRACK_NEW,
     DOMAIN,
     ENTITY_ID_FORMAT,
     LOGGER,
-    PLATFORM_TYPE_LEGACY,
     SCAN_INTERVAL,
     DeviceTrackerEntityCapabilityAttribute,
     DeviceTrackerEntityStateAttribute,
@@ -64,6 +68,7 @@ from .entity import (
 from .legacy import (
     PLATFORM_SCHEMA,
     PLATFORM_SCHEMA_BASE,
+    PLATFORM_TYPE_LEGACY,
     SERVICE_SEE,
     SERVICE_SEE_PAYLOAD_SCHEMA,
     SOURCE_TYPES,
@@ -211,3 +216,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload an entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)

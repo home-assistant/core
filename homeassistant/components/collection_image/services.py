@@ -1,4 +1,4 @@
-"""Collection image services."""
+"""Image Collection services."""
 
 from enum import StrEnum
 
@@ -14,7 +14,7 @@ from .const import DOMAIN
 
 
 class CollectionImageService(StrEnum):
-    """Store keys for Collection image services."""
+    """Store keys for Image Collection services."""
 
     SHUFFLE = "shuffle"
     SELECT_FIRST = "select_first"
@@ -25,7 +25,7 @@ class CollectionImageService(StrEnum):
 
 
 class CollectionImageServiceArgument(StrEnum):
-    """Store keys for Collection image service arguments."""
+    """Store keys for Image Collection service arguments."""
 
     WRAP = "wrap"
     IMAGE = "image"
@@ -33,7 +33,7 @@ class CollectionImageServiceArgument(StrEnum):
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register Collection image services."""
+    """Register Image Collection services."""
 
     service.async_register_platform_entity_service(
         hass,

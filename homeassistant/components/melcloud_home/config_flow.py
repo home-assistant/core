@@ -14,7 +14,7 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
@@ -48,7 +48,7 @@ class MelCloudHomeConfigFlow(ConfigFlow, domain=DOMAIN):
         self, email: str, password: str
     ) -> tuple[dict[str, str], str | None]:
         """Validate credentials against MELCloud Home API."""
-        session = async_get_clientsession(self.hass)
+        session = async_create_clientsession(self.hass)
         auth = MelCloudHomeAuth(username=email, password=password, session=session)
         client = MELCloudHome(auth=auth, session=session)
 

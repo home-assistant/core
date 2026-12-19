@@ -1,4 +1,4 @@
-"""The Collection Image integration."""
+"""The Image Collection integration."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform

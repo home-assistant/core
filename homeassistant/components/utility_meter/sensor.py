@@ -502,17 +502,22 @@ class UtilityMeterSensor(RestoreSensor):
         if (new_state := event.data["new_state"]) is None:
             return
 
+        old_state = event.data["old_state"]
+        if old_state is not None and old_state.state == new_state.state:
+            # Only the attributes changed, the tariff is still the same
+            return
+
         self._change_status(new_state.state)
 
     def _change_status(self, tariff: str) -> None:
+        if self._collecting:
+            self._collecting()
+        self._collecting = None
+
         if self._tariff == tariff:
             self._collecting = async_track_state_change_event(
                 self.hass, [self._sensor_source_id], self.async_reading
             )
-        else:
-            if self._collecting:
-                self._collecting()
-            self._collecting = None
 
         # Reset the last_valid_state during state change
         # because if the last state before the tariff

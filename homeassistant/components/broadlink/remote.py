@@ -493,6 +493,13 @@ class BroadlinkRemote(BroadlinkEntity, RemoteEntity, RestoreEntity):
                 f"{LEARNING_TIMEOUT.total_seconds()} seconds"
             )
 
+        except BroadlinkException, OSError, asyncio.CancelledError:
+            # Leave the device out of learning mode so a later learn starts
+            # clean, also when the action is cancelled while polling.
+            with suppress(BroadlinkException, OSError):
+                await device.async_request(device.api.cancel_sweep_frequency)
+            raise
+
         finally:
             persistent_notification.async_dismiss(
                 self.hass, notification_id="learn_command"

@@ -20,6 +20,8 @@ BRUSSELS_TIME_ZONE = ZoneInfo("Europe/Brussels")
 
 CONTRACTS_RETRY_INTERVAL = timedelta(minutes=5)
 
+RELATIONS_SCAN_INTERVAL = timedelta(hours=1)
 PRICES_SCAN_INTERVAL = timedelta(hours=1)
 EPEX_SCAN_INTERVAL = timedelta(hours=1)
 PEAKS_SCAN_INTERVAL = timedelta(hours=1)
+TOU_SCAN_INTERVAL = timedelta(hours=1)

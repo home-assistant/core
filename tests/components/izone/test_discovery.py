@@ -3,9 +3,16 @@
 import asyncio
 from collections.abc import Generator
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, Mock, patch
 
-from pizone import ControllerEndpoint, DiscoveryService
+from pizone import (
+    ControllerEndpoint,
+    DiscoveredEndpoints,
+    DiscoveryService,
+    UnverifiedEndpoint,
+    VerifyFailure,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
@@ -25,7 +32,7 @@ def _mock_pizone_service() -> Mock:
     service = Mock(spec=DiscoveryService)
     service.scan = AsyncMock()
     service.close = AsyncMock()
-    service.discover_all = AsyncMock(return_value=[])
+    service.discover_all = AsyncMock(return_value=DiscoveredEndpoints())
     service.discover_by_uid = AsyncMock(return_value=None)
     return service
 
@@ -503,35 +510,56 @@ async def test_setup_runtime_error_from_discovery_retries(
     assert DATA_DISCOVERY_SERVICE not in hass.data
 
 
-async def test_discover_all_endpoints(
+@pytest.mark.parametrize(
+    ("unverified", "expected"),
+    [
+        pytest.param((), [], id="all_verified"),
+        pytest.param(
+            (
+                UnverifiedEndpoint(
+                    ControllerEndpoint("000000002", "192.0.2.2"),
+                    VerifyFailure.NO_REPLY,
+                    None,
+                    utcnow(),
+                ),
+                UnverifiedEndpoint(
+                    ControllerEndpoint("000000003", "192.0.2.3"),
+                    VerifyFailure.UNREADABLE,
+                    None,
+                    utcnow(),
+                ),
+            ),
+            [
+                "Search found a controller that can't be added: "
+                "iZone controller 000000002 at 192.0.2.2: no HTTP reply",
+                "Search found a controller that can't be added: "
+                "iZone controller 000000003 at 192.0.2.3: unreadable HTTP reply",
+            ],
+            id="two_unverified",
+        ),
+    ],
+)
+async def test_search_logs_unverified(
     hass: HomeAssistant,
     mock_pizone_create_discovery: tuple[AsyncMock, Mock],
+    caplog: pytest.LogCaptureFixture,
+    unverified: tuple[UnverifiedEndpoint, ...],
+    expected: list[str],
 ) -> None:
-    """User/HomeKit scan returns endpoints from discover_all."""
+    """Search logs one warning for each controller that failed its check."""
     _, mock_service = mock_pizone_create_discovery
-    endpoint = create_mock_endpoint("000000001", "192.0.2.1")
-    mock_service.discover_all = AsyncMock(return_value=[endpoint])
+    mock_service.discover_all.return_value = DiscoveredEndpoints(
+        [create_mock_endpoint("000000001", "192.0.2.1")], unverified=unverified
+    )
 
-    result = await izone_discovery.async_discover_all_endpoints(hass)
+    await izone_discovery.async_search(hass)
 
-    assert result == {endpoint.uid: endpoint}
     mock_service.discover_all.assert_awaited_once()
-
-
-async def test_scan(
-    hass: HomeAssistant,
-    mock_pizone_create_discovery: tuple[AsyncMock, Mock],
-) -> None:
-    """User Search broadcasts on an already-running service, not discover_all."""
-    _, mock_service = mock_pizone_create_discovery
-
-    await izone_discovery.async_ensure_discovery(hass)
-    mock_service.scan.reset_mock()
-
-    await izone_discovery.async_scan(hass)
-
-    mock_service.scan.assert_awaited_once()
-    mock_service.discover_all.assert_not_called()
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == izone_discovery.__name__ and record.levelno >= logging.WARNING
+    ] == expected
 
 
 async def test_discover_endpoint_by_uid(

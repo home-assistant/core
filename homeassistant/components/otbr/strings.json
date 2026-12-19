@@ -7,7 +7,7 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "error": {
-      "already_configured": "The Thread border router is already configured",
+      "already_configured": "[%key:component::otbr::config::abort::already_configured%]",
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
     },
     "step": {

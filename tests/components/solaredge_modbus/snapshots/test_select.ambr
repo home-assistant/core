@@ -15,7 +15,7 @@
     'config_subentry_id': None,
     'device_class': None,
     'device_id': <DeviceEntry identifiers=[('solaredge_modbus', '7E123ABC')]>,
-    'disabled_by': None,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
     'domain': 'select',
     'entity_category': <EntityCategory.CONFIG: 'config'>,
     'entity_id': 'select.solaredge_se10000h_export_limit_type',

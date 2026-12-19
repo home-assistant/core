@@ -24,6 +24,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, TypedDict, cast, override
 
 from async_interrupt import interrupt
+import orjson
 import probatio
 from propcache.api import cached_property
 
@@ -77,6 +78,9 @@ from .helpers.frame import ReportBehavior, report_usage
 from .helpers.json import (
     cached_json_fragment,
     cached_json_fragment_sorted,
+    find_paths_unserializable_data,
+    json_dumps_sorted,
+    json_encoder_default,
     json_fragment,
     save_json,
 )
@@ -96,6 +100,7 @@ from .util.async_ import create_eager_task
 from .util.decorator import Registry
 from .util.dt import utc_from_timestamp, utcnow
 from .util.enum import try_parse_enum
+from .util.file import write_utf8_file_atomic
 
 if TYPE_CHECKING:
     from .components.bluetooth import BluetoothServiceInfoBleak
@@ -151,6 +156,7 @@ SETUP_RETRY_AFTER_MAX_WAIT = 86400  # 1 day
 
 ISSUE_UNIQUE_ID_COLLISION = "config_entry_unique_id_collision"
 ISSUE_UNIQUE_ID_COLLISIONS_REMOVED = "config_entry_unique_id_collisions_removed"
+ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED = "config_entry_unserializable_removed"
 UNIQUE_ID_COLLISION_TITLE_LIMIT = 5
 
 
@@ -474,6 +480,7 @@ class ConfigEntry[_DataT = Any]:
     _integration_for_domain: loader.Integration | None
     _tries: int
     _migration_pending: bool
+    _migrated: bool
     created_at: datetime
     modified_at: datetime
     discovery_keys: MappingProxyType[str, tuple[DiscoveryKey, ...]]
@@ -607,6 +614,7 @@ class ConfigEntry[_DataT = Any]:
         _setter(self, "_integration_for_domain", None)
         _setter(self, "_tries", 0)
         _setter(self, "_migration_pending", False)
+        _setter(self, "_migrated", False)
         _setter(self, "created_at", created_at or utcnow())
         _setter(self, "modified_at", modified_at or utcnow())
         _setter(self, "discovery_keys", discovery_keys)
@@ -1292,7 +1300,32 @@ class ConfigEntry[_DataT = Any]:
         if not await self._async_migrate(hass):
             return False
         self._migration_pending = False
+        self._migrated = True
         return True
+
+    @callback
+    def _async_check_flow_update(self) -> str | None:
+        """Check if flows may update the entry, return the abort reason if not.
+
+        Flows store config entry data in the current format. An entry which is
+        disabled or was not set up may be missing migrations, including those done
+        in setup without a version bump.
+        """
+        if self.disabled_by:
+            return "entry_disabled"
+        if self._migration_pending:
+            return "entry_not_migrated"
+        if self._migrated:
+            return None
+        handler = HANDLERS.get(self.domain)
+        while isinstance(handler, functools.partial):
+            handler = handler.func  # type: ignore[unreachable]
+        if handler is not None and (self.version, self.minor_version) != (
+            handler.VERSION,
+            handler.MINOR_VERSION,
+        ):
+            return "entry_not_migrated"
+        return None
 
     async def _async_migrate(self, hass: HomeAssistant) -> bool:
         """Migrate an entry, see async_migrate."""
@@ -1677,6 +1710,19 @@ class ConfigEntriesFlowManager(
             )
 
         flow_id = ulid_util.secure_ulid_now()
+
+        if source == SOURCE_RECONFIGURE and (
+            entry := self.config_entries.async_get_entry(context["entry_id"])
+        ):
+            await _async_get_flow_handler(self.hass, handler, self._hass_config)
+            if reason := entry._async_check_flow_update():  # noqa: SLF001
+                return ConfigFlowResult(
+                    type=data_entry_flow.FlowResultType.ABORT,
+                    flow_id=flow_id,
+                    handler=handler,
+                    reason=reason,
+                    translation_domain=HOMEASSISTANT_DOMAIN,
+                )
 
         # Avoid starting a config flow on an integration that only supports
         # a single config entry, but which already has an entry
@@ -2303,6 +2349,14 @@ class ConfigEntryStore(storage.Store[dict[str, list[dict[str, Any]]]]):
         return data
 
 
+def _json_default_repr(obj: Any) -> Any:
+    """Encode objects which can't be serialized to JSON as their repr."""
+    try:
+        return json_encoder_default(obj)
+    except Exception:  # noqa: BLE001
+        return repr(obj)
+
+
 class ConfigEntries:
     """Manage the configuration entries.
 
@@ -2321,6 +2375,7 @@ class ConfigEntries:
         # Colliding entries which were not loaded, kept in the store until they
         # are backed up and cleaned up after
         self._unloaded_colliding_entries: list[dict[str, Any]] = []
+        self._unserializable_entry_ids: set[str] = set()
         self._initialized = asyncio.Event()
         EntityRegistryDisabledHandler(hass).async_setup()
 
@@ -3280,13 +3335,133 @@ class ConfigEntries:
     @callback
     def _data_to_save(self) -> dict[str, list[dict[str, Any]]]:
         """Return data to save."""
-        # typing does not know that the storage fragment will serialize to a dict
-        return {
-            "entries": [
-                *self._unloaded_colliding_entries,
-                *(entry.as_storage_fragment for entry in self._entries.values()),  # type: ignore[list-item]
-            ]
-        }
+        entries: list[dict[str, Any]] = [*self._unloaded_colliding_entries]
+        unserializable_entries: list[ConfigEntry] = []
+        for entry in self._entries.values():
+            try:
+                # typing does not know that the storage fragment will serialize to a dict
+                entries.append(entry.as_storage_fragment)  # type: ignore[arg-type]
+            except TypeError:
+                if entry.entry_id not in self._unserializable_entry_ids:
+                    self._unserializable_entry_ids.add(entry.entry_id)
+                    unserializable_entries.append(entry)
+
+        if unserializable_entries:
+            self._async_handle_unserializable_entries(unserializable_entries)
+
+        return {"entries": entries}
+
+    @callback
+    def _async_handle_unserializable_entries(self, entries: list[ConfigEntry]) -> None:
+        """Log and back up entries which can't be serialized, and remove them."""
+        timestamp = f"{utcnow():%Y%m%d%H%M%S%f}"
+        path = self.hass.config.path(
+            storage.STORAGE_DIR, f"{STORAGE_KEY}.unserializable.{timestamp}.json"
+        )
+        for entry in entries:
+            entry.logger.warning(
+                (
+                    "Config entry '%s' (%s) of integration %s contains data which"
+                    " can't be serialized to JSON: %s. It is not saved, it is backed"
+                    " up to %s and will be removed when Home Assistant has started,"
+                    " please %s"
+                ),
+                entry.title,
+                entry.entry_id,
+                entry.domain,
+                self._format_unserializable_data(entry),
+                path,
+                async_suggest_report_issue(self.hass, integration_domain=entry.domain),
+            )
+        # The backup doesn't need the registries, so it's written right away
+        backup_task = self.hass.async_create_background_task(
+            self._async_back_up_unserializable_entries(entries, path),
+            "config entries unserializable backup",
+        )
+
+        # Remove once started, when the registries have loaded
+        async def _async_remove_unserializable(hass: HomeAssistant) -> None:
+            await self._async_remove_unserializable_entries(
+                entries, timestamp, path, await backup_task
+            )
+
+        async_at_started(self.hass, _async_remove_unserializable)
+
+    async def _async_back_up_unserializable_entries(
+        self, entries: list[ConfigEntry], path: str
+    ) -> bool:
+        """Back up entries which can't be serialized, return if successful."""
+        try:
+            backup = orjson.dumps(
+                {"entries": [entry.as_dict() for entry in entries]},
+                option=orjson.OPT_INDENT_2 | orjson.OPT_NON_STR_KEYS,
+                default=_json_default_repr,
+            )
+            await self.hass.async_add_executor_job(
+                write_utf8_file_atomic, path, backup, True, "wb"
+            )
+        except (TypeError, HomeAssistantError) as err:
+            for entry in entries:
+                entry.logger.error(
+                    "Config entry '%s' (%s) of integration %s could not be backed up"
+                    " to %s: %s",
+                    entry.title,
+                    entry.entry_id,
+                    entry.domain,
+                    path,
+                    err,
+                )
+            return False
+        return True
+
+    async def _async_remove_unserializable_entries(
+        self,
+        entries: list[ConfigEntry],
+        timestamp: str,
+        path: str,
+        backed_up: bool,
+    ) -> None:
+        """Remove entries which can't be serialized."""
+        removed: list[ConfigEntry] = []
+        for entry in entries:
+            # The entry may have been removed in the meantime
+            if self._entries.get(entry.entry_id) is not entry:
+                self._unserializable_entry_ids.discard(entry.entry_id)
+                continue
+            # require_restart is intentionally ignored
+            await self.async_remove(entry.entry_id)
+            # Kept until removed, so saves during the unload don't queue it again
+            self._unserializable_entry_ids.discard(entry.entry_id)
+            removed.append(entry)
+        if not removed or not backed_up:
+            return
+
+        ir.async_create_issue(
+            self.hass,
+            HOMEASSISTANT_DOMAIN,
+            f"{ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED}_{timestamp}",
+            is_fixable=True,
+            is_persistent=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=ISSUE_UNSERIALIZABLE_ENTRIES_REMOVED,
+            translation_placeholders={
+                "backup_path": path,
+                "entries": "\n".join(
+                    f"- '{entry.title}' ({entry.domain})" for entry in removed
+                ),
+            },
+        )
+
+    @staticmethod
+    def _format_unserializable_data(entry: ConfigEntry) -> str:
+        """Return the paths and types of the data which can't be serialized."""
+        # Only paths and types, the data may contain secrets
+        return ", ".join(
+            f"{path} ({type(value).__name__})"
+            for path, value in find_paths_unserializable_data(
+                entry.as_dict(), dump=json_dumps_sorted
+            ).items()
+        )
 
     async def async_wait_component(self, entry: ConfigEntry) -> bool:
         """Wait for an entry's component to load and return if the entry is loaded.
@@ -4096,6 +4271,27 @@ class ConfigSubentryFlowManager(
     _flow_result = SubentryFlowResult
 
     @override
+    async def async_init(
+        self,
+        handler: tuple[str, str],
+        *,
+        context: SubentryFlowContext | None = None,
+        data: Any = None,
+    ) -> SubentryFlowResult:
+        """Start a subentry flow, unless flows must not update the config entry."""
+        entry = self._async_get_config_entry(handler[0])
+        await _async_get_flow_handler(self.hass, entry.domain, {})
+        if reason := entry._async_check_flow_update():  # noqa: SLF001
+            return SubentryFlowResult(
+                type=data_entry_flow.FlowResultType.ABORT,
+                flow_id=ulid_util.secure_ulid_now(),
+                handler=handler,
+                reason=reason,
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+        return await super().async_init(handler, context=context, data=data)
+
+    @override
     async def async_create_flow(
         self,
         handler_key: tuple[str, str],
@@ -4345,6 +4541,27 @@ class OptionsFlowManager(
     """Manage all the config entry option flows that are in progress."""
 
     _flow_result = ConfigFlowResult
+
+    @override
+    async def async_init(
+        self,
+        handler: str,
+        *,
+        context: ConfigFlowContext | None = None,
+        data: Any = None,
+    ) -> ConfigFlowResult:
+        """Start an options flow, unless flows must not update the config entry."""
+        entry = self._async_get_config_entry(handler)
+        await _async_get_flow_handler(self.hass, entry.domain, {})
+        if reason := entry._async_check_flow_update():  # noqa: SLF001
+            return ConfigFlowResult(
+                type=data_entry_flow.FlowResultType.ABORT,
+                flow_id=ulid_util.secure_ulid_now(),
+                handler=handler,
+                reason=reason,
+                translation_domain=HOMEASSISTANT_DOMAIN,
+            )
+        return await super().async_init(handler, context=context, data=data)
 
     @override
     async def async_create_flow(

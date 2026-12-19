@@ -4,7 +4,7 @@ from logging import getLogger
 from typing import TypedDict, override
 
 from aiohttp.web import HTTPNotFound, Request, Response, StreamResponse
-from aioimmich.assets.models import AssetType, ImmichAsset
+from aioimmich.assets.models import AssetMediaSize, AssetType, ImmichAsset
 from aioimmich.exceptions import ImmichError, ImmichForbiddenError
 
 from homeassistant.components.http import HomeAssistantView
@@ -293,7 +293,7 @@ class ImmichMediaSource(MediaSource):
                         identifier=f"{identifier.unique_id}|people|{person.person_id}",
                         media_class=MediaClass.DIRECTORY,
                         media_content_type=MediaClass.IMAGE,
-                        title=person.name,
+                        title=person.name or "",
                         can_play=False,
                         can_expand=True,
                         thumbnail=f"/immich/{identifier.unique_id}/{person.person_id}/person/image/jpg",
@@ -375,7 +375,7 @@ class ImmichMediaSource(MediaSource):
             except ImmichError:
                 return title, []
 
-            title = person.name
+            title = person.name or ""
 
         elif identifier.collection == "favorites":
             LOGGER.debug("Render all assets for favorites collection")
@@ -523,12 +523,14 @@ class ImmichMediaView(HomeAssistantView):
             return response
 
         # web response for images
+        if size != "person" and size not in AssetMediaSize:
+            raise HTTPNotFound
         try:
             if size == "person":
                 image = await immich_api.people.async_get_person_thumbnail(asset_id)
             else:
                 image = await immich_api.assets.async_view_asset(
-                    asset_id, size, edited=True
+                    asset_id, AssetMediaSize(size), edited=True
                 )
         except ImmichError as exc:
             raise HTTPNotFound from exc

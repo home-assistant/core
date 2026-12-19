@@ -25,7 +25,7 @@ from homeassistant.components.homeassistant_alerts.const import (
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN
 from homeassistant.const import EVENT_COMPONENT_LOADED
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.setup import ATTR_COMPONENT, async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -36,6 +36,14 @@ def stub_alert(aioclient_mock: AiohttpClientMocker, alert_id) -> None:
         f"https://alerts.home-assistant.io/alerts/{alert_id}.json",
         json={"title": f"Title for {alert_id}", "content": f"Content for {alert_id}"},
     )
+
+
+def expected_learn_more_url(alert_id: str, supervisor: bool) -> str | None:
+    """Return the expected link of an alert in alerts_1.json."""
+    # aladdin_connect is the only alert with a resolved_in_version
+    if supervisor and alert_id == "aladdin_connect":
+        return "homeassistant://config/updates"
+    return None
 
 
 @pytest.fixture(autouse=True)
@@ -168,7 +176,9 @@ async def test_alerts(
                 "is_fixable": False,
                 "issue_id": f"{alert_id}.markdown_{integration}",
                 "issue_domain": integration,
-                "learn_more_url": None,
+                "learn_more_url": expected_learn_more_url(
+                    alert_id, supervisor_info is not None
+                ),
                 "severity": "warning",
                 "translation_key": "alert",
                 "translation_placeholders": {
@@ -179,6 +189,62 @@ async def test_alerts(
             for alert_id, integration in expected_alerts
         ]
     }
+
+
+@pytest.mark.parametrize(
+    ("core_update_state", "expected_url"),
+    [
+        (
+            "on",
+            "homeassistant://config/updates"
+            "?more-info-entity-id=update.home_assistant_core_update",
+        ),
+        (None, "homeassistant://config/updates"),
+    ],
+)
+async def test_alert_links_to_core_update(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    core_update_state: str | None,
+    expected_url: str,
+) -> None:
+    """Test an alert resolved by a Core update links to the Core update entity."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        "https://alerts.home-assistant.io/alerts.json",
+        text=await async_load_fixture(hass, "alerts_1.json", DOMAIN),
+    )
+    stub_alert(aioclient_mock, "aladdin_connect")
+    hass.config.components.add("aladdin_connect")
+
+    entry = entity_registry.async_get_or_create(
+        "update",
+        "hassio",
+        "home_assistant_core_version_latest",
+        suggested_object_id="home_assistant_core_update",
+    )
+    if core_update_state is not None:
+        hass.states.async_set(entry.entity_id, core_update_state)
+
+    with (
+        patch(
+            "homeassistant.components.homeassistant_alerts.coordinator.__version__",
+            "2022.7.0",
+        ),
+        patch(
+            "homeassistant.components.homeassistant_alerts.coordinator.is_hassio",
+            return_value=True,
+        ),
+    ):
+        assert await async_setup_component(hass, DOMAIN, {})
+
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "aladdin_connect.markdown_aladdin_connect"
+    )
+    assert issue is not None
+    assert issue.learn_more_url == expected_url
 
 
 @pytest.mark.parametrize(
@@ -351,7 +417,9 @@ async def test_alerts_refreshed_on_component_load(
                     "is_fixable": False,
                     "issue_id": f"{alert}.markdown_{integration}",
                     "issue_domain": integration,
-                    "learn_more_url": None,
+                    "learn_more_url": expected_learn_more_url(
+                        alert, supervisor_info is not None
+                    ),
                     "severity": "warning",
                     "translation_key": "alert",
                     "translation_placeholders": {
@@ -400,7 +468,9 @@ async def test_alerts_refreshed_on_component_load(
                     "is_fixable": False,
                     "issue_id": f"{alert}.markdown_{integration}",
                     "issue_domain": integration,
-                    "learn_more_url": None,
+                    "learn_more_url": expected_learn_more_url(
+                        alert, supervisor_info is not None
+                    ),
                     "severity": "warning",
                     "translation_key": "alert",
                     "translation_placeholders": {

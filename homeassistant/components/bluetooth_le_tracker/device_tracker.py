@@ -10,11 +10,11 @@ import probatio
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import BluetoothCallbackMatcher
 from homeassistant.components.device_tracker import (
-    CONF_TRACK_NEW,
     PLATFORM_SCHEMA as DEVICE_TRACKER_PLATFORM_SCHEMA,
     SourceType,
 )
 from homeassistant.components.device_tracker.legacy import (
+    CONF_TRACK_NEW,
     YAML_DEVICES,
     AsyncSeeCallback,
     async_load_config,

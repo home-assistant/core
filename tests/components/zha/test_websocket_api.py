@@ -80,7 +80,7 @@ from homeassistant.components.zha.websocket_api import (
     TYPE,
     async_load_api,
 )
-from homeassistant.const import ATTR_AREA_ID, ATTR_NAME, Platform
+from homeassistant.const import ATTR_NAME, Platform
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -322,12 +322,12 @@ async def test_device_info_area(
 
     zha_device_proxy: ZHADeviceProxy = gateway_proxy.get_device_proxy(zigpy_device.ieee)
 
-    assert zha_device_proxy.zha_device_info[ATTR_AREA_ID] is None
+    assert zha_device_proxy.zha_device_info["area_id"] is None
 
     area = area_registry.async_create("Kitchen")
     device_registry.async_update_device(zha_device_proxy.device_id, area_id=area.id)
 
-    assert zha_device_proxy.zha_device_info[ATTR_AREA_ID] == area.id
+    assert zha_device_proxy.zha_device_info["area_id"] == area.id
 
 
 async def test_get_zha_config(zha_client) -> None:
@@ -1457,9 +1457,8 @@ async def test_restore_network_backup_failure(
 
 
 @pytest.mark.parametrize("new_channel", ["auto", 15])
-async def test_websocket_change_channel(
-    new_channel: int | str, app_controller: ControllerApplication, zha_client
-) -> None:
+@pytest.mark.usefixtures("app_controller")
+async def test_websocket_change_channel(new_channel: int | str, zha_client) -> None:
     """Test websocket API to migrate the network to a new channel."""
 
     with patch(
@@ -1486,10 +1485,10 @@ async def test_websocket_change_channel(
     "operation",
     [("bind", zdo_types.ZDOCmd.Bind_req), ("unbind", zdo_types.ZDOCmd.Unbind_req)],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_devices(
     operation: tuple[str, zdo_types.ZDOCmd],
     hass: HomeAssistant,
-    app_controller: ControllerApplication,
     zha_client,
 ) -> None:
     """Test websocket API for binding and unbinding devices to devices."""
@@ -1582,11 +1581,11 @@ async def test_websocket_bind_unbind_devices_invalid_device(
         ("unbind", "async_unbind_from_group"),
     ],
 )
+@pytest.mark.usefixtures("app_controller")
 async def test_websocket_bind_unbind_group(
     command_type: str,
     method: str,
     hass: HomeAssistant,
-    app_controller: ControllerApplication,
     zha_client,
 ) -> None:
     """Test websocket API for binding and unbinding devices to groups."""

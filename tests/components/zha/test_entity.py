@@ -3,8 +3,8 @@
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
-from zigpy.application import ControllerApplication
 from zigpy.device import ZigbeeDevice
 from zigpy.profiles import zha
 from zigpy.zcl.clusters import general
@@ -107,10 +107,10 @@ async def test_device_registry_via_device_without_entities(
     assert reg_device.via_device_id == coordinator_device.id
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_group_entity_name_and_device_info(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[Any, Any, None]],
-    zigpy_app_controller_with_group: ControllerApplication,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:

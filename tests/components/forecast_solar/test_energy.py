@@ -89,3 +89,13 @@ async def test_energy_solar_forecast_filters_midnight_utc_zeros(
 async def test_energy_solar_forecast_invalid_id(hass: HomeAssistant) -> None:
     """Test the Forecast.Solar energy platform with invalid config entry ID."""
     assert await energy.async_get_solar_forecast(hass, "invalid_id") is None
+
+
+async def test_energy_solar_forecast_unloaded_entry(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Test that an unloaded entry has no forecast."""
+    entry_id = init_integration.entry_id
+    assert await hass.config_entries.async_unload(entry_id)
+
+    assert await energy.async_get_solar_forecast(hass, entry_id) is None

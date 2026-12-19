@@ -122,6 +122,31 @@ async def test_sub_blind_links_to_gateway_device(
     assert blind_device.via_device_id == gateway_device.id
 
 
+async def test_multicast_listener_not_bound_to_interface(hass: HomeAssistant) -> None:
+    """Test the push listener joins on the interface without binding to it.
+
+    A socket bound to a unicast interface address receives no multicast on
+    Linux, so binding would silence all pushes from the gateway.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=TEST_GATEWAY_MAC,
+        data={CONF_HOST: TEST_HOST, CONF_API_KEY: TEST_API_KEY},
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.motion_blinds.AsyncMotionMulticast"
+    ) as multicast_class:
+        multicast_class.return_value.Start_listen = AsyncMock()
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    multicast_class.assert_called_once_with(
+        interface=DEFAULT_INTERFACE, bind_interface=False
+    )
+
+
 @pytest.mark.parametrize(
     "entity_id",
     [

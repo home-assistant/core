@@ -1,7 +1,7 @@
 """Test repairs handling for Shelly."""
 
 from typing import Any
-from unittest.mock import Mock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from aioshelly.const import MODEL_CAMERA, MODEL_PLUG, MODEL_WALL_DISPLAY
 from aioshelly.exceptions import DeviceConnectionError, NotInitialized, RpcCallError
@@ -20,6 +20,7 @@ from homeassistant.components.shelly.const import (
     DOMAIN,
     FIRMWARE_UNSUPPORTED_ISSUE_ID,
     IR_RAW_RECEIVE_DISABLED_ISSUE_ID,
+    MAX_PUSH_UPDATE_FAILURES,
     OPEN_WIFI_AP_ISSUE_ID,
     OUTBOUND_WEBSOCKET_INCORRECTLY_ENABLED_ISSUE_ID,
     PUSH_UPDATE_ISSUE_ID,
@@ -777,6 +778,97 @@ async def test_coiot_disabled_or_wrong_peer_issue(
     # Assert the issue is no longer present
     assert not issue_registry.async_get_issue(DOMAIN, issue_id)
     assert len(issue_registry.issues) == 0
+
+
+async def test_coiot_wrong_peer_no_issue_while_receiving_push_updates(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a periodic push restarts the window for a wrong-peer repair."""
+    monkeypatch.setitem(
+        mock_block_device.settings,
+        "coiot",
+        {"enabled": True, "update_period": 15, "peer": "7.7.7.7:5683"},
+    )
+    monkeypatch.setattr(
+        "homeassistant.components.shelly.utils.async_get_source_ip",
+        AsyncMock(return_value="10.10.10.10"),
+    )
+    issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=MOCK_MAC)
+    await init_integration(hass, 1)
+
+    for _ in range(MAX_PUSH_UPDATE_FAILURES - 1):
+        mock_block_device.mock_update_reply()
+        await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    mock_block_device.mock_update()
+    await hass.async_block_till_done()
+
+    # The next replies must not count toward the previous streak.
+    for _ in range(MAX_PUSH_UPDATE_FAILURES - 1):
+        mock_block_device.mock_update_reply()
+        await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    mock_block_device.mock_update_reply()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+
+async def test_coiot_issue_removed_on_reload(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test the CoIoT issue is removed by a push update after a reload."""
+    monkeypatch.setitem(
+        mock_block_device.settings,
+        "coiot",
+        {"enabled": True, "update_period": 15, "peer": "7.7.7.7:5683"},
+    )
+    issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=MOCK_MAC)
+    entry = await init_integration(hass, 1)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id)
+
+    mock_block_device.mock_update()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_coiot_issue_stays_ignored_on_reload(
+    hass: HomeAssistant,
+    mock_block_device: Mock,
+    issue_registry: ir.IssueRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test an ignored CoIoT issue stays ignored after a reload."""
+    monkeypatch.setitem(
+        mock_block_device.settings,
+        "coiot",
+        {"enabled": True, "update_period": 15, "peer": "7.7.7.7:5683"},
+    )
+    issue_id = COIOT_UNCONFIGURED_ISSUE_ID.format(unique=MOCK_MAC)
+    entry = await init_integration(hass, 1)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+    issue_registry.async_ignore(DOMAIN, issue_id, True)
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await mock_block_device_push_update_failure(hass, mock_block_device)
+
+    assert (issue := issue_registry.async_get_issue(DOMAIN, issue_id))
+    assert issue.dismissed_version
 
 
 async def test_coiot_exception(

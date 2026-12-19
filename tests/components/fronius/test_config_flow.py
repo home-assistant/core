@@ -367,10 +367,13 @@ async def test_reconfigure(hass: HomeAssistant) -> None:
     new_host = "http://10.1.0.2"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="1234567",
         data={
             CONF_HOST: old_host,
             "is_logger": True,
+            "modbus_port": 502,
+            "auto_revert_power_limit": False,
         },
     )
     entry.add_to_hass(hass)
@@ -412,10 +415,13 @@ async def test_reconfigure_cannot_connect(hass: HomeAssistant) -> None:
     """Test we handle cannot connect error."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id=LOGGER_UID,
         data={
             CONF_HOST: "10.1.2.3",
             "is_logger": True,
+            "modbus_port": 502,
+            "auto_revert_power_limit": False,
         },
     )
     entry.add_to_hass(hass)
@@ -451,10 +457,13 @@ async def test_reconfigure_unexpected(hass: HomeAssistant) -> None:
     """Test we handle unexpected error."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id=LOGGER_UID,
         data={
             CONF_HOST: "10.1.2.3",
             "is_logger": True,
+            "modbus_port": 502,
+            "auto_revert_power_limit": False,
         },
     )
     entry.add_to_hass(hass)
@@ -484,10 +493,13 @@ async def test_reconfigure_to_different_device(hass: HomeAssistant) -> None:
     """Test reconfiguring an entry to a different device."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=3,
         unique_id="999.9999999",
         data={
             CONF_HOST: "10.1.2.3",
             "is_logger": True,
+            "modbus_port": 502,
+            "auto_revert_power_limit": False,
         },
     )
     entry.add_to_hass(hass)

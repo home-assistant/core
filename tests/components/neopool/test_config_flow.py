@@ -9,6 +9,7 @@ from neopool_modbus.exceptions import NeoPoolModbusError, NeoPoolTimeoutError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.modbus import ModbusDeviceInUseError
 from homeassistant.components.neopool.config_flow import SECTION_MORE_OPTIONS
 from homeassistant.components.neopool.const import (
     CONF_BAUDRATE,
@@ -205,21 +206,35 @@ async def test_user_flow_device_in_use(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
 ) -> None:
-    """A device held on different link settings surfaces as cannot_connect."""
+    """A device held on different link settings is reported as in use."""
     result = await _advance_to_step(hass, TYPE_TCP)
 
-    with _raising_temporary_unit(HomeAssistantError("in use")):
+    with _raising_temporary_unit(ModbusDeviceInUseError("in use")):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], USER_INPUT
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["errors"] == {"base": "device_in_use"}
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], USER_INPUT
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_neopool_client")
+async def test_user_flow_unrelated_error_is_not_device_in_use(
+    hass: HomeAssistant,
+) -> None:
+    """Only the dedicated error stands for a device held on other link settings."""
+    result = await _advance_to_step(hass, TYPE_TCP)
+
+    with (
+        _raising_temporary_unit(HomeAssistantError("other")),
+        pytest.raises(HomeAssistantError, match="other"),
+    ):
+        await hass.config_entries.flow.async_configure(result["flow_id"], USER_INPUT)
 
 
 @pytest.mark.usefixtures("mock_neopool_client")
@@ -505,6 +520,7 @@ async def test_reconfigure_flow_relink_restores_on_mismatch(
     [
         (NeoPoolTimeoutError("timeout"), "cannot_connect"),
         (NeoPoolModbusError("bad payload"), "cannot_read_modbus"),
+        (ModbusDeviceInUseError("in use"), "device_in_use"),
     ],
 )
 @pytest.mark.usefixtures("mock_neopool_client")

@@ -9,13 +9,11 @@ from homeassistant.components.lock import (
     PLATFORM_SCHEMA as LOCK_PLATFORM_SCHEMA,
     LockEntity,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, ATTR_DEVICE_ID, CONF_API_KEY
+from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-
-ATTR_SERIAL_NO = "serial"
 
 PLATFORM_SCHEMA = LOCK_PLATFORM_SCHEMA.extend(
     {probatio.Required(probatio.Secret(CONF_API_KEY)): cv.string}
@@ -95,7 +93,7 @@ class SesameDevice(LockEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes."""
         return {
-            ATTR_DEVICE_ID: self._device_id,
-            ATTR_SERIAL_NO: self._serial,
-            ATTR_BATTERY_LEVEL: self._battery,
+            "device_id": self._device_id,
+            "serial": self._serial,
+            "battery_level": self._battery,
         }

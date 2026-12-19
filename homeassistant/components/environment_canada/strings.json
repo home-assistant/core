@@ -179,7 +179,7 @@
             "name": "Time"
           }
         },
-        "title": "Radar camera options"
+        "title": "[%key:component::environment_canada::options::step::init::title%]"
       }
     }
   },

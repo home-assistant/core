@@ -9,6 +9,5 @@
   "integration_type": "hub",
   "iot_class": "cloud_push",
   "loggers": ["pyephember2"],
-  "quality_scale": "legacy",
-  "requirements": ["pyephember2==0.4.15"]
+  "requirements": ["pyephember2==0.5.3"]
 }

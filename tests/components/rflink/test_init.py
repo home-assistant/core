@@ -20,13 +20,7 @@ from homeassistant.components.rflink import (
 )
 from homeassistant.components.rflink.services import RflinkService
 from homeassistant.components.switch import SwitchService
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_PORT,
-    EVENT_LOGGING_CHANGED,
-    SERVICE_TURN_OFF,
-    TargetKey,
-)
+from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_LOGGING_CHANGED, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -385,12 +379,12 @@ async def test_async_send_command_error(
     success = await hass.services.async_call(
         domain,
         RflinkService.SEND_COMMAND,
-        {"device_id": "newkaku_0000c6c2_1", "command": SERVICE_TURN_OFF},
+        {"device_id": "newkaku_0000c6c2_1", "command": "off"},
     )
     await hass.async_block_till_done()
     assert not success, "send command should not succeed if failcommand=True"
     assert protocol.send_command_ack.call_args_list[0][0][0] == "newkaku_0000c6c2_1"
-    assert protocol.send_command_ack.call_args_list[0][0][1] == SERVICE_TURN_OFF
+    assert protocol.send_command_ack.call_args_list[0][0][1] == "off"
 
 
 async def test_race_condition(

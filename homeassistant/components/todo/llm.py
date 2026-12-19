@@ -19,7 +19,7 @@ from homeassistant.helpers.llm import (
     ToolResult,
 )
 
-from .const import DOMAIN, TodoServices
+from .const import DOMAIN, TodoService
 from .intent import (
     INTENT_LIST_ADD_ITEM,
     INTENT_LIST_COMPLETE_ITEM,
@@ -101,7 +101,7 @@ class TodoGetItemsTool(Tool):
             service_data["status"] = status
         service_result = await hass.services.async_call(
             DOMAIN,
-            TodoServices.GET_ITEMS,
+            TodoService.GET_ITEMS,
             service_data,
             context=llm_context.context,
             blocking=True,

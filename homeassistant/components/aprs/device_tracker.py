@@ -14,7 +14,6 @@ from homeassistant.components.device_tracker import (
     SeeCallback,
 )
 from homeassistant.const import (
-    ATTR_GPS_ACCURACY,
     CONF_HOST,
     CONF_PASSWORD,
     CONF_TIMEOUT,
@@ -196,7 +195,7 @@ class AprsListenerThread(threading.Thread):
             if ATTR_POS_AMBIGUITY in msg:
                 pos_amb = msg[ATTR_POS_AMBIGUITY]
                 try:
-                    attrs[ATTR_GPS_ACCURACY] = gps_accuracy((lat, lon), pos_amb)
+                    attrs["gps_accuracy"] = gps_accuracy((lat, lon), pos_amb)
                 except ValueError:
                     _LOGGER.warning(
                         "APRS message contained invalid posambiguity: %s", str(pos_amb)

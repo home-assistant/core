@@ -11,7 +11,7 @@ from homeassistant.components.text import (
     TextService,
     TextServiceArgument,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
@@ -29,7 +29,7 @@ async def test_text_node(
 
     assert state
     assert state.state == "test"
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     await hass.services.async_call(
         TEXT_DOMAIN,

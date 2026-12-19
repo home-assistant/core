@@ -51,10 +51,10 @@
       "reconfigure": {
         "description": "Choose how to authenticate with your Fressnapf Tracker account.",
         "menu_options": {
-          "email": "Email address and password",
-          "sms": "Phone number and SMS code"
+          "email": "[%key:component::fressnapf_tracker::config::step::user::menu_options::email%]",
+          "sms": "[%key:component::fressnapf_tracker::config::step::user::menu_options::sms%]"
         },
-        "title": "Choose authentication method"
+        "title": "[%key:component::fressnapf_tracker::config::step::user::title%]"
       },
       "reconfigure_sms_code": {
         "data": {

@@ -3,6 +3,7 @@
 from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock, patch
 
+from bosch_alarm_mode2.connection import NackError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -14,6 +15,7 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import call_observable, setup_integration
@@ -146,3 +148,33 @@ async def test_alarm_control_panel_availability(
     await call_observable(hass, mock_panel.connection_status_observer)
 
     assert hass.states.get("alarm_control_panel.area1").state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("service", "panel_method", "translation_key"),
+    [
+        (AlarmControlPanelService.DISARM, "area_disarm", "disarm_failed"),
+        (AlarmControlPanelService.ARM_HOME, "area_arm_part", "arm_failed"),
+        (AlarmControlPanelService.ARM_AWAY, "area_arm_all", "arm_failed"),
+    ],
+)
+async def test_area_command_refused(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    panel_method: str,
+    translation_key: str,
+) -> None:
+    """Test that a command refused by the panel raises a readable error."""
+    await setup_integration(hass, mock_config_entry)
+    getattr(mock_panel, panel_method).side_effect = NackError("NACK: ", "No authority")
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            ALARM_CONTROL_PANEL_DOMAIN,
+            service,
+            {TargetKey.ENTITY_ID: "alarm_control_panel.area1"},
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {"area": "Area1"}

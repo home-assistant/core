@@ -9,6 +9,7 @@ import probatio
 from pyephember2.pyephember2 import (
     ZoneMode,
     boiler_state,
+    zone_boost_hours,
     zone_current_temperature,
     zone_is_hotwater,
     zone_mode,
@@ -18,6 +19,8 @@ from pyephember2.pyephember2 import (
 
 from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
+    PRESET_BOOST,
+    PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
     ClimateServiceArgument,
@@ -28,6 +31,7 @@ from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, UnitOfTemperature
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import (
@@ -147,6 +151,7 @@ class EphEmberThermostat(ClimateEntity):
     """Representation of a EphEmber thermostat."""
 
     _attr_hvac_modes = OPERATION_LIST
+    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST]
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
 
     def __init__(self, ember, zone, entry_id: str) -> None:
@@ -164,12 +169,14 @@ class EphEmberThermostat(ClimateEntity):
 
         if self._hot_water:
             self._attr_target_temperature_step = None
+            self._attr_supported_features = ClimateEntityFeature.PRESET_MODE
         else:
             self._attr_target_temperature_step = 0.5
             self._attr_supported_features = (
                 ClimateEntityFeature.TURN_OFF
                 | ClimateEntityFeature.TURN_ON
                 | ClimateEntityFeature.TARGET_TEMPERATURE
+                | ClimateEntityFeature.PRESET_MODE
             )
 
     @property
@@ -183,6 +190,30 @@ class EphEmberThermostat(ClimateEntity):
     def native_target_temperature(self) -> float | None:
         """Return the temperature we try to reach."""
         return zone_target_temperature(self._zone)
+
+    @property
+    @override
+    def preset_mode(self) -> str:
+        """Return boost while a boost is on, however it was started."""
+        # None when a zone doesn't report its boost point
+        if zone_boost_hours(self._zone):
+            return PRESET_BOOST
+        return PRESET_NONE
+
+    @override
+    def set_preset_mode(self, preset_mode: str) -> None:
+        """Start a one-hour boost at the zone's boost temperature, or end it."""
+        zoneid = self._zone["zoneid"]
+        if preset_mode == PRESET_BOOST:
+            confirmed = self._ember.activate_zone_boost(zoneid, num_hours=1)
+        else:
+            confirmed = self._ember.deactivate_zone_boost(zoneid)
+        if confirmed is False:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="boost_not_confirmed",
+                translation_placeholders={"zone": self._zone_name},
+            )
 
     @property
     @override

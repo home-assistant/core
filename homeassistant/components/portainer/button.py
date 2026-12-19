@@ -25,7 +25,7 @@ from homeassistant.components.button import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import PortainerConfigEntry
@@ -41,7 +41,7 @@ from .entity import (
     PortainerEndpointEntity,
     PortainerStackEntity,
 )
-from .util import async_add_entities_by_subentry
+from .util import async_add_entities_by_subentry, is_portainer_container
 
 PARALLEL_UPDATES = 1
 # Library streams have no total timeout
@@ -81,6 +81,24 @@ async def _async_pull_image(
         ) from err
 
 
+async def _async_recreate_container(
+    portainer: Portainer, endpoint_id: int, container: PortainerContainerData
+) -> DockerContainer:
+    """Recreate the container with a freshly pulled image."""
+    # The button stays when Portainer replaces the container under the same name
+    if is_portainer_container(container):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="recreate_portainer_container",
+        )
+    return await portainer.container_recreate(
+        endpoint_id=endpoint_id,
+        container_id=container.container.id,
+        timeout=timedelta(minutes=10),
+        pull_image=True,
+    )
+
+
 @dataclass(frozen=True, kw_only=True)
 class PortainerEndpointButtonDescription(ButtonEntityDescription):
     """Class to describe a Portainer endpoint button entity."""
@@ -97,6 +115,7 @@ class PortainerContainerButtonDescription(ButtonEntityDescription):
         Coroutine[Any, Any, DockerContainer | None],
     ]
     available_fn: Callable[[PortainerContainerData], bool]
+    supported_fn: Callable[[PortainerContainerData], bool] = lambda _: True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -191,18 +210,12 @@ CONTAINER_BUTTONS: tuple[PortainerContainerButtonDescription, ...] = (
         key="recreate",
         translation_key="recreate_container",
         entity_category=EntityCategory.CONFIG,
-        press_action=(
-            lambda portainer, endpoint_id, container: portainer.container_recreate(
-                endpoint_id=endpoint_id,
-                container_id=container.container.id,
-                timeout=timedelta(minutes=10),
-                pull_image=True,
-            )
-        ),
+        press_action=_async_recreate_container,
         available_fn=lambda container: (
             container.container.state
             not in (DockerContainerState.REMOVING, DockerContainerState.DEAD)
         ),
+        supported_fn=lambda container: not is_portainer_container(container),
     ),
     PortainerContainerButtonDescription(
         key="pull_image",
@@ -292,6 +305,7 @@ async def async_setup_entry(
                 )
                 for (endpoint, container) in containers
                 for entity_description in CONTAINER_BUTTONS
+                if entity_description.supported_fn(container)
             ),
         )
 
