@@ -1695,6 +1695,7 @@ async def test_clear_before_mode_report(
     assert [call.args[0]["value"] for call in calls] == expected
 
 
+@pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
@@ -1706,8 +1707,6 @@ async def test_clear_before_mode_report(
 async def test_clear_after_mode_result(
     hass: HomeAssistant,
     client: MagicMock,
-    climate_heatit_z_trm2fx: Node,
-    integration: MockConfigEntry,
     status: SetValueStatus,
     expected: list[int],
     freezer: FrozenDateTimeFactory,
@@ -1765,11 +1764,10 @@ async def test_clear_on_sleeping_thermostat(
     assert [call.args[0]["value"] for call in calls] == [2]
 
 
+@pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
 async def test_clear_during_preset_write(
     hass: HomeAssistant,
     client: MagicMock,
-    climate_heatit_z_trm2fx: Node,
-    integration: MockConfigEntry,
 ) -> None:
     """A clear started while selecting a preset must follow the preset write."""
     await _set_floor_mode(hass, HVACMode.COOL)
@@ -1781,6 +1779,7 @@ async def test_clear_during_preset_write(
     assert [call.args[0]["value"] for call in calls] == [11, 1]
 
 
+@pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
 @pytest.mark.parametrize(
     ("command_class", "endpoint", "prop", "value", "expected"),
     [
@@ -1792,7 +1791,6 @@ async def test_report_during_mode_write(
     hass: HomeAssistant,
     client: MagicMock,
     climate_heatit_z_trm2fx: Node,
-    integration: MockConfigEntry,
     command_class: CommandClass,
     endpoint: int,
     prop: str,
@@ -1833,6 +1831,35 @@ async def test_report_during_mode_write(
     assert [call.args[0]["value"] for call in calls] == expected
 
 
+@pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
+@pytest.mark.parametrize("during_write", [True, False], ids=["during", "after"])
+async def test_delayed_preset_report(
+    hass: HomeAssistant,
+    client: MagicMock,
+    climate_heatit_z_trm2fx: Node,
+    during_write: bool,
+) -> None:
+    """An earlier preset report must not undo a newer cooling request."""
+    node = climate_heatit_z_trm2fx
+
+    async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        _report_energy_heat(node)
+        return {"result": {"status": SetValueStatus.SUCCESS}}
+
+    await _set_floor_mode(hass, "Energy heat")
+    client.async_send_command.reset_mock()
+    if during_write:
+        client.async_send_command.side_effect = send_command
+    await _set_floor_mode(hass, HVACMode.COOL)
+    client.async_send_command.side_effect = None
+    if not during_write:
+        _report_energy_heat(node)
+
+    await _set_floor_mode(hass, PRESET_NONE)
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == [2]
+
+
 @pytest.mark.usefixtures("integration")
 async def test_clear_after_resume(
     hass: HomeAssistant,
@@ -1859,6 +1886,13 @@ async def test_clear_after_resume(
     calls = client.async_send_command.call_args_list
     assert [call.args[0]["value"] for call in calls] == [11, 5]
 
+    _report_energy_heat(node, previous=0)
+    await _set_floor_mode(hass, PRESET_NONE)
+    assert [call.args[0]["value"] for call in calls] == [11, 5, 1]
+
+
+def _report_energy_heat(node: Node, previous: int = 1) -> None:
+    """Report the floor thermostat's Energy heat preset."""
     node.receive_event(
         Event(
             type="value updated",
@@ -1872,13 +1906,11 @@ async def test_clear_after_resume(
                     "endpoint": 1,
                     "propertyName": "mode",
                     "newValue": 11,
-                    "prevValue": 0,
+                    "prevValue": previous,
                 },
             },
         )
     )
-    await _set_floor_mode(hass, PRESET_NONE)
-    assert [call.args[0]["value"] for call in calls] == [11, 5, 1]
 
 
 async def test_set_preset_mode_none_while_in_hvac_mode(

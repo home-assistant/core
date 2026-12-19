@@ -1,7 +1,7 @@
 """Representation of Z-Wave thermostats."""
 
 import asyncio
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from zwave_js_server.const import SET_VALUE_SUCCESS, CommandClass
 from zwave_js_server.const.command_class.thermostat import (
@@ -217,8 +217,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         if self._current_mode and len(self._hvac_presets) > 1:
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
             self._mode_lock = asyncio.Lock()
-            self._mode_reported = False
-            self._pending_mode: int | None = None
+            self._writing_mode: int | None = None
+            self._pending_modes: dict[int, None] = {}
         if HVACMode.OFF in self._hvac_modes:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
             # We can only support turn on if we are able to turn the device off,
@@ -253,10 +253,26 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     @callback
     def _handle_mode_updated(self, event_data: dict[str, Any]) -> None:
-        """Only a report for this thermostat's mode supersedes a pending write."""
-        if event_data["value"] is self._current_mode:
-            self._mode_reported = True
-            self._pending_mode = None
+        """Match delayed reports without discarding a newer request."""
+        if event_data["value"] is not self._current_mode:
+            return
+
+        if TYPE_CHECKING:
+            assert self._current_mode is not None
+        reported = self._current_mode.value
+        target = self._writing_mode
+        if target is None:
+            target = next(reversed(self._pending_modes), None)
+        # Resume can report any mode, including one we requested earlier.
+        if reported in self._pending_modes and target not in (
+            ThermostatMode.RESUME_ON,
+            reported,
+        ):
+            del self._pending_modes[reported]
+            return
+
+        self._writing_mode = None
+        self._pending_modes.clear()
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -612,7 +628,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     def _mode_to_clear_preset(self) -> int | None:
         """Return the base mode to restore, or None if no write is needed."""
-        if (pending := self._pending_mode) is not None:
+        if self._pending_modes:
+            pending = next(reversed(self._pending_modes))
             # Normal modes already clear presets. Resume has no known target.
             if pending in THERMOSTAT_MODES or pending == ThermostatMode.RESUME_ON:
                 return None
@@ -626,7 +643,8 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
     async def _async_write_mode(self, mode: int | None) -> None:
         """Write a thermostat mode or clear a preset without publishing guessed state."""
-        assert self._current_mode is not None
+        if TYPE_CHECKING:
+            assert self._current_mode is not None
         if not self.supported_features & ClimateEntityFeature.PRESET_MODE:
             await self._async_set_value(self._current_mode, mode)
             return
@@ -638,16 +656,20 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
                 if mode is None:
                     return
 
-            self._mode_reported = False
-            result = await self._async_set_value(self._current_mode, mode)
-            # A sleeping node queues the write without returning a result.
-            if self._mode_reported or (
-                result is not None and result.status not in SET_VALUE_SUCCESS
-            ):
-                return
-            # Reasserting an already reported mode doesn't make that report stale.
-            if self._pending_mode is not None or mode != self._current_mode.value:
-                self._pending_mode = mode
+            self._writing_mode = mode
+            try:
+                result = await self._async_set_value(self._current_mode, mode)
+                # A sleeping node queues the write without returning a result.
+                if self._writing_mode is None or (
+                    result is not None and result.status not in SET_VALUE_SUCCESS
+                ):
+                    return
+                # Keep the latest request last, bounded by the supported modes.
+                if self._pending_modes or mode != self._current_mode.value:
+                    self._pending_modes.pop(mode, None)
+                    self._pending_modes[mode] = None
+            finally:
+                self._writing_mode = None
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
