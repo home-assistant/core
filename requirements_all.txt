@@ -1592,7 +1592,7 @@ librouteros==4.2.2
 libsoundtouch==0.8
 
 # homeassistant.components.lifx
-lifx-async==8.0.1
+lifx-async==8.1.5
 
 # homeassistant.components.steamvr_base_station
 lighthouse-ble==0.2.0
@@ -1890,7 +1890,7 @@ onedrive-personal-sdk==0.2.1
 onvif-zeep-async==4.3.0
 
 # homeassistant.components.onvif
-onvif_parsers==3.3.1
+onvif_parsers==3.5.0
 
 # homeassistant.components.opengarage
 open-garage==0.3.1
@@ -3066,7 +3066,7 @@ renault-api==0.6.4
 renson-endura-delta==1.7.2
 
 # homeassistant.components.reolink
-reolink-aio==0.23.4
+reolink-aio==0.24.0
 
 # homeassistant.components.radio_frequency
 rf-protocols==4.3.0
