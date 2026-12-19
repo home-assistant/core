@@ -1006,6 +1006,12 @@
       "evse_min_charge_current": {
         "name": "Min charge current"
       },
+      "evse_session_duration": {
+        "name": "Session duration"
+      },
+      "evse_session_energy_charged": {
+        "name": "Session energy charged"
+      },
       "evse_session_energy_discharged": {
         "name": "Session energy discharged"
       },
