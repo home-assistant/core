@@ -798,6 +798,7 @@ class DPCode(StrEnum):
     HUMIDITY_OUTDOOR_3 = "humidity_outdoor_3"  # Outdoor humidity
     HUMIDITY_SET = "humidity_set"  # Humidity setting
     HUMIDITY_VALUE = "humidity_value"  # Humidity
+    HUMTEMP = "humtemp"
     INLET_TEMP = "inlet_temp"  # Inlet temperature
     INSTALLATION_HEIGHT = "installation_height"
     INVERTER_OUTPUT_POWER = "inverter_output_power"
@@ -843,6 +844,7 @@ class DPCode(StrEnum):
     OPPOSITE = "opposite"
     ORP_CURRENT = "orp_current"
     OUTLET_TEMP = "outlet_temp"  # Outlet temperature
+    OUTTEMP = "outtemp"
     OUTPUT_POWER_LIMIT = "output_power_limit"
     OXYGEN = "oxygen"  # Oxygen bar
     PAUSE = "pause"

@@ -497,3 +497,49 @@ async def test_hwsb_sensors_with_quirk(
     state_energy = hass.states.get("sensor.inverflow_total_energy")
     assert state_energy is not None
     assert float(state_energy.state) == pytest.approx(12.5)
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+async def test_thermostat_enum_is_not_a_measurement(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Reject non-numeric data points for thermostat measurements."""
+    for code in ("outtemp", "humtemp"):
+        mock_device.status_range[code].type = "Enum"
+        mock_device.status_range[code].values = '{"range":["low","high"]}'
+        mock_device.status[code] = "low"
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    assert hass.states.get("sensor.fu_zhi_thermostat_external_temperature") is None
+    assert hass.states.get("sensor.fu_zhi_thermostat_humidity") is None
+    assert "Error adding entity sensor.fu_zhi_thermostat" not in caplog.text
+
+
+@pytest.mark.parametrize("mock_device_code", ["wk_sk7zm4kmk7fdegzu"])
+@pytest.mark.parametrize(
+    ("unit", "unit_setting"),
+    [("°F", "c"), ("", "f")],
+)
+async def test_thermostat_external_temperature_unit(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    unit: str,
+    unit_setting: str,
+) -> None:
+    """Prefer the reported unit, then the device setting, over the Celsius fallback."""
+    hass.config.units = METRIC_SYSTEM
+    spec = mock_device.status_range["outtemp"]
+    values = json_util.json_loads_object(spec.values)
+    values["unit"] = unit
+    spec.values = json.json_dumps(values)
+    mock_device.status.update(outtemp=680, temp_unit_convert=unit_setting)
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+
+    state = hass.states.get("sensor.fu_zhi_thermostat_external_temperature")
+    assert state is not None
+    assert state.state == "20.0"
