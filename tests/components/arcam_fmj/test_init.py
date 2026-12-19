@@ -13,15 +13,10 @@ from homeassistant.components.arcam_fmj.const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from homeassistant.components.homeassistant import (
-    DOMAIN as HA_DOMAIN,
-    HomeAssistantService,
-)
-from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .conftest import MOCK_CONFIG_ENTRY, MOCK_ENTITY_ID, MOCK_HOST, MOCK_PORT, MOCK_UUID
+from .conftest import MOCK_CONFIG_ENTRY, MOCK_HOST, MOCK_PORT, MOCK_UUID
 
 
 @pytest.mark.usefixtures("player_setup")
@@ -113,16 +108,17 @@ async def test_amxduet_stored_on_connect(
     client: Mock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that the AMX data the device gives on connect is stored."""
-    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
-    await _reconnect(hass, client, freezer)
+    """Test that the AMX data the device answers with is stored."""
+    client.receive_packet(AmxDuetResponse(dict(MOCK_AMXDUET)))
+    await hass.async_block_till_done()
 
     assert mock_config_entry.data == {**MOCK_CONFIG_ENTRY, CONF_AMXDUET: MOCK_AMXDUET}
     _assert_devices(device_registry, mock_config_entry, "AVR30", "1.0")
 
     # A changed answer from the device replaces the stored data.
-    client.amxduet = AmxDuetResponse({**MOCK_AMXDUET, "Device-Revision": "2.0"})
     await _reconnect(hass, client, freezer)
+    client.receive_packet(AmxDuetResponse({**MOCK_AMXDUET, "Device-Revision": "2.0"}))
+    await hass.async_block_till_done()
 
     assert mock_config_entry.data[CONF_AMXDUET] == {
         **MOCK_AMXDUET,
@@ -132,16 +128,16 @@ async def test_amxduet_stored_on_connect(
 
 
 @pytest.mark.usefixtures("player_setup")
-async def test_device_info_updated_on_connect(
+async def test_device_info_updated_from_answer(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     mock_config_entry: MockConfigEntry,
     client: Mock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test that a device registered after a connect keeps the reported model."""
-    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
-    await _reconnect(hass, client, freezer)
+    """Test that a device registered after the answer keeps the reported model."""
+    client.receive_packet(AmxDuetResponse(dict(MOCK_AMXDUET)))
+    await hass.async_block_till_done()
 
     # Entities added later register their device from the coordinator's device_info.
     for coordinator in mock_config_entry.runtime_data.coordinators.values():
@@ -154,19 +150,16 @@ async def test_device_info_updated_on_connect(
 
 
 @pytest.mark.usefixtures("player_setup")
-async def test_amxduet_not_stored_on_refresh(
+async def test_amxduet_not_stored_after_disconnect(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     client: Mock,
 ) -> None:
-    """Test that a refresh while connected does not store the AMX data."""
-    client.amxduet = AmxDuetResponse(dict(MOCK_AMXDUET))
-    await hass.services.async_call(
-        HA_DOMAIN,
-        HomeAssistantService.UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: MOCK_ENTITY_ID},
-        blocking=True,
-    )
+    """Test that packets are no longer handled once the client disconnects."""
+    client.notify_connection(ConnectionFailed())
+    await hass.async_block_till_done()
+
+    client.receive_packet(AmxDuetResponse(dict(MOCK_AMXDUET)))
     await hass.async_block_till_done()
 
     assert CONF_AMXDUET not in mock_config_entry.data

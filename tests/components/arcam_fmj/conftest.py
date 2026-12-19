@@ -42,6 +42,7 @@ def client_fixture() -> Generator[Mock]:
 
     queue = Queue[BaseException | None]()
     state_listeners: dict[int, set[Callable[[CommandCodes], None]]] = defaultdict(set)
+    packet_listeners: set[Callable[[Any], None]] = set()
 
     async def _start():
         client.connected = True
@@ -61,6 +62,19 @@ def client_fixture() -> Generator[Mock]:
 
         return _listen
 
+    @contextmanager
+    def _listen(listener):
+        packet_listeners.add(listener)
+        try:
+            yield client
+        finally:
+            packet_listeners.remove(listener)
+
+    @callback
+    def _receive_packet(packet: Any) -> None:
+        for listener in list(packet_listeners):
+            listener(packet)
+
     @callback
     def _notify_data_updated(zn=1):
         for listener in list(state_listeners[zn]):
@@ -72,6 +86,8 @@ def client_fixture() -> Generator[Mock]:
 
     client.start.side_effect = _start
     client.process.side_effect = _process
+    client.listen.side_effect = _listen
+    client.receive_packet = _receive_packet
     client.state_listen = _state_listen
     client.notify_data_updated = _notify_data_updated
     client.notify_connection = _notify_connection

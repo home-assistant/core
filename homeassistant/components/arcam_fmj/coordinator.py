@@ -48,6 +48,32 @@ def _model_from_amxduet(
     return amxduet.device_model or DEFAULT_MODEL, amxduet.device_revision
 
 
+@callback
+def async_store_amxduet(
+    hass: HomeAssistant, entry: ArcamFmjConfigEntry, amxduet: AmxDuetResponse
+) -> None:
+    """Store the device's AMX data so the next setup can use it as a fallback."""
+    values = dict(amxduet.values)
+    if values == entry.data.get(CONF_AMXDUET):
+        return
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_AMXDUET: values}
+    )
+
+    model, sw_version = _model_from_amxduet(amxduet)
+    device_registry = dr.async_get(hass)
+    for coordinator in entry.runtime_data.coordinators.values():
+        # Entities still to be added register their device from device_info.
+        coordinator.device_info.model = model
+        coordinator.device_info.sw_version = sw_version
+        if device := device_registry.async_get_device_by_identifier(
+            coordinator.device_identifier, entry.entry_id
+        ):
+            device_registry.async_update_device(
+                device.id, model=model, sw_version=sw_version
+            )
+
+
 class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
     """Coordinator for a single Arcam FMJ zone."""
 
@@ -104,38 +130,6 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
         finally:
             self.update_in_progress = False
 
-    async def _async_connected(self) -> None:
-        """Refresh after connecting, and store the AMX data the device gave."""
-        await self.async_refresh()
-        if self.last_update_success:
-            self._async_store_amxduet()
-
-    @callback
-    def _async_store_amxduet(self) -> None:
-        """Store the device's AMX data so the next setup can use it as a fallback."""
-        if (amxduet := self.client.amxduet) is None:
-            return
-        values = dict(amxduet.values)
-        if values == self.config_entry.data.get(CONF_AMXDUET):
-            return
-        self.hass.config_entries.async_update_entry(
-            self.config_entry,
-            data={**self.config_entry.data, CONF_AMXDUET: values},
-        )
-
-        model, sw_version = _model_from_amxduet(amxduet)
-        device_registry = dr.async_get(self.hass)
-        for coordinator in self.config_entry.runtime_data.coordinators.values():
-            # Entities still to be added register their device from device_info.
-            coordinator.device_info.model = model
-            coordinator.device_info.sw_version = sw_version
-            if device := device_registry.async_get_device_by_identifier(
-                coordinator.device_identifier, self.config_entry.entry_id
-            ):
-                device_registry.async_update_device(
-                    device.id, model=model, sw_version=sw_version
-                )
-
     @callback
     def _async_notify_state(self, cc: CommandCodes) -> None:
         """State callback to detect changes to state."""
@@ -148,7 +142,7 @@ class ArcamFmjCoordinator(DataUpdateCoordinator[None]):
     async def async_monitor_client(self) -> AsyncGenerator[None]:
         """Monitor a client and state for changes while connected."""
         async with self.state:
-            self.hass.async_create_task(self._async_connected())
+            self.hass.async_create_task(self.async_refresh())
             try:
                 with self.state.listen(self._async_notify_state):
                     yield
