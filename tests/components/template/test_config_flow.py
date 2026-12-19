@@ -21,6 +21,7 @@ from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
 from homeassistant.components.update import UpdateEntityFeature
+from homeassistant.components.weather import WeatherEntityFeature
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -496,9 +497,17 @@ NUMBER_OPTIONS = {
             "sunny",
             {"one": "sunny", "two": "cloudy"},
             {},
-            {"temperature": "{{ 20 }}", "humidity": "{{ 50 }}"},
-            {"temperature": "{{ 20 }}", "humidity": "{{ 50 }}"},
-            {},
+            {
+                "temperature": "{{ 20 }}",
+                "humidity": "{{ 50 }}",
+                "forecast_options": {"forecast_daily": "{{ [] }}"},
+            },
+            {
+                "temperature": "{{ 20 }}",
+                "humidity": "{{ 50 }}",
+                "forecast_daily": "{{ [] }}",
+            },
+            {"supported_features": WeatherEntityFeature.FORECAST_DAILY},
         ),
     ],
 )
@@ -1667,6 +1676,97 @@ async def test_options_update_sections(hass: HomeAssistant) -> None:
     state = hass.states.get("update.my_template")
     assert state.attributes["title"] == "Software"
     assert state.attributes["release_url"] is None
+    assert state.attributes["supported_features"] == 0
+
+
+async def test_options_weather_sections(hass: HomeAssistant) -> None:
+    """Test the weather forecast options are grouped in a section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "weather",
+            "condition": "{{ 'sunny' }}",
+            "humidity": "{{ 50 }}",
+            "temperature": "{{ 20 }}",
+            "forecast_daily": "{{ [] }}",
+            "forecast_hourly": "{{ [] }}",
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("weather.my_template")
+    assert state.attributes["supported_features"] == (
+        WeatherEntityFeature.FORECAST_DAILY | WeatherEntityFeature.FORECAST_HOURLY
+    )
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    forecast_section = result["data_schema"].schema["forecast_options"]
+    assert forecast_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(forecast_section.schema.schema, "forecast_daily")
+        == "{{ [] }}"
+    )
+    assert (
+        get_schema_suggested_value(forecast_section.schema.schema, "forecast_hourly")
+        == "{{ [] }}"
+    )
+
+    # The hourly forecast is cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "condition": "{{ 'sunny' }}",
+            "humidity": "{{ 50 }}",
+            "temperature": "{{ 20 }}",
+            "forecast_options": {"forecast_daily": "{{ [] }}"},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "weather",
+        "condition": "{{ 'sunny' }}",
+        "humidity": "{{ 50 }}",
+        "temperature": "{{ 20 }}",
+        "forecast_daily": "{{ [] }}",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("weather.my_template")
+    assert state.attributes["supported_features"] == (
+        WeatherEntityFeature.FORECAST_DAILY
+    )
+
+    # Clearing the section removes all forecast options
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "condition": "{{ 'sunny' }}",
+            "humidity": "{{ 50 }}",
+            "temperature": "{{ 20 }}",
+            "forecast_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "weather",
+        "condition": "{{ 'sunny' }}",
+        "humidity": "{{ 50 }}",
+        "temperature": "{{ 20 }}",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("weather.my_template")
     assert state.attributes["supported_features"] == 0
 
 
