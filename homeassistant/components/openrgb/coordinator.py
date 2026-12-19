@@ -255,9 +255,12 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             grouped[group_key].append((raw_location, device))
 
         for group_key, items in grouped.items():
-            if persist_changes:
-                slots = self._location_slots.setdefault(group_key, {})
-            elif not (slots := self._location_slots.get(group_key)):
+            slots = self._location_slots.get(group_key)
+            if slots is None:
+                if not persist_changes:
+                    continue
+                slots = self._location_slots[group_key] = {}
+            if not slots and not persist_changes:
                 continue
             matched_items: set[int] = set()
             active_slots: set[int] = set()
