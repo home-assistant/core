@@ -1,7 +1,10 @@
 """Tests for the OAuth 2.0 helpers."""
 
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from multidict import CIMultiDict
 import pytest
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -12,6 +15,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestReauthError,
 )
 from homeassistant.helpers import oauth2
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 ACCESS_TOKEN = "mock-access-token"
 TOKEN_URL = "https://example.com/token"
@@ -122,6 +126,67 @@ async def test_token_request_headers(
     assert result == {"access_token": "at"}
     assert len(aioclient_mock.mock_calls) == 1
     assert CIMultiDict(aioclient_mock.mock_calls[0][3]) == CIMultiDict(expected_headers)
+
+
+async def _post_with_shared_session(hass: HomeAssistant, url: str) -> None:
+    """Send a control request with the ordinary session."""
+    session = async_get_clientsession(hass)
+    async with session.post(url, data={"grant_type": "refresh_token"}) as response:
+        response.raise_for_status()
+
+
+async def _post_with_token_helper(hass: HomeAssistant, url: str) -> None:
+    """Send a request through the OAuth token helper."""
+    await oauth2.async_token_request(
+        hass, url, {"grant_type": "refresh_token"}, domain="test"
+    )
+
+
+@pytest.mark.parametrize(
+    ("send_request", "expected_headers", "expected_cookie"),
+    [
+        pytest.param(
+            _post_with_shared_session,
+            ["session=existing", "session=from-token-endpoint"],
+            "from-token-endpoint",
+            id="ordinary-session",
+        ),
+        pytest.param(
+            _post_with_token_helper, [None, None], "existing", id="oauth-token-helper"
+        ),
+    ],
+)
+@pytest.mark.usefixtures(
+    "socket_enabled", "disable_mock_zeroconf_resolver", "mock_async_zeroconf"
+)
+async def test_token_request_cookie_isolation(
+    hass: HomeAssistant,
+    aiohttp_server: Callable[[], TestServer],
+    send_request: Callable[[HomeAssistant, str], Awaitable[None]],
+    expected_headers: list[str | None],
+    expected_cookie: str,
+) -> None:
+    """Compare OAuth token requests with ordinary requests to the same endpoint."""
+    received_cookies: list[str | None] = []
+
+    async def token_endpoint(request: web.Request) -> web.Response:
+        received_cookies.append(request.headers.get("Cookie"))
+        response = web.json_response({"access_token": ACCESS_TOKEN})
+        response.set_cookie("session", "from-token-endpoint")
+        return response
+
+    app = web.Application()
+    app.router.add_post("/token", token_endpoint)
+    server = await aiohttp_server(app)
+    token_url = server.make_url("/token").with_host("localhost")
+    jar = async_get_clientsession(hass).cookie_jar
+    jar.update_cookies({"session": "existing"}, token_url)
+
+    for _ in range(2):
+        await send_request(hass, str(token_url))
+
+    assert received_cookies == expected_headers
+    assert jar.filter_cookies(token_url)["session"].value == expected_cookie
 
 
 async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:

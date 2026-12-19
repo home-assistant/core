@@ -135,7 +135,8 @@ async def async_token_request(
     With return_error_body, a 4xx response that names an OAuth error code is
     returned instead of raised, as a device flow poll (RFC 8628) needs it.
     """
-    session = async_get_clientsession(hass)
+    # Ambient cookies can trigger browser CSRF checks on token requests.
+    session = async_get_clientsession(hass, cookies=False)
     request_headers = CIMultiDict(headers or {})
     if hdrs.ACCEPT not in request_headers:
         request_headers[hdrs.ACCEPT] = "application/json"
