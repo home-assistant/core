@@ -877,7 +877,7 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
     }
     # A rate-limited string response is an update failure rather than a
     # successful empty update.
-    mock_growatt_v1_api.max_energy.side_effect = lambda _device_sn: (
+    mock_growatt_v1_api.max_energy.return_value = (
         "Too frequent, please try again later"
     )
 
@@ -885,6 +885,29 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     mock_growatt_v1_api.max_energy.assert_called_once_with("MOD123456")
+
+
+async def test_classic_api_max_device_is_skipped(
+    hass: HomeAssistant,
+    mock_growatt_classic_api: MagicMock,
+    mock_config_entry_classic: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a Classic MAX device is skipped without a coordinator."""
+    mock_growatt_classic_api.device_list.return_value = [
+        {"deviceSn": "MOD123456", "deviceType": "max"}
+    ]
+
+    await setup_integration(hass, mock_config_entry_classic)
+
+    assert mock_config_entry_classic.state is ConfigEntryState.LOADED
+    assert mock_config_entry_classic.runtime_data.devices == {}
+    assert (
+        entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, "MOD123456-tlx_energy_today"
+        )
+        is None
+    )
 
 
 async def test_migrate_version_bump(
