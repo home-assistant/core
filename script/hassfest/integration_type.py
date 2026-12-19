@@ -36,7 +36,6 @@ MISSING_INTEGRATION_TYPE = {
     "homekit",
     "ifttt",
     "influxdb",
-    "ios",
     "jewish_calendar",
     "local_calendar",
     "local_file",

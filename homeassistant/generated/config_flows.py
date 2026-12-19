@@ -414,7 +414,6 @@ FLOWS = {
         "intellifire",
         "intesis_modbus",
         "iometer",
-        "ios",
         "iotawatt",
         "iotty",
         "iperf3",
