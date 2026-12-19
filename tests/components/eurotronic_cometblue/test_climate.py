@@ -14,21 +14,20 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_PRESET_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     PRESET_AWAY,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
     PRESET_NONE,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.eurotronic_cometblue.climate import MAX_TEMP, MIN_TEMP
 from homeassistant.components.eurotronic_cometblue.coordinator import SCAN_INTERVAL
-from homeassistant.const import ATTR_TEMPERATURE, Platform, TargetKey
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -77,7 +76,7 @@ async def test_climate_hvac_and_preset_states(
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == expected_hvac_mode
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 async def test_set_temperature(
@@ -88,8 +87,8 @@ async def test_set_temperature(
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.5
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -99,8 +98,8 @@ async def test_set_temperature(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 21.0
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 20.5
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21.0
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 20.5
 
 
 async def test_climate_preset_away_active(
@@ -122,7 +121,7 @@ async def test_climate_preset_away_active(
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_PRESET_MODE] == PRESET_AWAY
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_AWAY
 
     with pytest.raises(
         ServiceValidationError,
@@ -164,8 +163,11 @@ async def test_set_preset_mode(
         blocking=True,
     )
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
-    assert state.attributes[ATTR_PRESET_MODE] == preset_mode
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == preset_mode
     assert state.state == expected_state
 
 
@@ -225,8 +227,11 @@ async def test_set_hvac_mode(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
     assert state.state == hvac_mode
 
 
@@ -247,7 +252,7 @@ async def test_turn_on_turn_off(
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
@@ -257,7 +262,10 @@ async def test_turn_on_turn_off(
     )
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == expected_temperature
+    assert (
+        state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == expected_temperature
+    )
 
 
 @pytest.mark.parametrize(
@@ -301,7 +309,7 @@ async def test_update_data_error_handling(
     await setup_with_selected_platforms(hass, mock_config_entry, [Platform.CLIMATE])
 
     assert (state := hass.states.get(ENTITY_ID))
-    assert state.attributes[ATTR_TEMPERATURE] == 20.0
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     # Fail with TimeoutError (expected) and raise UpdateFailed after 3 retries
     with patch.object(
@@ -316,7 +324,7 @@ async def test_update_data_error_handling(
         assert mock_get_temperature.call_count == 3
         assert mock_config_entry.runtime_data.last_update_success is False
         assert (state := hass.states.get(ENTITY_ID))
-        assert state.attributes[ATTR_TEMPERATURE] == 20.0
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     # Fail with OSError (unexpected) and raise UpdateFailed directly
     with patch.object(
@@ -331,7 +339,7 @@ async def test_update_data_error_handling(
         assert mock_get_temperature.call_count == 1
         assert mock_config_entry.runtime_data.last_update_success is False
         assert (state := hass.states.get(ENTITY_ID))
-        assert state.attributes[ATTR_TEMPERATURE] == 20.0
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20.0
 
     # Fail once with TimeoutError and then succeed, verify that data is updated
     updated_temperatures = dict(mock_config_entry.runtime_data.data.temperatures)
@@ -349,4 +357,4 @@ async def test_update_data_error_handling(
         assert mock_get_temperature.call_count == 2
         assert mock_config_entry.runtime_data.last_update_success is True
         assert (state := hass.states.get(ENTITY_ID))
-        assert state.attributes[ATTR_TEMPERATURE] == 27.0
+        assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27.0

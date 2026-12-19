@@ -15,6 +15,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.e3dc.const import DOMAIN, SCAN_INTERVAL
+from homeassistant.components.e3dc.coordinator import INVERTER_SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -23,6 +24,7 @@ from . import MOCK_SERIAL, int32_words, seed
 
 PV_POWER = "sensor.e3_dc_s10_x_pv_power"
 GRID_POWER_L1 = "sensor.e3_dc_s10_x_grid_power_l1"
+WALLBOX_POWER = "sensor.e3_dc_s10_x_wallbox_power"
 BATTERY_LIMIT_SENSORS = [
     "sensor.e3_dc_s10_x_maximum_charge_power",
     "sensor.e3_dc_s10_x_maximum_discharge_power",
@@ -125,7 +127,7 @@ async def test_sensor_follows_poll(
         pytest.param(
             {40088: 0},  # No wallbox available
             [
-                "sensor.e3_dc_s10_x_wallbox_power",
+                WALLBOX_POWER,
                 "sensor.e3_dc_s10_x_wallbox_solar_power",
             ],
             id="no_wallbox",
@@ -264,6 +266,7 @@ def _part_devices(
             {
                 "power_meter_2": ("Power meter 2", "via"),
                 "inverter_1": ("Inverter 1", "child"),
+                "wallbox_1": ("Wallbox 1", "via"),
             },
             id="one_of_each",
         ),
@@ -271,12 +274,15 @@ def _part_devices(
             {
                 40113: 4,  # Power meter slot 2 measures external consumption
                 41052: 2302,  # Inverter slot 1 voltage L1, in 0.1 V
+                40090: 0b1,  # Wallbox 2 available
             },
             {
                 "power_meter_2": ("Power meter 2", "via"),
                 "power_meter_3": ("Power meter 3", "via"),
                 "inverter_1": ("Inverter 1", "child"),
                 "inverter_2": ("Inverter 2", "via"),
+                "wallbox_1": ("Wallbox 1", "via"),
+                "wallbox_3": ("Wallbox 3", "via"),
             },
             id="several",
         ),
@@ -291,7 +297,7 @@ async def test_part_devices(
     holding: dict[int, int | list[int]],
     devices: dict[str, tuple[str, str]],
 ) -> None:
-    """Test the power meters and inverters get a device named after their slot."""
+    """Test the power meters, inverters and wallboxes get a device named after their slot."""
     seed(mock_unit, holding)
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -303,7 +309,7 @@ async def test_part_devices(
 
 
 @pytest.mark.parametrize(
-    ("setup_holding", "holding", "entity_id"),
+    ("setup_holding", "holding", "delay", "entity_id"),
     [
         pytest.param(
             {},
@@ -311,6 +317,7 @@ async def test_part_devices(
                 40113: 2,  # Power meter slot 2 measures external production
                 40150: int32_words(300),  # Power meter slot 2 power L1, 32 bit
             },
+            timedelta(seconds=SCAN_INTERVAL),
             "sensor.power_meter_3_power",
             id="power_meter",
         ),
@@ -320,14 +327,23 @@ async def test_part_devices(
                 41052: 2302,  # Inverter slot 1 voltage L1, in 0.1 V
                 41040: int32_words(1200),  # Inverter slot 1 active power L1, in W
             },
+            INVERTER_SCAN_INTERVAL,
             "sensor.inverter_2_active_power_l1",
             id="inverter",
         ),
         pytest.param(
             {40105: 0},  # Power meter slot 0 not installed
             {40105: 1},  # Power meter slot 0 at the grid connection point
+            timedelta(seconds=SCAN_INTERVAL),
             GRID_POWER_L1,
             id="grid_meter",
+        ),
+        pytest.param(
+            {40088: 0},  # No wallbox available
+            {40088: 0b1},  # Wallbox 0 available
+            timedelta(seconds=SCAN_INTERVAL),
+            WALLBOX_POWER,
+            id="wallbox",
         ),
     ],
 )
@@ -340,6 +356,7 @@ async def test_added_when_reported(
     mock_config_entry: MockConfigEntry,
     setup_holding: dict[int, int | list[int]],
     holding: dict[int, int | list[int]],
+    delay: timedelta,
     entity_id: str,
 ) -> None:
     """Test hardware the power station reports after setup gets its sensors."""
@@ -350,7 +367,7 @@ async def test_added_when_reported(
     assert entity_registry.async_get(entity_id) is None
 
     seed(mock_unit, holding)
-    freezer.tick(timedelta(seconds=SCAN_INTERVAL))
+    freezer.tick(delay)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -377,6 +394,12 @@ async def test_added_when_reported(
             {40105: 0},  # Power meter slot 0 not installed
             GRID_POWER_L1,
             id="grid_meter",
+        ),
+        pytest.param(
+            {},
+            {40088: 0},  # No wallbox available
+            WALLBOX_POWER,
+            id="wallbox",
         ),
     ],
 )

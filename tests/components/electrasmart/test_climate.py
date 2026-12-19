@@ -3,21 +3,20 @@
 from collections.abc import Callable
 from unittest.mock import AsyncMock, Mock, patch
 
-from electrasmart.api import ElectraApiError
+from electrasmart.api import ElectraApiError, WriteResult
 from electrasmart.device import OperationMode
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_HIGH,
     SWING_BOTH,
     SWING_HORIZONTAL,
     SWING_OFF,
     SWING_VERTICAL,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -28,7 +27,7 @@ from homeassistant.components.electrasmart.const import (
     PRESET_SHABAT,
     SCAN_INTERVAL_SEC,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -217,7 +216,9 @@ async def test_command_failure_raises(hass: HomeAssistant, mock_api: Mock) -> No
 @pytest.mark.usefixtures("setup_integration")
 async def test_rejected_command_raises(hass: HomeAssistant, mock_api: Mock) -> None:
     """A command the API refuses surfaces as a Home Assistant error."""
-    mock_api.set_state = AsyncMock(return_value={"status": 1, "data": {"res": 0}})
+    mock_api.set_state = AsyncMock(
+        return_value=WriteResult.from_response({"status": 1, "data": {"res": 0}})
+    )
 
     with pytest.raises(
         HomeAssistantError, match="Failed to update climate.living_room"
@@ -238,8 +239,8 @@ async def test_state_comes_from_the_telemetry_fetched_during_setup(
     state = hass.states.get(ENTITY_ID)
 
     assert state.state == HVACMode.OFF
-    assert state.attributes[ATTR_TEMPERATURE] == 22
-    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 24
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 24
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -414,7 +415,10 @@ async def test_swing_mode_reflects_the_device(
 
     await async_advance_to_next_poll(hass, freezer)
 
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_SWING_MODE] == expected
+    assert (
+        hass.states.get(ENTITY_ID).attributes[ClimateEntityStateAttribute.SWING_MODE]
+        == expected
+    )
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -464,7 +468,12 @@ async def test_update_failure_keeps_the_old_state(
 
     assert "Failed to get Living Room (a8032ab12345) state" in caplog.text
     assert "Failed to retrieve telemetry" in caplog.text
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 22
+    )
 
 
 @pytest.mark.usefixtures("setup_integration")
@@ -502,7 +511,7 @@ async def test_a_failed_command_is_not_published_by_a_failed_poll(
     await async_advance_to_next_poll(hass, freezer)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_TEMPERATURE] == 22
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 22
     assert state.state != STATE_UNAVAILABLE
 
 
@@ -552,7 +561,12 @@ async def test_a_skipped_poll_publishes_nothing(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     mock_api.get_last_telemtry.assert_not_awaited()
-    assert hass.states.get(ENTITY_ID).attributes[ATTR_TEMPERATURE] == 22
+    assert (
+        hass.states.get(ENTITY_ID).attributes[
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE
+        ]
+        == 22
+    )
 
 
 @pytest.mark.usefixtures("setup_integration")

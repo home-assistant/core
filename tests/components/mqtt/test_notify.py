@@ -36,7 +36,7 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 from homeassistant.components import notify
 from homeassistant.components.mqtt.const import DOMAIN
 from homeassistant.components.notify import NotifyService, NotifyServiceArgument
-from homeassistant.const import ATTR_FRIENDLY_NAME, STATE_UNKNOWN, TargetKey
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 
 DEFAULT_CONFIG = {
@@ -68,7 +68,7 @@ async def test_sending_mqtt_commands(
 
     state = hass.states.get("notify.test_notify")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "test"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "test"
 
     await hass.services.async_call(
         notify.DOMAIN,
@@ -110,7 +110,7 @@ async def test_command_template(
 
     state = hass.states.get("notify.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "test"
+    assert state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "test"
 
     await hass.services.async_call(
         notify.DOMAIN,

@@ -1,8 +1,10 @@
 """MediaPlayer platform for Music Assistant integration."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Mapping
 from contextlib import suppress
+from datetime import timedelta
 import os
 from typing import TYPE_CHECKING, Any, override
 
@@ -17,6 +19,7 @@ from music_assistant_models.enums import (
     PlayerType,
     QueueOption,
     RepeatMode as MassRepeatMode,
+    SleepTimerMode,
 )
 from music_assistant_models.errors import MediaNotFoundError, MusicAssistantError
 from music_assistant_models.event import MassEvent
@@ -300,14 +303,20 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         # active source and source list (translate to HA source names)
         source_mappings: dict[str, str] = {}
         active_source_name: str | None = None
+        name_counts = Counter(x.name for x in player.source_list if not x.passive)
         for source in player.source_list:
+            name = source.name
+            if name_counts[name] > 1 and (owner_id := source.owner_player_id):
+                # another speaker's source can share its name with one of this player's
+                owner = self.mass.players.get(owner_id)
+                name = f"{name} ({owner.name if owner else owner_id})"
             if source.id == player.active_source:
-                active_source_name = source.name
+                active_source_name = name
             if source.passive:
                 # ignore passive sources because HA does not differentiate between
                 # active and passive sources
                 continue
-            source_mappings[source.name] = source.id
+            source_mappings[name] = source.id
         self._attr_source_list = list(source_mappings.keys())
         self._source_list_mapping = source_mappings
         self._attr_source = active_source_name
@@ -653,6 +662,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         url: str | None = None,
         message: str | None = None,
         tts_entity_id: str | None = None,
+        language: str | None = None,
+        options: dict[str, Any] | None = None,
         use_pre_announce: bool | None = None,
         pre_announce_url: str | None = None,
         announce_volume: int | None = None,
@@ -672,7 +683,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 )
             sourced_media = await media_source.async_resolve_media(
                 self.hass,
-                tts.generate_media_source_id(self.hass, message, engine=tts_entity_id),
+                tts.generate_media_source_id(
+                    self.hass,
+                    message,
+                    engine=tts_entity_id,
+                    language=language,
+                    options=options,
+                ),
                 self.entity_id,
             )
             url = async_process_play_media_url(self.hass, sourced_media.url)
@@ -782,6 +799,51 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 ),
             )
 
+    @catch_musicassistant_error
+    async def _async_handle_set_sleep_timer(
+        self,
+        mode: SleepTimerMode,
+        duration: timedelta | None = None,
+        username: str | None = None,
+    ) -> None:
+        """Set the sleep timer of the player."""
+        if mode is SleepTimerMode.DURATION and duration is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_required",
+            )
+        if mode is not SleepTimerMode.DURATION and duration is not None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="sleep_timer_duration_not_allowed",
+            )
+        with catch_user_not_found(username):
+            await self.mass.players.set_sleep_timer(
+                self.player_id,
+                int(duration.total_seconds()) if duration is not None else None,
+                mode,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
+    @catch_musicassistant_error
+    async def _async_handle_clear_sleep_timer(
+        self, username: str | None = None
+    ) -> None:
+        """Clear the sleep timer of the player."""
+        with catch_user_not_found(username):
+            await self.mass.players.clear_sleep_timer(
+                self.player_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
     @override
     async def async_browse_media(
         self,
@@ -794,6 +856,8 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             self.mass,
             media_content_id,
             media_content_type,
+            self.player_id,
+            user_from_context(self._context),
         )
 
     @override
@@ -848,7 +912,9 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
             current_media.album_artist if current_media is not None else None
         )
         self._attr_media_duration = (
-            current_media.duration if current_media is not None else None
+            int(current_media.duration)
+            if current_media is not None and current_media.duration is not None
+            else None
         )
 
         # the server pushes a fresh position anchor on jumps (e.g. seeking)

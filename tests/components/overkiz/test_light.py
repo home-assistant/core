@@ -12,8 +12,8 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.light import (
-    ATTR_RGB_COLOR,
     DOMAIN as LIGHT_DOMAIN,
+    LightEntityStateAttribute,
     LightService,
     LightServiceArgument,
 )
@@ -232,7 +232,7 @@ async def test_light_rgb_state_update(
     )
 
     state = hass.states.get(RGB_LIGHT.entity_id)
-    assert state.attributes[ATTR_RGB_COLOR] == (10, 20, 30)
+    assert state.attributes[LightEntityStateAttribute.RGB_COLOR] == (10, 20, 30)
 
 
 async def test_light_unavailability(

@@ -23,12 +23,11 @@ from homeassistant.components.update import (
     UpdateService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_SUPPORTED_FEATURES,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     EntityCategory,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import HomeAssistant
@@ -79,7 +78,10 @@ async def test_firmware_update_entity(
     state = hass.states.get(update_entry.entity_id)
     assert state is not None
     assert state.state == STATE_ON
-    assert state.attributes[ATTR_DEVICE_CLASS] == UpdateDeviceClass.FIRMWARE
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == UpdateDeviceClass.FIRMWARE
+    )
     assert update_entry.entity_category is EntityCategory.CONFIG
     assert update_entry.translation_key is None
     assert state.attributes[UpdateEntityStateAttribute.TITLE] == "Venus OS"
@@ -87,7 +89,7 @@ async def test_firmware_update_entity(
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v3.80~36"
     assert state.attributes[UpdateEntityStateAttribute.IN_PROGRESS] is False
     assert state.attributes[UpdateEntityStateAttribute.UPDATE_PERCENTAGE] is None
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == (
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
 

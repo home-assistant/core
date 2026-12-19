@@ -20,13 +20,13 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_REPEAT,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     STATE_PLAYING,
     BrowseMedia,
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaType,
@@ -483,7 +483,7 @@ async def test_media_player_repeat_state(
     )
     state = hass.states.get("media_player.test_my_media_player")
     assert state is not None
-    assert state.attributes[ATTR_MEDIA_REPEAT] == repeat
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_REPEAT] == repeat
 
 
 async def test_media_player_repeat_all_not_supported(

@@ -146,15 +146,17 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             fresh,
             self.manual_token,
         )
-        if not fresh:
-            if not self.manual_token:
+        if not self.manual_token:
+            # The entry may have used manual token entry before
+            self._async_delete_token_repair_issue()
+            if not fresh:
                 self.config_entry.async_create_background_task(
                     self.hass,
                     self._async_try_refresh_token(),
                     f"{self.name} token refresh",
                 )
-                return
-
+            return
+        if not fresh:
             # User configured manual token entry, warn for upcoming expiry by issuing a repair
             _LOGGER.debug(
                 "Create repair issue for %s token expiry in %s days",
@@ -162,13 +164,11 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.token_lifetime,
             )
             # Force issue rering each day until resolved by user
-            ir.async_delete_issue(
-                self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}"
-            )
+            self._async_delete_token_repair_issue()
             ir.async_create_issue(
                 self.hass,
                 domain=DOMAIN,
-                issue_id=f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}",
+                issue_id=f"{TOKEN_REPAIR_ID}_{self.config_entry.entry_id}",
                 is_fixable=False,
                 is_persistent=True,
                 severity=ir.IssueSeverity.WARNING,
@@ -181,9 +181,16 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 config_entry_id=self.config_entry.entry_id,
             )
             return
-        if not self.manual_token:
-            return
         # remove any repair that warned user to refresh manual token
+        self._async_delete_token_repair_issue()
+
+    @callback
+    def _async_delete_token_repair_issue(self) -> None:
+        """Delete the token expiry repair issue."""
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.config_entry.entry_id}"
+        )
+        # Issues were previously keyed by the envoy serial number
         ir.async_delete_issue(
             self.hass, DOMAIN, f"{TOKEN_REPAIR_ID}_{self.envoy_serial_number}"
         )
@@ -405,7 +412,8 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch all device and sensor data from api."""
         envoy = self.envoy
-        for tries in range(2):
+        tries = 0
+        while True:
             try:
                 if not self._setup_complete:
                     _LOGGER.debug(
@@ -437,6 +445,7 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self.config_entry.state,
                     )
                     self._setup_complete = False
+                    tries += 1
                     continue
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN,
@@ -485,8 +494,6 @@ class EnphaseUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # break link between previous raw data and library raw data to prevent
             # library action functions modifying raw data and changes not being recognized
             return deepcopy(envoy_data.raw)
-
-        raise RuntimeError("Unreachable code in _async_update_data")  # pragma: no cover
 
     @callback
     def async_cancel_token_refresh(self) -> None:

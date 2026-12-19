@@ -7,10 +7,6 @@ from syrupy.assertion import SnapshotAssertion
 import whirlpool
 
 from homeassistant.components.climate import (
-    ATTR_CURRENT_HUMIDITY,
-    ATTR_CURRENT_TEMPERATURE,
-    ATTR_FAN_MODE,
-    ATTR_SWING_MODE,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
     FAN_HIGH,
@@ -20,11 +16,12 @@ from homeassistant.components.climate import (
     FAN_OFF,
     SWING_HORIZONTAL,
     SWING_OFF,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, STATE_UNAVAILABLE, Platform, TargetKey
+from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -102,43 +99,43 @@ async def test_dynamic_attributes(
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Auto
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == HVACMode.AUTO
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == HVACMode.AUTO
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Low
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_LOW
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_LOW
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Medium
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_MEDIUM
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_MEDIUM
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.High
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_HIGH
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_HIGH
 
     mock_instance.get_fanspeed.return_value = whirlpool.aircon.FanSpeed.Off
     state = await update_ac_state(hass, entity_id, mock_instance)
-    assert state.attributes[ATTR_FAN_MODE] == FAN_OFF
+    assert state.attributes[ClimateEntityStateAttribute.FAN_MODE] == FAN_OFF
 
     mock_instance.get_current_temp.return_value = 15
     mock_instance.get_temp.return_value = 20
     mock_instance.get_current_humidity.return_value = 80
     mock_instance.get_h_louver_swing.return_value = True
     attributes = (await update_ac_state(hass, entity_id, mock_instance)).attributes
-    assert attributes[ATTR_CURRENT_TEMPERATURE] == 15
-    assert attributes[ATTR_TEMPERATURE] == 20
-    assert attributes[ATTR_CURRENT_HUMIDITY] == 80
-    assert attributes[ATTR_SWING_MODE] == SWING_HORIZONTAL
+    assert attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 15
+    assert attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 20
+    assert attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 80
+    assert attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_HORIZONTAL
 
     mock_instance.get_current_temp.return_value = 16
     mock_instance.get_temp.return_value = 21
     mock_instance.get_current_humidity.return_value = 70
     mock_instance.get_h_louver_swing.return_value = False
     attributes = (await update_ac_state(hass, entity_id, mock_instance)).attributes
-    assert attributes[ATTR_CURRENT_TEMPERATURE] == 16
-    assert attributes[ATTR_TEMPERATURE] == 21
-    assert attributes[ATTR_CURRENT_HUMIDITY] == 70
-    assert attributes[ATTR_SWING_MODE] == SWING_OFF
+    assert attributes[ClimateEntityStateAttribute.CURRENT_TEMPERATURE] == 16
+    assert attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 21
+    assert attributes[ClimateEntityStateAttribute.CURRENT_HUMIDITY] == 70
+    assert attributes[ClimateEntityStateAttribute.SWING_MODE] == SWING_OFF
 
 
 @pytest.mark.parametrize(

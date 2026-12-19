@@ -8,8 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.nintendo_parental_controls.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from . import setup_integration
 
@@ -47,8 +46,8 @@ async def test_setup_with_missing_firmware_and_serial(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
 
-    device = device_registry.async_get_device(
-        identifiers={(DOMAIN, "testdevid")}
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "testdevid"), mock_config_entry.entry_id
     )
     assert device is not None
     assert device.sw_version is None

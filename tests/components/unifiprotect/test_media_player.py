@@ -13,19 +13,17 @@ from uiprotect.data.devices import Hotplug
 from uiprotect.exceptions import BadRequest, NotAuthorized, StreamError
 
 from homeassistant.components.media_player import (
-    ATTR_MEDIA_CONTENT_TYPE,
-    ATTR_MEDIA_VOLUME_LEVEL,
     BrowseMedia,
     MediaClass,
     MediaPlayerEntityFeature,
+    MediaPlayerEntityStateAttribute,
 )
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_SUPPORTED_FEATURES,
     STATE_IDLE,
     STATE_PLAYING,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
     TargetKey,
 )
@@ -219,10 +217,15 @@ async def test_media_player_setup(
     state = hass.states.get(ENTITY_ID)
     assert state
     assert state.state == STATE_IDLE
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] == features
-    assert state.attributes[ATTR_MEDIA_CONTENT_TYPE] == "music"
-    assert state.attributes.get(ATTR_MEDIA_VOLUME_LEVEL) == volume
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.SUPPORTED_FEATURES] == features
+    assert (
+        state.attributes[MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE] == "music"
+    )
+    assert (
+        state.attributes.get(MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL)
+        == volume
+    )
 
 
 @pytest.mark.parametrize(
@@ -306,7 +309,7 @@ async def test_media_player_hybrid_volume_state(
     await _set_private_volume(hass, ufp, doorbell, 30)
 
     state = hass.states.get(ENTITY_ID)
-    assert state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.3
+    assert state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.3
     assert state.state == STATE_IDLE
 
 

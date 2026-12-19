@@ -15,14 +15,10 @@ from syrupy.filters import props
 
 from homeassistant.components.bluesound.const import ATTR_MASTER, DOMAIN
 from homeassistant.components.media_player import (
-    ATTR_GROUP_MEMBERS,
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_DURATION,
-    ATTR_MEDIA_POSITION,
-    ATTR_MEDIA_VOLUME_LEVEL,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
     BrowseMedia,
     MediaClass,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     MediaPlayerState,
@@ -30,10 +26,10 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
     EVENT_STATE_CHANGED,
     EVENT_STATE_REPORTED,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     TargetKey,
 )
 from homeassistant.core import Event, EventStateReportedData, HomeAssistant, callback
@@ -216,7 +212,9 @@ async def test_status_updated(
     """Test the media player status updated."""
     pre_state = hass.states.get("media_player.player_name1111")
     assert pre_state.state == "playing"
-    assert pre_state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.1
+    assert (
+        pre_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.1
+    )
 
     status = player_mocks.player_data.status_long_polling_mock.get()
     status = dataclasses.replace(status, state="pause", volume=50, etag="changed")
@@ -229,7 +227,9 @@ async def test_status_updated(
     post_state = hass.states.get("media_player.player_name1111")
 
     assert post_state.state == MediaPlayerState.PAUSED
-    assert post_state.attributes[ATTR_MEDIA_VOLUME_LEVEL] == 0.5
+    assert (
+        post_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL] == 0.5
+    )
 
 
 async def test_unavailable_when_offline(
@@ -420,7 +420,7 @@ async def test_attr_group_members(
 ) -> None:
     """Test the media player grouping for leader."""
     attr_group_members = hass.states.get("media_player.player_name1111").attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
     assert attr_group_members is None
 
@@ -435,7 +435,7 @@ async def test_attr_group_members(
     await hass.async_block_till_done()
 
     attr_group_members = hass.states.get("media_player.player_name1111").attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
 
     assert attr_group_members == [
@@ -499,7 +499,7 @@ async def test_attr_group_members_after_entity_id_change(
     await hass.async_block_till_done()
 
     attr_group_members = hass.states.get(leader_entity_id).attributes.get(
-        ATTR_GROUP_MEMBERS
+        MediaPlayerEntityStateAttribute.GROUP_MEMBERS
     )
     assert attr_group_members == [leader_entity_id, follower_entity_id]
     # The renamed player's state is written once under the new entity_id; a
@@ -769,7 +769,7 @@ async def test_media_image_relative_url(
 
     state = hass.states.get("media_player.player_name1111")
     client = await hass_client()
-    response = await client.get(state.attributes[ATTR_ENTITY_PICTURE])
+    response = await client.get(state.attributes[EntityStateAttribute.ENTITY_PICTURE])
 
     assert await response.read() == b"image"
 
@@ -790,8 +790,8 @@ async def test_media_position_and_duration_unknown(
     await hass.async_block_till_done()
 
     attributes = hass.states.get("media_player.player_name1111").attributes
-    assert ATTR_MEDIA_POSITION not in attributes
-    assert ATTR_MEDIA_DURATION not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_POSITION not in attributes
+    assert MediaPlayerEntityStateAttribute.MEDIA_DURATION not in attributes
 
 
 @pytest.mark.parametrize(
@@ -822,7 +822,9 @@ async def test_source(
     await hass.async_block_till_done()
 
     assert (
-        hass.states.get("media_player.player_name1111").attributes[ATTR_INPUT_SOURCE]
+        hass.states.get("media_player.player_name1111").attributes[
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE
+        ]
         == source
     )
 

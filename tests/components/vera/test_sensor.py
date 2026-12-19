@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pyvera as pv
 
 from homeassistant.components.sensor import async_rounded_state
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, LIGHT_LUX, PERCENTAGE
+from homeassistant.const import LIGHT_LUX, PERCENTAGE, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -49,7 +49,8 @@ async def run_sensor_test(
         assert async_rounded_state(hass, entity_id, state) == state_value
         if assert_unit_of_measurement:
             assert (
-                state.attributes[ATTR_UNIT_OF_MEASUREMENT] == assert_unit_of_measurement
+                state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+                == assert_unit_of_measurement
             )
 
 
@@ -246,12 +247,12 @@ async def test_switch_power_and_energy_sensors_created(
     power_state = hass.states.get(power_entity_id)
     assert power_state is not None
     assert power_state.state == "12"
-    assert power_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "W"
+    assert power_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
 
     energy_state = hass.states.get(energy_entity_id)
     assert energy_state is not None
     assert energy_state.state == "3"
-    assert energy_state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "kWh"
+    assert energy_state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kWh"
 
 
 async def test_switch_without_metering_does_not_create_power_energy_sensors(
