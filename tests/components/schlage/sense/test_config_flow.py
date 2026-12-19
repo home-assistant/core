@@ -1,5 +1,6 @@
 """Test Sense pairing."""
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -77,7 +78,8 @@ async def test_pair_failure(
     async def fail(
         connect: AsyncMock, save: AsyncMock, record: dict | None, code: str
     ) -> None:
-        await save({"stage": "pairing"})
+        if reason != "already_paired":
+            await save({"stage": "pairing"})
         raise error
 
     mock_commission.side_effect = fail
@@ -91,7 +93,17 @@ async def test_pair_failure(
     if isinstance(error, Declined):
         assert retry["step_id"] == "pair"
     else:
-        assert retry["reason"] == "uncertain"
+        assert retry["step_id"] == "reset"
+
+
+async def test_out_of_range(hass: HomeAssistant) -> None:
+    """A lock outside Bluetooth range can be retried."""
+    result = await _start_sense(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CODE: "123456"}
+    )
+    assert result["reason"] == "cannot_connect"
+    assert (await _start_sense(hass))["step_id"] == "pair"
 
 
 async def test_cancel_pairing(hass: HomeAssistant, mock_commission: AsyncMock) -> None:
@@ -125,7 +137,7 @@ async def test_interrupted(
         "data": {"stage": stage},
     }
     result = await _start_sense(hass)
-    assert result["reason"] == "uncertain"
+    assert result["step_id"] == "reset"
     mock_commission.assert_not_called()
 
 
@@ -149,34 +161,79 @@ async def test_resume(
     assert mock_commission.await_args.args[2:] == ({"stage": stage}, None)
 
 
-@pytest.mark.parametrize("error", [None, WriteError()])
-async def test_storage_failure(
-    hass: HomeAssistant, mock_commission: AsyncMock, error: WriteError | None
-) -> None:
+async def test_storage_failure(hass: HomeAssistant, mock_commission: AsyncMock) -> None:
     """Test failed pairing storage."""
     flow = hass.config_entries.flow
     result = await _start_sense(hass)
-    with patch("homeassistant.helpers.storage.Store.async_save", side_effect=error):
+    with patch(
+        "homeassistant.helpers.storage.Store.async_save", side_effect=WriteError()
+    ):
         result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
     assert result["reason"] == "storage_failed"
 
 
 async def test_reconfigure(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_commission: AsyncMock,
+    mock_lock: AsyncMock,
 ) -> None:
-    """Test that Sense entries skip account reconfiguration."""
+    """Re-pair a reset lock without replacing its config entry."""
     mock_config_entry.add_to_hass(hass)
     result = await mock_config_entry.start_reconfigure_flow(hass)
-    assert result["reason"] == "reconfigure_not_supported"
+    assert result["step_id"] == "reset"
+    flow = hass.config_entries.flow
+    result = await flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "pair"
+    result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_commission.await_args.args[2:] == (None, "123456")
+    assert hass.config_entries.async_entries(DOMAIN) == [mock_config_entry]
 
 
-async def test_declined_resume(
-    hass: HomeAssistant, hass_storage: dict[str, Any], mock_commission: AsyncMock
+@pytest.mark.parametrize("error", [Declined(7), ConnectionError()])
+async def test_failed_resume(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    mock_commission: AsyncMock,
+    error: Exception,
 ) -> None:
-    """A declined reconnect preserves the pairing."""
+    """A failed reconnect or rejected replacement preserves the old pairing."""
     key = f"{DOMAIN}.aabbccddeeff.owner"
     hass_storage[key] = {"version": 1, "data": {"stage": "ready"}}
-    mock_commission.side_effect = Declined(7)
+    mock_commission.side_effect = error
     result = await _start_sense(hass)
+    assert result["step_id"] == "reset"
+    assert hass_storage[key]["data"] == {"stage": "ready"}
+
+    async def decline(
+        connect: AsyncMock, save: AsyncMock, record: dict | None, code: str
+    ) -> None:
+        assert record is None
+        await save({"stage": "pairing"})
+        raise Declined(7)
+
+    mock_commission.side_effect = decline
+    flow = hass.config_entries.flow
+    result = await flow.async_configure(result["flow_id"], {})
+    result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
     assert result["reason"] == "declined"
     assert hass_storage[key]["data"] == {"stage": "ready"}
+
+
+async def test_double_submit(
+    hass: HomeAssistant, mock_commission: AsyncMock, mock_lock: AsyncMock
+) -> None:
+    """Only one submission can pair the lock."""
+    flow = hass.config_entries.flow
+    result = await _start_sense(hass)
+
+    async def submit() -> config_entries.ConfigFlowResult:
+        return await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
+
+    first, second = await asyncio.gather(submit(), submit(), return_exceptions=True)
+    assert isinstance(first, dict)
+    assert first["type"] is FlowResultType.CREATE_ENTRY
+    assert isinstance(second, UnknownFlow)
+    mock_commission.assert_awaited_once()

@@ -1,16 +1,18 @@
 """Test Sense lock actions."""
 
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from schlage_ble.lock import State
+from schlage_ble.session import Declined
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
 from homeassistant.components.schlage.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     SERVICE_LOCK,
@@ -74,22 +76,51 @@ async def test_unknown(
     assert hass.states.get(ENTITY).state == STATE_UNKNOWN
 
 
-@pytest.mark.parametrize("stage", ["claiming", "ready"])
-async def test_unavailable(
+@pytest.mark.parametrize("stage", ["claiming", "ready", None])
+async def test_invalid_pairing(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     hass_storage: dict[str, Any],
-    stage: str,
+    stage: str | None,
 ) -> None:
-    """Test setup without a usable pairing or connection."""
-    hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
-        "version": 1,
-        "data": {"stage": stage},
-    }
+    """Invalid pairings cannot be repaired by retrying setup."""
+    if stage:
+        hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
+            "version": 1,
+            "data": {"stage": stage},
+        }
     mock_config_entry.add_to_hass(hass)
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert hass.states.get(ENTITY) is None
+
+
+@pytest.mark.parametrize(
+    ("error", "state"),
+    [
+        (Declined(7), ConfigEntryState.SETUP_ERROR),
+        (TimeoutError(), ConfigEntryState.SETUP_RETRY),
+    ],
+)
+async def test_authentication_failure(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_lock: AsyncMock,
+    hass_storage: dict[str, Any],
+    error: Exception,
+    state: ConfigEntryState,
+) -> None:
+    """Only connection failures should retry."""
+    hass_storage[f"{DOMAIN}.aabbccddeeff.owner"] = {
+        "version": 1,
+        "data": {"stage": "ready"},
+    }
+    mock_config_entry.add_to_hass(hass)
+    with patch("homeassistant.components.schlage.coordinator.Session") as session:
+        session.return_value.authenticate = AsyncMock(side_effect=error)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    assert mock_config_entry.state is state
 
 
 @pytest.mark.usefixtures("setup_lock")

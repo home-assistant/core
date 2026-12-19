@@ -11,12 +11,18 @@ from pyschlage.exceptions import NotAuthorizedError
 from schlage_ble.recovery import commission
 from schlage_ble.session import Declined
 
-from homeassistant.config_entries import SOURCE_BLUETOOTH, ConfigFlow, ConfigFlowResult
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_ADDRESS, CONF_CODE, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.util.file import WriteError
 
 from .const import DOMAIN, LOGGER
-from .coordinator import CONNECTION_ERRORS, connect, owner_store
+from .coordinator import CONNECTION_ERRORS, connect, owner_store, sense_lock
 
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
@@ -29,6 +35,7 @@ STEP_REAUTH_DATA_SCHEMA = probatio.Schema(
 )
 
 
+_CLOUD_DISCOVERY = "schlage_cloud"
 _ADDRESS = probatio.Schema({probatio.Required(CONF_ADDRESS): str})
 _CODE = probatio.Schema({probatio.Required(probatio.Secret(CONF_CODE)): str})
 
@@ -39,6 +46,8 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     _address: str
+    _reset = False
+    _paired = False
 
     async def async_step_sense(
         self, user_input: dict[str, Any] | None = None
@@ -61,9 +70,18 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Pair or resume a saved pairing."""
+        async with sense_lock(self.hass, self._address):
+            # Creating the entry can yield before HA removes the flow.
+            if self._paired:
+                raise UnknownFlow
+            self.hass.config_entries.flow.async_get(self.flow_id)
+            return await self._async_pair(user_input)
+
+    async def _async_pair(self, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         address = self._address
         store = owner_store(self.hass, address)
-        record = await store.async_load()
+        previous = await store.async_load()
+        record = None if self._reset else previous
         code = None
         if record is None:
             if user_input is None or not re.fullmatch(
@@ -77,47 +95,88 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
                     else {},
                 )
             code = user_input[CONF_CODE]
-        elif record.get("stage") not in ("paired", "ready"):
-            return self.async_abort(reason="uncertain")
+        elif not isinstance(record, dict) or record.get("stage") not in (
+            "paired",
+            "ready",
+        ):
+            return await self.async_step_reset()
+
+        async def restore() -> None:
+            if previous is None:
+                await store.async_remove()
+            else:
+                await store.async_save(previous)
 
         async def save(data: dict[str, Any]) -> None:
-            # Cancellation must not discard credentials returned by the lock.
-            if data["stage"] in ("pairing", "claiming"):
-                self.hass.config_entries.flow.async_get(self.flow_id)
+            nonlocal previous
             await store.async_save(data)
-            if await owner_store(self.hass, address).async_load() != data:
-                raise WriteError
+            if data["stage"] in ("pairing", "claiming"):
+                # The lock has not received the request yet.
+                try:
+                    self.hass.config_entries.flow.async_get(self.flow_id)
+                except UnknownFlow:
+                    await restore()
+                    raise
+            else:
+                previous = data
 
         try:
             await commission(partial(connect, self.hass, address), save, record, code)
         except Declined as err:
-            if record is None and await store.async_load() == {"stage": "pairing"}:
-                await store.async_remove()
-            if err.code == 145 and record is None:
+            if record is not None:
+                return await self.async_step_reset()
+            if await store.async_load() == {"stage": "pairing"}:
+                await restore()
+            if err.code == 145:
                 return self.async_abort(reason="already_paired")
             return self.async_abort(reason="declined")
         except WriteError:
             return self.async_abort(reason="storage_failed")
         except CONNECTION_ERRORS:
+            if record is not None:
+                return await self.async_step_reset()
             return self.async_abort(reason="cannot_connect")
+        self._paired = True
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_reload_and_abort(self._get_reconfigure_entry())
         return self.async_create_entry(
             title=f"Schlage Sense {address[-5:].replace(':', '')}",
             data={CONF_ADDRESS: address},
         )
+
+    async def async_step_reset(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm that the lock has been factory reset."""
+        if user_input is None:
+            return self.async_show_form(
+                step_id="reset", data_schema=probatio.Schema({})
+            )
+        self._reset = True
+        return await self.async_step_pair()
+
+    @override
+    async def async_step_bluetooth(
+        self, discovery_info: BluetoothServiceInfoBleak
+    ) -> ConfigFlowResult:
+        """Discover the Schlage Home account independently of Sense locks."""
+        if any(CONF_USERNAME in entry.data for entry in self._async_current_entries()):
+            return self.async_abort(reason="already_configured")
+        await self.async_set_unique_id(_CLOUD_DISCOVERY)
+        self._abort_if_unique_id_configured()
+        return await self.async_step_cloud()
 
     @override
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Choose a Schlage connection."""
-        if self.source == SOURCE_BLUETOOTH:
-            return await self.async_step_cloud(user_input)
         return self.async_show_menu(step_id="user", menu_options=["cloud", "sense"])
 
     async def async_step_cloud(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle the initial step."""
+        """Sign in to Schlage Home."""
         if user_input is None:
             return self._show_user_form({})
         username = user_input[CONF_USERNAME].lower()
@@ -130,6 +189,10 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
 
         await self.async_set_unique_id(user_id)
         self._abort_if_unique_id_configured()
+        for flow in self._async_in_progress(
+            match_context={"unique_id": _CLOUD_DISCOVERY}
+        ):
+            self.hass.config_entries.flow.async_abort(flow["flow_id"])
         return self.async_create_entry(
             title=username,
             data={
@@ -186,11 +249,13 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Handle reconfiguration of the account credentials."""
+        """Reconfigure the lock or account."""
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if CONF_ADDRESS in reconfigure_entry.data:
-            return self.async_abort(reason="reconfigure_not_supported")
+            self._address = reconfigure_entry.data[CONF_ADDRESS]
+            await self.async_set_unique_id(self._address)
+            return await self.async_step_reset()
         username = reconfigure_entry.data[CONF_USERNAME]
         if user_input is not None:
             username = user_input[CONF_USERNAME].lower()

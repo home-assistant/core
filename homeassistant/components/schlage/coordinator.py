@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, override
+from weakref import WeakValueDictionary
 
 from bleak import BleakClient
 from bleak_retry_connector import BleakError, establish_connection
@@ -14,17 +15,22 @@ from pyschlage.exceptions import Error as SchlageError, NotAuthorizedError
 from pyschlage.log import LockLog
 from schlage_ble.lock import Lock as SenseClient, State
 from schlage_ble.recovery import owner
-from schlage_ble.session import Session
+from schlage_ble.session import Declined, Session
 from schlage_ble.transport import Link, ProtocolError
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    HomeAssistantError,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN, LOGGER, UPDATE_INTERVAL
 
@@ -138,6 +144,16 @@ class SchlageDataUpdateCoordinator(DataUpdateCoordinator[dict[str, LockData]]):
 CONNECTION_ERRORS = (BleakError, OSError, ProtocolError, ValueError, KeyError)
 
 
+_GATES = HassKey[WeakValueDictionary[str, asyncio.Lock]]("schlage_sense_locks")
+
+
+def sense_lock(hass: HomeAssistant, address: str) -> asyncio.Lock:
+    """Serialize pairing and commands for one Bluetooth address."""
+    return hass.data.setdefault(_GATES, WeakValueDictionary()).setdefault(
+        address, asyncio.Lock()
+    )
+
+
 @asynccontextmanager
 async def connect(hass: HomeAssistant, address: str) -> AsyncIterator[Link]:
     """Connect through the current Bluetooth adapter."""
@@ -164,6 +180,12 @@ type SchlageCombinedConfigEntry = ConfigEntry[
 ]
 
 
+def _invalid_pairing() -> ConfigEntryError:
+    return ConfigEntryError(
+        translation_domain=DOMAIN, translation_key="invalid_pairing"
+    )
+
+
 class SenseCoordinator(DataUpdateCoordinator[State]):
     """Serialize Sense commands and polls."""
 
@@ -179,18 +201,25 @@ class SenseCoordinator(DataUpdateCoordinator[State]):
             update_interval=timedelta(minutes=2),
         )
         self.address: str = entry.data[CONF_ADDRESS]
-        self._gate = asyncio.Lock()
+        self._gate = sense_lock(hass, self.address)
         self._store = owner_store(hass, self.address)
 
     @asynccontextmanager
     async def _lock(self) -> AsyncIterator[SenseClient]:
         async with self._gate:
             record = await self._store.async_load()
-            if not record or record.get("stage") != "ready":
-                raise ConnectionError
+            if not isinstance(record, dict) or record.get("stage") != "ready":
+                raise _invalid_pairing()
+            try:
+                credentials = owner(record)
+            except (KeyError, TypeError, ValueError, ProtocolError) as err:
+                raise _invalid_pairing() from err
             async with connect(self.hass, self.address) as link:
                 session = Session(link)
-                await session.authenticate(owner(record))
+                try:
+                    await session.authenticate(credentials)
+                except Declined as err:
+                    raise _invalid_pairing() from err
                 yield SenseClient(session)
 
     @override

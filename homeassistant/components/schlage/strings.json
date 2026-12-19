@@ -9,9 +9,7 @@
       "already_paired": "The lock reports an existing pairing. Check the current controller before proceeding.",
       "cannot_connect": "Could not complete the Bluetooth connection. Check the lock and the nearest Bluetooth adapter.",
       "declined": "The lock declined the request.",
-      "reconfigure_not_supported": "Schlage Sense has no account settings to change.",
       "storage_failed": "Home Assistant could not save the Sense pairing. Check available storage before continuing.",
-      "uncertain": "Pairing was interrupted. Home Assistant cannot verify ownership and will not retry automatically.",
       "wrong_account": "The user credentials provided do not match this Schlage account."
     },
     "error": {
@@ -59,6 +57,10 @@
           "password": "[%key:component::schlage::common::data_description_password%]",
           "username": "[%key:component::schlage::common::data_description_username%]"
         }
+      },
+      "reset": {
+        "description": "Only continue if you have already factory reset this lock. Pairing again replaces the saved credentials. If the lock is just out of range, cancel and retry when it is reachable.",
+        "title": "Pair Schlage Sense again?"
       },
       "sense": {
         "data": {
@@ -114,6 +116,9 @@
   "exceptions": {
     "command_failed": {
       "message": "Could not confirm the bolt position. Check the door."
+    },
+    "invalid_pairing": {
+      "message": "The saved Schlage Sense pairing is missing or invalid. Restore it from a backup or reconfigure the entry after a factory reset."
     },
     "read_failed": {
       "message": "Could not read the bolt position."
