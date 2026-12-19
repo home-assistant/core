@@ -1,0 +1,62 @@
+# serializer version: 1
+# name: test_disabled_default
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'no_lock',
+        'child_lock',
+        'commercial_lock',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', 'aa:bb:cc:dd:ee:ff')]>,
+    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
+    'domain': 'select',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'select.mill_heatergen3panel_lock_mode',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Lock mode',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Lock mode',
+    'platform': 'mill',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'lock_mode',
+    'unique_id': 'aa:bb:cc:dd:ee:ff_lock_mode',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_disabled_default.1
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Mill HeaterGen3Panel Lock mode',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'no_lock',
+        'child_lock',
+        'commercial_lock',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.mill_heatergen3panel_lock_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'no_lock',
+  })
+# ---
