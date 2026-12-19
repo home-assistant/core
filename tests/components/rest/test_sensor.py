@@ -1521,3 +1521,29 @@ async def test_availability_blocks_value_template(
     await hass.async_block_till_done()
 
     assert error in caplog.text
+
+
+async def test_setup_fails_with_zero_scan_interval(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test legacy platform setup fails when scan_interval is 0 (see #196881).
+
+    The sensor component itself still sets up; the invalid platform config
+    is rejected and logged, and no entity is created.
+    """
+    assert await async_setup_component(
+        hass,
+        SENSOR_DOMAIN,
+        {
+            SENSOR_DOMAIN: {
+                "platform": DOMAIN,
+                "resource": "http://localhost",
+                "scan_interval": 0,
+                "name": "mockrest",
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all(SENSOR_DOMAIN)) == 0
+    assert "value must be higher than 0:00:00" in caplog.text
+    assert "'scan_interval'" in caplog.text

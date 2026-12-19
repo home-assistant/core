@@ -14,9 +14,11 @@ from homeassistant.const import (
     CONF_FORCE_UPDATE,
     CONF_RESOURCE,
     CONF_RESOURCE_TEMPLATE,
+    CONF_SCAN_INTERVAL,
     CONF_VALUE_TEMPLATE,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_component import DEFAULT_SCAN_INTERVAL
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.trigger_template_entity import (
     ManualTriggerSensorEntity,
@@ -32,13 +34,21 @@ from .entity import (
     async_get_config_rest_data_and_coordinator,
     async_get_trigger_entity_config,
 )
-from .schema import RESOURCE_SCHEMA, SENSOR_SCHEMA
+from .schema import RESOURCE_SCHEMA, SCAN_INTERVAL_SCHEMA, SENSOR_SCHEMA
 from .util import parse_json_attributes
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORM_SCHEMA = probatio.All(
-    SENSOR_PLATFORM_SCHEMA.extend({**RESOURCE_SCHEMA, **SENSOR_SCHEMA}),
+    SENSOR_PLATFORM_SCHEMA.extend(
+        {
+            **RESOURCE_SCHEMA,
+            **SENSOR_SCHEMA,
+            probatio.Optional(
+                CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL
+            ): SCAN_INTERVAL_SCHEMA,
+        }
+    ),
     probatio.AtLeastOne(CONF_RESOURCE, CONF_RESOURCE_TEMPLATE),
 )
 
