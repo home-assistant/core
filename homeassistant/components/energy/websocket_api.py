@@ -22,12 +22,11 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
-    ENERGY_SOURCE_SCHEMA,
-    FIXED_COSTS_SCHEMA,
     EnergyManager,
     EnergyPreferencesUpdate,
     async_get_manager,
 )
+from .resources import ENERGY_SOURCE_SCHEMA, FIXED_COSTS_SCHEMA
 from .types import EnergyPlatform, GetSolarForecastType, SolarForecastType
 from .validate import async_validate
 
