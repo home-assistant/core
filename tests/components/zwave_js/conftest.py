@@ -212,6 +212,14 @@ def climate_heatit_z_trm3_no_value_state_fixture() -> dict[str, Any]:
     return load_json_object_fixture("climate_heatit_z_trm3_no_value_state.json", DOMAIN)
 
 
+@pytest.fixture(name="climate_thermostat_namron_16a_touch_state")
+def climate_thermostat_namron_16a_touch_state_fixture() -> dict[str, Any]:
+    """Load the climate Namron 16A Touch thermostat node state fixture data."""
+    return load_json_object_fixture(
+        "climate_thermostat_namron_16a_touch_state.json", DOMAIN
+    )
+
+
 @pytest.fixture(name="ring_keypad_state")
 def ring_keypad_state_fixture() -> dict[str, Any]:
     """Load the Ring keypad state fixture data."""
@@ -977,6 +985,16 @@ def climate_heatit_z_trm2fx_fixture(client, climate_heatit_z_trm2fx_state) -> No
     return node
 
 
+@pytest.fixture(name="climate_thermostat_namron_16a_touch")
+def climate_thermostat_namron_16a_touch_fixture(
+    client: MagicMock, climate_thermostat_namron_16a_touch_state: dict[str, Any]
+) -> Node:
+    """Mock a climate Namron 16A Touch node."""
+    node = Node(client, climate_thermostat_namron_16a_touch_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="nortek_thermostat")
 def nortek_thermostat_fixture(client, nortek_thermostat_state) -> Node:
     """Mock a nortek thermostat node."""
@@ -1568,6 +1586,117 @@ def aeotec_smart_switch_7_fixture(
 ) -> Node:
     """Load node for Aeotec Smart Switch 7."""
     node = Node(client, aeotec_smart_switch_7_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="aeotec_smart_switch_7_notification_sensors")
+def aeotec_smart_switch_7_notification_sensors_fixture(
+    client: MagicMock, aeotec_smart_switch_7_state: NodeDataType
+) -> Node:
+    """Load Aeotec Smart Switch 7 node with added Notification CC values.
+
+    The added values only get a sensor: a value with one state is an enum
+    sensor, an unknown notification type and an unknown notification variable
+    without states are plain sensors and a value with only the idle state also
+    gets the idle button.
+    """
+    node_state = copy.deepcopy(aeotec_smart_switch_7_state)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "Mains status",
+                "propertyName": "Power Management",
+                "propertyKeyName": "Mains status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Mains status",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"2": "AC mains disconnected"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 2,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "UNKNOWN_0x99",
+                "propertyName": "UNKNOWN_0x99",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Unknown notification (0x99)",
+                    "ccSpecific": {"notificationType": 153},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 5,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "unknown",
+                "propertyName": "Power Management",
+                "propertyKeyName": "unknown",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power Management: Unknown value",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 99,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Weather Alarm",
+                "propertyKey": "Moisture alarm status",
+                "propertyName": "Weather Alarm",
+                "propertyKeyName": "Moisture alarm status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Moisture alarm status",
+                    "ccSpecific": {"notificationType": 16},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"0": "idle"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 0,
+            },
+        ]
+    )
+    node = Node(client, node_state)
+    node.values[f"{node.node_id}-113-0-alarmType"].update({"value": 22})
+    node.values[f"{node.node_id}-113-0-alarmLevel"].update({"value": 1})
     client.driver.controller.nodes[node.node_id] = node
     return node
 

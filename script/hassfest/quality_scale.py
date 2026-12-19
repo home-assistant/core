@@ -139,7 +139,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "agent_dvr",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -694,7 +693,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pilight",
     "ping",
     "pioneer",
-    "pjlink",
     "plaato",
     "plant",
     "plex",
@@ -900,7 +898,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "traccar",
     "traccar_server",
     "tradfri",
-    "trafikverket_train",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -1015,7 +1012,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airnow",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -1817,7 +1813,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "traccar",
     "traccar_server",
     "tradfri",
-    "trafikverket_train",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -1866,7 +1861,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "waqi",
     "watttime",
     "waze_travel_time",
-    "weatherflow",
     "weatherflow_cloud",
     "weatherkit",
     "webmin",
@@ -2071,6 +2065,12 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
     """Validate quality scale file for integration."""
     if not integration.core:
         return
+
+    if integration.config_flow and integration.quality_scale == "legacy":
+        integration.add_error(
+            "quality_scale",
+            "Integrations with a config flow cannot have a legacy quality scale.",
+        )
 
     declared_quality_scale = QUALITY_SCALE_TIERS.get(integration.quality_scale)
 

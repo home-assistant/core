@@ -23,9 +23,11 @@ from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .conftest import (
+    CONTROLLER_STATUS,
     DISCOVERED_CONTROLLER,
     ROOM_STATUS,
     TEST_HOST,
+    TEST_NAME,
     TEST_UNIQUE_ID,
     TEST_URL,
     make_state,
@@ -57,13 +59,36 @@ async def test_form_success(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_URL
+    assert result["title"] == TEST_NAME
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
     mock_touchline_controller_class.assert_called_once_with(
         url=TEST_URL, client=get_async_client(hass, verify_ssl=False)
     )
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_title_without_hostname(
+    hass: HomeAssistant,
+    mock_touchline_controller: MagicMock,
+) -> None:
+    """Test the URL is the title when the controller reports no hostname."""
+    mock_touchline_controller.fetch_async.return_value = make_state(
+        ROOM_STATUS, controller=replace(CONTROLLER_STATUS, hostname=None)
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=TEST_DATA
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == TEST_URL
+    assert result["data"] == TEST_DATA
+    assert result["result"].unique_id == TEST_UNIQUE_ID
 
 
 @pytest.mark.parametrize(
@@ -103,7 +128,7 @@ async def test_form_errors(
         user_input=TEST_DATA,
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == TEST_URL
+    assert result["title"] == TEST_NAME
     assert result["data"] == TEST_DATA
     assert result["result"].unique_id == TEST_UNIQUE_ID
 
@@ -170,7 +195,7 @@ async def test_manual_entry_adds_scheme(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == expected_url
+    assert result["title"] == TEST_NAME
     assert result["data"] == {CONF_HOST: expected_url}
     assert result["result"].unique_id == TEST_UNIQUE_ID
     mock_touchline_controller_class.assert_called_once_with(
@@ -253,7 +278,7 @@ async def test_dhcp_discovery(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == DISCOVERED_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == {CONF_HOST: DISCOVERED_HOST}
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1
@@ -420,7 +445,7 @@ async def test_pick_controller(
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == DISCOVERED_HOST
+    assert result["title"] == TEST_NAME
     assert result["data"] == {CONF_HOST: DISCOVERED_HOST}
     assert result["result"].unique_id == TEST_UNIQUE_ID
     assert len(mock_setup_entry.mock_calls) == 1

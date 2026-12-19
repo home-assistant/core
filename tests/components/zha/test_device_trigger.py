@@ -182,10 +182,10 @@ async def test_no_triggers(
     ]
 
 
+@pytest.mark.usefixtures("zigpy_app_controller_with_group")
 async def test_get_triggers_group_device(
     hass: HomeAssistant,
     setup_zha: Callable[..., Coroutine[None]],
-    zigpy_app_controller_with_group: ControllerApplication,
 ) -> None:
     """Test that ZHA group devices expose no ZHA device triggers."""
     await setup_zha()
