@@ -167,7 +167,7 @@ async def make_device_data(
         if coordinator.data is not None:
             device_mode = coordinator.data.get("deviceMode")
             match device_mode:
-                case "pressMode":
+                case "pressMode" | "customizeMode":
                     devices_data.buttons.append((device, coordinator))
                 case "switchMode":
                     devices_data.switches.append((device, coordinator))
