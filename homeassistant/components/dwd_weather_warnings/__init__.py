@@ -1,5 +1,7 @@
 """The dwd_weather_warnings component."""
 
+from typing import TYPE_CHECKING
+
 from dwdwfsapi import DwdWeatherWarningsAPI
 
 from homeassistant.core import HomeAssistant
@@ -82,7 +84,8 @@ async def async_migrate_entry(
                         translation_placeholders={"entry_title": entry.title},
                     )
                 old_unique_id = entry.unique_id
-                assert old_unique_id
+                if TYPE_CHECKING:
+                    assert old_unique_id
 
                 if old_unique_id != unique_id:
                     _migrate_registry_ids(
