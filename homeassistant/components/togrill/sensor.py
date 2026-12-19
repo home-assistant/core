@@ -6,7 +6,12 @@ from datetime import datetime, timedelta
 from typing import Any, cast, override
 
 from togrill_bluetooth.estimator import Estimate, Phase
-from togrill_bluetooth.packets import Packet, PacketA0Notify, PacketA1Notify
+from togrill_bluetooth.packets import (
+    Packet,
+    PacketA0Notify,
+    PacketA1Notify,
+    PacketACNotify,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -31,7 +36,7 @@ PARALLEL_UPDATES = 0
 class ToGrillSensorEntityDescription(SensorEntityDescription):
     """Description of entity."""
 
-    packet_type: int
+    packet_types: tuple[int, ...]
     packet_extract: Callable[[Packet], StateType]
     entity_supported: Callable[[Mapping[str, Any]], bool] = lambda _: True
     probe_number: int | None = None
@@ -39,6 +44,11 @@ class ToGrillSensorEntityDescription(SensorEntityDescription):
 
 def _get_temperature_description(probe_number: int):
     def _get(packet: Packet) -> StateType:
+        if isinstance(packet, PacketACNotify):
+            for probe in packet.probes:
+                if probe.probe == probe_number:
+                    return probe.temperature
+            return None
         assert isinstance(packet, PacketA1Notify)
         if len(packet.temperatures) < probe_number:
             return None
@@ -56,7 +66,7 @@ def _get_temperature_description(probe_number: int):
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        packet_type=PacketA1Notify.type,
+        packet_types=(PacketA1Notify.type, PacketACNotify.type),
         packet_extract=_get,
         entity_supported=_supported,
         probe_number=probe_number,
@@ -92,7 +102,7 @@ ENTITY_DESCRIPTIONS = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-        packet_type=PacketA0Notify.type,
+        packet_types=(PacketA0Notify.type,),
         packet_extract=lambda packet: cast(PacketA0Notify, packet).battery,
     ),
     *[
@@ -106,7 +116,7 @@ ENTITY_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
-        packet_type=PacketA1Notify.type,
+        packet_types=(PacketA1Notify.type,),
         packet_extract=_get_ambient_temperature,
         entity_supported=_ambient_supported,
     ),
@@ -203,10 +213,11 @@ class ToGrillSensor(ToGrillEntity, SensorEntity):
     @override
     def native_value(self) -> StateType:
         """Get current value."""
-        if packet := self.coordinator.data.get(
-            (self.entity_description.packet_type, None)
-        ):
-            return self.entity_description.packet_extract(packet)
+        for packet_type in self.entity_description.packet_types:
+            if (packet := self.coordinator.data.get((packet_type, None))) and (
+                value := self.entity_description.packet_extract(packet)
+            ) is not None:
+                return value
         return None
 
 
