@@ -3,6 +3,7 @@
 from datetime import timedelta
 import http
 import time
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 from aiohttp import ClientConnectionError, ClientResponseError
@@ -20,6 +21,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.miele.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_entry_oauth2_flow, device_registry as dr
 from homeassistant.setup import async_setup_component
@@ -229,6 +231,74 @@ async def test_load_entry_with_action_error(
 
     assert entry.state is ConfigEntryState.LOADED
     assert mock_miele_client.get_actions.call_count == 5
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(
+            ClientResponseError(
+                Mock(), Mock(), status=http.HTTPStatus.INTERNAL_SERVER_ERROR
+            ),
+            id="client_response_error",
+        ),
+        pytest.param(TimeoutError, id="timeout_error"),
+    ],
+)
+async def test_poll_preserves_actions_on_action_error(
+    hass: HomeAssistant,
+    mock_miele_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    action_fixture: dict[str, Any],
+    freezer: FrozenDateTimeFactory,
+    side_effect: Exception | type[Exception],
+) -> None:
+    """Test transient actions errors keep cached actions for existing devices."""
+    power_switch = "switch.washing_machine_power"
+    start_button = "button.washing_machine_start"
+    new_power_switch = "switch.dishwasher_power"
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert (state := hass.states.get(power_switch)) is not None
+    assert state.state == STATE_OFF
+    assert (state := hass.states.get(start_button)) is not None
+    assert state.state == STATE_UNKNOWN
+
+    mock_miele_client.get_devices.return_value = await async_load_json_object_fixture(
+        hass, "5_devices.json", DOMAIN
+    )
+    mock_miele_client.get_actions.side_effect = side_effect
+    initial_calls = mock_miele_client.get_actions.call_count
+
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_miele_client.get_actions.call_count > initial_calls
+    assert (state := hass.states.get(power_switch)) is not None
+    assert state.state == STATE_OFF
+    assert (state := hass.states.get(start_button)) is not None
+    assert state.state == STATE_UNKNOWN
+    # Newly discovered devices without cached actions fall back to empty actions
+    assert (state := hass.states.get(new_power_switch)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    mock_miele_client.get_actions.side_effect = None
+    mock_miele_client.get_actions.return_value = {
+        **action_fixture,
+        "powerOn": False,
+        "powerOff": True,
+    }
+    freezer.tick(timedelta(seconds=130))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(power_switch)) is not None
+    assert state.state == STATE_ON
+    assert (state := hass.states.get(new_power_switch)) is not None
+    assert state.state == STATE_ON
 
 
 @pytest.mark.parametrize(
