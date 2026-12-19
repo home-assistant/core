@@ -63,6 +63,7 @@ class FroniusSolarNet:
         self.ohmpilot_coordinator: FroniusOhmpilotUpdateCoordinator | None = None
         self.power_flow_coordinator: FroniusPowerFlowUpdateCoordinator | None = None
         self.storage_coordinator: FroniusStorageUpdateCoordinator | None = None
+        self._unfound_coordinators: list[FroniusCoordinatorBase[Any]] = []
 
         self.modbus = FroniusModbus(hass, entry, self)
 
@@ -100,54 +101,64 @@ class FroniusSolarNet:
 
         await self._init_devices_inverter()
 
-        self.meter_coordinator = await self._init_optional_coordinator(
-            FroniusMeterUpdateCoordinator(
+        # kept until their devices are found - a device can be offline while
+        # setting up, e.g. a meter behind the grid disconnector after a power cut
+        self._unfound_coordinators = [
+            coordinator_class(
                 hass=self.hass,
                 solar_net=self,
                 logger=_LOGGER,
-                name=f"{DOMAIN}_meters_{self.host}",
+                name=f"{DOMAIN}_{name}_{self.host}",
                 config_entry=self.config_entry,
             )
-        )
-
-        self.ohmpilot_coordinator = await self._init_optional_coordinator(
-            FroniusOhmpilotUpdateCoordinator(
-                hass=self.hass,
-                solar_net=self,
-                logger=_LOGGER,
-                name=f"{DOMAIN}_ohmpilot_{self.host}",
-                config_entry=self.config_entry,
+            for coordinator_class, name in (
+                (FroniusMeterUpdateCoordinator, "meters"),
+                (FroniusOhmpilotUpdateCoordinator, "ohmpilot"),
+                (FroniusPowerFlowUpdateCoordinator, "power_flow"),
+                (FroniusStorageUpdateCoordinator, "storages"),
             )
-        )
-
-        self.power_flow_coordinator = await self._init_optional_coordinator(
-            FroniusPowerFlowUpdateCoordinator(
-                hass=self.hass,
-                solar_net=self,
-                logger=_LOGGER,
-                name=f"{DOMAIN}_power_flow_{self.host}",
-                config_entry=self.config_entry,
-            )
-        )
-
-        self.storage_coordinator = await self._init_optional_coordinator(
-            FroniusStorageUpdateCoordinator(
-                hass=self.hass,
-                solar_net=self,
-                logger=_LOGGER,
-                name=f"{DOMAIN}_storages_{self.host}",
-                config_entry=self.config_entry,
-            )
-        )
+        ]
+        await self._init_devices_optional()
 
         # Setup periodic re-scan
         self.config_entry.async_on_unload(
             async_track_time_interval(
                 self.hass,
-                self._init_devices_inverter,
+                self._rescan_devices,
                 timedelta(minutes=SOLAR_NET_RESCAN_TIMER),
             )
         )
+
+    async def _rescan_devices(self, _now: datetime | None = None) -> None:
+        """Look for devices that were not found so far."""
+        await self._init_devices_inverter()
+        await self._init_devices_optional()
+
+    async def _init_devices_optional(self) -> None:
+        """Set up the coordinators of optional devices found since the last scan."""
+        for coordinator in list(self._unfound_coordinators):
+            if not await self._init_optional_coordinator(coordinator):
+                continue
+            self._unfound_coordinators.remove(coordinator)
+            match coordinator:
+                case FroniusMeterUpdateCoordinator():
+                    self.meter_coordinator = coordinator
+                case FroniusOhmpilotUpdateCoordinator():
+                    self.ohmpilot_coordinator = coordinator
+                case FroniusPowerFlowUpdateCoordinator():
+                    self.power_flow_coordinator = coordinator
+                case FroniusStorageUpdateCoordinator():
+                    self.storage_coordinator = coordinator
+
+            # Only for re-scans. Initial setup adds entities
+            # through the platforms' async_setup_entry
+            if self.config_entry.state is ConfigEntryState.LOADED:
+                _LOGGER.debug("Found %s on re-scan", coordinator.name)
+                async_dispatcher_send(
+                    self.hass,
+                    discovery_signal(self.config_entry.entry_id),
+                    coordinator,
+                )
 
     async def _create_solar_net_device(self) -> DeviceInfo:
         """Create a device for the Fronius SolarNet system."""
@@ -275,18 +286,20 @@ class FroniusSolarNet:
             )
         return inverter_infos
 
-    @staticmethod
-    async def _init_optional_coordinator[_FroniusCoordinatorT: FroniusCoordinatorBase](
-        coordinator: _FroniusCoordinatorT,
-    ) -> _FroniusCoordinatorT | None:
-        """Initialize an update coordinator and return it if devices are found."""
-        try:
-            await coordinator.async_config_entry_first_refresh()
-        except ConfigEntryNotReady:
-            # ConfigEntryNotReady raised form FroniusError / KeyError in
-            # DataUpdateCoordinator if request not supported by the Fronius device
-            return None
+    async def _init_optional_coordinator(
+        self, coordinator: FroniusCoordinatorBase[Any]
+    ) -> bool:
+        """Refresh an update coordinator and return whether devices are found."""
+        if self.config_entry.state is ConfigEntryState.LOADED:
+            await coordinator.async_refresh()
+            if not coordinator.last_update_success:
+                return False
+        else:
+            try:
+                await coordinator.async_config_entry_first_refresh()
+            except ConfigEntryNotReady:
+                # ConfigEntryNotReady raised form FroniusError / KeyError in
+                # DataUpdateCoordinator if request not supported by the Fronius device
+                return False
         # if no device for the request is installed an empty dict is returned
-        if not coordinator.data:
-            return None
-        return coordinator
+        return bool(coordinator.data)
