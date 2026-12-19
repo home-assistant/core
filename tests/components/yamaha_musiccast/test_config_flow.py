@@ -4,6 +4,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import ClientError, ServerDisconnectedError
 from aiomusiccast import MusicCastConnectionException
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -301,6 +302,37 @@ async def test_ssdp_discovery_failed(hass: HomeAssistant, mock_ssdp_no_yamaha) -
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "yxc_control_url_missing"
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(ServerDisconnectedError(), id="server_disconnected"),
+        pytest.param(ClientError(), id="client_error"),
+        pytest.param(TimeoutError(), id="timeout"),
+    ],
+)
+async def test_ssdp_discovery_cannot_connect(
+    hass: HomeAssistant, exception: Exception
+) -> None:
+    """Test SSDP discovery aborts when the device description cannot be fetched."""
+    with patch("aiomusiccast.MusicCastDevice.check_yamaha_ssdp", side_effect=exception):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": config_entries.SOURCE_SSDP},
+            data=SsdpServiceInfo(
+                ssdp_usn="mock_usn",
+                ssdp_st="mock_st",
+                ssdp_location="http://127.0.0.1/desc.xml",
+                upnp={
+                    ATTR_UPNP_MODEL_NAME: "MC20",
+                    ATTR_UPNP_SERIAL: "123456789",
+                },
+            ),
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
 
 
 async def test_ssdp_discovery_successful_add_device(

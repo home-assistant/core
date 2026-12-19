@@ -4,7 +4,7 @@ from goodwe import Inverter, InverterError, connect
 from goodwe.const import GOODWE_UDP_PORT
 
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.device_registry import DeviceInfo
 
@@ -27,10 +27,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> No
             family=model_family,
             retries=3,
         )
-    except InverterError as err:
+    except (InverterError, OSError) as err:
+        # Defer full port discovery until startup has finished.
+        if hass.state is not CoreState.running:
+            raise ConfigEntryNotReady from err
+
         try:
             inverter = await async_check_port(hass, entry, host)
-        except InverterError:
+        except InverterError, OSError:
             raise ConfigEntryNotReady from err
 
     device_info = DeviceInfo(
