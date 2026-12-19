@@ -197,11 +197,11 @@ class GetHistoryTool(Tool):
         "Each row aggregates one period, such as the mean, min and max of a temperature "
         "or the change of an energy meter. Entities only have statistics when they "
         "are numeric sensors with a state class, and integrations can add statistics "
-        "without an entity. history__search_statistics finds them. Statistics are "
-        "based on completed recording intervals, but daily, weekly, and monthly "
-        "aggregates may be partial. Values are converted to the unit of the entity "
-        "when possible. 'unit' gives the unit of the values. A 'period' on a "
-        "statistic replaces the period of the result for that statistic."
+        "without an entity. history__search_statistics finds them. The last period "
+        "may be partial, and for meter entities it includes the hour in progress. "
+        "Values are converted to the unit of the entity when possible. 'unit' gives "
+        "the unit of the values. A 'period' on a statistic replaces the period of "
+        "the result for that statistic."
     )
     annotations = ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False

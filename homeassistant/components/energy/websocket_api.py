@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable, Coroutine
 import functools
 from itertools import chain
+from statistics import mean as statistics_mean
 from typing import Any, cast
 
 import probatio
@@ -344,8 +345,38 @@ async def ws_get_fossil_energy_consumption(
         {
             period["start"]: period["mean"]
             for period in statistics.get(msg["co2_statistic_id"], {})
+            if period.get("mean") is not None
         },
     )
+
+    # Hours not compiled yet have no hourly CO₂ mean, average their 5-minute means
+    if missing_co2 := [
+        start
+        for start in merged_energy_statistics
+        if start not in indexed_co2_statistics
+    ]:
+        short_term_co2 = await recorder.get_instance(hass).async_add_executor_job(
+            recorder.statistics.statistics_during_period,
+            hass,
+            dt_util.utc_from_timestamp(min(missing_co2)),
+            dt_util.utc_from_timestamp(max(missing_co2) + 3600),
+            {msg["co2_statistic_id"]},
+            "5minute",
+            None,
+            {"mean"},
+        )
+        short_term_means = {
+            period["start"]: mean
+            for period in short_term_co2.get(msg["co2_statistic_id"], [])
+            if (mean := period.get("mean")) is not None
+        }
+        for start in missing_co2:
+            if means := [
+                short_term_means[slot]
+                for slot in range(int(start), int(start) + 3600, 300)
+                if slot in short_term_means
+            ]:
+                indexed_co2_statistics[start] = statistics_mean(means)
 
     # Calculate amount of fossil based energy, assume 100% fossil if missing
     fossil_energy = [
