@@ -1,17 +1,15 @@
 """Support for SFR Box event entities."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, override
 
-from sfrbox_api.models import VoipCallHistoryCall, VoipCallHistoryList
+from sfrbox_api.models import SystemInfo, VoipCallHistoryCall, VoipCallHistoryList
 
 from homeassistant.components.event import EventEntity, EventEntityDescription
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import SFRConfigEntry, SFRDataUpdateCoordinator, SystemInfo
+from .coordinator import SFRConfigEntry, SFRDataUpdateCoordinator
 from .entity import SFRCoordinatorEntity
 
 # Coordinator is used to centralize the data updates
@@ -55,8 +53,6 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
     """SFR Box event entity."""
 
     entity_description: SFRBoxEventEntityDescription[VoipCallHistoryList]
-    _attr_should_poll = False
-    _attr_event_types: list[str]
 
     def __init__(
         self,
@@ -67,25 +63,23 @@ class SFRBoxEvent(SFRCoordinatorEntity[VoipCallHistoryList], EventEntity):
         """Initialize the event entity."""
         super().__init__(coordinator, description, system_info)
         self._previous_calls: set[str] = set()
-        self._attr_event_types = description.event_types
 
+    @override
     async def async_added_to_hass(self) -> None:
         """Handle entity added to Home Assistant."""
         await super().async_added_to_hass()
         # Initialize with current calls to avoid firing events on first load
-        if self.coordinator.data:
-            self._previous_calls = {
-                self._call_id(call) for call in self.coordinator.data.calls or []
-            }
+        if (calls := self.coordinator.data.calls) is not None:
+            self._previous_calls = {self._call_id(call) for call in calls}
 
+    @override
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle coordinator update - fire events for new calls."""
 
-        if not self.coordinator.data or not self.coordinator.data.calls:
+        if (current_calls := self.coordinator.data.calls) is None or not current_calls:
             return
 
-        current_calls = self.coordinator.data.calls
         current_call_ids = {self._call_id(call) for call in current_calls}
 
         # Find new calls
