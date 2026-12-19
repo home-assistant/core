@@ -404,7 +404,6 @@ def get_influx_connection(  # noqa: C901
             for attempt in range(2):
                 try:
                     write_api.write(**data)
-                    return
                 except (
                     urllib3.exceptions.ProtocolError,
                     ConnectionResetError,
@@ -426,6 +425,8 @@ def get_influx_connection(  # noqa: C901
                     if exc.status == CODE_INVALID_INPUTS:
                         raise ValueError(WRITE_ERROR % (json, exc)) from exc
                     raise ConnectionError(CLIENT_ERROR_V2 % exc) from exc
+                else:
+                    return
 
         def query_v2(query, _=None):
             """Query V2 influx."""
