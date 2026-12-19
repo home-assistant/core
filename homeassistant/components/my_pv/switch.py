@@ -53,7 +53,11 @@ async def async_setup_entry(
 
     if (
         coordinator.device.primary_mode == MyPVDeviceMainMode.HOT_WATER
-        and coordinator.device.current_temperature is None
+        # Without a water heater entity the switch is the only on/off control
+        and (
+            coordinator.device.current_temperature is None
+            or not coordinator.device.get_setup_configuration("ww1target")
+        )
     ):
         entities.append(
             MyPVWaterHeaterSwitch(

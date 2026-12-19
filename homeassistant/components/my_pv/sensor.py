@@ -22,6 +22,11 @@ PARALLEL_UPDATES = 0
 
 ENTITY_DESCRIPTIONS: Final[tuple[SensorEntityDescription, ...]] = (
     SensorEntityDescription(
+        key="boostpower",
+        device_class=SensorDeviceClass.POWER,
+        translation_key="boostpower",
+    ),
+    SensorEntityDescription(
         key="cur_eth_mode",
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
@@ -86,6 +91,10 @@ ENTITY_DESCRIPTIONS: Final[tuple[SensorEntityDescription, ...]] = (
         translation_key="screen_mode_flag",
     ),
     SensorEntityDescription(
+        key="status",
+        translation_key="status",
+    ),
+    SensorEntityDescription(
         key="temp1",
         device_class=SensorDeviceClass.TEMPERATURE,
         suggested_display_precision=1,
@@ -116,6 +125,14 @@ ENTITY_DESCRIPTIONS: Final[tuple[SensorEntityDescription, ...]] = (
         entity_registry_enabled_default=False,
         suggested_display_precision=1,
         translation_key="temp_ps",
+    ),
+    SensorEntityDescription(
+        key="tempchip",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+        suggested_display_precision=1,
+        translation_key="tempchip",
     ),
     SensorEntityDescription(
         key="uptime",
@@ -188,6 +205,12 @@ ENTITY_DESCRIPTIONS: Final[tuple[SensorEntityDescription, ...]] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         translation_key="wifi_signal_strength",
+    ),
+    SensorEntityDescription(
+        key="ww1target",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        suggested_display_precision=1,
+        translation_key="ww1target",
     ),
 )
 

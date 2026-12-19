@@ -94,6 +94,7 @@
         "state": {
           "0": "[%key:common::state::off%]",
           "1": "[%key:common::state::on%]",
+          "2": "Offline active",
           "3": "Relay",
           "4": "SELV relay",
           "5": "AUX relay"
@@ -101,6 +102,9 @@
       }
     },
     "sensor": {
+      "boostpower": {
+        "name": "Boost power"
+      },
       "cur_eth_mode": {
         "name": "Network mode",
         "state": {
@@ -136,6 +140,25 @@
           "6": "Block active"
         }
       },
+      "status": {
+        "name": "[%key:component::my_pv::entity::sensor::screen_mode_flag::name%]",
+        "state": {
+          "1": "No connection",
+          "2": "Heat",
+          "3": "[%key:common::state::standby%]",
+          "4": "Boost",
+          "5": "Heating finished",
+          "9": "Setup mode",
+          "20": "Legionella boost",
+          "21": "Device disabled",
+          "22": "Block active",
+          "201": "Error overtemperature fuse",
+          "202": "Error overtemperature",
+          "203": "Error device overheat",
+          "204": "Error hardware",
+          "205": "Error temperature sensor"
+        }
+      },
       "temp1": {
         "name": "Temperature 1"
       },
@@ -149,6 +172,9 @@
         "name": "Temperature 4"
       },
       "temp_ps": {
+        "name": "Device temperature"
+      },
+      "tempchip": {
         "name": "Device temperature"
       },
       "uptime": {
@@ -178,6 +204,9 @@
       },
       "wifi_signal_strength": {
         "name": "Wi-Fi signal strength"
+      },
+      "ww1target": {
+        "name": "Target temperature"
       }
     },
     "switch": {

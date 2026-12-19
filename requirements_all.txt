@@ -1766,7 +1766,7 @@ mutesync==0.0.1
 mvg==1.6.0
 
 # homeassistant.components.my_pv
-my-pv==0.0.17
+my-pv==0.0.18
 
 # homeassistant.components.myuplink
 myuplink==0.9.0

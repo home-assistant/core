@@ -9,6 +9,7 @@
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         '0',
         '1',
+        '2',
         '3',
       ]),
     }),
@@ -49,6 +50,7 @@
       <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         '0',
         '1',
+        '2',
         '3',
       ]),
     }),
