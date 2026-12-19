@@ -288,11 +288,7 @@ def find_states_to_purge(
     return lambda_stmt(
         lambda: (
             select(States.state_id, States.attributes_id)
-            .filter(
-                States.last_updated_ts < purge_before,
-                States.last_reported_ts.is_(None)
-                | (States.last_reported_ts < purge_before),
-            )
+            .filter(States.last_updated_ts < purge_before)
             .limit(max_bind_vars)
         )
     )

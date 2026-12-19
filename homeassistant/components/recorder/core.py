@@ -1187,14 +1187,13 @@ class Recorder(threading.Thread):
         entity_removed = not event.data.get("new_state")
         entity_id = event.data["entity_id"]
 
-        if entity_id is None or not (
-            shared_attrs_bytes := state_attributes_manager.serialize_from_event(event)
-        ):
+        if not entity_id:
             return
 
+        shared_attrs_bytes = state_attributes_manager.serialize_from_event(event)
         states_manager = self.states_manager
         old_state = event.data["old_state"]
-        if states_manager.coalesce_report(
+        if shared_attrs_bytes is not None and states_manager.coalesce_report(
             entity_id, old_state, event.data["new_state"], shared_attrs_bytes
         ):
             self._event_session_has_pending_writes = True
@@ -1214,6 +1213,13 @@ class Recorder(threading.Thread):
                 states_manager.update_pending_last_reported(
                     old_state_id, old_state.last_reported_timestamp
                 )
+        if shared_attrs_bytes is None:
+            # The next state must not link across a serialization failure.
+            self._event_session_has_pending_writes = True
+            return
+        if not shared_attrs_bytes:
+            shared_attrs_bytes = b"{}"
+
         if entity_removed:
             dbstate.state = None
         else:

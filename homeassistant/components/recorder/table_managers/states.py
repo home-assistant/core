@@ -33,16 +33,13 @@ class StatesManager:
         self, entity_id: str, old: State | None, new: State | None, attributes: bytes
     ) -> bool:
         """Update the previous row if only unrecorded attributes changed."""
-        if not (new and new.state_info and new.state_info["unrecorded_attributes"]):
-            self._last_sample.pop(entity_id, None)
-            return False
-
-        # Numeric filters replay every sample, including repeated readings.
-        try:
-            float(new.state)
-        except ValueError:
-            pass
-        else:
+        if not (
+            new
+            and new.state_info
+            and new.state_info.get("coalesce_unrecorded_attributes")
+            and new.state_info["unrecorded_attributes"]
+            and attributes
+        ):
             self._last_sample.pop(entity_id, None)
             return False
 
@@ -54,6 +51,8 @@ class StatesManager:
             or new.last_changed == new.last_updated
             or previous != (old.last_updated_timestamp, attributes)
             or old.state_info != new.state_info
+            # Keep a daily sample so normal retention purges can age out old rows.
+            or old.last_updated.date() != new.last_updated.date()
         ):
             return False
 
