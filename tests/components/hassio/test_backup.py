@@ -2593,9 +2593,7 @@ async def test_reader_writer_restore_remote_backup_consolidated(
     download_backup = remote_agent.async_download_backup.side_effect
     streams: list[AsyncGenerator[bytes]] = []
 
-    async def download_and_track(
-        backup_id: str, **kwargs: Any
-    ) -> AsyncIterator[bytes]:
+    async def download_and_track(backup_id: str, **kwargs: Any) -> AsyncIterator[bytes]:
         """Download a backup and keep track of the stream."""
         stream = await download_backup(backup_id, **kwargs)
         streams.append(stream)
