@@ -166,16 +166,13 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self.device_info = get_device_info(device)
         if mac := properties_api.network_info.mac:
             self.device_info.connections = {(dr.CONNECTION_NETWORK_MAC, mac)}
-        self.last_update_state: str | None = None
-        # Keep track of last attempt to refresh maps/rooms to know when to try again.
-        self._last_home_update_attempt = dt_util.utcnow()
-        self.last_home_update: datetime | None = None
         # Tracks the last successful update to control when we report failure
         # to the base class. This is reset on successful data update.
         self._last_update_success_time: datetime | None = None
         self._has_connected_locally: bool = False
         self._unsubs: list[Callable[[], None]] = []
         self._setup_completed = False
+        self.map_coordinator = RoborockMapUpdateCoordinator(hass, config_entry, self)
 
     @cached_property
     def dock_device_info(self) -> DeviceInfo:
@@ -206,7 +203,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 except RoborockException:
                     pass
                 else:
-                    self.last_home_update = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
+                    self.map_coordinator.data = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_data_fail",
@@ -214,14 +211,12 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
 
         await self._verify_api()
 
-        self._last_home_update_attempt = dt_util.utcnow()
-
         # This populates a cache of maps/rooms so we have the information
         # even for maps that are inactive but is a no-op if we already have
         # the information. This will cycle through all the available maps and
         # requires the device to be idle. If the device is busy cleaning, then
-        # we'll retry later in `update_map` and in the mean time we won't have
-        # all map/room information.
+        # we'll retry later in the map coordinator and in the mean time we won't
+        # have all map/room information.
         try:
             await self.properties_api.home.discover_home()
         except RoborockDeviceBusy:
@@ -233,8 +228,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 translation_key="map_failure",
             ) from err
         else:
-            # Force a map refresh on first setup
-            self.last_home_update = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
+            self.map_coordinator.data = dt_util.utcnow() - IMAGE_CACHE_INTERVAL
 
         self._unsubs.append(
             self.properties_api.status.add_update_listener(self._handle_trait_update)
@@ -245,21 +239,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             )
         )
         self._unsubs.append(
-            self.properties_api.home.add_update_listener(self._handle_trait_update)
+            self.properties_api.home.add_update_listener(self.async_update_listeners)
         )
-
-    async def update_map(self) -> None:
-        """Update the currently selected map."""
-        try:
-            await self.properties_api.home.discover_home()
-            await self.properties_api.home.refresh()
-        except RoborockException as ex:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="map_failure",
-            ) from ex
-        else:
-            self.last_home_update = dt_util.utcnow()
 
     async def _verify_api(self) -> None:
         """Verify that the api is reachable."""
@@ -324,20 +305,6 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 return self.data
             raise
 
-        # If the vacuum is currently cleaning and it has been IMAGE_CACHE_INTERVAL
-        # since the last map update, you can update the map.
-        new_status = self.properties_api.status
-        if (
-            new_status.in_cleaning
-            and (dt_util.utcnow() - self._last_home_update_attempt)
-            > IMAGE_CACHE_INTERVAL
-        ) or self.last_update_state != new_status.state_name:
-            self._last_home_update_attempt = dt_util.utcnow()
-            try:
-                await self.update_map()
-            except HomeAssistantError as err:
-                _LOGGER.debug("Failed to update map: %s", err)
-
         if self.properties_api.status.in_cleaning:
             if self._device.is_local_connected:
                 self.update_interval = V1_LOCAL_IN_CLEANING_INTERVAL
@@ -347,7 +314,6 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             self.update_interval = V1_LOCAL_NOT_CLEANING_INTERVAL
         else:
             self.update_interval = V1_CLOUD_NOT_CLEANING_INTERVAL
-        self.last_update_state = self.properties_api.status.state_name
         self._last_update_success_time = dt_util.utcnow()
         _LOGGER.debug("Data update successful %s", self._last_update_success_time)
         return self._device_state
@@ -437,6 +403,111 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
     def device(self) -> RoborockDevice:
         """Get the RoborockDevice."""
         return self._device
+
+
+class RoborockMapUpdateCoordinator(DataUpdateCoordinator[datetime | None]):
+    """Class to manage fetching V1 Roborock map updates."""
+
+    config_entry: RoborockConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: RoborockConfigEntry,
+        status_coordinator: RoborockDataUpdateCoordinator,
+    ) -> None:
+        """Initialize."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_map",
+            update_interval=None,
+        )
+        self._status_coordinator = status_coordinator
+        self.device_info = status_coordinator.device_info
+        self.duid_slug = status_coordinator.duid_slug
+        self.home_trait = status_coordinator.properties_api.home
+        self._last_state: str | None = None
+        self._last_status_available = True
+        self._last_update_attempt = dt_util.utcnow()
+        self._updating = False
+        self._unsubs: list[Callable[[], None]] = []
+
+    @property
+    def status_available(self) -> bool:
+        """Return whether the status coordinator is available."""
+        return self._status_coordinator.last_update_success
+
+    async def async_setup(self) -> None:
+        """Perform initial map refresh and subscribe to status coordinator updates."""
+        self._last_status_available = self._status_coordinator.last_update_success
+        if self._status_coordinator.last_update_success:
+            self._last_state = self._status_coordinator.properties_api.status.state_name
+            await self.async_refresh()
+        self._unsubs.append(
+            self._status_coordinator.async_add_listener(self._handle_status_update)
+        )
+        self._unsubs.append(
+            self.home_trait.add_update_listener(self._handle_home_update)
+        )
+        self._handle_status_update()
+
+    @callback
+    def _handle_home_update(self) -> None:
+        """Handle home trait updates triggered outside the map coordinator."""
+        if self._updating:
+            return
+        self.data = dt_util.utcnow()
+        self.last_update_success = True
+        self.async_update_listeners()
+
+    @callback
+    def _handle_status_update(self) -> None:
+        """Trigger map refreshes on state changes or periodically while cleaning."""
+        status_available = self._status_coordinator.last_update_success
+        availability_changed = status_available != self._last_status_available
+        self._last_status_available = status_available
+        if availability_changed:
+            self.async_update_listeners()
+        if not status_available:
+            return
+        status = self._status_coordinator.properties_api.status
+        state_changed = self._last_state != status.state_name
+        self._last_state = status.state_name
+
+        if state_changed or (
+            status.in_cleaning
+            and (dt_util.utcnow() - self._last_update_attempt) > IMAGE_CACHE_INTERVAL
+        ):
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self.async_request_refresh(),
+                name=f"roborock_map_refresh_{self.duid_slug}",
+            )
+
+    @override
+    async def _async_update_data(self) -> datetime | None:
+        """Update the currently selected map."""
+        self._last_update_attempt = dt_util.utcnow()
+        self._updating = True
+        try:
+            await self.home_trait.discover_home()
+            await self.home_trait.refresh()
+        except RoborockException as err:
+            _LOGGER.debug("Failed to update map: %s", err)
+            return self.data
+        finally:
+            self._updating = False
+        return dt_util.utcnow()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Shutdown coordinator and unsubscribe from status updates."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        await super().async_shutdown()
 
 
 async def _refresh_traits(traits: list[Any]) -> None:
