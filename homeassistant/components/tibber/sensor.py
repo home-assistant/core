@@ -7,6 +7,8 @@ import logging
 from typing import Any, override
 
 from tibber import (
+    InsufficientScopeError,
+    InvalidLoginError,
     LiveMeasurement,
     LiveStreamState,
     RealTimeConsumptionDisabledError,
@@ -1077,6 +1079,8 @@ class TibberRtEntityCreator:
 class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint: disable=home-assistant-enforce-class-module
     """Handle Tibber realtime data."""
 
+    config_entry: TibberConfigEntry
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -1164,6 +1168,13 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         """Handle live errors while the library reconnects."""
         if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
             return
+        # The library retries a first 401 at once with a fresh token.
+        if isinstance(error, InsufficientScopeError) or (
+            isinstance(error, InvalidLoginError)
+            and isinstance(self.last_exception, InvalidLoginError)
+            and not self.last_update_success
+        ):
+            self.config_entry.async_start_reauth(self.hass)
         self.async_set_update_error(error)
 
     @callback
