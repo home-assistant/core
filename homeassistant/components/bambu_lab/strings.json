@@ -120,6 +120,17 @@
           "tpu_high_0_6": "TPU high flow 0.6 mm"
         }
       },
+      "hotend_filament": {
+        "name": "Hotend {number} filament",
+        "state": {
+          "none": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state::none%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
+      },
       "job_name": {
         "name": "Job name"
       },
