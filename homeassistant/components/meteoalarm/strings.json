@@ -8,7 +8,20 @@
       "invalid_country": "MeteoAlarm has no warnings feed for this country."
     },
     "step": {
-      "user": {
+      "location": {
+        "data": {
+          "country": "[%key:common::config_flow::data::country%]",
+          "language": "[%key:common::config_flow::data::language%]",
+          "location": "[%key:common::config_flow::data::location%]"
+        },
+        "data_description": {
+          "country": "[%key:component::meteoalarm::config::step::region::data_description::country%]",
+          "language": "[%key:component::meteoalarm::config::step::region::data_description::language%]",
+          "location": "The place to get warnings for, your home by default. Warnings are shown for the areas that contain it."
+        },
+        "description": "Get weather warnings for the areas that contain a location."
+      },
+      "region": {
         "data": {
           "country": "[%key:common::config_flow::data::country%]",
           "language": "[%key:common::config_flow::data::language%]",
@@ -19,7 +32,14 @@
           "language": "The language for the warning texts. Warnings not available in this language are shown in the first language the feed has.",
           "province": "The region's name as MeteoAlarm shows it, or its EMMA_ID code. You can find both on meteoalarm.org."
         },
-        "description": "Get weather warnings for a region from MeteoAlarm."
+        "description": "Get weather warnings for a region, by its name or code."
+      },
+      "user": {
+        "description": "Get weather warnings from MeteoAlarm for a location or a region.",
+        "menu_options": {
+          "location": "A location",
+          "region": "A region name or code"
+        }
       }
     }
   },
