@@ -97,7 +97,7 @@ def _serialize_attribute(value: Any) -> Any:
     """Normalize an attribute for the live context response."""
     if isinstance(value, (Enum, Decimal, int)):
         return str(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_serialize_attribute(item) for item in value]
     return value
 
