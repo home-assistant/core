@@ -151,6 +151,7 @@ def create_tibber_home(
     *,
     current_price: float | None = 1.25,
     prices: list[PriceInterval] | None = None,
+    current_price_interval: PriceInterval | None = None,
 ) -> MagicMock:
     """Create a mocked Tibber home with an active subscription."""
     home = MagicMock()
@@ -159,6 +160,7 @@ def create_tibber_home(
     home.currency = "NOK"
     home.price_unit = "NOK/kWh"
     home.prices = prices or []
+    home.current_price_interval = current_price_interval
     home.has_active_subscription = True
     home.has_real_time_consumption = False
     home.last_data_timestamp = None
