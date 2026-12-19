@@ -1,1 +1,197 @@
-"""The concord232 component."""
+"""The Concord232 integration."""
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime
+import logging
+
+from concord232 import client as concord232_client
+import requests
+from yarl import URL
+
+from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.const import (
+    CONF_ENTITY_NAMESPACE,
+    CONF_HOST,
+    CONF_PORT,
+    CONF_SCAN_INTERVAL,
+    EVENT_HOMEASSISTANT_STOP,
+    Platform,
+)
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
+
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+# Seconds without a new YAML block of a server before its blocks are imported
+IMPORT_DEBOUNCE = 1.5
+
+# Options every YAML platform accepts that do not apply to a config entry
+IGNORED_YAML_KEYS = (CONF_ENTITY_NAMESPACE, CONF_SCAN_INTERVAL)
+
+
+@dataclass
+class YamlImport:
+    """The YAML blocks of one server that wait to be imported."""
+
+    blocks: list[ConfigType] = field(default_factory=list)
+    # Serializes the import flows of the server
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    cancel_timer: CALLBACK_TYPE | None = None
+    # The IGNORED_YAML_KEYS seen in the blocks of this server
+    ignored_keys: set[str] = field(default_factory=set)
+
+
+DATA_YAML_IMPORTS: HassKey[dict[tuple[str, int], YamlImport]] = HassKey(
+    f"{DOMAIN}_yaml_imports"
+)
+
+PLATFORMS = [Platform.ALARM_CONTROL_PANEL, Platform.BINARY_SENSOR]
+
+
+@dataclass
+class Concord232Data:
+    """Runtime data of a Concord232 config entry."""
+
+    client: concord232_client.Client
+
+
+type Concord232ConfigEntry = ConfigEntry[Concord232Data]
+
+
+def normalize_host(host: str) -> str:
+    """Return the host in the form config entries store and match on."""
+    host = host.strip().lower().removeprefix("http://").rstrip("/.")
+    # yarl adds the brackets of an IPv6 literal itself
+    return host.removeprefix("[").removesuffix("]")
+
+
+def build_url(host: str, port: int) -> str:
+    """Return the server url for the stored connection settings."""
+    # URL.build brackets IPv6 hosts correctly
+    return str(URL.build(scheme="http", host=host, port=port))
+
+
+@callback
+def async_import_yaml(hass: HomeAssistant, config: ConfigType) -> None:
+    """Queue a platform's YAML configuration for import.
+
+    The blocks of a server are imported together, so its entry is written
+    once instead of reloading per block.
+    """
+    server = (normalize_host(config[CONF_HOST]), config[CONF_PORT])
+    imports = hass.data.get(DATA_YAML_IMPORTS)
+    if imports is None:
+        imports = hass.data[DATA_YAML_IMPORTS] = {}
+
+        @callback
+        def _async_cancel_timers(_event: Event) -> None:
+            for pending in imports.values():
+                if pending.cancel_timer is not None:
+                    pending.cancel_timer()
+                    pending.cancel_timer = None
+
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_cancel_timers)
+
+    pending = imports.setdefault(server, YamlImport())
+    pending.blocks.append(config)
+    pending.ignored_keys.update(key for key in IGNORED_YAML_KEYS if key in config)
+
+    async def _async_import(_now: datetime) -> None:
+        pending.cancel_timer = None
+        await _async_import_pending(hass, server, pending)
+
+    # Every new block restarts the wait
+    if pending.cancel_timer is not None:
+        pending.cancel_timer()
+    pending.cancel_timer = async_call_later(hass, IMPORT_DEBOUNCE, _async_import)
+
+
+async def _async_import_pending(
+    hass: HomeAssistant, server: tuple[str, int], pending: YamlImport
+) -> None:
+    """Import the collected YAML blocks of a server with one import flow."""
+    if pending.ignored_keys:
+        _async_report_ignored_keys(hass, server, sorted(pending.ignored_keys))
+    # Held until the entry exists, so a later flow merges instead of duplicating
+    async with pending.lock:
+        if not pending.blocks:
+            # The flow of an earlier timer already imported these blocks
+            return
+        # The flow imports the blocks that remain queued with this one
+        await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=pending.blocks.pop(0)
+        )
+
+
+@callback
+def _async_report_ignored_keys(
+    hass: HomeAssistant, server: tuple[str, int], keys: list[str]
+) -> None:
+    """Report YAML platform options that no longer apply."""
+    host, port = server
+    _LOGGER.warning(
+        "The YAML configuration of the Concord232 server at %s:%s sets %s, "
+        "which no longer applies: entity IDs do not start with the entity "
+        "namespace and the entities are polled at the default interval",
+        host,
+        port,
+        " and ".join(keys),
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"yaml_options_not_applied_{host}_{port}",
+        is_fixable=False,
+        issue_domain=DOMAIN,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="yaml_options_not_applied",
+        translation_placeholders={
+            "host": host,
+            "port": str(port),
+            "keys": ", ".join(f"`{key}`" for key in keys),
+        },
+    )
+
+
+def _connect(url: str) -> concord232_client.Client:
+    """Connect to the server and load its zones."""
+    # Both platforms poll this client; it never mutates its requests session
+    client = concord232_client.Client(url)
+    # The server returns zones in varying order
+    client.zones = sorted(client.list_zones(), key=lambda zone: zone["number"])
+    client.last_zone_update = dt_util.utcnow()
+    return client
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -> None:
+    """Set up Concord232 from a config entry."""
+    url = build_url(entry.data[CONF_HOST], entry.data[CONF_PORT])
+    try:
+        client = await hass.async_add_executor_job(_connect, url)
+    # KeyError, TypeError: the host answered with JSON that is not concord232's
+    except (requests.exceptions.RequestException, KeyError, TypeError) as ex:
+        raise ConfigEntryNotReady(f"Unable to connect to Concord232 at {url}") from ex
+
+    entry.runtime_data = Concord232Data(client)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+async def _async_update_listener(
+    hass: HomeAssistant, entry: Concord232ConfigEntry
+) -> None:
+    """Reload the entry when it changes."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: Concord232ConfigEntry) -> None:
+    """Unload a config entry."""
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
