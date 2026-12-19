@@ -585,7 +585,7 @@ async def test_install_already_installed_version(
 ) -> None:
     """Test installing the version that is already there."""
     with pytest.raises(
-        HomeAssistantError,
+        ServiceValidationError,
         match=re.escape(
             f"Version 1.0.0 of {REPOSITORY_INTEGRATION} is already installed"
         ),
@@ -940,7 +940,7 @@ async def test_install_needs_accepted_warning(
     assert CONF_WARNING_ACCEPTED not in marketplace.configuration.config_entry.data
 
     with pytest.raises(
-        HomeAssistantError,
+        ServiceValidationError,
         match="Open the Marketplace and read the warning first",
     ):
         await hass.services.async_call(
@@ -984,7 +984,7 @@ async def test_install_needs_warning_accepted_by_caller(
     repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
 
     with pytest.raises(
-        HomeAssistantError,
+        ServiceValidationError,
         match="Open the Marketplace and read the warning first",
     ):
         await hass.services.async_call(
