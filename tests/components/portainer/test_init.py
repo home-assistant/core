@@ -573,9 +573,10 @@ async def test_new_endpoint_callback(
     entities = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     )
-    # Only the Portainer update exists without endpoints
+    # Only the Portainer server entities exist without endpoints
     assert [entity.unique_id for entity in entities] == [
-        f"{mock_config_entry.entry_id}_server_update"
+        f"{mock_config_entry.entry_id}_check_image_updates",
+        f"{mock_config_entry.entry_id}_server_update",
     ]
 
     mock_portainer_client.get_endpoints.return_value = [
@@ -587,8 +588,6 @@ async def test_new_endpoint_callback(
         if endpoint["Status"] == EndpointStatus.UP
     ]
 
-    # Without entities nothing listens to the coordinator, so it wouldn't poll.
-    mock_config_entry.runtime_data.async_add_listener(lambda: None)
     freezer.tick(DEFAULT_SCAN_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
