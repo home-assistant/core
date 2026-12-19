@@ -1,4 +1,11 @@
 {
+  "entity": {
+    "sensor": {
+      "service_messages": {
+        "name": "{hub} service messages"
+      }
+    }
+  },
   "services": {
     "put_paramset": {
       "description": "Manually changes a device’s paramset. Equivalent to putParamset-method from XML-RPC.",
