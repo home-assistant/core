@@ -1,11 +1,14 @@
 """ESPHome websocket API."""
 
+import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from aioesphomeapi import (
     COMPONENT_TYPE_TO_INFO,
     APIConnectionError,
+    DeviceWizard,
     WizardEntityField,
+    WizardEntityFilter,
     WizardPage,
     build_device_unique_id,
 )
@@ -15,8 +18,14 @@ import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import MAX_LENGTH_STATE_ENTITY_ID
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.selector import ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA
 
 from .const import CONF_NOISE_PSK, DOMAIN
 from .entry_data import INFO_TYPE_TO_PLATFORM, ESPHomeConfigEntry, RuntimeEntryData
@@ -32,6 +41,10 @@ ENTRY_ID = "entry_id"
 DEVICE_ID = "device_id"
 CLIENT_ID = "client_id"
 CLIENT_IDS = "client_ids"
+KEY = "key"
+ENTITY_IDS = "entity_ids"
+
+_LOGGER = logging.getLogger(__name__)
 
 ZWAVE_JS_DOMAIN = "zwave_js"
 
@@ -58,6 +71,7 @@ def async_setup(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, get_encryption_key)
     websocket_api.async_register_command(hass, get_device_capabilities)
     websocket_api.async_register_command(hass, get_device_wizard)
+    websocket_api.async_register_command(hass, set_device_wizard_input)
     websocket_api.async_register_command(hass, subscribe_sendspin_clients)
     websocket_api.async_register_command(hass, get_sendspin_pairing_token)
 
@@ -149,7 +163,6 @@ def get_device_capabilities(
     )
 
 
-@callback
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -157,12 +170,16 @@ def get_device_capabilities(
         probatio.Required(DEVICE_ID): str,
     }
 )
-def get_device_wizard(
+@websocket_api.async_response
+async def get_device_wizard(
     hass: HomeAssistant,
     connection: websocket_api.connection.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return the cached ESPHome device wizard, with the entity ids it lists."""
+    """Return the cached ESPHome device wizard, with the entity ids it lists.
+
+    The inputs of a page come with the entity ids picked for them so far.
+    """
     if (entry := _async_get_main_device_entry(hass, connection, msg)) is None:
         return
 
@@ -180,6 +197,7 @@ def get_device_wizard(
     legacy = (
         AwesomeVersion(entry_data.device_info.esphome_version) < _LEGACY_WIZARD_VERSION
     )
+    entity_filters = await hass.async_add_executor_job(_wizard_entity_filters, wizard)
     ent_reg = er.async_get(hass)
     connection.send_result(
         msg["id"],
@@ -200,11 +218,74 @@ def get_device_wizard(
                             else page.entities
                         )
                     ],
+                    "inputs": [
+                        {
+                            "key": wizard_input.key,
+                            "description": wizard_input.description,
+                            "multiple": wizard_input.multiple,
+                            "entity_filters": entity_filters[wizard_input.key],
+                            "entity_ids": entry_data.async_get_wizard_input_pick(
+                                wizard_input
+                            ),
+                        }
+                        for wizard_input in page.inputs
+                    ],
                 }
                 for page in wizard.pages
             ]
         },
     )
+
+
+@callback
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required(TYPE): "esphome/set_device_wizard_input",
+        probatio.Required(DEVICE_ID): str,
+        probatio.Required(KEY): int,
+        probatio.Required(ENTITY_IDS): [
+            probatio.All(cv.entity_id, probatio.Length(max=MAX_LENGTH_STATE_ENTITY_ID))
+        ],
+    }
+)
+def set_device_wizard_input(
+    hass: HomeAssistant,
+    connection: websocket_api.connection.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Store the entities picked for an input of the ESPHome device wizard.
+
+    An empty list clears the pick.
+    """
+    if (entry := _async_get_main_device_entry(hass, connection, msg)) is None:
+        return
+
+    wizard_input = None
+    if entry.state is ConfigEntryState.LOADED and (
+        wizard := entry.runtime_data.device_wizard
+    ):
+        wizard_input = next(
+            (
+                candidate
+                for page in wizard.pages
+                for candidate in page.inputs
+                if candidate.key == msg[KEY]
+            ),
+            None,
+        )
+    if wizard_input is None:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Wizard input not found"
+        )
+        return
+
+    try:
+        entry.runtime_data.async_set_wizard_input(wizard_input, msg[ENTITY_IDS])
+    except ValueError as err:
+        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
+        return
+    connection.send_result(msg["id"])
 
 
 @callback
@@ -256,6 +337,39 @@ def _legacy_wizard_page_entities(page: WizardPage) -> list[WizardEntityField]:
         )
         for index, entity in enumerate(page.entities)
     ]
+
+
+def _wizard_entity_filters(wizard: DeviceWizard) -> dict[int, list[dict[str, Any]]]:
+    """Return the entity filters of the wizard inputs by key.
+
+    Runs in the executor, as resolving a supported feature imports its integration.
+    """
+    return {
+        wizard_input.key: [
+            _wizard_entity_filter(entity_filter)
+            for entity_filter in wizard_input.entity_filters
+        ]
+        for page in wizard.pages
+        for wizard_input in page.inputs
+    }
+
+
+def _wizard_entity_filter(entity_filter: WizardEntityFilter) -> dict[str, Any]:
+    """Return an entity filter the way the entity filter selector resolves it.
+
+    A field the selector rejects, such as a feature this Home Assistant does not
+    know or whose integration fails to import, is left out: offer more entities,
+    not none.
+    """
+    resolved: dict[str, Any] = {}
+    for key, value in entity_filter.to_dict().items():
+        if not value:
+            continue
+        try:
+            resolved.update(ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA({key: value}))
+        except (probatio.Invalid, ImportError) as err:
+            _LOGGER.debug("Ignoring the %s of a wizard filter: %s", key, err)
+    return resolved
 
 
 def _wizard_entity_id(
