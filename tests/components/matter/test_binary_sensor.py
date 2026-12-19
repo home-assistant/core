@@ -973,3 +973,29 @@ async def test_general_diagnostics_fault_sensors_disabled_by_default(
         entry = entity_registry.async_get(entity_id)
         assert entry, f"Expected {entity_id} to be registered"
         assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize("node_fixture", ["thread_border_router"])
+@pytest.mark.parametrize("attributes", [{"0/55/1": None, "0/55/7": None}])
+async def test_ethernet_diagnostics_binary_sensors(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test carrier and duplex, discovered while null before the device has a link."""
+    for attribute_id, entity_id in (
+        (7, "binary_sensor.border_router_ethernet_carrier"),
+        (1, "binary_sensor.border_router_ethernet_full_duplex"),
+    ):
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state == "unknown"
+
+        for value, expected in ((True, "on"), (False, "off"), (None, "unknown")):
+            set_node_attribute(matter_node, 0, 55, attribute_id, value)
+            await trigger_subscription_callback(hass, matter_client)
+
+            state = hass.states.get(entity_id)
+            assert state
+            assert state.state == expected
