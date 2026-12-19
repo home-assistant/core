@@ -877,9 +877,7 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
     }
     # A rate-limited string response is an update failure rather than a
     # successful empty update.
-    mock_growatt_v1_api.max_energy.return_value = (
-        "Too frequent, please try again later"
-    )
+    mock_growatt_v1_api.max_energy.return_value = "Too frequent, please try again later"
 
     await setup_integration(hass, mock_config_entry)
 
@@ -889,7 +887,7 @@ async def test_v1_api_max_rate_limited_first_response_retries_setup(
 
 async def test_classic_api_max_device_is_skipped(
     hass: HomeAssistant,
-    mock_growatt_classic_api: MagicMock,
+    mock_growatt_classic_api,
     mock_config_entry_classic: MockConfigEntry,
     entity_registry: er.EntityRegistry,
 ) -> None:
