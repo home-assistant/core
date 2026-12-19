@@ -17,7 +17,6 @@ from homeassistant.components.zone import (
     HOME_ZONE,
     async_is_improved_presence_detection_enabled,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID, STATE_HOME, EntityStateAttribute
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
@@ -26,6 +25,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
+from .config_entry import MobileAppConfigEntry
 from .const import ATTR_DEVICE_NAME, SIGNAL_LOCATION_UPDATE
 from .helpers import device_info
 
@@ -93,7 +93,7 @@ class MobileAppDeviceTrackerExtraStoredData(ExtraStoredData):
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: MobileAppConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Mobile app based off an entry."""
@@ -104,7 +104,7 @@ async def async_setup_entry(
 class MobileAppEntity(TrackerEntity, RestoreEntity):
     """Represent a tracked device."""
 
-    def __init__(self, entry: ConfigEntry) -> None:
+    def __init__(self, entry: MobileAppConfigEntry) -> None:
         """Set up Mobile app entity."""
         self._entry = entry
         self._data: dict[str, Any] = {}

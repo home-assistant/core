@@ -28,6 +28,7 @@ DATA_LIVE_ACTIVITY_CLEANUP_CANCEL = "live_activity_cleanup_cancel"
 DATA_STORE = "store"
 DATA_NOTIFY = "notify"
 DATA_PUSH_CHANNEL = "push_channel"
+DATA_NATIVE_AUDIO = "native_audio"
 DATA_PENDING_UPDATES = "pending_updates"
 DATA_REGISTRATION_LOCK = "registration_lock"
 

@@ -9,15 +9,12 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import cloud, person
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigEntryState,
-    OperationNotAllowed,
-)
+from homeassistant.config_entries import ConfigEntryState, OperationNotAllowed
 from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_APP_DATA,
     ATTR_DEVICE_NAME,
@@ -82,7 +79,7 @@ _CLOUD_HOOK_LOCK = asyncio.Lock()
 
 
 async def async_create_cloud_hook(
-    hass: HomeAssistant, webhook_id: str, entry: ConfigEntry | None
+    hass: HomeAssistant, webhook_id: str, entry: MobileAppConfigEntry | None
 ) -> str:
     """Create a cloud hook."""
     async with _CLOUD_HOOK_LOCK:
@@ -123,7 +120,10 @@ async def async_delete_registration_cloudhook(
 
 @callback
 def _async_move_sensors(
-    hass: HomeAssistant, entry: ConfigEntry, from_webhook_id: str, to_webhook_id: str
+    hass: HomeAssistant,
+    entry: MobileAppConfigEntry,
+    from_webhook_id: str,
+    to_webhook_id: str,
 ) -> None:
     """Move the sensors of an entry to another webhook ID."""
     entity_registry = er.async_get(hass)
@@ -148,7 +148,7 @@ def _async_move_sensors(
 
 
 async def async_update_registration(
-    hass: HomeAssistant, entry: ConfigEntry, registration: dict[str, Any]
+    hass: HomeAssistant, entry: MobileAppConfigEntry, registration: dict[str, Any]
 ) -> bool:
     """Update the entry of an app which registers again.
 

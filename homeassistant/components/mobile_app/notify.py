@@ -17,7 +17,6 @@ from homeassistant.components.notify import (
     NotifyEntityFeature,
     NotifyServiceArgument,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -30,6 +29,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util import dt as dt_util
 
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_APP_DATA,
     ATTR_APP_ID,
@@ -65,7 +65,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: MobileAppConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up the Mobile app notify platform."""
@@ -83,7 +83,7 @@ class MobileAppNotifyEntity(NotifyEntity):
     _attr_name = None
     _attr_supported_features = NotifyEntityFeature.TITLE
 
-    def __init__(self, entry: ConfigEntry, session: ClientSession) -> None:
+    def __init__(self, entry: MobileAppConfigEntry, session: ClientSession) -> None:
         """Initialize the notify entity."""
 
         self._attr_unique_id = entry.data[ATTR_DEVICE_ID]
@@ -223,7 +223,9 @@ class MobileAppNotificationService(BaseNotificationService):
 
         failed_targets = []
         for target in targets:
-            entry: ConfigEntry = self.hass.data[DOMAIN][DATA_CONFIG_ENTRIES][target]
+            entry: MobileAppConfigEntry = self.hass.data[DOMAIN][DATA_CONFIG_ENTRIES][
+                target
+            ]
 
             if entry.data[ATTR_WEBHOOK_ID] != target:
                 # The app is registering again with another webhook

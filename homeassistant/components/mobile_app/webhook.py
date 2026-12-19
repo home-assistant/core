@@ -35,7 +35,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.components.zone import DOMAIN as ZONE_DOMAIN
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_DEVICE_ID,
     ATTR_DOMAIN,
@@ -59,6 +58,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.decorator import Registry
 
+from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_APP_DATA,
     ATTR_APP_VERSION,
@@ -124,7 +124,8 @@ _LOGGER = logging.getLogger(__name__)
 DELAY_SAVE = 10
 
 WEBHOOK_COMMANDS: Registry[
-    str, Callable[[HomeAssistant, ConfigEntry, Any], Coroutine[Any, Any, Response]]
+    str,
+    Callable[[HomeAssistant, MobileAppConfigEntry, Any], Coroutine[Any, Any, Response]],
 ] = Registry()
 
 WEBHOOK_PAYLOAD_SCHEMA = probatio.Any(
@@ -188,7 +189,9 @@ async def handle_webhook(
     if webhook_id in hass.data[DOMAIN][DATA_DELETED_IDS]:
         return Response(status=410)
 
-    config_entry: ConfigEntry = hass.data[DOMAIN][DATA_CONFIG_ENTRIES][webhook_id]
+    config_entry: MobileAppConfigEntry = hass.data[DOMAIN][DATA_CONFIG_ENTRIES][
+        webhook_id
+    ]
 
     device_name: str = config_entry.data[ATTR_DEVICE_NAME]
 
@@ -289,7 +292,7 @@ async def handle_webhook(
     }
 )
 async def webhook_call_service(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle a call service webhook."""
     try:
@@ -322,7 +325,7 @@ async def webhook_call_service(
     }
 )
 async def webhook_fire_event(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle a fire event webhook."""
     event_type: str = data[ATTR_EVENT_TYPE]
@@ -344,7 +347,7 @@ async def webhook_fire_event(
     }
 )
 async def webhook_conversation_process(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle a conversation process webhook."""
     # The app may register again while awaiting
@@ -362,7 +365,7 @@ async def webhook_conversation_process(
 @WEBHOOK_COMMANDS.register("stream_camera")
 @validate_schema({probatio.Required(ATTR_CAMERA_ENTITY_ID): cv.string})
 async def webhook_stream_camera(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, str]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, str]
 ) -> Response:
     """Handle a request to HLS-stream a camera."""
     # The app may register again while awaiting
@@ -410,7 +413,7 @@ def _cached_template(template_str: str, hass: HomeAssistant) -> template.Templat
     }
 )
 async def webhook_render_template(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle a render template webhook."""
     resp = {}
@@ -427,7 +430,7 @@ async def webhook_render_template(
 @WEBHOOK_COMMANDS.register("update_location")
 @validate_schema(LOCATION_UPDATE_SCHEMA)
 async def webhook_update_location(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle an update location webhook."""
     async_dispatcher_send(
@@ -448,7 +451,7 @@ async def webhook_update_location(
     }
 )
 async def webhook_update_registration(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle an update registration webhook."""
     new_registration = {**config_entry.data, **data}
@@ -476,7 +479,7 @@ async def webhook_update_registration(
 
 @WEBHOOK_COMMANDS.register("enable_encryption")
 async def webhook_enable_encryption(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: Any
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: Any
 ) -> Response:
     """Handle a encryption enable webhook."""
     if config_entry.data[ATTR_SUPPORTS_ENCRYPTION]:
@@ -554,7 +557,7 @@ def _extract_sensor_unique_id(webhook_id: str, unique_id: str) -> str:
     )
 )
 async def webhook_register_sensor(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, Any]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, Any]
 ) -> Response:
     """Handle a register sensor webhook."""
     entity_type: str = data[ATTR_SENSOR_TYPE]
@@ -643,7 +646,7 @@ async def webhook_register_sensor(
     )
 )
 async def webhook_update_sensor_states(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: list[dict[str, Any]]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: list[dict[str, Any]]
 ) -> Response:
     """Handle an update sensor states webhook."""
     device_name: str = config_entry.data[ATTR_DEVICE_NAME]
@@ -728,7 +731,7 @@ def _async_update_sensor_entity(
 
 @WEBHOOK_COMMANDS.register("get_zones")
 async def webhook_get_zones(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: Any
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: Any
 ) -> Response:
     """Handle a get zones webhook."""
     zones = [
@@ -740,7 +743,7 @@ async def webhook_get_zones(
 
 @WEBHOOK_COMMANDS.register("get_config")
 async def webhook_get_config(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: Any
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: Any
 ) -> Response:
     """Handle a get config webhook."""
     # The app may register again while awaiting
@@ -794,7 +797,7 @@ async def webhook_get_config(
 @WEBHOOK_COMMANDS.register("scan_tag")
 @validate_schema({probatio.Required("tag_id"): cv.string})
 async def webhook_scan_tag(
-    hass: HomeAssistant, config_entry: ConfigEntry, data: dict[str, str]
+    hass: HomeAssistant, config_entry: MobileAppConfigEntry, data: dict[str, str]
 ) -> Response:
     """Handle a fire event webhook."""
     await tag.async_scan_tag(
