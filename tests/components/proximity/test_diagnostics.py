@@ -8,7 +8,6 @@ from syrupy.filters import props
 
 from homeassistant.components.proximity.const import (
     CONF_IGNORED_ZONES,
-    CONF_TOLERANCE,
     CONF_TRACKED_ENTITIES,
     DOMAIN,
 )
@@ -48,7 +47,7 @@ async def test_entry_diagnostics(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: [
@@ -58,7 +57,6 @@ async def test_entry_diagnostics(
                 "device_tracker.test4",
             ],
             CONF_IGNORED_ZONES: [],
-            CONF_TOLERANCE: 1,
         },
         unique_id=f"{DOMAIN}_home",
     )
@@ -91,12 +89,11 @@ async def test_entry_diagnostics_renamed_entity(
     mock_entry = MockConfigEntry(
         domain=DOMAIN,
         title="home",
-        version=2,
+        version=3,
         options={
             CONF_ZONE: "zone.home",
             CONF_TRACKED_ENTITIES: ["device_tracker.test1"],
             CONF_IGNORED_ZONES: [],
-            CONF_TOLERANCE: 1,
         },
         unique_id=f"{DOMAIN}_home",
     )
@@ -114,5 +111,6 @@ async def test_entry_diagnostics_renamed_entity(
         "device_tracker.test1": [
             "sensor.renamed",
             "sensor.home_test1_direction_of_travel",
+            "sensor.home_test1_speed",
         ]
     }
