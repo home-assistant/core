@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterable, Callable
+from datetime import datetime
 from functools import partial
 import hashlib
 from itertools import chain
@@ -40,9 +41,10 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.media_player import async_process_play_media_url
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import get_url
 from homeassistant.helpers.singleton import singleton
 from homeassistant.util.hass_dict import HassKey
@@ -107,6 +109,8 @@ _VOICE_ASSISTANT_EVENT_TYPES: EsphomeEnumMapper[
 
 _ANNOUNCEMENT_TIMEOUT_SEC = 5 * 60  # 5 minutes
 _AUDIO_BYTES_PER_MS = 32  # 16Khz 16-bit mono
+# Buffered speaker audio and a follow-up run both come within this after idle
+_RESUBSCRIBE_DELAY_SEC = 5.0
 _CONFIG_TIMEOUT_SEC = 5
 _WAKE_WORD_CONFIG_SCHEMA = probatio.Schema(
     {
@@ -174,6 +178,8 @@ class EsphomeAssistSatellite(
         self._audio_channel_fixed = False
         self._has_multi_channel_audio = False
         self._continues_conversation = False
+        self._run_in_progress = False
+        self._resubscribe_timer: CALLBACK_TYPE | None = None
 
     def _get_entity_id(
         self, suffix: str, platform: Platform = Platform.SELECT
@@ -328,21 +334,54 @@ class EsphomeAssistSatellite(
             self._unsubscribe_voice_assistant()
             self._unsubscribe_voice_assistant = None
 
+    @property
+    def _wake_word_audio_subscription_outdated(self) -> bool:
+        """Whether the subscription asks for the wrong wake word audio."""
+        if self._unsubscribe_voice_assistant is None:
+            return False
+        wanted = self._device_can_send_wake_word_audio and self._wake_word_audio_wanted
+        return wanted != self._wake_word_audio_subscribed
+
+    @property
+    def _device_is_idle(self) -> bool:
+        """Whether the device has no run open and plays nothing."""
+        return (not self._run_in_progress) and (
+            self.state == assist_satellite.AssistSatelliteState.IDLE
+        )
+
+    @callback
+    def _async_cancel_resubscribe(self) -> None:
+        if self._resubscribe_timer is not None:
+            self._resubscribe_timer()
+            self._resubscribe_timer = None
+
     @callback
     def _async_wake_word_audio_wanted_changed(self) -> None:
         """Subscribe again, now that the answer is different.
 
         The device is told once, in the handshake, so a person who turns
         verification on would otherwise wait for the device to reconnect
-        before anything changed.
+        before anything changed. Unsubscribing ends the run the device has
+        open, so this waits until the device has been idle for a while.
         """
-        if self._unsubscribe_voice_assistant is None:
+        self._async_cancel_resubscribe()
+        if not self._wake_word_audio_subscription_outdated:
             return
-        wanted = self._device_can_send_wake_word_audio and self._wake_word_audio_wanted
-        if wanted == self._wake_word_audio_subscribed:
+        if not self._device_is_idle:
+            _LOGGER.debug("Subscribing again once the device is idle")
+            return
+        self._resubscribe_timer = async_call_later(
+            self.hass, _RESUBSCRIBE_DELAY_SEC, self._async_resubscribe
+        )
+
+    @callback
+    def _async_resubscribe(self, _now: datetime) -> None:
+        self._resubscribe_timer = None
+        if not (self._wake_word_audio_subscription_outdated and self._device_is_idle):
             return
         _LOGGER.debug(
-            "Wake word audio %s", "wanted now" if wanted else "no longer wanted"
+            "Wake word audio %s",
+            "no longer wanted" if self._wake_word_audio_subscribed else "wanted now",
         )
         self._async_unsubscribe_voice_assistant()
         self._async_subscribe_voice_assistant()
@@ -365,6 +404,7 @@ class EsphomeAssistSatellite(
             )
             self._async_subscribe_voice_assistant()
             self.async_on_remove(self._async_unsubscribe_voice_assistant)
+            self.async_on_remove(self._async_cancel_resubscribe)
         else:
             # UDP audio
             self.async_on_remove(
@@ -593,6 +633,8 @@ class EsphomeAssistSatellite(
         wake_word_audio: VoiceAssistantWakeWordAudio | None = None,
     ) -> int | None:
         """Handle pipeline run request."""
+        self._run_in_progress = True
+        self._async_cancel_resubscribe()
         self._forward_pipeline_events = False
         self._cancel_pipeline_request()
         self._stop_udp_server()
@@ -808,7 +850,16 @@ class EsphomeAssistSatellite(
         """Handle when pipeline has finished running."""
         self._stop_udp_server()
         self._active_pipeline_index = 0
+        self._run_in_progress = False
         _LOGGER.debug("Pipeline finished")
+        self._async_wake_word_audio_wanted_changed()
+
+    @callback
+    @override
+    def _set_state(self, state: assist_satellite.AssistSatelliteState) -> None:
+        super()._set_state(state)
+        if state is assist_satellite.AssistSatelliteState.IDLE:
+            self._async_wake_word_audio_wanted_changed()
 
     async def handle_announcement_finished(
         self, announce_finished: VoiceAssistantAnnounceFinished
