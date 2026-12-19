@@ -22,7 +22,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
@@ -613,5 +613,43 @@ DISCOVERY_SCHEMAS = [
         ),
         entity_class=MatterNumericSwitch,
         required_attributes=(custom_clusters.HeimanCluster.Attributes.IndicatorEnable,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="ZimiSenoaProxEnable",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="led_proximity_dimming",
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(custom_clusters.ZimiSenoaCluster.Attributes.ProxEnable,),
+        vendor_id=(ZIMI_VENDOR_ID,),
+        product_id=ZIMI_SWITCH_PRODUCT_IDS,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="ZimiSwitchPowerLock",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="power_lock",
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(
+            custom_clusters.ZimiSwitchCluster.Attributes.PowerLockEnable,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.SWITCH,
+        entity_description=MatterNumericSwitchEntityDescription(
+            key="ZimiSwitchAutoOff",
+            entity_category=EntityCategory.CONFIG,
+            translation_key="auto_off",
+        ),
+        entity_class=MatterNumericSwitch,
+        required_attributes=(
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffEnable,
+        ),
+        vendor_id=(ZIMI_VENDOR_ID,),
     ),
 ]
