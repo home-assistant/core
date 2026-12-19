@@ -26,6 +26,7 @@ from homeassistant.components.switchbot_cloud.const import (
     CONF_CLOUDHOOK_URL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    MOTION_BRIGHTNESS_REFRESH_INTERVAL,
 )
 from homeassistant.components.switchbot_cloud.coordinator import SwitchBotCoordinator
 from homeassistant.components.webhook import DOMAIN as WEBHOOK_DOMAIN
@@ -307,6 +308,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     mock_delete_webhook,
     mock_setup_webhook,
     hass_client_no_auth: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test Motion Sensor webhook uses brightness from the status API."""
     await async_process_ha_core_config(
@@ -367,8 +369,8 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert hass.states.get(light_entity_id).state == "off"
     assert mock_get_status.call_count == 2
 
-    # Repeated DETECTED webhook refreshes status again and keeps the
-    # brightness reported by the status API.
+    # A repeated DETECTED webhook within the throttle interval uses the
+    # cached brightness without starting another status request.
     await client.post(
         f"/api/webhook/{webhook_id}",
         json={
@@ -380,7 +382,30 @@ async def test_motion_sensor_webhook_uses_status_brightness(
                 "detectionState": "DETECTED",
                 "deviceMac": "motion-sensor-1",
                 "deviceType": "WoPresence",
-                "timeOfSample": 123456790,
+                "timeOfSample": 123456795,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(light_entity_id).state == "off"
+    assert mock_get_status.call_count == 2
+
+    # After the throttle interval, a repeated DETECTED webhook refreshes
+    # status again and keeps the brightness reported by the status API.
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "bright",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456810,
             },
         },
     )
@@ -390,6 +415,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert mock_get_status.call_count == 3
 
     # On motion cleared, the status is refreshed again.
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
     await client.post(
         f"/api/webhook/{webhook_id}",
         json={
@@ -412,6 +438,7 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert mock_get_status.call_count == 4
 
     # A bright status is reflected when motion is detected again.
+    freezer.tick(MOTION_BRIGHTNESS_REFRESH_INTERVAL)
     await client.post(
         f"/api/webhook/{webhook_id}",
         json={
@@ -432,6 +459,71 @@ async def test_motion_sensor_webhook_uses_status_brightness(
     assert hass.states.get(motion_entity_id).state == "on"
     assert hass.states.get(light_entity_id).state == "on"
     assert mock_get_status.call_count == 5
+
+
+async def test_motion_sensor_webhook_auth_failure_starts_reauth(
+    hass: HomeAssistant,
+    mock_list_devices,
+    mock_get_status,
+    mock_get_webook_configuration,
+    mock_delete_webhook,
+    mock_setup_webhook,
+    hass_client_no_auth: ClientSessionGenerator,
+) -> None:
+    """Test an auth error refreshing brightness starts reauth and keeps cache."""
+    await async_process_ha_core_config(
+        hass,
+        {"external_url": "https://example.com"},
+    )
+    mock_get_webook_configuration.return_value = {"urls": ["https://example.com"]}
+    mock_list_devices.return_value = [
+        Device(
+            deviceId="motion-sensor-1",
+            deviceName="motion-sensor-name-1",
+            deviceType="Motion Sensor",
+            hubDeviceId="test-hub-id",
+        ),
+    ]
+    mock_get_status.side_effect = [
+        {"brightness": "dim", "moveDetected": False, "deviceId": "motion-sensor-1"},
+        SwitchBotAuthenticationError,
+    ]
+    mock_delete_webhook.return_value = {}
+    mock_setup_webhook.return_value = {}
+
+    entry = await configure_integration(hass)
+    assert entry.state is ConfigEntryState.LOADED
+
+    motion_entity_id = "binary_sensor.motion_sensor_name_1_motion"
+    light_entity_id = "binary_sensor.motion_sensor_name_1_light"
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_START)
+    webhook_id = entry.data[CONF_WEBHOOK_ID]
+    client = await hass_client_no_auth()
+
+    await client.post(
+        f"/api/webhook/{webhook_id}",
+        json={
+            "eventType": "changeReport",
+            "eventVersion": "1",
+            "context": {
+                "battery": 60,
+                "brightness": "bright",
+                "detectionState": "DETECTED",
+                "deviceMac": "motion-sensor-1",
+                "deviceType": "WoPresence",
+                "timeOfSample": 123456789,
+            },
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(motion_entity_id).state == "on"
+    assert hass.states.get(light_entity_id).state == "off"
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == entry.entry_id
 
 
 async def test_motion_sensor_webhook_overlapping_deliveries(

@@ -9,6 +9,7 @@ from homeassistant.const import Platform
 DOMAIN: Final = "switchbot_cloud"
 ENTRY_TITLE = "SwitchBot Cloud"
 DEFAULT_SCAN_INTERVAL = timedelta(seconds=600)
+MOTION_BRIGHTNESS_REFRESH_INTERVAL = timedelta(seconds=15)
 
 CONF_CLOUDHOOK_URL: Final = "cloudhook_url"
 

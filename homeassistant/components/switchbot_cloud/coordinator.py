@@ -92,8 +92,11 @@ class SwitchBotCoordinator(DataUpdateCoordinator[Status]):
         """Refresh Motion Sensor brightness and apply it if context is current."""
         try:
             status = await self.async_fetch_status()
+        except SwitchBotAuthenticationError as err:
+            _LOGGER.debug("Authentication failed refreshing Motion Sensor: %s", err)
+            self.config_entry.async_start_reauth(self.hass)
+            return
         except (
-            SwitchBotAuthenticationError,
             SwitchBotConnectionError,
             SwitchBotDeviceOfflineError,
             TimeoutError,

@@ -4,6 +4,7 @@ from asyncio import Lock, gather
 from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
+from datetime import datetime
 from logging import getLogger
 
 from aiohttp import web
@@ -26,8 +27,15 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import NoURLAvailableError
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_CLOUDHOOK_URL, DEVICE_SUPPORT_MAP, DOMAIN, ENTRY_TITLE
+from .const import (
+    CONF_CLOUDHOOK_URL,
+    DEVICE_SUPPORT_MAP,
+    DOMAIN,
+    ENTRY_TITLE,
+    MOTION_BRIGHTNESS_REFRESH_INTERVAL,
+)
 from .coordinator import SwitchBotCoordinator
 from .services import async_setup_services
 
@@ -452,11 +460,13 @@ def _create_handle_webhook(
     coordinators_by_id: dict[str, SwitchBotCoordinator],
 ) -> Callable[[HomeAssistant, str, web.Request], Awaitable[None]]:
     """Create a webhook handler."""
+    last_brightness_refresh: datetime | None = None
 
     async def _internal_handle_webhook(
         hass: HomeAssistant, webhook_id: str, request: web.Request
     ) -> None:
         """Handle webhook callback."""
+        nonlocal last_brightness_refresh
         if not request.body_exists:
             _LOGGER.debug("Received invalid request from switchbot webhook")
             return
@@ -499,11 +509,18 @@ def _create_handle_webhook(
         if context["deviceType"] == "WoPresence":
             # The Motion Sensor webhook may carry a stale brightness value.
             # Publish motion immediately with the cached status brightness,
-            # then refresh the brightness from the status API.
+            # then refresh the brightness from the status API, throttled to
+            # avoid exhausting the API quota.
             if coordinator.last_brightness is not None:
                 context = context | {"brightness": coordinator.last_brightness}
             coordinator.async_set_updated_data(context)
-            await coordinator.async_refresh_motion_brightness(context)
+            now = dt_util.utcnow()
+            if (
+                last_brightness_refresh is None
+                or now - last_brightness_refresh >= MOTION_BRIGHTNESS_REFRESH_INTERVAL
+            ):
+                last_brightness_refresh = now
+                await coordinator.async_refresh_motion_brightness(context)
             return
         coordinator.async_set_updated_data(context)
 
