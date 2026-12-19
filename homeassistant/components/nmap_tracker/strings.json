@@ -9,13 +9,20 @@
     "step": {
       "user": {
         "data": {
-          "exclude": "IP address to exclude from tracking",
-          "home_interval": "Minimum number of minutes between scans of active devices (preserve battery)",
-          "hosts": "IP address or range to scan",
-          "mac_exclude": "MAC address to exclude from tracking",
-          "scan_options": "Raw configurable scan options for Nmap"
+          "home_interval": "Active device scan delay",
+          "hosts_exclude": "Targets to exclude",
+          "hosts_list": "Targets to scan",
+          "mac_exclude": "MAC addresses to exclude",
+          "scan_options": "Nmap scan options"
         },
-        "description": "Configure hosts to be scanned by Nmap. IP address and excludes can be addresses (192.168.1.1), networks (192.168.0.0/24) or ranges (192.168.1.0-32)."
+        "data_description": {
+          "home_interval": "Minimum time in minutes between scans of active devices (preserve battery life).",
+          "hosts_exclude": "Targets to exclude from scanning.",
+          "hosts_list": "Targets to scan for devices.",
+          "mac_exclude": "MAC addresses of devices to exclude from tracking.",
+          "scan_options": "Raw command-line options passed to Nmap."
+        },
+        "description": "Configure targets to be scanned by Nmap. Targets to scan and exclude can be IP addresses (192.168.1.1), networks in CIDR notation (192.168.0.0/24), or octet ranges (192.168.1.0-32)."
       }
     }
   },
@@ -26,13 +33,22 @@
     "step": {
       "init": {
         "data": {
-          "consider_home": "Seconds to wait till marking a device tracker as not home after not being seen.",
-          "exclude": "[%key:component::nmap_tracker::config::step::user::data::exclude%]",
+          "consider_home": "Consider home duration",
           "home_interval": "[%key:component::nmap_tracker::config::step::user::data::home_interval%]",
-          "hosts": "[%key:component::nmap_tracker::config::step::user::data::hosts%]",
+          "hosts_exclude": "[%key:component::nmap_tracker::config::step::user::data::hosts_exclude%]",
+          "hosts_list": "[%key:component::nmap_tracker::config::step::user::data::hosts_list%]",
           "interval_seconds": "Scan interval",
           "mac_exclude": "[%key:component::nmap_tracker::config::step::user::data::mac_exclude%]",
           "scan_options": "[%key:component::nmap_tracker::config::step::user::data::scan_options%]"
+        },
+        "data_description": {
+          "consider_home": "Time in seconds to wait after a device was last seen before marking it as away.",
+          "home_interval": "[%key:component::nmap_tracker::config::step::user::data_description::home_interval%]",
+          "hosts_exclude": "[%key:component::nmap_tracker::config::step::user::data_description::hosts_exclude%]",
+          "hosts_list": "[%key:component::nmap_tracker::config::step::user::data_description::hosts_list%]",
+          "interval_seconds": "Time in seconds between scans.",
+          "mac_exclude": "[%key:component::nmap_tracker::config::step::user::data_description::mac_exclude%]",
+          "scan_options": "[%key:component::nmap_tracker::config::step::user::data_description::scan_options%]"
         },
         "description": "[%key:component::nmap_tracker::config::step::user::description%]"
       }
