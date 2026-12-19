@@ -1,7 +1,6 @@
 """OpenRGB light platform."""
 
 import asyncio
-from functools import partial
 from typing import Any, override
 
 from openrgb.orgb import Device
@@ -49,18 +48,14 @@ async def async_setup_entry(
 
     def _check_device() -> None:
         """Add entities for newly discovered OpenRGB devices."""
-        new_keys = set(coordinator.data) - known_device_keys
+        nonlocal known_device_keys
+        current_keys = set(coordinator.data.keys())
+        new_keys = current_keys - known_device_keys
         if new_keys:
             known_device_keys.update(new_keys)
-            entities = [
-                OpenRGBLight(coordinator, device_key) for device_key in new_keys
-            ]
-            for entity in entities:
-                # A removed device's slot can be reassigned to new hardware
-                entity.async_on_remove(
-                    partial(known_device_keys.discard, entity.device_key)
-                )
-            async_add_entities(entities)
+            async_add_entities(
+                [OpenRGBLight(coordinator, device_key) for device_key in new_keys]
+            )
 
     _check_device()
     config_entry.async_on_unload(coordinator.async_add_listener(_check_device))

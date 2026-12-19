@@ -1135,65 +1135,69 @@ async def test_device_key_survives_rename_at_unchanged_path(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a controller renamed at an unchanged path keeps its light."""
-    device = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
-    device.name = "Model"
-    mock_openrgb_client.devices = [device]
+    """Test renaming one connected composite channel keeps both lights."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    first.name = "Model"
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    second.id = 1
+    second.name = "Model"
+    mock_openrgb_client.devices = [first, second]
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     key_0 = _key(mock_config_entry, "none", "hid_0")
+    key_1 = _key(mock_config_entry, "none", "hid_1")
     entity_0 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    entity_1 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_1)
     assert entity_0 is not None
+    assert entity_1 is not None
 
-    device.name = "Model v2"
-    await _assert_light_targets(hass, freezer, entity_0, device)
-    assert _light_unique_ids(entity_registry, mock_config_entry) == {key_0}
+    first.name = "Model v2"
+    await _assert_light_targets(hass, freezer, entity_0, first, second)
+    await _assert_light_targets(hass, freezer, entity_1, second, first)
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {key_0, key_1}
 
 
-async def test_removed_device_slot_is_reused_without_reload(
+async def test_device_key_new_model_at_disconnected_path_gets_new_slot(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_openrgb_client: MagicMock,
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
-    device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test removing a formerly active device frees its light for new hardware."""
-    device = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
-    device.name = "Model"
-    mock_openrgb_client.devices = [device]
+    """Test a different model reusing a disconnected device's path gets a new light."""
+    model_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    model_a.name = "Model A"
+    mock_openrgb_client.devices = [model_a]
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
-    key_0 = _key(mock_config_entry, "none", "hid_0")
-    assert entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    entity_a = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_0")
+    )
+    assert entity_a is not None
 
     mock_openrgb_client.devices = []
     await _poll(hass, mock_config_entry, freezer)
 
-    device_entry = device_registry.async_get_device_by_identifier(
-        (DOMAIN, key_0), mock_config_entry.entry_id
-    )
-    assert device_entry is not None
-    assert await async_remove_config_entry_device(hass, mock_config_entry, device_entry)
-    device_registry.async_remove_device(device_entry.id)
-    await hass.async_block_till_done()
-    assert entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0) is None
-
-    other = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
-    other.name = "Other"
-    mock_openrgb_client.devices = [other]
+    model_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    model_b.name = "Model B"
+    mock_openrgb_client.devices = [model_b]
     await _poll(hass, mock_config_entry, freezer)
 
-    entity_other = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
-    assert entity_other is not None
-    await _assert_light_targets(hass, freezer, entity_other, other, device)
+    state_a = hass.states.get(entity_a)
+    assert state_a and state_a.state == STATE_UNAVAILABLE
+    entity_b = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_b is not None
+    await _assert_light_targets(hass, freezer, entity_b, model_b, model_a)
 
 
 async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
@@ -1698,7 +1702,7 @@ async def test_migrated_suffix_slot_prefers_exact_device_name(
     assert not model.set_color.called
 
 
-async def test_migrated_suffix_conflict_stays_unbound_until_removed(
+async def test_migrated_suffix_conflict_stays_unbound(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_openrgb_client: MagicMock,
@@ -1707,7 +1711,7 @@ async def test_migrated_suffix_conflict_stays_unbound_until_removed(
     device_registry: dr.DeviceRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a conflicting migrated slot stays unbound until its device is removed."""
+    """Test a conflicting migrated slot stays unbound while both controllers work."""
     model = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
     model.name = "Model"
     model_2 = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw31")
@@ -1757,30 +1761,12 @@ async def test_migrated_suffix_conflict_stays_unbound_until_removed(
     assert hass.states.get(entity.entity_id) is None
     await _assert_light_targets(hass, freezer, entity_model_2, model_2, model)
 
-    migrated_key = _key(mock_config_entry, "none", "hid_0")
+    # The unbound migrated device can still be removed
     device_entry = device_registry.async_get_device_by_identifier(
-        (DOMAIN, migrated_key), mock_config_entry.entry_id
+        (DOMAIN, _key(mock_config_entry, "none", "hid_0")), mock_config_entry.entry_id
     )
     assert device_entry is not None
     assert await async_remove_config_entry_device(hass, mock_config_entry, device_entry)
-    device_registry.async_remove_device(device_entry.id)
-    assert entity_registry.async_get(entity.entity_id) is None
-
-    # Removing the device releases its slot for newly discovered controllers
-    other = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw40")
-    other.id = 1
-    other.name = "Other"
-    mock_openrgb_client.devices = [model_2, other]
-    freezer.tick(SCAN_INTERVAL * 3)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    entity_other = entity_registry.async_get_entity_id(
-        Platform.LIGHT, DOMAIN, migrated_key
-    )
-    assert entity_other is not None
-    await _assert_light_targets(hass, freezer, entity_other, other, model_2)
-    await _assert_light_targets(hass, freezer, entity_model_2, model_2, other)
 
 
 @pytest.mark.parametrize("registry_name", ["Model", "Model 1"])

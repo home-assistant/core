@@ -114,7 +114,7 @@ def _slot_match_priority(
     if slot["name"] is not None and _names_match(slot, device.name):
         return 2 if same_path else 3
     if same_path:
-        # A controller renamed in place, e.g. by an OpenRGB update
+        # A connected controller renamed in place, e.g. by an OpenRGB update
         return 4
     return None
 
@@ -177,6 +177,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.client_lock = asyncio.Lock()
         self._slot_store = create_slot_store(hass, self.entry_id)
         self._location_slots: dict[str, dict[int, StoredSlot]] = {}
+        self._bound_slots: set[tuple[str, int]] = set()
         self._slots_dirty = False
 
         config_entry.async_on_unload(self.async_client_disconnect)
@@ -275,47 +276,6 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._slots_dirty = False
         self.hass.data.get(PENDING_SLOTS, {}).pop(self.entry_id, None)
 
-    def _slot_device_key(
-        self, group_key: str, slot_index: int, slot: StoredSlot
-    ) -> str:
-        """Return the device key a stored slot is published under."""
-        location = stable_location(slot["location"], index=slot_index)
-        return UID_SEPARATOR.join(
-            (self.entry_id, *group_key.split(UID_SEPARATOR)[:4], location)
-        )
-
-    async def async_release_slots(self, device_keys: set[str]) -> bool:
-        """Release stored slots of removed devices that are not connected."""
-        async with self.client_lock:
-            if any(device_key in self.data for device_key in device_keys):
-                return False
-
-            previous_slots = {
-                group_key: slots.copy()
-                for group_key, slots in self._location_slots.items()
-            }
-            released = False
-            for group_key, slots in list(self._location_slots.items()):
-                for slot_index, slot in list(slots.items()):
-                    if (
-                        self._slot_device_key(group_key, slot_index, slot)
-                        in device_keys
-                    ):
-                        del slots[slot_index]
-                        released = True
-                if not slots:
-                    del self._location_slots[group_key]
-            if not released:
-                return True
-
-            try:
-                await self._async_save_slots()
-            except (OSError, WriteError) as err:
-                self._location_slots = previous_slots
-                _LOGGER.warning("Failed to release OpenRGB slot assignments: %s", err)
-                return False
-            return True
-
     def _client_update(self) -> None:
         try:
             self.client.update()
@@ -338,14 +298,16 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         remaining devices. The controller name is remembered per slot as well,
         so devices that share a generic description but report different names
         never take over each other's slot when their paths change. Controllers
-        sharing a raw path and name are told apart by their position at that path.
+        sharing a raw path are told apart by their position at that path, and a
+        controller that stays connected keeps its slot if renamed in place.
 
         A migrated slot whose registry name matches both a suffixed controller at
         its legacy path and a controller of that exact name elsewhere is marked
-        conflicting and kept unbound until its device is removed, while both
-        controllers are published under fresh slots.
+        conflicting and kept unbound, while both controllers are published under
+        fresh slots.
         """
         grouped: dict[str, list[tuple[str, Device]]] = defaultdict(list)
+        bound_slots: set[tuple[str, int]] = set()
         device_map: dict[str, Device] = {}
 
         for device in devices:
@@ -382,10 +344,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             matched_items: set[int] = set()
             active_slots: set[int] = set()
             channels: list[int] = []
-            path_names: defaultdict[tuple[str, str], int] = defaultdict(int)
-            for raw_location, device in items:
-                channels.append(path_names[raw_location, device.name])
-                path_names[raw_location, device.name] += 1
+            path_counts: defaultdict[str, int] = defaultdict(int)
+            for raw_location, _ in items:
+                channels.append(path_counts[raw_location])
+                path_counts[raw_location] += 1
 
             for slot_index, slot in slots.items():
                 if (
@@ -406,7 +368,13 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         priority := _slot_match_priority(
                             slot, raw_location, device, channels[item_idx]
                         )
-                    ) is None or (priority == 4 and device.name in slot_names):
+                    ) is None or (
+                        priority == 4
+                        and (
+                            (group_key, slot_index) not in self._bound_slots
+                            or device.name in slot_names
+                        )
+                    ):
                         continue
 
                     # Prefer the saved channel when a composite controller moved
@@ -443,11 +411,12 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     "location": raw_location,
                     "name": device.name,
                 }
-                if path_names[raw_location, device.name] > 1 or "channel" in slot:
+                if path_counts[raw_location] > 1 or "channel" in slot:
                     updated_slot["channel"] = channels[item_idx]
                 if persist_changes and updated_slot != slot:
                     slots[slot_index] = updated_slot
                     self._slots_dirty = True
+                bound_slots.add((group_key, slot_index))
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
             # Assign remaining devices to the first free slot.
@@ -462,14 +431,16 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 ):
                     slot_index += 1
                 new_slot: StoredSlot = {"location": raw_location, "name": device.name}
-                if path_names[raw_location, device.name] > 1:
+                if path_counts[raw_location] > 1:
                     new_slot["channel"] = channels[item_idx]
                 if slots.get(slot_index) != new_slot:
                     slots[slot_index] = new_slot
                     self._slots_dirty = True
                 active_slots.add(slot_index)
+                bound_slots.add((group_key, slot_index))
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
+        self._bound_slots = bound_slots
         return device_map
 
     def _get_device_key(self, device: Device, index: int = 0) -> str:

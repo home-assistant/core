@@ -301,16 +301,18 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Allows removal of device if it is no longer connected."""
     coordinator = entry.runtime_data
-    device_keys = {
-        identifier
-        for domain, identifier in device_entry.identifiers
-        if domain == DOMAIN
-    }
 
-    # Block removal of the OpenRGB SDK Server device and connected devices
-    if entry.entry_id in device_keys or any(
-        device_key in coordinator.data for device_key in device_keys
-    ):
-        return False
+    for domain, identifier in device_entry.identifiers:
+        if domain != DOMAIN:
+            continue
 
-    return await coordinator.async_release_slots(device_keys)
+        # Block removal of the OpenRGB SDK Server device
+        if identifier == entry.entry_id:
+            return False
+
+        # Block removal of the OpenRGB device if it is still connected
+        if identifier in coordinator.data:
+            return False
+
+    # Device is not connected or is not an OpenRGB device, allow removal
+    return True
