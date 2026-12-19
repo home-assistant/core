@@ -95,7 +95,7 @@ async def test_reload_once_on_subentry_added(
         result["flow_id"], {"company": TEST_COMPANY}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"station": new_station["name"]}
+        result["flow_id"], {"station": str(new_station["id"])}
     )
     await hass.async_block_till_done()
 
