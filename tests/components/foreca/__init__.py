@@ -14,8 +14,14 @@ async def init_integration(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
+def load_observations(fixture: str) -> list[Observation]:
+    """Return every station's observation from a recorded API response."""
+    return [
+        Observation.from_api(station)
+        for station in load_json_object_fixture(fixture, DOMAIN)["observations"]
+    ]
+
+
 def load_observation(fixture: str) -> Observation:
     """Return the nearest station's observation from a recorded API response."""
-    return Observation.from_api(
-        load_json_object_fixture(fixture, DOMAIN)["observations"][0]
-    )
+    return load_observations(fixture)[0]
