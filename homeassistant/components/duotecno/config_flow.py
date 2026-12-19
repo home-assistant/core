@@ -52,7 +52,9 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
             except Exception:
                 _LOGGER.exception("Unexpected exception")
                 errors["base"] = "unknown"
-            else:
+            finally:
+                await controller.disconnect()
+            if not errors:
                 if gateway_id := controller.gateway_id:
                     await self.async_set_unique_id(gateway_id)
                     self._abort_if_unique_id_configured(updates=user_input)
@@ -72,8 +74,6 @@ class DuoTecnoConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(
                     title=f"{user_input[CONF_HOST]}", data=user_input
                 )
-            finally:
-                await controller.disconnect()
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors

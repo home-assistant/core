@@ -9,7 +9,7 @@ from duotecno.exceptions import InvalidPassword, LoadFailure
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -65,6 +65,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> 
             f"expected {entry.unique_id}"
         )
 
+    if (
+        entry.unique_id is None
+        and gateway_id is not None
+        and any(
+            other.unique_id == gateway_id
+            for other in hass.config_entries.async_entries(DOMAIN)
+        )
+    ):
+        await controller.disconnect()
+        raise ConfigEntryError(f"Gateway {gateway_id} is already set up")
+
     _async_migrate_ids(hass, entry, gateway_id)
 
     entry.runtime_data = controller
@@ -82,14 +93,7 @@ def _async_migrate_ids(
     entry id while the gateway's hardware address was unknown, are renamed in
     place, so entity ids, history and automations stay as they are.
     """
-    if (
-        entry.unique_id is None
-        and gateway_id is not None
-        and not any(
-            other.unique_id == gateway_id
-            for other in hass.config_entries.async_entries(DOMAIN)
-        )
-    ):
+    if entry.unique_id is None and gateway_id is not None:
         hass.config_entries.async_update_entry(entry, unique_id=gateway_id)
 
     prefix = id_prefix(entry)

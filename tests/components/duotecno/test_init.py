@@ -92,12 +92,12 @@ async def test_migrate_old_ids_without_gateway_id(
     assert migrated_device.identifiers == {(DOMAIN, f"{prefix}-12")}
 
 
-@pytest.mark.usefixtures("mock_controller")
 async def test_gateway_id_owned_by_other_entry(
     hass: HomeAssistant,
+    mock_controller: dict[str, AsyncMock],
     mock_legacy_config_entry: MockConfigEntry,
 ) -> None:
-    """Test the gateway id is not taken from another entry."""
+    """Test a gateway that another entry already has is not set up twice."""
     MockConfigEntry(domain=DOMAIN, unique_id=GATEWAY_ID, data=USER_INPUT).add_to_hass(
         hass
     )
@@ -106,7 +106,9 @@ async def test_gateway_id_owned_by_other_entry(
     await hass.config_entries.async_setup(mock_legacy_config_entry.entry_id)
     await hass.async_block_till_done()
 
+    assert mock_legacy_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_legacy_config_entry.unique_id is None
+    mock_controller["disconnect"].assert_awaited_once()
 
 
 async def test_unload_disconnects(
