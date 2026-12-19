@@ -33,7 +33,8 @@ from .models import (
     PipelineStage,
     WakeWordSettings,
 )
-from .pipeline import PipelineInput, PipelineRun, async_get_pipeline
+from .pipeline import async_get_pipeline
+from .run import PipelineInput, PipelineRun
 from .runtime import KEY_ASSIST_PIPELINE, DeviceAudioQueue
 
 _LOGGER = logging.getLogger(__name__)

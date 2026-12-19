@@ -29,6 +29,7 @@ FIXTURES = [
     "aqara_motion_p2",
     "aqara_multi_state_p100",
     "aqara_presence_fp300",
+    "aqara_presence_fp400",
     "aqara_sensor_w100",
     "aqara_shutter_switch_h2",
     "aqara_thermostat_hub_w200",
@@ -86,6 +87,7 @@ FIXTURES = [
     "mock_door_lock",
     "mock_door_lock_with_unbolt",
     "mock_doorbell",
+    "mock_electrical_grid_conditions",
     "mock_electrical_utility_meter",
     "mock_extractor_hood",
     "mock_fan",
@@ -152,6 +154,8 @@ FIXTURES = [
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
 
 

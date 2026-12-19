@@ -1,7 +1,9 @@
 """Test the base functions of the media player."""
 
+from enum import StrEnum
 from http import HTTPStatus
 import logging
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -9,7 +11,12 @@ import aiohttp
 from aiohttp import hdrs
 import probatio
 import pytest
-from pytest_homeassistant.common import MockEntityPlatform, MockUser
+from pytest_homeassistant.common import (
+    MockEntityPlatform,
+    MockUser,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
+)
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
@@ -20,6 +27,8 @@ from homeassistant.components.media_player import (
     MediaClass,
     MediaPlayerEnqueue,
     MediaPlayerEntity,
+    MediaPlayerEntityCapabilityAttribute,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerService,
     MediaPlayerServiceArgument,
     SearchMedia,
@@ -28,7 +37,7 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.media_player.const import DATA_COMPONENT
 from homeassistant.components.websocket_api import TYPE_RESULT
-from homeassistant.const import STATE_OFF, TargetKey
+from homeassistant.const import STATE_OFF, EntityStateAttribute, TargetKey
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -936,3 +945,332 @@ async def test_play_media_via_selector(hass: HomeAssistant) -> None:
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(MediaPlayerEntityStateAttribute.APP_ID, "ATTR_", id="ATTR_APP_ID"),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.APP_NAME, "ATTR_", id="ATTR_APP_NAME"
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.ENTITY_PICTURE_LOCAL,
+            "ATTR_",
+            id="ATTR_ENTITY_PICTURE_LOCAL",
+        ),
+        pytest.param(
+            MediaPlayerEntityCapabilityAttribute.INPUT_SOURCE_LIST,
+            "ATTR_",
+            id="ATTR_INPUT_SOURCE_LIST",
+        ),
+        pytest.param(MediaPlayerServiceArgument.MEDIA, "ATTR_", id="ATTR_MEDIA"),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ALBUM_ARTIST,
+            "ATTR_",
+            id="ATTR_MEDIA_ALBUM_ARTIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ALBUM_NAME,
+            "ATTR_",
+            id="ATTR_MEDIA_ALBUM_NAME",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_ARTIST,
+            "ATTR_",
+            id="ATTR_MEDIA_ARTIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_CHANNEL,
+            "ATTR_",
+            id="ATTR_MEDIA_CHANNEL",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_DURATION,
+            "ATTR_",
+            id="ATTR_MEDIA_DURATION",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_EPISODE,
+            "ATTR_",
+            id="ATTR_MEDIA_EPISODE",
+        ),
+        pytest.param(
+            MediaPlayerServiceArgument.MEDIA_FILTER_CLASSES,
+            "ATTR_",
+            id="ATTR_MEDIA_FILTER_CLASSES",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_PLAYLIST,
+            "ATTR_",
+            id="ATTR_MEDIA_PLAYLIST",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION,
+            "ATTR_",
+            id="ATTR_MEDIA_POSITION",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_POSITION_UPDATED_AT,
+            "ATTR_",
+            id="ATTR_MEDIA_POSITION_UPDATED_AT",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_SEASON,
+            "ATTR_",
+            id="ATTR_MEDIA_SEASON",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_SERIES_TITLE,
+            "ATTR_",
+            id="ATTR_MEDIA_SERIES_TITLE",
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_TITLE, "ATTR_", id="ATTR_MEDIA_TITLE"
+        ),
+        pytest.param(
+            MediaPlayerEntityStateAttribute.MEDIA_TRACK, "ATTR_", id="ATTR_MEDIA_TRACK"
+        ),
+        pytest.param(
+            MediaPlayerEntityCapabilityAttribute.SOUND_MODE_LIST,
+            "ATTR_",
+            id="ATTR_SOUND_MODE_LIST",
+        ),
+        pytest.param(
+            MediaPlayerService.BROWSE_MEDIA, "SERVICE_", id="SERVICE_BROWSE_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.CLEAR_PLAYLIST, "SERVICE_", id="SERVICE_CLEAR_PLAYLIST"
+        ),
+        pytest.param(MediaPlayerService.JOIN, "SERVICE_", id="SERVICE_JOIN"),
+        pytest.param(
+            MediaPlayerService.PLAY_MEDIA, "SERVICE_", id="SERVICE_PLAY_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.SEARCH_MEDIA, "SERVICE_", id="SERVICE_SEARCH_MEDIA"
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOUND_MODE,
+            "SERVICE_",
+            id="SERVICE_SELECT_SOUND_MODE",
+        ),
+        pytest.param(
+            MediaPlayerService.SELECT_SOURCE, "SERVICE_", id="SERVICE_SELECT_SOURCE"
+        ),
+        pytest.param(MediaPlayerService.UNJOIN, "SERVICE_", id="SERVICE_UNJOIN"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: StrEnum,
+    prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_MEDIA_ANNOUNCE",
+            "MediaPlayerServiceArgument.ANNOUNCE",
+            MediaPlayerServiceArgument.ANNOUNCE,
+            id="ATTR_MEDIA_ANNOUNCE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_ENQUEUE",
+            "MediaPlayerServiceArgument.ENQUEUE",
+            MediaPlayerServiceArgument.ENQUEUE,
+            id="ATTR_MEDIA_ENQUEUE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_EXTRA",
+            "MediaPlayerServiceArgument.EXTRA",
+            MediaPlayerServiceArgument.EXTRA,
+            id="ATTR_MEDIA_EXTRA",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SEARCH_QUERY",
+            "MediaPlayerServiceArgument.SEARCH_QUERY",
+            MediaPlayerServiceArgument.SEARCH_QUERY,
+            id="ATTR_MEDIA_SEARCH_QUERY",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SEEK_POSITION",
+            "MediaPlayerServiceArgument.SEEK_POSITION",
+            MediaPlayerServiceArgument.SEEK_POSITION,
+            id="ATTR_MEDIA_SEEK_POSITION",
+        ),
+    ],
+)
+def test_deprecated_renamed_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: MediaPlayerServiceArgument,
+) -> None:
+    """Test deprecated constants replaced by a differently named member."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(media_player, id="media_player"),
+        pytest.param(media_player.const, id="media_player.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("constant_name", "replacement_name", "replacement"),
+    [
+        pytest.param(
+            "ATTR_GROUP_MEMBERS",
+            "MediaPlayerEntityStateAttribute.GROUP_MEMBERS or MediaPlayerServiceArgument.GROUP_MEMBERS",
+            MediaPlayerEntityStateAttribute.GROUP_MEMBERS,
+            id="ATTR_GROUP_MEMBERS",
+        ),
+        pytest.param(
+            "ATTR_INPUT_SOURCE",
+            "MediaPlayerEntityStateAttribute.INPUT_SOURCE or MediaPlayerServiceArgument.SOURCE",
+            MediaPlayerEntityStateAttribute.INPUT_SOURCE,
+            id="ATTR_INPUT_SOURCE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_CONTENT_ID",
+            "MediaPlayerServiceArgument.MEDIA_CONTENT_ID or MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_ID,
+            id="ATTR_MEDIA_CONTENT_ID",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_CONTENT_TYPE",
+            "MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE or MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE",
+            MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE,
+            id="ATTR_MEDIA_CONTENT_TYPE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_REPEAT",
+            "MediaPlayerServiceArgument.REPEAT or MediaPlayerEntityStateAttribute.MEDIA_REPEAT",
+            MediaPlayerServiceArgument.REPEAT,
+            id="ATTR_MEDIA_REPEAT",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_SHUFFLE",
+            "MediaPlayerServiceArgument.SHUFFLE or MediaPlayerEntityStateAttribute.MEDIA_SHUFFLE",
+            MediaPlayerServiceArgument.SHUFFLE,
+            id="ATTR_MEDIA_SHUFFLE",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_VOLUME_LEVEL",
+            "MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL or MediaPlayerServiceArgument.VOLUME_LEVEL",
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_LEVEL,
+            id="ATTR_MEDIA_VOLUME_LEVEL",
+        ),
+        pytest.param(
+            "ATTR_MEDIA_VOLUME_MUTED",
+            "MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED or MediaPlayerServiceArgument.IS_VOLUME_MUTED",
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED,
+            id="ATTR_MEDIA_VOLUME_MUTED",
+        ),
+        pytest.param(
+            "ATTR_SOUND_MODE",
+            "MediaPlayerEntityStateAttribute.SOUND_MODE or MediaPlayerServiceArgument.SOUND_MODE",
+            MediaPlayerEntityStateAttribute.SOUND_MODE,
+            id="ATTR_SOUND_MODE",
+        ),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    constant_name: str,
+    replacement_name: str,
+    replacement: StrEnum,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog, module, constant_name, replacement_name, replacement, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "prefix"),
+    [
+        pytest.param(
+            EntityStateAttribute.ENTITY_PICTURE, "ATTR_", id="ATTR_ENTITY_PICTURE"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_NEXT_TRACK,
+            "SERVICE_",
+            id="SERVICE_MEDIA_NEXT_TRACK",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PAUSE, "SERVICE_", id="SERVICE_MEDIA_PAUSE"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PLAY, "SERVICE_", id="SERVICE_MEDIA_PLAY"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PLAY_PAUSE,
+            "SERVICE_",
+            id="SERVICE_MEDIA_PLAY_PAUSE",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_PREVIOUS_TRACK,
+            "SERVICE_",
+            id="SERVICE_MEDIA_PREVIOUS_TRACK",
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_SEEK, "SERVICE_", id="SERVICE_MEDIA_SEEK"
+        ),
+        pytest.param(
+            MediaPlayerService.MEDIA_STOP, "SERVICE_", id="SERVICE_MEDIA_STOP"
+        ),
+        pytest.param(
+            MediaPlayerService.REPEAT_SET, "SERVICE_", id="SERVICE_REPEAT_SET"
+        ),
+        pytest.param(
+            MediaPlayerService.SHUFFLE_SET, "SERVICE_", id="SERVICE_SHUFFLE_SET"
+        ),
+        pytest.param(MediaPlayerService.TOGGLE, "SERVICE_", id="SERVICE_TOGGLE"),
+        pytest.param(MediaPlayerService.TURN_OFF, "SERVICE_", id="SERVICE_TURN_OFF"),
+        pytest.param(MediaPlayerService.TURN_ON, "SERVICE_", id="SERVICE_TURN_ON"),
+        pytest.param(
+            MediaPlayerService.VOLUME_DOWN, "SERVICE_", id="SERVICE_VOLUME_DOWN"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_MUTE, "SERVICE_", id="SERVICE_VOLUME_MUTE"
+        ),
+        pytest.param(
+            MediaPlayerService.VOLUME_SET, "SERVICE_", id="SERVICE_VOLUME_SET"
+        ),
+        pytest.param(MediaPlayerService.VOLUME_UP, "SERVICE_", id="SERVICE_VOLUME_UP"),
+    ],
+)
+def test_deprecated_core_constant_reexports(
+    caplog: pytest.LogCaptureFixture, replacement: StrEnum, prefix: str
+) -> None:
+    """Test deprecated re-exports of core constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, media_player, replacement, prefix, "2028.2.0"
+    )

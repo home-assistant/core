@@ -1599,56 +1599,6 @@
     'state': 'on',
   })
 # ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_guard_return-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.test_reolink_name_guard_return',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Guard return',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Guard return',
-    'platform': 'reolink',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'guard_return',
-    'unique_id': 'ABC1234567D89EFG_0_gaurd_return',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_guard_return-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'test_reolink_name Guard return',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.test_reolink_name_guard_return',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'on',
-  })
-# ---
 # name: test_all_entities_dual_lens[switch.test_reolink_name_hardwired_chime_enabled-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -1793,6 +1743,206 @@
     }),
     'context': <ANY>,
     'entity_id': 'switch.test_reolink_name_infrared_lights_in_night_mode',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_guard_return-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG_lens0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.test_reolink_name_lens_0_guard_return',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Guard return',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Guard return',
+    'platform': 'reolink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'guard_return',
+    'unique_id': 'ABC1234567D89EFG_0_gaurd_return',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_guard_return-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Lens 0 Guard return',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_reolink_name_lens_0_guard_return',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_privacy_mask-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG_lens0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.test_reolink_name_lens_0_privacy_mask',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Privacy mask',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Privacy mask',
+    'platform': 'reolink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'privacy_mask',
+    'unique_id': 'ABC1234567D89EFG_0_privacy_mask',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_privacy_mask-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Lens 0 Privacy mask',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_reolink_name_lens_0_privacy_mask',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_ptz_patrol-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG_lens0')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': None,
+    'entity_id': 'switch.test_reolink_name_lens_0_ptz_patrol',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'PTZ patrol',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'PTZ patrol',
+    'platform': 'reolink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'ptz_patrol',
+    'unique_id': 'ABC1234567D89EFG_0_ptz_patrol',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_0_ptz_patrol-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Lens 0 PTZ patrol',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_reolink_name_lens_0_ptz_patrol',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'on',
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_1_privacy_mask-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <ChildDeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG_lens1')]>,
+    'disabled_by': None,
+    'domain': 'switch',
+    'entity_category': <EntityCategory.CONFIG: 'config'>,
+    'entity_id': 'switch.test_reolink_name_lens_1_privacy_mask',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Privacy mask',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': None,
+    'original_name': 'Privacy mask',
+    'platform': 'reolink',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'privacy_mask',
+    'unique_id': 'ABC1234567D89EFG_1_privacy_mask',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_all_entities_dual_lens[switch.test_reolink_name_lens_1_privacy_mask-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Lens 1 Privacy mask',
+    }),
+    'context': <ANY>,
+    'entity_id': 'switch.test_reolink_name_lens_1_privacy_mask',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
@@ -2049,106 +2199,6 @@
     'state': 'on',
   })
 # ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_privacy_mask_lens_0-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.test_reolink_name_privacy_mask_lens_0',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Privacy mask lens 0',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Privacy mask lens 0',
-    'platform': 'reolink',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'privacy_mask_lens',
-    'unique_id': 'ABC1234567D89EFG_0_privacy_mask',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_privacy_mask_lens_0-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'test_reolink_name Privacy mask lens 0',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.test_reolink_name_privacy_mask_lens_0',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'on',
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_privacy_mask_lens_1-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': <EntityCategory.CONFIG: 'config'>,
-    'entity_id': 'switch.test_reolink_name_privacy_mask_lens_1',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Privacy mask lens 1',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Privacy mask lens 1',
-    'platform': 'reolink',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'privacy_mask_lens',
-    'unique_id': 'ABC1234567D89EFG_1_privacy_mask',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_privacy_mask_lens_1-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'test_reolink_name Privacy mask lens 1',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.test_reolink_name_privacy_mask_lens_1',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'on',
-  })
-# ---
 # name: test_all_entities_dual_lens[switch.test_reolink_name_privacy_mode-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
@@ -2197,56 +2247,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_ptz_patrol-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('reolink', 'ABC1234567D89EFG')]>,
-    'disabled_by': None,
-    'domain': 'switch',
-    'entity_category': None,
-    'entity_id': 'switch.test_reolink_name_ptz_patrol',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'PTZ patrol',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'PTZ patrol',
-    'platform': 'reolink',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'ptz_patrol',
-    'unique_id': 'ABC1234567D89EFG_0_ptz_patrol',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_all_entities_dual_lens[switch.test_reolink_name_ptz_patrol-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'test_reolink_name PTZ patrol',
-    }),
-    'context': <ANY>,
-    'entity_id': 'switch.test_reolink_name_ptz_patrol',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': 'on',
   })
 # ---
 # name: test_all_entities_dual_lens[switch.test_reolink_name_push_notifications-entry]

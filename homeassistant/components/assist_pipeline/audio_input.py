@@ -139,6 +139,12 @@ class AudioInput:
         # pipeline detects the wake word itself
         return self._async_process_audio(stt_stream, skipped_ms)
 
+    @callback
+    def stop_vad(self) -> None:
+        """Stop voice activity detection when nothing reads its result."""
+        if self.audio_enhancer is not None:
+            self.audio_enhancer.stop_vad()
+
     async def async_close_run(self) -> None:
         """Let the run go, once the command is over or the pipeline is."""
         if self.audio_run is None:
