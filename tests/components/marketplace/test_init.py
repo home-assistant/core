@@ -833,3 +833,16 @@ async def test_connected_github_errors_disable(
         await marketplace.async_github_api_method(AsyncMock(side_effect=side_effect))
 
     assert marketplace.system.disabled_reason is reason
+
+
+async def test_connected_rate_limit_raises_for_a_call_that_takes_none(
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test a refused call that asks for no exception still stops its caller."""
+    with pytest.raises(GitHubRateLimitError):
+        await marketplace.async_github_api_method(
+            AsyncMock(side_effect=GitHubRatelimitException("API rate limit exceeded")),
+            raise_exception=False,
+        )
+
+    assert marketplace.system.disabled_reason is DisabledReason.RATE_LIMIT

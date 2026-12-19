@@ -751,7 +751,7 @@ class Repository:
             )
             await self.common_update_data(ignore_issues=ignore_issues, force=force)
 
-        except GitHubAnonymousRateLimitError:
+        except GitHubRateLimitError:
             raise
 
         except MarketplaceError:
@@ -1597,11 +1597,13 @@ class Repository:
                 translation_domain=DOMAIN, translation_key="not_modified"
             ) from exception
         except GitHubRatelimitException as exception:
+            self.marketplace.github_refused_at = dt_util.utcnow()
             if not self.marketplace.github_connected:
                 raise GitHubAnonymousRateLimitError from exception
-            raise MarketplaceError(
-                translation_domain=DOMAIN, translation_key="rate_limited"
-            ) from exception
+            # Like every other GitHub call, the Marketplace pauses until the
+            # rate limit check finds requests left
+            self.marketplace.disable(DisabledReason.RATE_LIMIT)
+            raise GitHubRateLimitError from exception
         except GitHubAuthenticationException as exception:
             # Like every other GitHub call, a token that stopped working asks
             # the user to connect again
@@ -1689,7 +1691,8 @@ class Repository:
         except NotModifiedError:
             self._reached()
             return False
-        except GitHubAnonymousRateLimitError:
+        # A refusal is no unreachable repository, and stops the refresh
+        except GitHubRateLimitError:
             raise
         except MarketplaceError as exception:
             self._not_reached(exception)
@@ -1756,13 +1759,10 @@ class Repository:
         """Take the newest version, pre-release and published versions from GitHub."""
         try:
             releases = await self.get_releases(prerelease=True, returnlimit=30)
-        except GitHubAnonymousRateLimitError:
-            raise
+        # A refusal stops the refresh like a refused repository request, the
+        # releases stay as they were.
         except GitHubRateLimitError:
-            # Running out of requests says nothing about the releases, the
-            # anonymous limit runs out on browsing alone.
-            self.logger.debug("%s Rate limited, keeping the releases", self.string)
-            return
+            raise
         except MarketplaceError:
             self.data.releases = False
             return
@@ -1821,7 +1821,8 @@ class Repository:
                 )
                 self._update_download_count()
                 await self._async_fetch_tree()
-        except GitHubAnonymousRateLimitError:
+        # A refusal stops the refresh, with or without a GitHub connection
+        except GitHubRateLimitError:
             raise
         except MarketplaceError as exception:
             if ignore_issues:
