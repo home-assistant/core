@@ -244,11 +244,14 @@
     },
     "no_config_entry": {
       "message": "No Tibber integration configured"
+    },
+    "price_range_too_long": {
+      "message": "The requested period is longer than {days} days"
     }
   },
   "services": {
     "get_prices": {
-      "description": "Fetches hourly energy prices including price level.",
+      "description": "Fetches the 15-minute energy prices of your homes.",
       "fields": {
         "end": {
           "description": "Specifies the date and time until which to retrieve prices. Defaults to the last hour of today if omitted.",

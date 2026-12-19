@@ -165,6 +165,7 @@ def create_tibber_home(
     home.has_real_time_consumption = False
     home.last_data_timestamp = None
     home.update_prices = AsyncMock(return_value=None)
+    home.get_prices = AsyncMock(return_value=[])
     home.current_price_data = MagicMock(
         return_value=(current_price, dt_util.utcnow(), 0.4)
     )
