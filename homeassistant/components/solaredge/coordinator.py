@@ -583,6 +583,8 @@ class SolarEdgeStorageDataService(SolarEdgeDataService):
         self.attributes = {}
         total_charge: float | None = None
         total_discharge: float | None = None
+        charge_complete = True
+        discharge_complete = True
         for serial, battery in storage.items():
             if not (
                 battery.state_of_energy
@@ -605,11 +607,15 @@ class SolarEdgeStorageDataService(SolarEdgeDataService):
             self.data[f"{serial}_discharge_energy"] = discharged
             if charged is not None:
                 total_charge = (total_charge or 0) + charged
+            else:
+                charge_complete = False
             if discharged is not None:
                 total_discharge = (total_discharge or 0) + discharged
+            else:
+                discharge_complete = False
 
-        self.data["charge_energy"] = total_charge
-        self.data["discharge_energy"] = total_discharge
+        self.data["charge_energy"] = total_charge if charge_complete else None
+        self.data["discharge_energy"] = total_discharge if discharge_complete else None
         LOGGER.debug("Updated SolarEdge storage data: %s", self.data)
 
 

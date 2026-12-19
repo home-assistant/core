@@ -337,6 +337,74 @@ async def test_storage_data_service_multi_battery(
     assert hass.states.get("sensor.solaredge_storage_power").state == "450.0"
 
 
+@pytest.mark.parametrize(
+    ("second_counters", "expected_charge", "expected_discharge"),
+    [
+        pytest.param({}, STATE_UNKNOWN, STATE_UNKNOWN, id="missing"),
+        pytest.param(
+            {"BAT002": counters([1000.0], [500.0])},
+            STATE_UNKNOWN,
+            STATE_UNKNOWN,
+            id="insufficient_samples",
+        ),
+        pytest.param(
+            {"BAT002": counters([1000.0, 900.0], [500.0, 400.0])},
+            STATE_UNKNOWN,
+            STATE_UNKNOWN,
+            id="counter_reset",
+        ),
+        pytest.param(
+            {"BAT002": counters([2000.0], [1000.0, 1400.0])},
+            STATE_UNKNOWN,
+            "700.0",
+            id="missing_charge",
+        ),
+        pytest.param(
+            {"BAT002": counters([2000.0, 2700.0], [1000.0])},
+            "1200.0",
+            STATE_UNKNOWN,
+            id="missing_discharge",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "recorder_mock")
+async def test_storage_data_service_multi_battery_incomplete_delta(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    solaredge_client: Mock,
+    entity_registry: er.EntityRegistry,
+    second_counters: dict[str, BatteryEnergy],
+    expected_charge: str,
+    expected_discharge: str,
+) -> None:
+    """Test aggregate energy requires a valid delta from each battery."""
+    solaredge_client.inventory.return_value = Inventory.from_api(
+        [*DEVICES, {"type": "BATTERY", "serialNumber": "BAT002"}]
+    )
+    solaredge_client.storage_telemetry.return_value = {
+        "BAT001": battery(discharge=200.0, level=75.0),
+        "BAT002": battery(discharge=250.0, level=80.0),
+    }
+    solaredge_client.storage_lifetime_energy.return_value = {
+        "BAT001": counters([1000.0, 1500.0], [500.0, 800.0]),
+        **second_counters,
+    }
+
+    await setup_integration(hass, mock_config_entry)
+
+    for key, expected in (
+        ("storage_charge_energy", expected_charge),
+        ("storage_discharge_energy", expected_discharge),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{SITE_ID}_{key}"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == expected
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "recorder_mock")
 async def test_storage_data_service_staggered_samples(
     hass: HomeAssistant,
