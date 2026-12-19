@@ -116,7 +116,11 @@ def _build_v3_key_map(
                 (device_type, vendor, description, serial, base_location)
             )
             initial_slots[group_key] = {
-                "0": {"location": raw_location, "name": device_names.get(old_key)}
+                "0": {
+                    "location": raw_location,
+                    "name": device_names.get(old_key),
+                    "name_from_registry": True,
+                }
             }
 
     return key_map, initial_slots

@@ -3,7 +3,7 @@
 import asyncio
 from collections import defaultdict
 import logging
-from typing import TypedDict, override
+from typing import NotRequired, TypedDict, override
 
 from openrgb import OpenRGBClient
 from openrgb.orgb import Device
@@ -34,6 +34,7 @@ class StoredSlot(TypedDict):
 
     location: str
     name: str | None
+    name_from_registry: NotRequired[bool]
 
 
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
@@ -55,16 +56,16 @@ def normalize_serial(serial: str | None) -> str:
     return "" if normalized == "none" else normalized
 
 
-def _names_match(saved_name: str | None, device_name: str) -> bool:
+def _names_match(slot: StoredSlot, device_name: str) -> bool:
     """Return True if a stored slot name matches the live controller name.
 
-    Migration seeds names from the device registry, where get_device_name()
-    may have appended a numeric suffix (e.g. "ENE DRAM 1") for controllers
-    that share a raw name. Accept that suffixed form so migrated slots match
-    the live controller without confusing differently named models.
+    Only names seeded from the registry may have a generated numeric suffix.
     """
+    saved_name = slot["name"]
     if saved_name is None or saved_name == device_name:
         return True
+    if not slot.get("name_from_registry"):
+        return False
     prefix = f"{device_name} "
     return saved_name.startswith(prefix) and saved_name.removeprefix(prefix).isdigit()
 
@@ -126,7 +127,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.server_address = f"{self.host}:{self.port}"
         self.client_lock = asyncio.Lock()
         self._slot_store = create_slot_store(hass, self.entry_id)
-        self._location_slots: dict[str, dict[int, tuple[str, str | None]]] = {}
+        self._location_slots: dict[str, dict[int, StoredSlot]] = {}
         self._slots_dirty = False
 
         config_entry.async_on_unload(self.async_client_disconnect)
@@ -136,10 +137,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         """Set up the coordinator by loading slot assignments and connecting."""
         if stored := await self._slot_store.async_load():
             self._location_slots = {
-                group_key: {
-                    int(slot_idx): (record["location"], record["name"])
-                    for slot_idx, record in slots.items()
-                }
+                group_key: {int(slot_idx): slot for slot_idx, slot in slots.items()}
                 for group_key, slots in stored.items()
             }
         self._slots_dirty = False
@@ -184,8 +182,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     await self._slot_store.async_save(
                         {
                             group_key: {
-                                str(slot_idx): {"location": raw_loc, "name": name}
-                                for slot_idx, (raw_loc, name) in slots.items()
+                                str(slot_idx): slot for slot_idx, slot in slots.items()
                             }
                             for group_key, slots in self._location_slots.items()
                         }
@@ -252,17 +249,23 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             active_slots: set[int] = set()
 
             # Pass 1: match each remembered slot at most once against live paths
-            for slot_index, (saved_location, saved_name) in sorted(slots.items()):
+            for slot_index, slot in sorted(slots.items()):
                 for item_idx, (raw_location, device) in enumerate(items):
                     if (
                         item_idx not in matched_items
-                        and raw_location == saved_location
-                        and _names_match(saved_name, device.name)
+                        and raw_location == slot["location"]
+                        and _names_match(slot, device.name)
                     ):
                         matched_items.add(item_idx)
                         active_slots.add(slot_index)
-                        if saved_name != device.name:
-                            slots[slot_index] = (saved_location, device.name)
+                        if (
+                            slot.get("name_from_registry")
+                            or slot["name"] != device.name
+                        ):
+                            slots[slot_index] = {
+                                "location": raw_location,
+                                "name": device.name,
+                            }
                             self._slots_dirty = True
                         device_map[self._get_device_key(device, index=slot_index)] = (
                             device
@@ -277,23 +280,24 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     continue
                 same_name = [
                     idx
-                    for idx, (_, name) in slots.items()
+                    for idx, slot in slots.items()
                     if idx not in active_slots
-                    and name is not None
-                    and _names_match(name, device.name)
+                    and slot["name"] is not None
+                    and _names_match(slot, device.name)
                 ]
                 if same_name:
                     slot_index = min(same_name)
                 else:
                     slot_index = 0
                     while slot_index in active_slots or (
-                        slot_index in slots and slots[slot_index][1] is not None
+                        slot_index in slots and slots[slot_index]["name"] is not None
                     ):
                         slot_index += 1
                 active_slots.add(slot_index)
 
-                if slots.get(slot_index) != (raw_location, device.name):
-                    slots[slot_index] = (raw_location, device.name)
+                new_slot: StoredSlot = {"location": raw_location, "name": device.name}
+                if slots.get(slot_index) != new_slot:
+                    slots[slot_index] = new_slot
                     self._slots_dirty = True
                 device_map[self._get_device_key(device, index=slot_index)] = device
 

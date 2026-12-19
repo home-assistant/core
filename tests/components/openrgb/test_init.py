@@ -1338,6 +1338,10 @@ async def test_migrate_v2_to_v3_retries_on_slot_save_failure(
     assert untouched and untouched.unique_id == legacy_key
 
 
+@pytest.mark.parametrize(
+    ("name_a", "name_b"),
+    [("Model A", "Model B"), ("Model 2", "Model")],
+)
 async def test_device_key_matches_reused_slots_by_device_name(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1345,6 +1349,8 @@ async def test_device_key_matches_reused_slots_by_device_name(
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    name_a: str,
+    name_b: str,
 ) -> None:
     """Test serial-less devices with distinct names keep their slots on path change.
 
@@ -1353,10 +1359,10 @@ async def test_device_key_matches_reused_slots_by_device_name(
     """
     model_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
     model_a.id = 0
-    model_a.name = "Model A"
+    model_a.name = name_a
     model_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
     model_b.id = 1
-    model_b.name = "Model B"
+    model_b.name = name_b
     mock_openrgb_client.devices = [model_a, model_b]
 
     mock_config_entry.add_to_hass(hass)
