@@ -10,7 +10,7 @@ from pytest_homeassistant.common import async_fire_time_changed, snapshot_platfo
 from sfrbox_api.models import VoipCallHistoryCall, VoipCallHistoryList
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.event import ATTR_EVENT_TYPE
+from homeassistant.components.event import EventEntityStateAttribute
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
@@ -83,7 +83,7 @@ async def test_events_trigger_on_coordinator_update(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "2026-01-01T12:02:00.000+00:00"
-    assert state.attributes[ATTR_EVENT_TYPE] == "outgoing"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "outgoing"
     assert state.attributes["type"] == "voip"
     assert state.attributes["direction"] == "outgoing"
     assert state.attributes["number"] == "0123456789"
@@ -108,7 +108,7 @@ async def test_events_trigger_on_coordinator_update(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "2026-01-01T12:03:00.000+00:00"
-    assert state.attributes[ATTR_EVENT_TYPE] == "missed"
+    assert state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "missed"
     assert state.attributes["type"] == "voip"
     assert state.attributes["direction"] == "incoming"
     assert state.attributes["number"] == "0234567890"
