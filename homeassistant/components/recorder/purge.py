@@ -6,12 +6,14 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from sqlalchemy import exists
 from sqlalchemy.orm.session import Session
 
 from homeassistant.helpers.recorder import session_scope
 from homeassistant.util.collection import chunked_or_all
 
-from .db_schema import Events, States, StatesMeta
+from .const import DOMAIN
+from .db_schema import Events, States, StatesMeta, StatisticsMeta
 from .models import DatabaseEngine
 from .queries import (
     attributes_ids_exist_in_states,
@@ -717,6 +719,26 @@ def _purge_filtered_events(
     ):
         _purge_batch_data_ids(instance, session, unused_data_ids_set)
     return False
+
+
+def is_statistics_only(
+    instance: Recorder, entity_filter: Callable[[str], bool]
+) -> bool:
+    """Return if the filter matches statistics but no entity with states."""
+    with session_scope(session=instance.get_session(), read_only=True) as session:
+        if any(
+            entity_id is not None and entity_filter(entity_id)
+            for (entity_id,) in session.query(StatesMeta.entity_id).filter(
+                exists().where(States.metadata_id == StatesMeta.metadata_id)
+            )
+        ):
+            return False
+        return any(
+            statistic_id is not None and entity_filter(statistic_id)
+            for (statistic_id,) in session.query(StatisticsMeta.statistic_id).filter(
+                StatisticsMeta.source == DOMAIN
+            )
+        )
 
 
 @retryable_database_job("purge_entity_data")
