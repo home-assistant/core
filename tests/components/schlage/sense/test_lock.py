@@ -5,6 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
+from pytest_homeassistant.typing import ClientSessionGenerator
 from schlage_ble.lock import State
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN
@@ -88,3 +90,18 @@ async def test_unavailable(
     assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(ENTITY) is None
+
+
+@pytest.mark.usefixtures("setup_lock")
+async def test_diagnostics(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Sense diagnostics exclude owner credentials and keypad data."""
+    assert await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    ) == {
+        "connection": "bluetooth",
+        "available": True,
+    }

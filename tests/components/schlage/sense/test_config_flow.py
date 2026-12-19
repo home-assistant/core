@@ -159,3 +159,24 @@ async def test_storage_failure(
     with patch("homeassistant.helpers.storage.Store.async_save", side_effect=error):
         result = await flow.async_configure(result["flow_id"], {CONF_CODE: "123456"})
     assert result["reason"] == "storage_failed"
+
+
+async def test_reconfigure(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test that Sense entries skip account reconfiguration."""
+    mock_config_entry.add_to_hass(hass)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    assert result["reason"] == "reconfigure_not_supported"
+
+
+async def test_declined_resume(
+    hass: HomeAssistant, hass_storage: dict[str, Any], mock_commission: AsyncMock
+) -> None:
+    """A declined reconnect preserves the pairing."""
+    key = f"{DOMAIN}.aabbccddeeff.owner"
+    hass_storage[key] = {"version": 1, "data": {"stage": "ready"}}
+    mock_commission.side_effect = Declined(7)
+    result = await _start_sense(hass)
+    assert result["reason"] == "declined"
+    assert hass_storage[key]["data"] == {"stage": "ready"}

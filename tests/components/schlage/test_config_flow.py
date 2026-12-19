@@ -421,3 +421,17 @@ async def test_user_flow_replaces_bluetooth_discovery(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "abc123"
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+
+async def test_sense_without_bluetooth(hass: HomeAssistant) -> None:
+    """Test Sense setup without a Bluetooth adapter."""
+    flow = hass.config_entries.flow
+    result = await flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await flow.async_configure(result["flow_id"], {"next_step_id": "sense"})
+    result = await flow.async_configure(
+        result["flow_id"], {"address": "AA:BB:CC:DD:EE:FF"}
+    )
+    result = await flow.async_configure(result["flow_id"], {"code": "123456"})
+    assert result["reason"] == "cannot_connect"

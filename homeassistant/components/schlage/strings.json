@@ -9,6 +9,7 @@
       "already_paired": "The lock reports an existing pairing. Check the current controller before proceeding.",
       "cannot_connect": "Could not complete the Bluetooth connection. Check the lock and the nearest Bluetooth adapter.",
       "declined": "The lock declined the request.",
+      "reconfigure_not_supported": "Schlage Sense has no account settings to change.",
       "storage_failed": "Home Assistant could not save the Sense pairing. Check available storage before continuing.",
       "uncertain": "Pairing was interrupted. Home Assistant cannot verify ownership and will not retry automatically.",
       "wrong_account": "The user credentials provided do not match this Schlage account."

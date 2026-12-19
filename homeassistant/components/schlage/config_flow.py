@@ -190,7 +190,7 @@ class SchlageConfigFlow(ConfigFlow, domain=DOMAIN):
         reconfigure_entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if CONF_ADDRESS in reconfigure_entry.data:
-            return self.async_abort(reason="already_paired")
+            return self.async_abort(reason="reconfigure_not_supported")
         username = reconfigure_entry.data[CONF_USERNAME]
         if user_input is not None:
             username = user_input[CONF_USERNAME].lower()
