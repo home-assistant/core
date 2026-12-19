@@ -2510,7 +2510,7 @@ pymediaroom==0.6.5.4
 pymeteoclimatic==0.1.1
 
 # homeassistant.components.assist_pipeline
-pymicro-vad==1.0.1
+pymicro-vad==2.1.0
 
 # homeassistant.components.miele
 pymiele==0.6.4
@@ -2755,7 +2755,7 @@ pysomfymylink==1.0.0
 pyspcwebgw==0.7.0
 
 # homeassistant.components.assist_pipeline
-pyspeex-noise==1.0.2
+pyspeex-noise==2.0.1
 
 # homeassistant.components.squeezebox
 pysqueezebox==0.14.2
