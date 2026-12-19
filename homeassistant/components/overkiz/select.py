@@ -67,6 +67,22 @@ def _select_option_active_zone(
     return execute_command(OverkizCommand.ALARM_ZONE_ON, option)
 
 
+def _select_option_active_heating_time_program(
+    option: str, execute_command: Callable[..., Awaitable[None]]
+) -> Awaitable[None]:
+    """Change the time program a zone follows for heating."""
+    return execute_command(OverkizCommand.SET_ACTIVE_HEATING_TIME_PROGRAM, option)
+
+
+def _select_option_active_cooling_time_program(
+    option: str, execute_command: Callable[..., Awaitable[None]]
+) -> Awaitable[None]:
+    """Change the time program a zone follows for cooling."""
+    return execute_command(OverkizCommand.SET_ACTIVE_COOLING_TIME_PROGRAM, option)
+
+
+TIME_PROGRAMS = ["1", "2", "3", "4"]
+
 SELECT_DESCRIPTIONS: list[OverkizSelectDescription] = [
     OverkizSelectDescription(
         key=OverkizState.CORE_OPEN_CLOSED_PEDESTRIAN,
@@ -116,6 +132,21 @@ SELECT_DESCRIPTIONS: list[OverkizSelectDescription] = [
         options=["", "A", "B", "C", "A,B", "B,C", "A,C", "A,B,C"],
         select_option=_select_option_active_zone,
         translation_key="active_zones",
+    ),
+    # AtlanticPassAPCHeatingAndCoolingZone
+    OverkizSelectDescription(
+        key=OverkizState.CORE_ACTIVE_HEATING_TIME_PROGRAM,
+        name="Heating time program",
+        options=TIME_PROGRAMS,
+        select_option=_select_option_active_heating_time_program,
+        entity_category=EntityCategory.CONFIG,
+    ),
+    OverkizSelectDescription(
+        key=OverkizState.CORE_ACTIVE_COOLING_TIME_PROGRAM,
+        name="Cooling time program",
+        options=TIME_PROGRAMS,
+        select_option=_select_option_active_cooling_time_program,
+        entity_category=EntityCategory.CONFIG,
     ),
 ]
 

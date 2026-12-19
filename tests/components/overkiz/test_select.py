@@ -41,11 +41,23 @@ ACTIVE_ZONES = FixtureDevice(
     "io://1234-1234-6233/2155276",
     "select.willow_house_protexiom_active_zones",
 )
+# Atlantic Zone Control 2.0 zone (io:AtlanticPassAPCZoneControlZoneComponent)
+ZONE_HEATING_TIME_PROGRAM = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "select.somfy_tahoma_switch_living_room_heating_time_program",
+)
+ZONE_COOLING_TIME_PROGRAM = FixtureDevice(
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
+    "io://1234-5678-4411/1234567#2",
+    "select.somfy_tahoma_switch_living_room_cooling_time_program",
+)
 
-# One representative setup per fixture file; both expose select entities.
+# One representative setup per fixture file; all expose select entities.
 SNAPSHOT_FIXTURES = [
     "setup/cloud_somfy_tahoma_v2_europe.json",
     "setup/local_somfy_tahoma_v2_europe.json",
+    "setup/cloud_atlantic_cozytouch_zone_control.json",
 ]
 
 
@@ -112,6 +124,20 @@ async def test_select_entities_snapshot(
             "alarmOff",
             None,
             id="active_zones_off",
+        ),
+        pytest.param(
+            ZONE_HEATING_TIME_PROGRAM,
+            "2",
+            "setActiveHeatingTimeProgram",
+            ["2"],
+            id="zone_heating_time_program",
+        ),
+        pytest.param(
+            ZONE_COOLING_TIME_PROGRAM,
+            "3",
+            "setActiveCoolingTimeProgram",
+            ["3"],
+            id="zone_cooling_time_program",
         ),
     ],
 )
