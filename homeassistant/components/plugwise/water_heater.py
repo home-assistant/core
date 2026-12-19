@@ -141,7 +141,6 @@ class PlugwiseWaterHeaterEntity(PlugwiseEntity, WaterHeaterEntity):
                 translation_domain=DOMAIN,
                 translation_key=FAIL_SET_TEMP,
                 translation_placeholders={
-                    "temperature": str(temperature),
                     "max_temp": str(
                         TemperatureConverter.convert(
                             self._attr_max_temp,
