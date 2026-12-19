@@ -1,9 +1,12 @@
-"""Tests for the iperf3 integration."""
+"""Tests for the Iperf3 integration."""
 
 import threading
 from unittest.mock import MagicMock
 
-from homeassistant.components.iperf3.const import DOMAIN
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.iperf3.const import DEFAULT_PORT, DOMAIN
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -44,11 +47,21 @@ class BlockingRun:
         assert await hass.async_add_executor_job(self.started.wait, 5)
 
 
-async def setup_iperf3(hass: HomeAssistant, hosts: list[str], manual: bool) -> None:
-    """Set up the iperf3 integration for the given hosts."""
-    assert await async_setup_component(
-        hass,
-        DOMAIN,
-        {DOMAIN: {"hosts": [{"host": host} for host in hosts], "manual": manual}},
-    )
+async def setup_iperf3(
+    hass: HomeAssistant, hosts: list[str], manual: bool
+) -> list[MockConfigEntry]:
+    """Set up a config entry for each of the given hosts."""
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=host,
+            data={CONF_HOST: host, CONF_PORT: DEFAULT_PORT},
+            pref_disable_polling=manual,
+        )
+        for host in hosts
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
+    return entries

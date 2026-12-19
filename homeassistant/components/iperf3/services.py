@@ -1,13 +1,19 @@
 """Services for the Iperf3 integration."""
 
+import asyncio
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 import probatio
 
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from . import Iperf3ConfigEntry
 
 
 class Iperf3Service(StrEnum):
@@ -23,19 +29,24 @@ class Iperf3ServiceArgument(StrEnum):
 
 
 SERVICE_SCHEMA = probatio.Schema(
-    {probatio.Optional(Iperf3ServiceArgument.HOST, default=None): cv.string}
+    {probatio.Optional(Iperf3ServiceArgument.HOST): cv.string}
 )
 
 
-async def _async_update(call: ServiceCall) -> None:
+async def _update(call: ServiceCall) -> None:
     """Service call to manually update the data."""
     hass = call.hass
-    called_host = call.data[Iperf3ServiceArgument.HOST]
-    if called_host in hass.data[DOMAIN]:
-        await hass.data[DOMAIN][called_host].async_update()
-    else:
-        for iperf3_host in hass.data[DOMAIN].values():
-            await iperf3_host.async_update()
+    called_host = call.data.get(Iperf3ServiceArgument.HOST)
+    entries: list[Iperf3ConfigEntry] = hass.config_entries.async_loaded_entries(DOMAIN)
+
+    updates = [
+        entry.runtime_data.async_queue_update()
+        for entry in entries
+        if called_host is None or called_host == entry.data[CONF_HOST]
+    ]
+    # Queued before waiting, and a cancelled caller must not cancel a test
+    # that is running in libiperf
+    await asyncio.shield(asyncio.gather(*updates))
 
 
 @callback
@@ -43,5 +54,5 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Set up the services for the Iperf3 integration."""
 
     hass.services.async_register(
-        DOMAIN, Iperf3Service.SPEEDTEST, _async_update, schema=SERVICE_SCHEMA
+        DOMAIN, Iperf3Service.SPEEDTEST, _update, schema=SERVICE_SCHEMA
     )

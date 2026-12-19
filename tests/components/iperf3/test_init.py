@@ -1,19 +1,36 @@
-"""Tests for the iperf3 integration setup and test scheduling."""
+"""Test the Iperf3 integration setup and test scheduling."""
 
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.iperf3 import Iperf3Data
-from homeassistant.components.iperf3.const import DEFAULT_INTERVAL, DOMAIN
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.components.iperf3.const import (
+    CONF_DURATION,
+    DEFAULT_INTERVAL,
+    DEFAULT_PORT,
+    DOMAIN,
+)
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_HOSTS,
+    CONF_PARALLEL,
+    CONF_PORT,
+    CONF_PROTOCOL,
+    EVENT_HOMEASSISTANT_STOP,
+)
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from . import HOST_1, HOST_2, BlockingRun, setup_iperf3
 
@@ -28,6 +45,116 @@ def _speedtest(hass: HomeAssistant, host: str) -> asyncio.Task[None]:
     return hass.async_create_task(
         hass.services.async_call(DOMAIN, "speedtest", {"host": host}, blocking=True)
     )
+
+
+@pytest.mark.usefixtures("iperf3")
+async def test_entry_setup_unload(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Test integration setup and unload."""
+
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
+
+
+@pytest.mark.usefixtures("iperf3")
+async def test_import(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test yaml import."""
+
+    await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                CONF_HOSTS: [
+                    {
+                        CONF_HOST: "speedtest.example.com",
+                        CONF_PORT: 5201,
+                        CONF_DURATION: 10,
+                        CONF_PARALLEL: 1,
+                        CONF_PROTOCOL: "tcp",
+                    }
+                ]
+            }
+        },
+    )
+
+    await hass.async_block_till_done()
+
+    assert len(mock_setup_entry.mock_calls) == 1
+    assert len(entries := hass.config_entries.async_entries(DOMAIN)) == 1
+
+    assert entries[0].title == "speedtest.example.com"
+    assert entries[0].data == {
+        CONF_HOST: "speedtest.example.com",
+        CONF_PORT: 5201,
+    }
+    assert entries[0].options == {
+        CONF_DURATION: 10,
+        CONF_PARALLEL: 1,
+        CONF_PROTOCOL: "tcp",
+    }
+
+    assert issue_registry.async_get_issue(
+        domain=DOMAIN, issue_id=f"deprecated_yaml_{DOMAIN}"
+    )
+
+
+async def test_import_error(
+    hass: HomeAssistant,
+    mock_setup_entry: AsyncMock,
+    issue_registry: ir.IssueRegistry,
+    iperf3: AsyncMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test yaml import aborts with error."""
+
+    iperf3.run.side_effect = ValueError
+
+    await async_setup_component(
+        hass,
+        DOMAIN,
+        {
+            DOMAIN: {
+                CONF_HOSTS: [
+                    {
+                        CONF_HOST: "speedtest.example.com",
+                        CONF_PORT: 5201,
+                        CONF_DURATION: 10,
+                        CONF_PARALLEL: 1,
+                        CONF_PROTOCOL: "tcp",
+                    }
+                ]
+            }
+        },
+    )
+
+    await hass.async_block_till_done()
+
+    assert len(mock_setup_entry.mock_calls) == 0
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 0
+
+    assert not issue_registry.async_get_issue(
+        domain=DOMAIN, issue_id=f"deprecated_yaml_{DOMAIN}"
+    )
+
+    issue = issue_registry.async_get_issue(
+        domain=DOMAIN,
+        issue_id="deprecated_yaml_import_issue_error_speedtest.example.com",
+    )
+    assert issue
+    assert issue.translation_placeholders == snapshot
 
 
 async def test_scheduled_tests_do_not_overlap(
@@ -84,9 +211,10 @@ async def test_waiting_hosts_do_not_hold_executor_threads(
 def _iperf3_jobs(add_executor_job: MagicMock) -> list[str]:
     """Return the hosts whose iperf3 jobs were submitted to the executor."""
     return [
-        call.args[0].__self__.host
+        arg.__self__.host
         for call in add_executor_job.call_args_list
-        if isinstance(getattr(call.args[0], "__self__", None), Iperf3Data)
+        for arg in call.args
+        if isinstance(getattr(arg, "__self__", None), Iperf3Data)
     ]
 
 
@@ -195,8 +323,8 @@ async def test_cancelled_speedtest_holds_lock_until_test_ends(
     with pytest.raises(asyncio.CancelledError):
         await first
 
-    # The first host's update still runs, so a new call joins it instead of
-    # starting another, and the second host has to wait for it.
+    # The first host's update still runs, so neither a new update of that host
+    # nor the second host's update can start.
     again = _speedtest(hass, HOST_1)
     second = _speedtest(hass, HOST_2)
     await hass.async_add_executor_job(time.sleep, 0.2)
@@ -214,8 +342,8 @@ async def test_cancelled_speedtest_holds_lock_until_test_ends(
     await hass.async_block_till_done()
 
     assert blocking_run.max_running == 1
-    # Download and upload of both hosts, once each.
-    assert mock_client.run.call_count == 4
+    # Download and upload of the first host twice, and of the second host.
+    assert mock_client.run.call_count == 6
     assert hass.states.get(DOWNLOAD_ENTITY_ID_2).state == "200.0"
 
 
@@ -345,23 +473,140 @@ async def test_scheduled_update_skipped_while_previous_update_runs(
     assert mock_client.run.call_count == 8
 
 
-async def test_speedtest_waits_for_update_underway(
+async def test_speedtest_during_update_tests_again(
     hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
 ) -> None:
-    """Test that a speedtest joins the host's update that is already running."""
+    """Test that a speedtest during a host's update tests that host again after it.
+
+    The running update may have measured before the call, e.g. before a network
+    change. Calls made while the next update waits share that update.
+    """
     await setup_iperf3(hass, [HOST_1], manual=True)
 
     first = _speedtest(hass, HOST_1)
     await blocking_run.async_wait_started(hass)
     second = _speedtest(hass, HOST_1)
-    await asyncio.sleep(0)
+    third = _speedtest(hass, HOST_1)
+    await hass.async_add_executor_job(time.sleep, 0.2)
+    assert mock_client.run.call_count == 1
     assert not second.done()
 
     blocking_run.release.set()
-    await asyncio.gather(first, second)
+    await asyncio.gather(first, second, third)
     # The sensors refresh in their own executor jobs after the update.
     await hass.async_block_till_done()
 
-    # Both callers waited for the same update.
-    assert mock_client.run.call_count == 2
+    assert blocking_run.max_running == 1
+    # Download and upload of the first update and of the shared second one.
+    assert mock_client.run.call_count == 4
     assert hass.states.get(DOWNLOAD_ENTITY_ID_1).state == "200.0"
+
+
+async def test_speedtest_without_host_tests_every_host(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> None:
+    """Test that a speedtest without a host tests every host, one at a time."""
+    run = mock_client.run.side_effect = BlockingRun(hold=0.1)
+    await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
+
+    await hass.services.async_call(DOMAIN, "speedtest", {}, blocking=True)
+    # The sensors refresh in their own executor jobs after the update.
+    await hass.async_block_till_done()
+
+    assert run.max_running == 1
+    # A download and an upload test for each host.
+    assert mock_client.run.call_count == 4
+    assert hass.states.get(DOWNLOAD_ENTITY_ID_1).state == "200.0"
+    assert hass.states.get(UPLOAD_ENTITY_ID_1).state == "100.0"
+    assert hass.states.get(DOWNLOAD_ENTITY_ID_2).state == "200.0"
+    assert hass.states.get(UPLOAD_ENTITY_ID_2).state == "100.0"
+
+
+async def test_cancelled_speedtest_without_host_tests_every_host(
+    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+) -> None:
+    """Test that cancelling a speedtest without a host still tests every host.
+
+    Stopping a script that waits for the action cancels it while the first
+    host's test runs, before the other hosts' turn.
+    """
+    await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
+
+    call = hass.async_create_task(
+        hass.services.async_call(DOMAIN, "speedtest", {}, blocking=True)
+    )
+    await blocking_run.async_wait_started(hass)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+
+    blocking_run.release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # The sensors refresh in their own executor jobs after the update.
+    await hass.async_block_till_done()
+
+    assert blocking_run.max_running == 1
+    # A download and an upload test for each host.
+    assert mock_client.run.call_count == 4
+    assert hass.states.get(DOWNLOAD_ENTITY_ID_1).state == "200.0"
+    assert hass.states.get(UPLOAD_ENTITY_ID_1).state == "100.0"
+    assert hass.states.get(DOWNLOAD_ENTITY_ID_2).state == "200.0"
+    assert hass.states.get(UPLOAD_ENTITY_ID_2).state == "100.0"
+
+
+async def test_unload_holds_lock_until_test_ends(
+    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+) -> None:
+    """Test that unloading a host whose test runs doesn't let another test start.
+
+    Unloading cancels the host's update, but its test keeps running inside
+    libiperf.
+    """
+    entry_1, _ = await setup_iperf3(hass, [HOST_1, HOST_2], manual=True)
+
+    first = _speedtest(hass, HOST_1)
+    await blocking_run.async_wait_started(hass)
+    assert await hass.config_entries.async_unload(entry_1.entry_id)
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    second = _speedtest(hass, HOST_2)
+    await hass.async_add_executor_job(time.sleep, 0.2)
+    assert mock_client.run.call_count == 1
+
+    blocking_run.release.set()
+    await second
+
+    assert blocking_run.max_running == 1
+    # Download and upload of both hosts.
+    assert mock_client.run.call_count == 4
+
+
+async def test_config_flow_waits_for_running_test(
+    hass: HomeAssistant, mock_client: MagicMock, blocking_run: BlockingRun
+) -> None:
+    """Test that the config flow's connection test waits for a host's test."""
+    await setup_iperf3(hass, [HOST_1], manual=True)
+
+    first = _speedtest(hass, HOST_1)
+    await blocking_run.async_wait_started(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    configure = hass.async_create_task(
+        hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST_2, CONF_PORT: DEFAULT_PORT}
+        )
+    )
+    await hass.async_add_executor_job(time.sleep, 0.2)
+    assert mock_client.run.call_count == 1
+
+    blocking_run.release.set()
+    await first
+    result = await configure
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert blocking_run.max_running == 1
+    # Download and upload of the host, then the connection test.
+    assert mock_client.run.call_count == 3
