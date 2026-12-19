@@ -14,7 +14,7 @@ from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.systemmonitor.const import DOMAIN
 from homeassistant.components.systemmonitor.coordinator import VirtualMemory
 from homeassistant.components.systemmonitor.sensor import get_cpu_icon
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -921,3 +921,37 @@ async def test_dynamic_network_interface_recovery(
         is None
     )
     assert coordinator.has_pending_network is False
+
+
+@pytest.mark.usefixtures("mock_psutil", "mock_os")
+async def test_legacy_disk_with_underscore_in_path(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test legacy disk resources with an underscore in the path."""
+    mock_config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        options={
+            "binary_sensor": {"process": []},
+            "resources": [
+                "disk_free_/media/my_disk",
+                "disk_use_/media/my_disk",
+                "disk_use_percent_/media/my_disk",
+            ],
+        },
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for unique_id in (
+        "disk_free_media_my_disk",
+        "disk_use_media_my_disk",
+        "disk_use_percent_media_my_disk",
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            SENSOR_DOMAIN, DOMAIN, unique_id
+        )
+        assert entity_id
+        assert hass.states.get(entity_id).state != STATE_UNAVAILABLE

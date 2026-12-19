@@ -43,6 +43,15 @@
       }
     },
     "number": {
+      "all_buttons_led_off_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "all_buttons_led_on_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "auto_off_time": {
+        "default": "mdi:timer-outline"
+      },
       "cook_time": {
         "default": "mdi:microwave"
       },
@@ -54,6 +63,15 @@
       },
       "initial_brightness": {
         "default": "mdi:brightness-6"
+      },
+      "led_brightness_idle": {
+        "default": "mdi:brightness-5"
+      },
+      "led_brightness_max": {
+        "default": "mdi:brightness-7"
+      },
+      "led_brightness_min": {
+        "default": "mdi:brightness-4"
       },
       "mounting_height": {
         "default": "mdi:human-male-height"
@@ -69,6 +87,12 @@
       }
     },
     "select": {
+      "all_buttons_led_off_color": {
+        "default": "mdi:palette"
+      },
+      "all_buttons_led_on_color": {
+        "default": "mdi:palette"
+      },
       "approach_distance": {
         "default": "mdi:map-marker-distance"
       },
@@ -80,6 +104,21 @@
       },
       "laundry_washer_spin_speed": {
         "default": "mdi:reload"
+      },
+      "led_brightness_mode": {
+        "default": "mdi:brightness-auto"
+      },
+      "led_off_color": {
+        "default": "mdi:palette"
+      },
+      "led_off_white_tone": {
+        "default": "mdi:palette-outline"
+      },
+      "led_on_color": {
+        "default": "mdi:palette"
+      },
+      "led_on_white_tone": {
+        "default": "mdi:palette-outline"
       },
       "mounting_location": {
         "default": "mdi:screwdriver"
@@ -251,6 +290,9 @@
       "audible_alarm_enabled": {
         "default": "mdi:bullhorn"
       },
+      "auto_off": {
+        "default": "mdi:timer-off-outline"
+      },
       "child_lock": {
         "default": "mdi:lock",
         "state": {
@@ -261,6 +303,9 @@
       "evse_charging_switch": {
         "default": "mdi:ev-station"
       },
+      "led_proximity_dimming": {
+        "default": "mdi:motion-sensor"
+      },
       "music_sync": {
         "default": "mdi:music",
         "state": {
@@ -269,6 +314,13 @@
       },
       "one_touch_locking": {
         "default": "mdi:gesture-tap-button"
+      },
+      "power_lock": {
+        "default": "mdi:lock",
+        "state": {
+          "off": "mdi:lock-open-variant",
+          "on": "mdi:lock"
+        }
       },
       "privacy_mode_button": {
         "default": "mdi:shield-lock"
