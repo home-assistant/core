@@ -9,6 +9,7 @@ from homeassistant.helpers.update_coordinator import BaseCoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import MarketplaceUpdateCoordinator
+from .exceptions import MarketplaceError
 
 if TYPE_CHECKING:
     from .base import MarketplaceManager
@@ -93,7 +94,25 @@ class RepositoryEntity(
 
     @override
     async def async_update(self) -> None:
-        """Update the entity.
+        """Refresh the repository from GitHub.
 
-        Only used by the generic entity update service.
+        Only used by the generic entity update service, so an automation can
+        check for a new version on its own schedule. The coordinator hands
+        the result to every entity of the repository.
         """
+        # Not available can also mean unreachable, which a refresh can recover
+        if not self.marketplace.repositories.is_installed(self.repository.data.id):
+            return
+        # An install refreshes the repository itself, a refresh next to it
+        # could change the version it is installing
+        if self.repository.installing:
+            return
+        try:
+            await self.repository.update_repository(ignore_issues=True, force=True)
+        except MarketplaceError as exception:
+            # Expected now and then, like a rate limit, the next run tries again
+            self.repository.logger.warning(
+                "%s Could not refresh: %s", self.repository.string, exception
+            )
+            return
+        await self.marketplace.data.async_write()
