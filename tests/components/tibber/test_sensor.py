@@ -54,8 +54,8 @@ async def test_realtime_error_recovery(
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    on_update = realtime_home.rt_subscribe.call_args.args[0]
-    on_error = realtime_home.rt_subscribe.call_args.kwargs["on_error"]
+    on_update = realtime_home.subscribe_live_measurements.call_args.args[0]
+    on_error = realtime_home.subscribe_live_measurements.call_args.kwargs["on_error"]
     on_error(TimeoutError("Realtime connection not established"))
     await hass.async_block_till_done()
     assert hass.states.get(RT_POWER_ENTITY_ID) is None
@@ -102,7 +102,7 @@ async def test_realtime_follows_the_meter_the_library_streams(
     """One meter is streamed per home, and a meter that replaces it updates the same sensors."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    subscribe = realtime_home.rt_subscribe.call_args
+    subscribe = realtime_home.subscribe_live_measurements.call_args
     assert subscribe.kwargs["max_devices"] == 1
 
     subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
@@ -147,7 +147,7 @@ async def test_realtime_auth_error_starts_reauth(
     """A live stream that the token can't open asks the user to reauthenticate."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    on_error = realtime_home.rt_subscribe.call_args.kwargs["on_error"]
+    on_error = realtime_home.subscribe_live_measurements.call_args.kwargs["on_error"]
 
     for _ in range(times):
         on_error(error)
@@ -167,7 +167,7 @@ async def test_realtime_invalid_login_after_measurement_is_a_first_one(
     """A measurement between two rejected tokens shows that the first one was refreshed."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    subscribe = realtime_home.rt_subscribe.call_args
+    subscribe = realtime_home.subscribe_live_measurements.call_args
     on_error = subscribe.kwargs["on_error"]
 
     on_error(InvalidLoginError(401, "Invalid token"))
@@ -187,7 +187,7 @@ async def test_realtime_missing_measurement_recovery(
     """An existing sensor recovers when valid measurements resume."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    on_update = realtime_home.rt_subscribe.call_args.args[0]
+    on_update = realtime_home.subscribe_live_measurements.call_args.args[0]
 
     on_update(LiveMeasurement(device_id="pulse", power=100))
     await hass.async_block_till_done()
@@ -216,7 +216,7 @@ async def test_no_live_devices(
     realtime_home.live_event_devices = []
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    subscribe = realtime_home.rt_subscribe.call_args
+    subscribe = realtime_home.subscribe_live_measurements.call_args
     subscribe.kwargs["on_error"](RealTimeConsumptionDisabledError("No live devices"))
     await hass.async_block_till_done()
     assert "No live devices" not in caplog.text
@@ -244,7 +244,7 @@ async def test_meter_scope_missing(
     )
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    realtime_home.rt_subscribe.assert_not_awaited()
+    realtime_home.subscribe_live_measurements.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
@@ -257,7 +257,7 @@ async def test_realtime_listener_cleanup_on_unload(
     """Unload removes the stop listener and prevents late sensor creation."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    on_update = realtime_home.rt_subscribe.call_args.args[0]
+    on_update = realtime_home.subscribe_live_measurements.call_args.args[0]
     stop_listeners = hass.bus.async_listeners()[EVENT_HOMEASSISTANT_STOP]
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
@@ -280,7 +280,7 @@ async def test_realtime_listener_cleanup_on_stop_then_unload(
     """Shutdown prevents late sensor creation and permits subsequent unload."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    on_update = realtime_home.rt_subscribe.call_args.args[0]
+    on_update = realtime_home.subscribe_live_measurements.call_args.args[0]
 
     hass.bus.async_fire_internal(EVENT_HOMEASSISTANT_STOP)
     await hass.async_block_till_done()

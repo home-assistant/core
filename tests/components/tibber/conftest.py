@@ -163,7 +163,7 @@ def create_tibber_home(
     home.current_price_interval = current_price_interval
     home.has_active_subscription = True
     home.live_event_devices = []
-    home.rt_subscribe = AsyncMock()
+    home.subscribe_live_measurements = AsyncMock()
     home.last_data_timestamp = None
     home.update_prices = AsyncMock(return_value=None)
     home.get_prices = AsyncMock(return_value=[])

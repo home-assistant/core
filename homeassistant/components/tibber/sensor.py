@@ -677,7 +677,7 @@ async def _async_setup_graphql_sensors(
                 entity_creator.add_sensors,
                 home,
             )
-            await home.rt_subscribe(
+            await home.subscribe_live_measurements(
                 rt_coordinator.async_set_measurement,
                 on_error=rt_coordinator.async_stream_error,
                 # The home's sensors show one meter.
