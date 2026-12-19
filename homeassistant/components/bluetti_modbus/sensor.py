@@ -4,7 +4,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast, override
 
-from bluetti_modbus_lib import InverterStatus, PackChargingStatus, PvType
+from bluetti_modbus_lib import (
+    EXPANSION_PACK_FIRST_SLAVE_ID,
+    InverterStatus,
+    PackChargingStatus,
+    PvType,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -22,8 +27,9 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import ChildDeviceInfo
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
@@ -389,6 +395,13 @@ SENSOR_DESCRIPTIONS: tuple[BluettiModbusSensorEntityDescription, ...] = (
     ),
 )
 
+# The built-in battery's sensors, which each expansion pack has too.
+PACK_SENSOR_DESCRIPTIONS = tuple(
+    description
+    for description in SENSOR_DESCRIPTIONS
+    if description.key in BUILT_IN_BATTERY_KEYS
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -400,6 +413,35 @@ async def async_setup_entry(
         BluettiModbusSensor(entry=entry, description=description)
         for description in SENSOR_DESCRIPTIONS
     )
+
+    coordinator = entry.runtime_data.coordinator
+    device_registry = dr.async_get(hass)
+    known_packs: set[str] = set()
+
+    @callback
+    def _async_update_packs() -> None:
+        """Add new packs, and update the firmware version of the known ones."""
+        new_packs: list[str] = []
+        for pack_serial, pack in coordinator.packs.items():
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, pack_serial), entry.entry_id
+            )
+            # A pack whose device was removed is added again once it is back.
+            if device is None or pack_serial not in known_packs:
+                new_packs.append(pack_serial)
+            else:
+                device_registry.async_update_device(device.id, sw_version=pack.firmware)
+        known_packs.update(new_packs)
+        async_add_entities(
+            BluettiModbusPackSensor(
+                entry=entry, description=description, pack_serial=pack_serial
+            )
+            for pack_serial in new_packs
+            for description in PACK_SENSOR_DESCRIPTIONS
+        )
+
+    _async_update_packs()
+    entry.async_on_unload(coordinator.async_add_listener(_async_update_packs))
 
 
 class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
@@ -437,3 +479,51 @@ class BluettiModbusSensor(BluettiModbusEntity, SensorEntity):
         if only_while is not None and data["b_status"] is not only_while:
             return None
         return self.entity_description.value_fn(data[self._field_name])
+
+
+class BluettiModbusPackSensor(BluettiModbusEntity, SensorEntity):
+    """Defines a sensor on a BC260 expansion pack."""
+
+    entity_description: BluettiModbusSensorEntityDescription
+
+    def __init__(
+        self,
+        *,
+        entry: BluettiModbusConfigEntry,
+        description: BluettiModbusSensorEntityDescription,
+        pack_serial: str,
+    ) -> None:
+        """Initialize an expansion pack sensor."""
+        super().__init__(entry=entry, field_name=description.key)
+        self.entity_description = description
+        self._pack_serial = pack_serial
+        pack = self.coordinator.packs[pack_serial]
+        # A pack moved to another power station gets entities of its own there.
+        self._attr_unique_id = (
+            f"{entry.runtime_data.serial}_{pack_serial}_{description.key}"
+        )
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, pack_serial)},
+            manufacturer="BLUETTI",
+            model="BC260",
+            translation_key="expansion_pack",
+            translation_placeholders={
+                "number": str(pack.unit_id - EXPANSION_PACK_FIRST_SLAVE_ID + 1)
+            },
+            serial_number=pack_serial,
+            sw_version=pack.firmware,
+            via_device_id=entry.runtime_data.device_id,
+        )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return whether the pack reported data in the last poll."""
+        return super().available and self._pack_serial in self.coordinator.packs
+
+    @property
+    @override
+    def native_value(self) -> StateType:
+        """Return the pack's most recently read value."""
+        pack = self.coordinator.packs[self._pack_serial]
+        return self.entity_description.value_fn(pack.values[self._field_name])
