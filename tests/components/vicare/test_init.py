@@ -1297,3 +1297,73 @@ async def test_remove_stale_device(
     client = await hass_ws_client(hass)
     response = await client.remove_device(device.id)
     assert response["success"] is removable
+
+
+async def test_remove_device_behind_offline_gateway(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a device behind a gateway that is still reported but offline is kept."""
+    assert await async_setup_component(hass, "config", {})
+    fixtures: list[Fixture] = [
+        Fixture({"type:climateSensor"}, "vicare/RoomSensor1.json", gateway_id="gwA"),
+        Fixture(
+            {"type:climateSensor"},
+            "vicare/RoomSensor2.json",
+            gateway_id="gwB",
+            online=False,
+        ),
+    ]
+    client = MockPyViCare(fixtures)
+    client.services[
+        "gwB"
+    ].fetch_all_features.side_effect = PyViCareDeviceCommunicationError(
+        {"extendedPayload": {"reason": "GATEWAY_OFFLINE"}}
+    )
+    with (
+        patch(
+            "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        ),
+        patch(f"{MODULE}.PyViCare", return_value=client),
+        patch(f"{MODULE}.PLATFORMS", [Platform.SENSOR]),
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    client_ws = await hass_ws_client(hass)
+    for identifier, removable in (("gwB_deviceId1", False), ("gwC_deviceId2", True)):
+        device = device_registry.async_get_or_create(
+            config_entry_id=mock_config_entry.entry_id,
+            identifiers={(DOMAIN, identifier)},
+        )
+        response = await client_ws.remove_device(device.id)
+        assert response["success"] is removable
+
+
+async def test_remove_device_entry_not_loaded(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test no device can be removed while the entry is not loaded."""
+    assert await async_setup_component(hass, "config", {})
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.helpers.config_entry_oauth2_flow.OAuth2Session.async_ensure_token_valid",
+        side_effect=KeyError("token"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gateway0_deviceId0")},
+    )
+    client = await hass_ws_client(hass)
+    response = await client.remove_device(device.id)
+    assert response["error"]["message"] == (
+        "Failed to remove device entry, rejected by integration"
+    )

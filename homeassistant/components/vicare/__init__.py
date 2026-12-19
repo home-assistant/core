@@ -26,6 +26,7 @@ from homeassistant.components.application_credentials import (
     async_import_client_credential,
 )
 from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_TOKEN, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import (
@@ -297,9 +298,24 @@ async def _async_register_parent_devices(
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: ViCareConfigEntry, device_entry: dr.AnyDeviceEntry
 ) -> bool:
-    """Allow removing a device or room that ViCare no longer reports."""
-    return not device_entry.identifiers & await hass.async_add_executor_job(
-        _current_device_identifiers, entry.runtime_data.devices
+    """Allow removing a device that ViCare no longer reports."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
+    return not await hass.async_add_executor_job(
+        _is_reported, entry.runtime_data, device_entry.identifiers
+    )
+
+
+def _is_reported(data: ViCareData, identifiers: set[tuple[str, str]]) -> bool:
+    """Return whether ViCare reports the device, set up or behind an offline gateway."""
+    if identifiers & _current_device_identifiers(data.devices):
+        return True
+    set_up = {device.config.getConfig().serial for device in data.devices}
+    offline = {config.getConfig().serial for config in data.client.devices} - set_up
+    return any(
+        identifier.startswith(f"{serial}_")
+        for _, identifier in identifiers
+        for serial in offline
     )
 
 
