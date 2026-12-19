@@ -1591,8 +1591,8 @@ async def test_options_climate_temperature_limits_migrated(
     assert state.attributes["max_temp"] == 25.0
 
 
-async def test_options_cover_speed_section(hass: HomeAssistant) -> None:
-    """Test the cover speeds are shown in their own section."""
+async def test_options_cover_supported_speeds(hass: HomeAssistant) -> None:
+    """Test the cover speeds are shown in the position section."""
     config_entry = MockConfigEntry(
         data={},
         domain=DOMAIN,
@@ -1616,18 +1616,19 @@ async def test_options_cover_speed_section(hass: HomeAssistant) -> None:
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    speed_section = result["data_schema"].schema["speed_options"]
-    assert speed_section.options == {"collapsed": True}
+    position_section = result["data_schema"].schema["position_options"]
     assert get_schema_suggested_value(
-        speed_section.schema.schema, "supported_speeds"
+        position_section.schema.schema, "supported_speeds"
     ) == ["slow", "fast"]
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             "state": "{{ 'open' }}",
-            "set_cover_position": [],
-            "speed_options": {"supported_speeds": ["slow", "medium", "fast"]},
+            "position_options": {
+                "set_cover_position": [],
+                "supported_speeds": ["slow", "medium", "fast"],
+            },
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
