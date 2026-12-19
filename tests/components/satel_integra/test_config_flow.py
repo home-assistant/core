@@ -455,6 +455,7 @@ async def test_discovery_reports_progress_for_each_category(
     ("failed_scan", "expected_error"),
     [
         (None, "nothing_found"),
+        ("start", "discovery_failed"),
         ("partitions", "discovery_failed"),
         ("zones", "discovery_failed"),
     ],
@@ -468,7 +469,9 @@ async def test_setup_can_continue_without_discovery_results(
 ) -> None:
     """Allow continuing after an empty or failed scan."""
     mock_satel.scan_partitions.return_value = []
-    if failed_scan == "partitions":
+    if failed_scan == "start":
+        mock_satel.start.side_effect = SatelNoResponseError
+    elif failed_scan == "partitions":
         mock_satel.scan_partitions.side_effect = SatelNoResponseError
     elif failed_scan == "zones":
         mock_satel.scan_partitions.return_value = [
