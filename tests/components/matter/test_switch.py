@@ -58,6 +58,8 @@ async def test_turn_on(
     matter_node: MatterNode,
 ) -> None:
     """Test turning on a switch."""
+    assert await async_setup_component(hass, "labs", {})
+    await hass.async_block_till_done()
     state = hass.states.get("switch.mock_onoffpluginunit")
     assert state
     assert state.state == "off"
@@ -84,6 +86,34 @@ async def test_turn_on(
     state = hass.states.get("switch.mock_onoffpluginunit")
     assert state
     assert state.state == "on"
+
+    matter_client.send_device_command.reset_mock()
+    # Test with network optimization preview feature enabled,
+    # which should prevent sending a on command when the switch is already on.
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, True
+    )
+    await hass.async_block_till_done()
+    # Test turning on from the on state.
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("switch.mock_onoffpluginunit")
+    assert state
+    assert state.state == "on"
+
+    await hass.services.async_call(
+        "switch",
+        "turn_on",
+        {
+            "entity_id": "switch.mock_onoffpluginunit",
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
+    matter_client.send_device_command.reset_mock()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_on_off_plugin_unit"])
@@ -168,6 +198,7 @@ async def test_turn_off(
         endpoint_id=1,
         command=clusters.OnOff.Commands.Off(),
     )
+    matter_client.send_device_command.reset_mock()
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_switch_unit"])

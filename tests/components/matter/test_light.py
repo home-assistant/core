@@ -180,6 +180,42 @@ async def test_light_turn_on_off(
     assert matter_client.send_device_command.call_args is None
     matter_client.send_device_command.reset_mock()
 
+    # Turn the light off when already off with preview feature enabled to test labs feature
+    set_node_attribute(matter_node, 1, 6, 0, False)
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {
+            "entity_id": entity_id,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
+    matter_client.send_device_command.reset_mock()
+
+    # Turn the light off when on with preview feature enabled to test labs feature
+    set_node_attribute(matter_node, 1, 6, 0, True)
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        "light",
+        "turn_off",
+        {
+            "entity_id": entity_id,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.send_device_command.call_count == 1
+    assert matter_client.send_device_command.call_args == call(
+        node_id=matter_node.node_id,
+        endpoint_id=1,
+        command=clusters.OnOff.Commands.Off(),
+    )
+    matter_client.send_device_command.reset_mock()
+
 
 @pytest.mark.parametrize(
     ("node_fixture", "entity_id"),
@@ -197,6 +233,8 @@ async def test_dimmable_light(
     entity_id: str,
 ) -> None:
     """Test a dimmable light."""
+    assert await async_setup_component(hass, "labs", {})
+    await hass.async_block_till_done()
 
     # Test for currentLevel is None
     set_node_attribute(matter_node, 1, 8, 0, None)
@@ -255,6 +293,40 @@ async def test_dimmable_light(
             transitionTime=30,
         ),
     )
+    matter_client.send_device_command.reset_mock()
+
+    # Test with network optimization preview feature enabled,
+    # which should prevent sending a level control when the light is already on and at desired level.
+    await async_update_preview_feature(
+        hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE, True
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "on"
+
+    # Start with light brightness at 128 (out of 254)
+    set_node_attribute(matter_node, 1, 8, 0, 128)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "on"
+    assert state.attributes["brightness"] == 128
+
+    # Change brightness
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {
+            "entity_id": entity_id,
+            "brightness": 128,
+        },
+        blocking=True,
+    )
+    assert matter_client.send_device_command.call_count == 0
+    assert matter_client.send_device_command.call_args is None
     matter_client.send_device_command.reset_mock()
 
 
