@@ -5,19 +5,26 @@ import time
 from unittest.mock import AsyncMock, Mock
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync import VeSync
 from pyvesync.utils.errors import VeSyncError, VeSyncLoginError
 
 from homeassistant.components.vesync.const import (
     UPDATE_INTERVAL,
+    UPDATE_INTERVAL_DEVICES,
     UPDATE_INTERVAL_ENERGY,
     UPDATE_INTERVAL_FIRMWARE,
 )
 from homeassistant.components.vesync.coordinator import VeSyncDataCoordinator
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import UpdateFailed
+
+from .common import mock_devices_response, mock_firmware
 
 
 async def test_should_update_energy(
@@ -107,3 +114,54 @@ async def test_reauth_started_on_login_error(
     flows = list(config_entry.async_get_active_flows(hass, {SOURCE_REAUTH}))
     assert len(flows) == 1
     assert flows[0]["step_id"] == "reauth_confirm"
+
+
+async def test_devices_come_back_after_an_empty_device_list(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an empty device list reloads the entry and the device comes back."""
+    mock_devices_response(aioclient_mock, "Air Purifier 200s")
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = "fan.air_purifier_200s"
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    # The cloud returns an empty device list once
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        "https://smartapi.vesync.com/cloud/v1/deviceManaged/devices",
+        json={
+            "traceId": "1",
+            "code": 0,
+            "msg": None,
+            "module": None,
+            "stacktrace": None,
+            "result": {"total": 0, "pageSize": 0, "pageNo": 1, "list": []},
+        },
+    )
+    mock_firmware(aioclient_mock)
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The entry was reloaded; the device is kept, its entity is unavailable
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    # The device is back on the next check and its entity works again
+    aioclient_mock.clear_requests()
+    mock_devices_response(aioclient_mock, "Air Purifier 200s")
+    freezer.tick(timedelta(seconds=UPDATE_INTERVAL_DEVICES))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(entity_id).state == STATE_ON
+    # The entity runs on the new device object, no duplicate was rejected
+    assert "does not generate unique IDs" not in caplog.text
+    assert "reloading the entry" in caplog.text

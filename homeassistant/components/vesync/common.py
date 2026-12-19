@@ -38,6 +38,13 @@ def rgetattr(obj: object, attr: str) -> object | str | None:
     return obj
 
 
+def device_id(device: VeSyncBaseDevice[Any]) -> str:
+    """Return the ID that identifies a VeSync device in the device registry."""
+    if isinstance(device.sub_device_no, int):
+        return f"{device.cid}{device.sub_device_no!s}"
+    return device.cid
+
+
 def is_humidifier(device: VeSyncBaseDevice[Any]) -> TypeGuard[VeSyncHumidifier]:
     """Check if the device represents a humidifier."""
 
