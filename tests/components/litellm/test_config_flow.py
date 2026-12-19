@@ -1207,6 +1207,42 @@ async def test_reauth_flow(
     assert mock_config_entry.data == {CONF_URL: TEST_URL, CONF_API_KEY: "new-key"}
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_reauth_flow_with_custom_headers(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reauthentication sends and preserves stored custom HTTP headers."""
+    headers = {"x-bf-dim-user": "alice"}
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**mock_config_entry.data, CONF_HEADERS: headers}
+    )
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    with patch(
+        "homeassistant.components.litellm.config_flow.AsyncOpenAI"
+    ) as mock_client:
+        mock_client.return_value.with_options.return_value.models.list.side_effect = (
+            lambda *args, **kwargs: models_response("gpt-4")
+        )
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_API_KEY: "new-key"}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_client.call_args.kwargs["default_headers"] == headers
+    assert mock_config_entry.data == {
+        CONF_URL: TEST_URL,
+        CONF_API_KEY: "new-key",
+        CONF_HEADERS: headers,
+    }
+
+
 @pytest.mark.parametrize(
     "api_key",
     [
