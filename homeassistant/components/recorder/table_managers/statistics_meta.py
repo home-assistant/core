@@ -153,7 +153,6 @@ class StatisticsMetaManager:
                     )
                     unit_class = conv.UNIT_CLASS if conv else None
                 meta = {
-                    "has_mean": mean_type is StatisticMeanType.ARITHMETIC,
                     "mean_type": mean_type,
                     "has_sum": row[INDEX_HAS_SUM],
                     "name": row[INDEX_NAME],
@@ -205,17 +204,6 @@ class StatisticsMetaManager:
         This call is not thread-safe and must be called from the
         recorder thread.
         """
-        if "mean_type" not in new_metadata:
-            # To maintain backward compatibility after adding
-            # 'mean_type' in schema version 49, we must still
-            # check for its presence. Even though type hints
-            # suggest it should always exist,
-            # custom integrations might omit it, so we need to guard against that.
-            new_metadata["mean_type"] = (  # type: ignore[unreachable]
-                StatisticMeanType.ARITHMETIC
-                if new_metadata["has_mean"]
-                else StatisticMeanType.NONE
-            )
         metadata_id, old_metadata = old_metadata_dict[statistic_id]
         if not (
             old_metadata["mean_type"] != new_metadata["mean_type"]
