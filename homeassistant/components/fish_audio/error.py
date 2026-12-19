@@ -35,6 +35,30 @@ class CannotGetModelsError(FishAudioError):
         super().__init__("Cannot get models")
 
 
+class VoiceNotFoundError(FishAudioError):
+    """Error to indicate Fish Audio has no voice with the given ID."""
+
+    def __init__(self, exc: Exception) -> None:
+        """Initialize the voice not found error."""
+        super().__init__("Voice not found")
+
+
+class VoiceNotAllowedError(FishAudioError):
+    """Error to indicate the API key is not allowed to use a voice."""
+
+    def __init__(self, exc: Exception) -> None:
+        """Initialize the voice not allowed error."""
+        super().__init__("Voice not allowed")
+
+
+class RateLimitedError(FishAudioError):
+    """Error to indicate Fish Audio is rate limiting requests."""
+
+    def __init__(self, exc: Exception) -> None:
+        """Initialize the rate limited error."""
+        super().__init__("Rate limited")
+
+
 class UnexpectedError(FishAudioError):
     """Error to indicate an unexpected error."""
 
