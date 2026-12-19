@@ -53923,7 +53923,7 @@
     'state': 'software_update_completed',
   })
 # ---
-# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_current_switch_position_5-entry]
+# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_bottom_left_current_switch_position-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -53935,11 +53935,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-5')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.smsw6_current_switch_position_5',
+    'entity_id': 'sensor.smsw6_bottom_left_current_switch_position',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -53947,12 +53947,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Current switch position (5)',
+    'object_id_base': 'Current switch position',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Current switch position (5)',
+    'original_name': 'Current switch position',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -53962,21 +53962,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_current_switch_position_5-state]
+# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_bottom_left_current_switch_position-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Current switch position (5)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom left Current switch position',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.smsw6_current_switch_position_5',
+    'entity_id': 'sensor.smsw6_bottom_left_current_switch_position',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0',
   })
 # ---
-# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_current_switch_position_6-entry]
+# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_bottom_right_current_switch_position-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -53988,11 +53988,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.smsw6_current_switch_position_6',
+    'entity_id': 'sensor.smsw6_bottom_right_current_switch_position',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -54000,12 +54000,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Current switch position (6)',
+    'object_id_base': 'Current switch position',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Current switch position (6)',
+    'original_name': 'Current switch position',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -54015,14 +54015,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_current_switch_position_6-state]
+# name: test_sensors[zimi_smarter_switch_6_gang][sensor.smsw6_bottom_right_current_switch_position-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Current switch position (6)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom right Current switch position',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.smsw6_current_switch_position_6',
+    'entity_id': 'sensor.smsw6_bottom_right_current_switch_position',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

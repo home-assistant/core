@@ -8951,7 +8951,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_identify_5-entry]
+# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_bottom_left_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -8961,11 +8961,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-5')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.smsw6_identify_5',
+    'entity_id': 'button.smsw6_bottom_left_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -8973,12 +8973,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (5)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (5)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -8988,21 +8988,21 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_identify_5-state]
+# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_bottom_left_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Identify (5)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom left Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.smsw6_identify_5',
+    'entity_id': 'button.smsw6_bottom_left_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_identify_6-entry]
+# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_bottom_right_identify-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -9012,11 +9012,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'button',
     'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'button.smsw6_identify_6',
+    'entity_id': 'button.smsw6_bottom_right_identify',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -9024,12 +9024,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Identify (6)',
+    'object_id_base': 'Identify',
     'options': dict({
     }),
     'original_device_class': <ButtonDeviceClass.IDENTIFY: 'identify'>,
     'original_icon': None,
-    'original_name': 'Identify (6)',
+    'original_name': 'Identify',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -9039,14 +9039,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_identify_6-state]
+# name: test_buttons[zimi_smarter_switch_6_gang][button.smsw6_bottom_right_identify-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'identify',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Identify (6)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom right Identify',
     }),
     'context': <ANY>,
-    'entity_id': 'button.smsw6_identify_6',
+    'entity_id': 'button.smsw6_bottom_right_identify',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

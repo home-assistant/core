@@ -3806,7 +3806,7 @@
     'state': 'unknown',
   })
 # ---
-# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_button_5-entry]
+# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_bottom_left_button-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3824,11 +3824,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-5')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
-    'entity_id': 'event.smsw6_button_5',
+    'entity_id': 'event.smsw6_bottom_left_button',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3836,12 +3836,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Button (5)',
+    'object_id_base': 'Button',
     'options': dict({
     }),
     'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
     'original_icon': None,
-    'original_name': 'Button (5)',
+    'original_name': 'Button',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3851,7 +3851,7 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_button_5-state]
+# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_bottom_left_button-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
@@ -3863,17 +3863,17 @@
         'long_press',
         'long_release',
       ]),
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Button (5)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom left Button',
     }),
     'context': <ANY>,
-    'entity_id': 'event.smsw6_button_5',
+    'entity_id': 'event.smsw6_bottom_left_button',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'unknown',
   })
 # ---
-# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_button_6-entry]
+# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_bottom_right_button-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -3891,11 +3891,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice'), ('matter', 'serial_serial_1301')]>,
+    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-0000000000000515-MatterNodeDevice-6')]>,
     'disabled_by': None,
     'domain': 'event',
     'entity_category': None,
-    'entity_id': 'event.smsw6_button_6',
+    'entity_id': 'event.smsw6_bottom_right_button',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -3903,12 +3903,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Button (6)',
+    'object_id_base': 'Button',
     'options': dict({
     }),
     'original_device_class': <EventDeviceClass.BUTTON: 'button'>,
     'original_icon': None,
-    'original_name': 'Button (6)',
+    'original_name': 'Button',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -3918,7 +3918,7 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_button_6-state]
+# name: test_events[zimi_smarter_switch_6_gang][event.smsw6_bottom_right_button-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'button',
@@ -3930,10 +3930,10 @@
         'long_press',
         'long_release',
       ]),
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'SMSW6 Button (6)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Bottom right Button',
     }),
     'context': <ANY>,
-    'entity_id': 'event.smsw6_button_6',
+    'entity_id': 'event.smsw6_bottom_right_button',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
