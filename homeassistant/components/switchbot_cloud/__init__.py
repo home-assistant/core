@@ -580,8 +580,7 @@ def _create_handle_webhook(
             # Publish motion immediately with the cached status brightness,
             # then refresh the brightness from the status API, throttled to
             # avoid exhausting the API quota.
-            if coordinator.last_brightness is not None:
-                context = context | {"brightness": coordinator.last_brightness}
+            context = context | {"brightness": coordinator.last_brightness}
             coordinator.async_set_updated_data(context)
             motion_brightness_refresher.request(coordinator, context)
             return
