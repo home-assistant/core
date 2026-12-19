@@ -348,6 +348,8 @@ async def test_failed_setup_leaves_no_entities_behind(
         await hass.async_block_till_done(wait_background_tasks=True)
         assert config_entry.state is ConfigEntryState.LOADED
 
+    assert "does not generate unique IDs" not in caplog.text
+
     # The light is the one of the running gateway, not of the failed setup
     gateway_proxy = get_zha_data(hass).gateway_proxy
     assert gateway_proxy is not None
@@ -356,7 +358,6 @@ async def test_failed_setup_leaves_no_entities_behind(
     entity_id = entity_ids[0]
     entity = hass.data[LIGHT_DOMAIN].get_entity(entity_id)
     assert entity.entity_data.device_proxy.gateway_proxy is gateway_proxy
-    assert "does not generate unique IDs" not in caplog.text
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
