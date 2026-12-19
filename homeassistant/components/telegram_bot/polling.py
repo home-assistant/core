@@ -7,16 +7,16 @@ from telegram import Bot, Update
 from telegram.error import NetworkError, RetryAfter, TelegramError, TimedOut
 from telegram.ext import ApplicationBuilder, CallbackContext, TypeHandler
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
-from .bot import ALLOWED_UPDATES, BaseTelegramBot, TelegramBotConfigEntry
+from .bot import ALLOWED_UPDATES, BaseTelegramBot, GuardedBot, TelegramBotConfigEntry
 from .helpers import get_base_url
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_bot_platform(
-    hass: HomeAssistant, bot: Bot, config: TelegramBotConfigEntry
+    hass: HomeAssistant, bot: GuardedBot, config: TelegramBotConfigEntry
 ) -> BaseTelegramBot | None:
     """Set up the Telegram polling platform."""
     pollbot = PollBot(hass, bot, config)
@@ -61,11 +61,12 @@ class PollBot(BaseTelegramBot):
     """
 
     def __init__(
-        self, hass: HomeAssistant, bot: Bot, config: TelegramBotConfigEntry
+        self, hass: HomeAssistant, bot: GuardedBot, config: TelegramBotConfigEntry
     ) -> None:
         """Create Application to poll for updates."""
         super().__init__(hass, config, bot)
         self.bot = bot
+        bot.set_invalid_token_callback(self._handle_invalid_token)
         self.application = ApplicationBuilder().bot(self.bot).build()
         self.application.add_handler(TypeHandler(Update, self.handle_update))
         self.application.add_error_handler(
@@ -76,6 +77,16 @@ class PollBot(BaseTelegramBot):
     async def shutdown(self) -> None:
         """Shutdown the app."""
         await self.stop_polling()
+
+    @callback
+    def _handle_invalid_token(self) -> None:
+        """Log the invalid token and start reauth."""
+        _LOGGER.error(
+            "[%s %s] Polling stopped because the API key is not valid",
+            self.bot.username,
+            self.bot.id,
+        )
+        self.config.async_start_reauth(self.hass)
 
     async def start_polling(self) -> None:
         """Start the polling task."""

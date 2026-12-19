@@ -3,6 +3,7 @@
 from abc import abstractmethod
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import timedelta
 import io
 import logging
 import os
@@ -10,7 +11,7 @@ from pathlib import Path
 import ssl
 import sys
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, cast, override
 from urllib.parse import unquote
 
 import httpx2
@@ -35,7 +36,7 @@ from telegram import (
     User,
 )
 from telegram.constants import ChatAction, InputMediaType, ParseMode
-from telegram.error import TelegramError
+from telegram.error import InvalidToken, TelegramError
 from telegram.ext import CallbackContext, filters
 from telegram.request import HTTPXRequest
 from yarl import URL
@@ -131,7 +132,7 @@ class BaseTelegramBot:
     """The base class for the telegram bot."""
 
     def __init__(
-        self, hass: HomeAssistant, config: TelegramBotConfigEntry, bot: Bot
+        self, hass: HomeAssistant, config: TelegramBotConfigEntry, bot: GuardedBot
     ) -> None:
         """Initialize the bot base class."""
         self.hass = hass
@@ -293,7 +294,7 @@ class TelegramNotificationService:
         self,
         hass: HomeAssistant,
         app: BaseTelegramBot | None,
-        bot: Bot,
+        bot: GuardedBot,
         config: TelegramBotConfigEntry,
         parser: str,
     ) -> None:
@@ -1139,7 +1140,54 @@ class TelegramNotificationService:
             os.makedirs(directory_path, exist_ok=True)
 
 
-def initialize_bot(hass: HomeAssistant, p_config: MappingProxyType[str, Any]) -> Bot:
+class GuardedBot(Bot):
+    """Telegram bot that reports an invalid token while polling.
+
+    When the token is invalid, the library polling loop logs a traceback and
+    stops without a call to its error callback. With a callback set, the call
+    that finds the invalid token waits until the polling loop cancels it, so
+    only the Updater polling loop must call get_updates on such a bot.
+    """
+
+    _invalid_token_callback: Callable[[], None] | None = None
+    _token_invalid = False
+
+    def set_invalid_token_callback(self, callback: Callable[[], None]) -> None:
+        """Set the callback to call when polling finds an invalid token."""
+        self._invalid_token_callback = callback
+
+    @override
+    async def get_updates(
+        self,
+        offset: int | None = None,
+        limit: int | None = None,
+        timeout: int | timedelta | None = None,
+        allowed_updates: Sequence[str] | None = None,
+        **kwargs: Any,
+    ) -> tuple[Update, ...]:
+        """Get updates, and report an invalid token instead of raising it."""
+        if self._token_invalid:
+            # Polling stops with a last call to confirm the offset.
+            return ()
+        try:
+            return await super().get_updates(
+                offset, limit, timeout, allowed_updates, **kwargs
+            )
+        except InvalidToken:
+            if self._invalid_token_callback is None:
+                raise
+            self._token_invalid = True
+            self._invalid_token_callback()
+        # Wait until polling stops and cancels this call.
+        never_done: asyncio.Future[tuple[Update, ...]] = (
+            asyncio.get_running_loop().create_future()
+        )
+        return await never_done
+
+
+def initialize_bot(
+    hass: HomeAssistant, p_config: MappingProxyType[str, Any]
+) -> GuardedBot:
     """Initialize telegram bot with proxy support."""
 
     api_key: str = p_config[CONF_API_KEY]
@@ -1169,7 +1217,7 @@ def initialize_bot(hass: HomeAssistant, p_config: MappingProxyType[str, Any]) ->
 
     base_url: str = p_config[CONF_API_ENDPOINT]
 
-    return Bot(
+    return GuardedBot(
         token=api_key,
         base_url=f"{base_url}/bot",
         base_file_url=f"{base_url}/file/bot",
