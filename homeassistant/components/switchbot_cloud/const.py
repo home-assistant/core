@@ -158,6 +158,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Ceiling Light Pro": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
+    "RGBICWW Ceiling Light": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.LIGHT,)
+    ),
     "RGBIC Neon Wire Rope Light": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
