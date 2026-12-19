@@ -41,6 +41,7 @@ from .const import (
     StateDryingStep,
     StateProgramType,
     StateStatus,
+    TumbleDryerProgramId,
 )
 from .coordinator import (
     MieleAuxDataUpdateCoordinator,
@@ -1207,21 +1208,48 @@ class MieleProgramIdSensor(MieleSensor):
 
     _unrecorded_attributes = frozenset({ATTRIBUTE_PROFILE})
 
+    def __init__(
+        self,
+        coordinator: MieleDataUpdateCoordinator,
+        device_id: str,
+        description: MieleSensorDescription,
+    ) -> None:
+        """Initialize the program sensor."""
+        super().__init__(coordinator, device_id, description)
+        self._programs = PROGRAM_IDS.get(self.device.device_type)
+        self._overrides: dict[int, str] = {}
+        self._attr_options = None
+        self._update_program_options(self.device)
+
+    def _update_program_options(self, device: MieleDevice) -> None:
+        """Keep the last known dryer protocol when an update omits it."""
+        overrides = self._overrides
+        if self._programs is TumbleDryerProgramId:
+            version = device.raw.get("ident", {}).get("protocolVersion")
+            if version is not None:
+                overrides = TumbleDryerProgramId.overrides_for_protocol(version)
+        if self._attr_options is not None and overrides == self._overrides:
+            return
+        self._overrides = overrides
+        options = self._programs.keys() if self._programs else []
+        self._attr_options = sorted({*options, *overrides.values()})
+
+    @callback
+    @override
+    def _handle_coordinator_update(self) -> None:
+        """Handle a dryer that reports its protocol after setup."""
+        if device := self.coordinator.data.devices.get(self._device_id):
+            self._update_program_options(device)
+        super()._handle_coordinator_update()
+
     @property
     @override
     def native_value(self) -> StateType:
         """Return the state of the sensor."""
-        return (
-            PROGRAM_IDS[self.device.device_type](self.device.state_program_id).name
-            if self.device.device_type in PROGRAM_IDS
-            else None
-        )
-
-    @property
-    @override
-    def options(self) -> list[str]:
-        """Return the options list for the actual device type."""
-        return sorted(PROGRAM_IDS.get(self.device.device_type, {}).keys())
+        program_id = self.device.state_program_id
+        if program := self._overrides.get(program_id):
+            return program
+        return self._programs(program_id).name if self._programs is not None else None
 
 
 class MieleTimeSensor(MieleRestorableSensor):
