@@ -1,6 +1,7 @@
 {
   "domain": "schlage",
   "name": "Schlage",
+  "after_dependencies": ["bluetooth_adapters"],
   "bluetooth": [
     {
       "connectable": false,
@@ -21,11 +22,11 @@
   "categories": ["security_safety.locks_access"],
   "codeowners": ["@dknowles2"],
   "config_flow": true,
-  "connectivity": ["cloud"],
+  "connectivity": ["bluetooth", "cloud"],
   "documentation": "https://www.home-assistant.io/integrations/schlage",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["pyschlage"],
   "quality_scale": "gold",
-  "requirements": ["pyschlage==2026.11.2"]
+  "requirements": ["pyschlage==2026.11.2", "schlage-ble==0.1.2"]
 }

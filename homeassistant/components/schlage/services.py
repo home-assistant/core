@@ -43,9 +43,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Required(SchlageServiceArgument.CODE): probatio.All(
                 cv.string, cv.matches_regex(r"^\d{4,8}$")
             ),
-            probatio.Optional(
-                SchlageServiceArgument.NOTIFY_ON_USE, default=True
-            ): cv.boolean,
+            probatio.Optional(SchlageServiceArgument.NOTIFY_ON_USE): cv.boolean,
             probatio.Optional(SchlageServiceArgument.START_DATETIME): cv.datetime,
             probatio.Optional(SchlageServiceArgument.END_DATETIME): cv.datetime,
         },

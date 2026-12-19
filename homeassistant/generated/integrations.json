@@ -13307,6 +13307,7 @@
         "security_safety.locks_access"
       ],
       "connectivity": [
+        "bluetooth",
         "cloud"
       ],
       "config_flow": true,

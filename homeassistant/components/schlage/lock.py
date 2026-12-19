@@ -1,6 +1,7 @@
 """Platform for Schlage lock integration."""
 
 from datetime import datetime, time
+import re
 from typing import Any, override
 
 from pyschlage.code import (
@@ -14,11 +15,18 @@ from pyschlage.exceptions import Error as SchlageError
 from homeassistant.components.lock import LockEntity
 from homeassistant.core import HomeAssistant, ServiceResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .coordinator import LockData, SchlageConfigEntry, SchlageDataUpdateCoordinator
+from .coordinator import (
+    LockData,
+    SchlageCombinedConfigEntry,
+    SchlageDataUpdateCoordinator,
+    SenseCoordinator,
+)
 from .entity import SchlageEntity
 
 PARALLEL_UPDATES = 1
@@ -26,11 +34,15 @@ PARALLEL_UPDATES = 1
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: SchlageConfigEntry,
+    config_entry: SchlageCombinedConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Schlage WiFi locks based on a config entry."""
+    """Set up Schlage locks based on a config entry."""
     coordinator = config_entry.runtime_data
+
+    if isinstance(coordinator, SenseCoordinator):
+        async_add_entities([SenseLock(coordinator)])
+        return
 
     def _add_new_locks(locks: dict[str, LockData]) -> None:
         async_add_entities(
@@ -271,3 +283,98 @@ class SchlageLockEntity(SchlageEntity, LockEntity):
                 for code in self._lock.access_codes
             }
         return {}
+
+
+class SenseLock(CoordinatorEntity[SenseCoordinator], LockEntity):
+    """Represent a Schlage Sense."""
+
+    _attr_has_entity_name = True
+    _attr_name = None
+
+    def __init__(self, coordinator: SenseCoordinator) -> None:
+        """Identify the lock by Bluetooth address."""
+        super().__init__(coordinator)
+        self._attr_unique_id = coordinator.address
+        self._attr_device_info = dr.DeviceInfo(
+            identifiers={(DOMAIN, coordinator.address)},
+            connections={(dr.CONNECTION_BLUETOOTH, coordinator.address)},
+            manufacturer="Schlage",
+            model="Sense",
+            name=coordinator.config_entry.title,
+        )
+
+    @property
+    @override
+    def is_locked(self) -> bool | None:
+        return self.coordinator.data.locked
+
+    @property
+    @override
+    def is_jammed(self) -> bool:
+        return self.coordinator.data.jammed
+
+    @override
+    async def async_lock(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_locked(True)
+
+    @override
+    async def async_unlock(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_locked(False)
+
+    async def get_codes(self) -> ServiceResponse:
+        """Return masked keypad entries."""
+        async with self.coordinator.keypad() as lock:
+            users = await lock.keypad_users()
+        return {
+            user.uid: {
+                "name": user.name,
+                "code": "****",
+                "access_code_id": user.uid,
+                "schedule": None,
+                "disabled": user.disabled,
+                "restricted": user.restricted,
+            }
+            for user in users
+        }
+
+    async def add_code(
+        self,
+        name: str,
+        code: str,
+        notify_on_use: bool = False,
+        start_datetime: datetime | None = None,
+        end_datetime: datetime | None = None,
+    ) -> None:
+        """Add a permanent PIN."""
+        if notify_on_use:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sense_notifications"
+            )
+        if (
+            start_datetime is not None
+            or end_datetime is not None
+            or not re.fullmatch("[0-9]{4}", code)
+            or not name.isprintable()
+            or name.strip() != name
+            or not 0 < len(name.encode()) <= 32
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sense_invalid_code"
+            )
+        async with self.coordinator.keypad() as lock:
+            await lock.change("add", name, code)
+
+    async def delete_code(self, name: str) -> None:
+        """Delete a PIN by name."""
+        async with self.coordinator.keypad() as lock:
+            matches = [
+                user
+                for user in await lock.keypad_users()
+                if user.name.strip().casefold() == name.strip().casefold()
+            ]
+            if len(matches) > 1:
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="sense_ambiguous_name"
+                )
+            if matches:
+                await lock.revoke_user(matches[0])
