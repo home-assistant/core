@@ -701,7 +701,6 @@ async def test_list_sensor(
     assert state.state == "rinse"
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 @pytest.mark.parametrize("attributes", [EVSE_V2X_ATTRIBUTES])
 async def test_evse_v2x_sensors(
@@ -738,6 +737,7 @@ async def test_evse_session_energy_discharged_null_at_startup(
     assert state.state == "unknown"
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize("node_fixture", ["silabs_evse_charging"])
 async def test_evse_sensor(
     hass: HomeAssistant,
