@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import Any, override
 
 import probatio
-from telegram import Bot, ChatFullInfo
+from telegram import ChatFullInfo
 from telegram.error import BadRequest, InvalidToken, TelegramError
 
 from homeassistant.config_entries import (
@@ -32,7 +32,12 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .bot import TelegramBotConfigEntry, TelegramNotificationService, initialize_bot
+from .bot import (
+    GuardedBot,
+    TelegramBotConfigEntry,
+    TelegramNotificationService,
+    initialize_bot,
+)
 from .const import (
     ATTR_PARSER,
     CONF_API_ENDPOINT,
@@ -225,7 +230,7 @@ class TelegramBotConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Create instance of the config flow."""
         super().__init__()
-        self._bot: Bot | None = None
+        self._bot: GuardedBot | None = None
         self._bot_name = "Unknown bot"
 
         # for passing data between steps
