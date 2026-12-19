@@ -232,8 +232,7 @@ class GrowattCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # instead of showing stale readings.
             raise UpdateFailed(
                 translation_domain=DOMAIN,
-                translation_key="fetch_data_failed",
-                translation_placeholders={"error": str(max_info)},
+                translation_key="rate_limit_exceeded",
             )
 
         _LOGGER.debug("max_info for device %s: %r", self.device_id, max_info)
