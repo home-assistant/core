@@ -1,0 +1,49 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "unique_id_mismatch": "The serial number does not match the previously configured FortiOS device."
+    },
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Invalid API token",
+      "unsupported_version": "FortiOS 6.4.3 or newer is required"
+    },
+    "step": {
+      "reauth_confirm": {
+        "data": {
+          "token": "[%key:component::fortios::config::step::user::data::token%]"
+        },
+        "description": "Update the API token for your FortiOS device."
+      },
+      "user": {
+        "data": {
+          "host": "Host",
+          "token": "API token",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "title": "Connect to FortiOS"
+      }
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Failed to connect to FortiOS"
+    },
+    "invalid_auth": {
+      "message": "Invalid API token"
+    },
+    "unique_id_mismatch": {
+      "message": "The FortiGate at {host} does not match the configured device. Check the hostname or IP address."
+    },
+    "unsupported_version": {
+      "message": "[%key:component::fortios::config::error::unsupported_version%]"
+    }
+  },
+  "issues": {
+    "legacy_migration": {
+      "description": "Legacy FortiOS device tracking is deprecated and will be removed in Home Assistant 2027.5. Before removing the YAML configuration, note the host, API token, SSL settings, tracked devices and any automation or person references. Remove only the FortiOS platform blocks from `configuration.yaml`. Review `known_devices.yaml` and remove only the tracked entries belonging to FortiOS that you intend to migrate; keep unrelated entries. Restart Home Assistant, add FortiOS from Devices & services, enable the trackers you need, and update references if entity IDs changed.",
+      "title": "Migrate FortiOS device tracking to the UI"
+    }
+  }
+}
