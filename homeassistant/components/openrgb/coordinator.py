@@ -119,6 +119,33 @@ def _slot_match_priority(
     return None
 
 
+def _ambiguous_items(
+    slot_matches: list[tuple[int, int, bool, int, int]],
+    match: tuple[int, int, bool, int, int],
+    active_slots: set[int],
+    claimed_items: set[int],
+) -> set[int]:
+    """Return items tied for more free slots than there are tied items.
+
+    Such a cross-path match cannot establish which remembered device moved.
+    """
+    priority, _, mismatch, _, item_idx = match
+    tied_slots = {
+        slot_index
+        for p, slot_index, m, _, i in slot_matches
+        if (p, m, i) == (priority, mismatch, item_idx)
+        and slot_index not in active_slots
+    }
+    tied_items = {
+        i
+        for p, slot_index, m, _, i in slot_matches
+        if (p, m) == (priority, mismatch)
+        and slot_index in tied_slots
+        and i not in claimed_items
+    }
+    return tied_items if len(tied_slots) > len(tied_items) else set()
+
+
 def stable_location(location: str, index: int = 0) -> str:
     """Return the location with any unstable part replaced.
 
@@ -215,7 +242,9 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         """Fetch data from OpenRGB."""
         async with self.client_lock:
             try:
-                await self.hass.async_add_executor_job(self._client_update)
+                reconnected = await self.hass.async_add_executor_job(
+                    self._client_update
+                )
             except CONNECTION_ERRORS as err:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -225,6 +254,10 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                         "error": str(err),
                     },
                 ) from err
+
+            if reconnected:
+                # Devices may have changed while disconnected
+                self._bound_slots.clear()
 
             # Build stable keys and persist any slot updates before releasing lock
             persisted_slots = {
@@ -276,7 +309,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._slots_dirty = False
         self.hass.data.get(PENDING_SLOTS, {}).pop(self.entry_id, None)
 
-    def _client_update(self) -> None:
+    def _client_update(self) -> bool:
+        """Update the client, returning True if it had to reconnect."""
         try:
             self.client.update()
         except CONNECTION_ERRORS:
@@ -284,6 +318,8 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.client.disconnect()
             self.client.connect()
             self.client.update()
+            return True
+        return False
 
     def _build_device_map(
         self, devices: list[Device], *, persist_changes: bool = True
@@ -342,6 +378,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             if not slots and not persist_changes:
                 continue
             matched_items: set[int] = set()
+            unbound_items: set[int] = set()
             active_slots: set[int] = set()
             channels: list[int] = []
             path_counts: defaultdict[str, int] = defaultdict(int)
@@ -400,8 +437,18 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     )
 
             # Exact names across the group take precedence over migration suffixes.
-            for _, slot_index, _, _, item_idx in sorted(slot_matches):
+            for match in sorted(slot_matches):
+                _, slot_index, _, _, item_idx = match
                 if slot_index in active_slots or item_idx in matched_items:
+                    continue
+                if match[0] >= 1 and (
+                    ambiguous := _ambiguous_items(
+                        slot_matches, match, active_slots, matched_items
+                    )
+                ):
+                    # Publish them under fresh slots instead of guessing
+                    matched_items.update(ambiguous)
+                    unbound_items.update(ambiguous)
                     continue
                 raw_location, device = items[item_idx]
                 slot = slots[slot_index]
@@ -421,7 +468,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
             # Assign remaining devices to the first free slot.
             for item_idx, (raw_location, device) in enumerate(items):
-                if item_idx in matched_items:
+                if item_idx in matched_items and item_idx not in unbound_items:
                     continue
                 if not persist_changes:
                     continue

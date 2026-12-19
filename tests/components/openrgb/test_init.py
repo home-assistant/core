@@ -1116,7 +1116,6 @@ async def test_device_key_keeps_unsaved_path_before_peer_reuses_it(
 
     fail_slot_saves(1)
     first.metadata.location = "HID: /dev/hidraw31"
-    mock_openrgb_client.devices = [first]
     await _poll(hass, mock_config_entry, freezer)
 
     second.metadata.location = "HID: /dev/hidraw14"
@@ -1161,6 +1160,34 @@ async def test_device_key_survives_rename_at_unchanged_path(
     assert _light_unique_ids(entity_registry, mock_config_entry) == {key_0, key_1}
 
 
+async def _disconnect_by_poll(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+) -> None:
+    """Poll once while no controller is connected."""
+    client.devices = []
+    await _poll(hass, entry, freezer)
+
+
+async def _disconnect_by_sdk_reconnect(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    client: MagicMock,
+) -> None:
+    """Make the next poll recover from a dropped SDK connection."""
+    client.update.side_effect = [OpenRGBDisconnected(), None]
+
+
+@pytest.mark.parametrize(
+    "disconnect",
+    [
+        pytest.param(_disconnect_by_poll, id="poll"),
+        pytest.param(_disconnect_by_sdk_reconnect, id="sdk_reconnect"),
+    ],
+)
 async def test_device_key_new_model_at_disconnected_path_gets_new_slot(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1168,6 +1195,10 @@ async def test_device_key_new_model_at_disconnected_path_gets_new_slot(
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    disconnect: Callable[
+        [HomeAssistant, MockConfigEntry, FrozenDateTimeFactory, MagicMock],
+        Awaitable[None],
+    ],
 ) -> None:
     """Test a different model reusing a disconnected device's path gets a new light."""
     model_a = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
@@ -1183,13 +1214,13 @@ async def test_device_key_new_model_at_disconnected_path_gets_new_slot(
     )
     assert entity_a is not None
 
-    mock_openrgb_client.devices = []
-    await _poll(hass, mock_config_entry, freezer)
+    await disconnect(hass, mock_config_entry, freezer, mock_openrgb_client)
 
     model_b = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
     model_b.name = "Model B"
     mock_openrgb_client.devices = [model_b]
     await _poll(hass, mock_config_entry, freezer)
+    mock_openrgb_client.update.side_effect = None
 
     state_a = hass.states.get(entity_a)
     assert state_a and state_a.state == STATE_UNAVAILABLE
@@ -1198,6 +1229,50 @@ async def test_device_key_new_model_at_disconnected_path_gets_new_slot(
     )
     assert entity_b is not None
     await _assert_light_targets(hass, freezer, entity_b, model_b, model_a)
+
+
+async def test_device_key_moved_peer_of_disconnected_device_gets_new_slot(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an identical peer moving while the other is away does not guess a slot."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_ids = [
+        entity_registry.async_get_entity_id(
+            Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", f"hid_{index}")
+        )
+        for index in (0, 1)
+    ]
+
+    second.id = 0
+    mock_openrgb_client.devices = [second]
+    await _poll(hass, mock_config_entry, freezer)
+
+    second.metadata.location = "HID: /dev/hidraw31"
+    await _poll(hass, mock_config_entry, freezer)
+
+    for entity_id in entity_ids:
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state and state.state == STATE_UNAVAILABLE
+    entity_moved = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_2")
+    )
+    assert entity_moved is not None
+    await _assert_light_targets(hass, freezer, entity_moved, second, first)
 
 
 async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
