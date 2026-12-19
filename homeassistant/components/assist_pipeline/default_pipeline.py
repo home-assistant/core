@@ -1109,6 +1109,7 @@ class _DefaultPipelineProcessor:
             )
             if detect_result is None:
                 # No wake word. Abort the rest of the pipeline.
+                self.cleanup()
                 return
 
             current_stage = PipelineStage.STT
@@ -1172,6 +1173,8 @@ class _DefaultPipelineProcessor:
                 else:
                     # Skip TTS
                     current_stage = PipelineStage.END
+                    if not self._streamed_response_text:
+                        self.cleanup()
 
             if self.host.end_stage != PipelineStage.INTENT:
                 # text-to-speech

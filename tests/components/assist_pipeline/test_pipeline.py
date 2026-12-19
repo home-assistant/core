@@ -49,7 +49,11 @@ from homeassistant.components.assist_pipeline.error import (
     PipelineRunValidationError,
     TextToSpeechError,
 )
-from homeassistant.components.assist_pipeline.models import Pipeline, PipelineEventType
+from homeassistant.components.assist_pipeline.models import (
+    Pipeline,
+    PipelineEventType,
+    PipelineStage,
+)
 from homeassistant.components.assist_pipeline.pipeline import (
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -1933,6 +1937,25 @@ async def test_pipeline_language_used_instead_of_conversation_language(
             4,
             "Let me check the temperature. It is 25 degrees.",
         ),
+        (
+            (
+                [
+                    "Let me check the temperature.",
+                ],
+                {
+                    "tool_calls": [
+                        llm.ToolInput(
+                            tool_name="test_tool",
+                            tool_args={},
+                            id="test_tool_id",
+                        )
+                    ],
+                },
+                [],
+            ),
+            2,
+            "Let me check the temperature. ",
+        ),
     ],
 )
 @freeze_time("2025-10-31 12:00:00")
@@ -2980,6 +3003,65 @@ async def test_pipeline_error_before_tts_does_not_leak_result_stream(
                 )
 
     assert len(hass.data[tts.DATA_TTS_MANAGER].token_to_stream) == 0
+
+
+@pytest.mark.parametrize(
+    ("pipeline_id", "start_stage", "intent_input"),
+    [
+        pytest.param(None, PipelineStage.INTENT, "", id="error"),
+        pytest.param(None, PipelineStage.INTENT, "never mind", id="no_response"),
+        pytest.param(None, PipelineStage.WAKE_WORD, None, id="no_wake_word"),
+        pytest.param(AUDIO_AGENT_ID, PipelineStage.INTENT, "", id="audio_agent_error"),
+        pytest.param(
+            AUDIO_AGENT_ID, PipelineStage.INTENT, "hi", id="audio_agent_no_response"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("init_audio_agent", "mock_wake_word_provider_entity")
+async def test_run_without_response_ends_result_stream(
+    hass: HomeAssistant,
+    mock_audio_agent: MockAudioConversationEntity,
+    mock_chat_session: chat_session.ChatSession,
+    pipeline_id: str | None,
+    start_stage: PipelineStage,
+    intent_input: str | None,
+) -> None:
+    """Test a client that already waits for the response is released."""
+    mock_audio_agent.response_audio = None
+    mock_audio_agent.response_text = ""
+    events: list[assist_pipeline.PipelineEvent] = []
+
+    async def no_audio() -> AsyncGenerator[bytes]:
+        yield b""
+
+    pipeline_input = PipelineInput(
+        intent_input=intent_input,
+        stt_metadata=_stt_metadata(),
+        stt_stream=no_audio() if start_stage is PipelineStage.WAKE_WORD else None,
+        session=mock_chat_session,
+        run=PipelineRun(
+            hass,
+            context=Context(),
+            pipeline=async_get_pipeline(hass, pipeline_id),
+            start_stage=start_stage,
+            end_stage=PipelineStage.TTS,
+            event_callback=events.append,
+        ),
+    )
+    await pipeline_input.validate()
+    (stream,) = hass.data[tts.DATA_TTS_MANAGER].token_to_stream.values()
+
+    async def read_stream() -> list[bytes]:
+        return [chunk async for chunk in stream.async_stream_result()]
+
+    client = hass.async_create_task(read_stream())
+    await asyncio.sleep(0)
+    await pipeline_input.execute()
+
+    async with asyncio.timeout(1):
+        assert await client == []
+    assert events[-1].type is PipelineEventType.RUN_END
+    assert tts.async_get_stream(hass, stream.token) is None
 
 
 def _stt_metadata() -> stt.SpeechMetadata:
