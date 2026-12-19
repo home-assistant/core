@@ -83,16 +83,16 @@ BINARY_PUSH_SENSORS = (
         translation_key="face",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, FACE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(FACE_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_face", sub),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PERSON_DETECTION_TYPE,
+        key="person",
         cmd_id=[33, 600, 696],
         translation_key="person",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PERSON_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PERSON_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_people", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -101,7 +101,7 @@ BINARY_PUSH_SENSORS = (
         translation_key="vehicle",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, VEHICLE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(VEHICLE_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_vehicle", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -110,28 +110,28 @@ BINARY_PUSH_SENSORS = (
         translation_key="non-motor_vehicle",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, "non-motor vehicle"),
+        value=lambda api, ch, sub: api.ai_detected("non-motor vehicle", ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_non-motor vehicle", sub),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PET_DETECTION_TYPE,
+        key="pet",
         cmd_id=[33, 600, 696],
         translation_key="pet",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PET_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PET_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_dog_cat", sub)
             and not api.supported(ch, "ai_animal", sub)
         ),
     ),
     ReolinkBinarySensorEntityDescription(
-        key=PET_DETECTION_TYPE,
+        key="pet",
         cmd_id=[33, 600, 696],
         translation_key="animal",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PET_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PET_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_animal", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -140,7 +140,7 @@ BINARY_PUSH_SENSORS = (
         translation_key="package",
         device_class=BinarySensorDeviceClass.MOTION,
         lens_entity=True,
-        value=lambda api, ch, sub: api.ai_detected(ch, PACKAGE_DETECTION_TYPE),
+        value=lambda api, ch, sub: api.ai_detected(PACKAGE_DETECTION_TYPE, ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_package", sub),
     ),
     ReolinkBinarySensorEntityDescription(
@@ -155,7 +155,7 @@ BINARY_PUSH_SENSORS = (
         key="cry",
         cmd_id=[33],
         translation_key="cry",
-        value=lambda api, ch, sub: api.ai_detected(ch, "cry"),
+        value=lambda api, ch, sub: api.ai_detected("cry", ch),
         supported=lambda api, ch, sub: api.supported(ch, "ai_cry", sub),
     ),
     ReolinkBinarySensorEntityDescription(
