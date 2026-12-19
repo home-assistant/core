@@ -8,15 +8,16 @@ from infrared_protocols.codes.generic.led import (
     Generic10KeyCode,
     Generic13KeyCode,
     Generic21KeyCode,
+    Generic21KeyCode2,
     Generic24KeyCode,
     Generic40KeyCode,
     Generic44KeyCode,
 )
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
+from . import LEDIrConfigEntry
 from .const import DOMAIN, LEDIrDeviceType
 
 CODES: dict[LEDIrDeviceType, type[BaseGenericLEDCode]] = {
@@ -26,6 +27,7 @@ CODES: dict[LEDIrDeviceType, type[BaseGenericLEDCode]] = {
     LEDIrDeviceType.GENERIC_10_KEY_B708: Generic10KeyB708Code,
     LEDIrDeviceType.GENERIC_13_KEY: Generic13KeyCode,
     LEDIrDeviceType.GENERIC_21_KEY: Generic21KeyCode,
+    LEDIrDeviceType.GENERIC_21_KEY_2: Generic21KeyCode2,
     LEDIrDeviceType.GENERIC_24_KEY: Generic24KeyCode,
     LEDIrDeviceType.GENERIC_40_KEY: Generic40KeyCode,
     LEDIrDeviceType.GENERIC_44_KEY: Generic44KeyCode,
@@ -39,7 +41,7 @@ class LEDIrBaseEntity(Entity):
 
     def __init__(
         self,
-        entry: ConfigEntry,
+        entry: LEDIrConfigEntry,
         device_type: LEDIrDeviceType,
     ) -> None:
         """Initialize the entity."""

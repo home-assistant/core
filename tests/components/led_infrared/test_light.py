@@ -10,6 +10,7 @@ from infrared_protocols.codes.generic.led import (
     Generic10KeyCode,
     Generic13KeyCode,
     Generic21KeyCode,
+    Generic21KeyCode2,
     Generic24KeyCode,
     Generic40KeyCode,
     Generic44KeyCode,
@@ -58,6 +59,7 @@ def light_only() -> Generator[None]:
         LEDIrDeviceType.GENERIC_10_KEY_B708,
         LEDIrDeviceType.GENERIC_13_KEY,
         LEDIrDeviceType.GENERIC_21_KEY,
+        LEDIrDeviceType.GENERIC_21_KEY_2,
         LEDIrDeviceType.GENERIC_24_KEY,
         LEDIrDeviceType.GENERIC_40_KEY,
         LEDIrDeviceType.GENERIC_44_KEY,
@@ -630,6 +632,85 @@ _LIGHT_ACTIONS: dict[
             LightService.TURN_ON,
             {LightServiceArgument.EFFECT: "floral_white"},
             [Generic21KeyCode.ON, Generic21KeyCode.FLORAL_WHITE],
+        ),
+    ],
+    LEDIrDeviceType.GENERIC_21_KEY_2: [
+        (LightService.TURN_ON, {}, [Generic21KeyCode2.ON]),
+        (LightService.TURN_OFF, {}, [Generic21KeyCode2.OFF]),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "flash"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.FLASH],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "smooth"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.SMOOTH],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "red"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.RED],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "green"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.GREEN],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "blue"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.BLUE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "cold_white"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.COLD_WHITE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "yellow"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.YELLOW],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "orange"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.ORANGE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "light_green"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.LIGHT_GREEN],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "sky_blue"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.SKY_BLUE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "amber"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.AMBER],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "cyan"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.CYAN],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "purple"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.PURPLE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "light_blue"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.LIGHT_BLUE],
+        ),
+        (
+            LightService.TURN_ON,
+            {LightServiceArgument.EFFECT: "pink"},
+            [Generic21KeyCode2.ON, Generic21KeyCode2.PINK],
         ),
     ],
 }
