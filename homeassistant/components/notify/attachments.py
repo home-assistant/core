@@ -96,6 +96,8 @@ async def async_resolve_attachments(
             if media_content_id.startswith(TTS_MEDIA_SOURCE_PREFIX):
                 # Generated speech is only in the TTS file cache once it is
                 # done, so wait for the audio and save it to a temporary file.
+                # Import locally so notify does not load tts and its
+                # dependencies unless a TTS attachment is sent.
                 from homeassistant.components import tts  # noqa: PLC0415
 
                 extension, audio = await tts.async_get_media_source_audio(
