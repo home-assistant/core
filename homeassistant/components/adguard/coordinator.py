@@ -23,7 +23,6 @@ from adguardhome import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN, LOGGER
@@ -60,6 +59,14 @@ class AdGuardHomeStatistics:
 
     stats: Stats
     blocklists: tuple[FilterList, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdGuardHomeUpdateData:
+    """The installed version and available update of AdGuard Home."""
+
+    installed_version: str
+    available: AvailableUpdate
 
 
 class AdGuardHomeCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
@@ -123,12 +130,6 @@ class AdGuardHomeStateCoordinator(AdGuardHomeCoordinator[AdGuardHomeState]):
         """Initialize the coordinator."""
         # Often, as these back the switches, which can be changed in AdGuard Home.
         super().__init__(hass, entry, client, "state", timedelta(seconds=10))
-        self._refresh_status = False
-
-    async def async_request_protection_refresh(self) -> None:
-        """Refresh status after pausing protection even if its switch is disabled."""
-        self._refresh_status = True
-        await self.async_request_refresh()
 
     @override
     async def _async_fetch(self) -> AdGuardHomeState:
@@ -145,9 +146,6 @@ class AdGuardHomeStateCoordinator(AdGuardHomeCoordinator[AdGuardHomeState]):
         # and diagnostics. Later refreshes retain cached data for inactive fields.
         if self.data_or_none is not None:
             fields = {SWITCH_STATE_FIELDS[context] for context in self.async_contexts()}
-            if self._refresh_status:
-                self._refresh_status = False
-                fields.add("status")
             requests["dhcp_enabled"] = self._async_fetch_dhcp
             requests = {
                 key: request for key, request in requests.items() if key in fields
@@ -198,7 +196,7 @@ class AdGuardHomeStatisticsCoordinator(AdGuardHomeCoordinator[AdGuardHomeStatist
         return AdGuardHomeStatistics(stats=stats, blocklists=blocklists)
 
 
-class AdGuardHomeUpdateCoordinator(AdGuardHomeCoordinator[AvailableUpdate]):
+class AdGuardHomeUpdateCoordinator(AdGuardHomeCoordinator[AdGuardHomeUpdateData]):
     """Keep track of updates for AdGuard Home."""
 
     def __init__(
@@ -206,32 +204,25 @@ class AdGuardHomeUpdateCoordinator(AdGuardHomeCoordinator[AvailableUpdate]):
         hass: HomeAssistant,
         entry: AdGuardConfigEntry,
         client: AdGuardHome,
-        state: AdGuardHomeStateCoordinator,
+        initial_version: str,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(hass, entry, client, "update", timedelta(minutes=5))
-        self._state = state
-        self._first_refresh = True
+        self._initial_version: str | None = initial_version
 
     @override
-    async def _async_fetch(self) -> AvailableUpdate:
+    async def _async_fetch(self) -> AdGuardHomeUpdateData:
         """Fetch the installed version and available update of AdGuard Home."""
-        if self._first_refresh:
-            # Entry setup has already fetched status.
-            self._first_refresh = False
+        # Reuse the status fetched during setup only for the first update check.
+        if (installed_version := self._initial_version) is not None:
+            self._initial_version = None
         else:
-            status = await self.client.status()
-            # Do not reschedule switch polling or clear unrelated switch errors.
-            self._state.data = replace(self._state.data, status=status)
-            device_registry = dr.async_get(self.hass)
-            if device := device_registry.async_get_device_by_identifier(
-                (DOMAIN, self.config_entry.entry_id), self.config_entry.entry_id
-            ):
-                device_registry.async_update_device(
-                    device.id, sw_version=str(status.version)
-                )
+            installed_version = str((await self.client.status()).version)
 
-        return await self.client.update.get()
+        return AdGuardHomeUpdateData(
+            installed_version=installed_version,
+            available=await self.client.update.get(),
+        )
 
 
 @dataclass

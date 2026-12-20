@@ -15,13 +15,12 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.adguard.const import DOMAIN
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import entity_registry as er
 
 
 @pytest.fixture
@@ -82,7 +81,6 @@ async def test_update_check_failed(
     mock_adguard: AsyncMock,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
-    device_registry: dr.DeviceRegistry,
 ) -> None:
     """Test setup after a failed update check and version refresh without switches."""
     mock_adguard.update.get.side_effect = AdGuardHomeError("No internet")
@@ -119,10 +117,6 @@ async def test_update_check_failed(
         ]
         == "v0.107.51"
     )
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, mock_config_entry.entry_id), mock_config_entry.entry_id
-    )
-    assert device.sw_version == "v0.107.51"
 
 
 @pytest.mark.usefixtures("init_integration")

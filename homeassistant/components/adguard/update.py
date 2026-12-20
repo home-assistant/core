@@ -26,7 +26,7 @@ async def async_setup_entry(
 
     # AdGuard Home can be built or started without its updater. When the first
     # check failed, assume it has one, rather than hide it for good.
-    if coordinator.data is not None and coordinator.data.disabled:
+    if coordinator.data_or_none is not None and coordinator.data.available.disabled:
         return
 
     async_add_entities([AdGuardHomeUpdate(coordinator)])
@@ -49,14 +49,13 @@ class AdGuardHomeUpdate(AdGuardHomeEntity[AdGuardHomeUpdateCoordinator], UpdateE
     @override
     def installed_version(self) -> str:
         """Return the version AdGuard Home runs."""
-        state = self.coordinator.config_entry.runtime_data.state
-        return str(state.data.status.version)
+        return self.coordinator.data.installed_version
 
     @property
     @override
     def latest_version(self) -> str | None:
         """Return the latest version of AdGuard Home."""
-        if (new_version := self.coordinator.data.new_version) is None:
+        if (new_version := self.coordinator.data.available.new_version) is None:
             return None
         return str(new_version)
 
@@ -64,13 +63,13 @@ class AdGuardHomeUpdate(AdGuardHomeEntity[AdGuardHomeUpdateCoordinator], UpdateE
     @override
     def release_summary(self) -> str | None:
         """Return the announcement of the latest version."""
-        return self.coordinator.data.announcement
+        return self.coordinator.data.available.announcement
 
     @property
     @override
     def release_url(self) -> str | None:
         """Return the URL of the announcement of the latest version."""
-        return self.coordinator.data.announcement_url
+        return self.coordinator.data.available.announcement_url
 
     @override
     async def async_install(

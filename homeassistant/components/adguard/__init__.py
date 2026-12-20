@@ -133,7 +133,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AdGuardConfigEntry) -> N
 
     # Checking for updates needs AdGuard Home to reach the internet, which not
     # every installation can. That should not keep the rest from working.
-    update = AdGuardHomeUpdateCoordinator(hass, entry, adguard, state)
+    update = AdGuardHomeUpdateCoordinator(
+        hass, entry, adguard, str(state.data.status.version)
+    )
     await update.async_refresh()
 
     entry.runtime_data = AdGuardData(

@@ -146,7 +146,7 @@ async def _pause_protection(call: ServiceCall) -> None:
             await entry.runtime_data.client.disable_protection(
                 call.data[AdGuardHomeServiceArgument.DURATION]
             )
-        await entry.runtime_data.state.async_request_protection_refresh()
+        await entry.runtime_data.state.async_request_refresh()
 
 
 @callback
