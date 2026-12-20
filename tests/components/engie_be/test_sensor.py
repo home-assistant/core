@@ -65,6 +65,12 @@ from .conftest import (
     OFFTAKE_ONLY_EAN,
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+    SOLAR_CURRENT_UNIQUE_ID,
+    SOLAR_EAN,
+    SOLAR_FORECAST_UNIQUE_ID,
+    SOLAR_NEXT_HOUR_UNIQUE_ID,
+    SOLAR_TODAY_PEAK_UNIQUE_ID,
+    SOLAR_TODAY_TOTAL_UNIQUE_ID,
     advance_time,
     build_bi_horaire_tou_schedule,
     build_contracts,
@@ -74,6 +80,9 @@ from .conftest import (
     build_relations,
     build_service_point,
     build_single_rate_tou_schedule,
+    build_solar_day_slots,
+    build_solar_surplus_day,
+    build_solar_surplus_forecasts,
     build_tou_direction_schedule,
     build_tou_schedules,
     get_entity_id,
@@ -81,6 +90,7 @@ from .conftest import (
     price_sensors,
     setup_dynamic_entry,
     setup_entry,
+    setup_solar_mocks,
     without_capacity_tariff,
 )
 
@@ -1895,3 +1905,159 @@ async def test_tou_slot_sensors_independent_of_prices(
 
     state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
     assert state.state == "offpeak"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "frozen_afternoon")
+async def test_solar_surplus_sensors_snapshot(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the solar surplus sensor states, units and options."""
+    today = date(2026, 10, 3)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(
+            today, "low_surplus", build_solar_day_slots(today, level="low_surplus")
+        )
+    )
+    setup_solar_mocks(
+        mock_engie_client.return_value, forecasts_by_ean={SOLAR_EAN: forecasts}
+    )
+    with patch("homeassistant.components.engie_be._PLATFORMS", [Platform.SENSOR]):
+        await setup_entry(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    ("unique_id", "expected"),
+    [
+        pytest.param(SOLAR_FORECAST_UNIQUE_ID, "low_surplus", id="level"),
+        pytest.param(SOLAR_CURRENT_UNIQUE_ID, "1.4", id="current-hour"),
+        pytest.param(SOLAR_NEXT_HOUR_UNIQUE_ID, "1.5", id="next-hour"),
+        pytest.param(SOLAR_TODAY_TOTAL_UNIQUE_ID, "27.6", id="today-total"),
+        pytest.param(SOLAR_TODAY_PEAK_UNIQUE_ID, "2.3", id="today-peak"),
+    ],
+)
+async def test_solar_surplus_sensor_values(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    unique_id: str,
+    expected: str,
+) -> None:
+    """Test the value of each solar surplus sensor."""
+    today = date(2026, 10, 3)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(
+            today, "low_surplus", build_solar_day_slots(today, level="low_surplus")
+        )
+    )
+    setup_solar_mocks(
+        mock_engie_client.return_value, forecasts_by_ean={SOLAR_EAN: forecasts}
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, unique_id)
+    assert state.state == expected
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    ("day_level", "expected"),
+    [
+        pytest.param("low_surplus", "low_surplus", id="known-level"),
+        pytest.param("HIGH_SURPLUS", "high_surplus", id="uppercase-level"),
+        pytest.param("unknown_level", STATE_UNKNOWN, id="unknown-level"),
+        pytest.param(None, STATE_UNKNOWN, id="no-level"),
+    ],
+)
+async def test_solar_surplus_level_validation(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    day_level: str | None,
+    expected: str,
+) -> None:
+    """Test the level sensor validates the day level against the enum values."""
+    today = date(2026, 10, 3)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(
+            today, day_level, build_solar_day_slots(today, level="low_surplus")
+        )
+    )
+    setup_solar_mocks(
+        mock_engie_client.return_value, forecasts_by_ean={SOLAR_EAN: forecasts}
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(hass, entity_registry, Platform.SENSOR, SOLAR_FORECAST_UNIQUE_ID)
+    assert state.state == expected
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_missing_today_reports_unknown(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test sensors report unknown when no forecast day matches today."""
+    tomorrow = date(2026, 10, 4)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(
+            tomorrow,
+            "low_surplus",
+            build_solar_day_slots(tomorrow, level="low_surplus"),
+        )
+    )
+    setup_solar_mocks(
+        mock_engie_client.return_value, forecasts_by_ean={SOLAR_EAN: forecasts}
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    for unique_id in (
+        SOLAR_FORECAST_UNIQUE_ID,
+        SOLAR_TODAY_TOTAL_UNIQUE_ID,
+        SOLAR_TODAY_PEAK_UNIQUE_ID,
+    ):
+        state = get_state(hass, entity_registry, Platform.SENSOR, unique_id)
+        assert state.state == STATE_UNKNOWN
+
+
+async def test_solar_surplus_hour_boundary(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the current-hour sensor flips at the slot boundary without a refetch."""
+    freezer.move_to(datetime(2026, 10, 3, 14, 30, tzinfo=BRUSSELS_TIME_ZONE))
+    today = date(2026, 10, 3)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(
+            today, "low_surplus", build_solar_day_slots(today, level="low_surplus")
+        )
+    )
+    client = mock_engie_client.return_value
+    setup_solar_mocks(client, forecasts_by_ean={SOLAR_EAN: forecasts})
+    await setup_entry(hass, mock_config_entry)
+
+    current_id = get_entity_id(
+        entity_registry, Platform.SENSOR, SOLAR_CURRENT_UNIQUE_ID
+    )
+    assert hass.states.get(current_id).state == "1.4"
+    fetch_count = client.async_get_solar_surplus_forecasts.call_count
+
+    freezer.move_to(datetime(2026, 10, 3, 15, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(current_id).state == "1.5"
+    assert client.async_get_solar_surplus_forecasts.call_count == fetch_count

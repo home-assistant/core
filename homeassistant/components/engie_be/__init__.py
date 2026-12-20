@@ -33,6 +33,7 @@ from .coordinator import (
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
+    EngieBeSolarSurplusCoordinator,
     EngieBeTouCoordinator,
     invalid_auth_error,
     mask_identifier,
@@ -48,6 +49,7 @@ class EngieBeHouseholdCoordinators:
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
+    solar_surplus: EngieBeSolarSurplusCoordinator
     tou: EngieBeTouCoordinator | None = None
 
     @property
@@ -55,7 +57,12 @@ class EngieBeHouseholdCoordinators:
         """Return the coordinators the household runs."""
         return tuple(
             coordinator
-            for coordinator in (self.prices, self.peaks, self.tou)
+            for coordinator in (
+                self.prices,
+                self.peaks,
+                self.solar_surplus,
+                self.tou,
+            )
             if coordinator is not None
         )
 
@@ -128,6 +135,44 @@ class EngieBeRuntimeData:
             ]
 
         self._async_add_entities_for_new_bans(_tou_bans, add_entities)
+
+    @callback
+    def async_add_solar_surplus_entities(
+        self,
+        entry: EngieBeConfigEntry,
+        add_entities: Callable[[list[tuple[str, str]]], None],
+        remove_entities: Callable[[list[tuple[str, str]]], None],
+    ) -> None:
+        """Add and remove solar surplus entities as flag and forecast data change."""
+        known: set[tuple[str, str]] = set()
+        registered: set[str] = set()
+
+        @callback
+        def _async_update_solar_entities() -> None:
+            registered.intersection_update(self.households)
+            for ban, household in self.households.items():
+                if ban not in registered:
+                    registered.add(ban)
+                    entry.async_on_unload(
+                        household.solar_surplus.async_add_listener(
+                            _async_update_solar_entities
+                        )
+                    )
+            active = {
+                (ban, ean)
+                for ban, household in self.households.items()
+                if (data := household.solar_surplus.data) is not None
+                for ean in data.solar_eans()
+            }
+            if removed := known - active:
+                known.difference_update(removed)
+                remove_entities(sorted(removed))
+            if new := active - known:
+                known.update(new)
+                add_entities(sorted(new))
+
+        self.households_changed_listeners.append(_async_update_solar_entities)
+        _async_update_solar_entities()
 
     @callback
     def _async_add_entities_for_new_bans(
@@ -213,6 +258,7 @@ async def _async_create_households(
             prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
+            solar_surplus=EngieBeSolarSurplusCoordinator(hass, entry, client, ban),
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
         )
         device_registry.async_get_or_create_from_info(

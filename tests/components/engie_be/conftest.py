@@ -20,6 +20,9 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     EpexSlot,
+    FeatureFlag,
+    MeteringServicePoint,
+    MeteringServicePointsResponse,
     MonthlyPeaks,
     Peak,
     PricePeriod,
@@ -29,6 +32,9 @@ from aioengiebelgium import (
     ServicePoint,
     ServicePointInstallation,
     ServicePointMarketDetails,
+    SolarSurplusDay,
+    SolarSurplusForecasts,
+    SolarSurplusSlot,
     TouDirectionSchedule,
     TouGridMeterSchedule,
     TouSchedule,
@@ -64,6 +70,13 @@ EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
+SOLAR_EAN = "541448820000000003_ID1"
+SOLAR_EAN_2 = "541448820000000004_ID1"
+SOLAR_FORECAST_UNIQUE_ID = f"{BAN}_{SOLAR_EAN}_solar_surplus_forecast"
+SOLAR_CURRENT_UNIQUE_ID = f"{BAN}_{SOLAR_EAN}_solar_surplus_current"
+SOLAR_NEXT_HOUR_UNIQUE_ID = f"{BAN}_{SOLAR_EAN}_solar_surplus_next_hour"
+SOLAR_TODAY_TOTAL_UNIQUE_ID = f"{BAN}_{SOLAR_EAN}_solar_surplus_today_total"
+SOLAR_TODAY_PEAK_UNIQUE_ID = f"{BAN}_{SOLAR_EAN}_solar_surplus_today_peak"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -356,6 +369,96 @@ def build_monthly_peaks_for_request(ban: str, year: int, month: int) -> MonthlyP
     return build_monthly_peaks(year, month, peak=peak, daily_peaks=(peak,))
 
 
+def build_solar_surplus_slot(
+    start: datetime, value: float | None, level: str | None
+) -> SolarSurplusSlot:
+    """Build a solar surplus slot starting at the given moment."""
+    return SolarSurplusSlot(start_time=start, value=value, level=level)
+
+
+def build_solar_surplus_day(
+    forecast_date: date | None,
+    level: str | None,
+    slots: tuple[SolarSurplusSlot, ...],
+) -> SolarSurplusDay:
+    """Build a solar surplus forecast day."""
+    return SolarSurplusDay(forecast_date=forecast_date, level=level, details=slots)
+
+
+def build_solar_surplus_forecasts(*days: SolarSurplusDay) -> SolarSurplusForecasts:
+    """Build a solar surplus forecasts response from the given days."""
+    return SolarSurplusForecasts(forecasts=tuple(days))
+
+
+def build_metering_service_points(
+    *eans: str, division: str = "ELECTRICITY"
+) -> MeteringServicePointsResponse:
+    """Build a metering service points response with the given EANs."""
+    return MeteringServicePointsResponse(
+        items=tuple(
+            MeteringServicePoint(
+                ean=bare_ean(ean), ean_with_suffix=ean, division=division
+            )
+            for ean in eans
+        )
+    )
+
+
+def build_solar_forecasts_for_ean(
+    mapping: dict[str, SolarSurplusForecasts | Exception],
+) -> Callable[[str, str], SolarSurplusForecasts]:
+    """Return an async_get_solar_surplus_forecasts side effect that resolves per EAN."""
+
+    def _side_effect(ban: str, delivery_point_id: str) -> SolarSurplusForecasts:
+        result = mapping[delivery_point_id]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    return _side_effect
+
+
+def build_solar_day_slots(
+    day: date, *, level: str = "low_surplus", base_value: float = 0.0
+) -> tuple[SolarSurplusSlot, ...]:
+    """Build 24 hourly slots covering the given Brussels day."""
+    return tuple(
+        SolarSurplusSlot(
+            start_time=datetime(
+                day.year, day.month, day.day, hour, tzinfo=BRUSSELS_TIME_ZONE
+            ),
+            value=round(base_value + hour * 0.1, 3),
+            level=level,
+        )
+        for hour in range(24)
+    )
+
+
+def setup_solar_mocks(
+    client: MagicMock,
+    *,
+    flag_on: bool = True,
+    forecasts_by_ean: dict[str, SolarSurplusForecasts | Exception] | None = None,
+    eans: tuple[str, ...] = (SOLAR_EAN,),
+) -> None:
+    """Configure the client mocks for solar surplus."""
+    client.async_get_feature_flag.return_value = FeatureFlag(value=flag_on)
+    client.async_get_service_points.return_value = build_metering_service_points(*eans)
+    if forecasts_by_ean is None:
+        today = date(2026, 10, 3)
+        forecasts_by_ean = {
+            ean: build_solar_surplus_forecasts(
+                build_solar_surplus_day(
+                    today, "low_surplus", build_solar_day_slots(today)
+                )
+            )
+            for ean in eans
+        }
+    client.async_get_solar_surplus_forecasts.side_effect = (
+        build_solar_forecasts_for_ean(forecasts_by_ean)
+    )
+
+
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
@@ -392,6 +495,11 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
+        client.async_get_feature_flag.return_value = FeatureFlag(value=False)
+        client.async_get_service_points.return_value = build_metering_service_points()
+        client.async_get_solar_surplus_forecasts.return_value = (
+            build_solar_surplus_forecasts()
+        )
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 

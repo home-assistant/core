@@ -12,6 +12,8 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexSlot,
     Peak,
+    SolarSurplusForecasts,
+    SolarSurplusLevel,
     TouDirectionSchedule,
     TouSchedule,
     TouSlotCode,
@@ -24,20 +26,28 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    Platform,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, DOMAIN, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePeaksData,
     EngieBePricesCoordinator,
     EngieBePricesData,
+    EngieBeSolarSurplusCoordinator,
     EngieBeTouCoordinator,
     EngieBeTouData,
     epex_slot_covering,
@@ -61,6 +71,7 @@ _SLOT_CODE_SUFFIXES = {
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
 _TOU_SLOT_CODES = [code.value for code in TouSlotCode]
+_SOLAR_SURPLUS_LEVELS = frozenset(item.value for item in SolarSurplusLevel)
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -327,6 +338,35 @@ async def async_setup_entry(
         _async_add_new_tou_sensors()
 
     runtime_data.async_add_tou_entities(_async_add_tou_sensors)
+
+    @callback
+    def _async_add_solar_sensors(pairs: list[tuple[str, str]]) -> None:
+        """Add the solar surplus sensors for the given household/EAN pairs."""
+        async_add_entities(
+            EngieBeSolarSurplusSensor(
+                runtime_data.households[ban].solar_surplus,
+                ean=ean,
+                device_info=runtime_data.households[ban].prices.device_info,
+                description=description,
+            )
+            for ban, ean in pairs
+            for description in _SOLAR_SURPLUS_SENSORS
+        )
+
+    @callback
+    def _async_remove_solar_sensors(pairs: list[tuple[str, str]]) -> None:
+        """Remove the solar surplus sensors for the given household/EAN pairs."""
+        entity_registry = er.async_get(hass)
+        for ban, ean in pairs:
+            for description in _SOLAR_SURPLUS_SENSORS:
+                if entity_id := entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{ban}_{ean}_{description.key}"
+                ):
+                    entity_registry.async_remove(entity_id)
+
+    runtime_data.async_add_solar_surplus_entities(
+        entry, _async_add_solar_sensors, _async_remove_solar_sensors
+    )
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
@@ -672,3 +712,130 @@ class EngieBePeaksSensor(CoordinatorEntity[EngieBePeaksCoordinator], SensorEntit
     def native_value(self) -> float | datetime | None:
         """Return the sensor value derived from the peaks data."""
         return self.entity_description.value_fn(self.coordinator.data)
+
+
+def _solar_level(forecasts: SolarSurplusForecasts) -> str | None:
+    """Return today's aggregate level, or None when today is missing."""
+    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+    day = next((d for d in forecasts.forecasts if d.forecast_date == today), None)
+    if day is None or day.level is None:
+        return None
+    level = day.level.lower()
+    return level if level in _SOLAR_SURPLUS_LEVELS else None
+
+
+def _solar_current(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the surplus of the slot covering now."""
+    slot = forecasts.slot_covering(dt_util.utcnow())
+    return None if slot is None else slot.value
+
+
+def _solar_next_hour(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the surplus of the slot covering one hour from now."""
+    slot = forecasts.slot_covering(dt_util.utcnow() + timedelta(hours=1))
+    return None if slot is None else slot.value
+
+
+def _solar_today_total(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the sum of today's slot values."""
+    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+    slots = forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)
+    if not slots:
+        return None
+    return round(sum(slot.value or 0.0 for slot in slots), 3)
+
+
+def _solar_today_peak(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the highest of today's slot values."""
+    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+    values = [
+        slot.value
+        for slot in forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)
+        if slot.value is not None
+    ]
+    return round(max(values), 3) if values else None
+
+
+@dataclass(frozen=True, kw_only=True)
+class EngieBeSolarSurplusSensorEntityDescription(SensorEntityDescription):
+    """Description of a solar surplus sensor."""
+
+    value_fn: Callable[[SolarSurplusForecasts], float | str | None]
+
+
+_SOLAR_SURPLUS_SENSORS: tuple[EngieBeSolarSurplusSensorEntityDescription, ...] = (
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_forecast",
+        translation_key="solar_surplus_forecast",
+        device_class=SensorDeviceClass.ENUM,
+        options=[item.value for item in SolarSurplusLevel],
+        value_fn=_solar_level,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_current",
+        translation_key="solar_surplus_current",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=_solar_current,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_next_hour",
+        translation_key="solar_surplus_next_hour",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=_solar_next_hour,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_today_total",
+        translation_key="solar_surplus_today_total",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=2,
+        value_fn=_solar_today_total,
+    ),
+    EngieBeSolarSurplusSensorEntityDescription(
+        key="solar_surplus_today_peak",
+        translation_key="solar_surplus_today_peak",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=_solar_today_peak,
+    ),
+)
+
+
+class EngieBeSolarSurplusSensor(
+    CoordinatorEntity[EngieBeSolarSurplusCoordinator], SensorEntity
+):
+    """Solar surplus sensor for one delivery point."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+
+    entity_description: EngieBeSolarSurplusSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: EngieBeSolarSurplusCoordinator,
+        *,
+        ean: str,
+        device_info: DeviceInfo,
+        description: EngieBeSolarSurplusSensorEntityDescription,
+    ) -> None:
+        """Initialize the solar surplus sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._ean = ean
+        self._attr_device_info = device_info
+        self._attr_unique_id = f"{coordinator.ban}_{ean}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> float | str | None:
+        """Return the sensor value derived from this EAN's forecast."""
+        forecasts = self.coordinator.data.forecasts.get(self._ean)
+        if forecasts is None:
+            return None
+        return self.entity_description.value_fn(forecasts)

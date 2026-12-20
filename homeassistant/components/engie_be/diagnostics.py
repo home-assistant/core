@@ -24,6 +24,7 @@ from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesData,
+    EngieBeSolarSurplusCoordinator,
     EngieBeTouCoordinator,
     epex_day_available,
     epex_slots_for_day,
@@ -144,6 +145,31 @@ def _tou_diagnostics(tou: EngieBeTouCoordinator) -> dict[str, Any]:
     }
 
 
+def _solar_surplus_diagnostics(
+    solar_surplus: EngieBeSolarSurplusCoordinator,
+) -> dict[str, Any]:
+    """Return the diagnostics of the solar surplus coordinator."""
+    data = solar_surplus.data
+    return {
+        "last_update_success": solar_surplus.last_update_success,
+        "update_interval": str(solar_surplus.update_interval),
+        "flag_on": data.flag_on if data is not None else None,
+        "forecasts": (
+            {
+                _hashed_identifier(bare_ean(ean)): {
+                    "day_count": len(forecast.forecasts),
+                    "slot_count": len(forecast.all_slots()),
+                    "has_solar": forecast.has_solar(),
+                    "skipped_entries": forecast.skipped_entries,
+                }
+                for ean, forecast in data.forecasts.items()
+            }
+            if data is not None
+            else None
+        ),
+    }
+
+
 def _household_diagnostics(
     household: EngieBeHouseholdCoordinators,
 ) -> dict[str, Any]:
@@ -171,6 +197,7 @@ def _household_diagnostics(
         },
         "slots": slots,
         "peaks": _peaks_diagnostics(household.peaks),
+        "solar_surplus": _solar_surplus_diagnostics(household.solar_surplus),
         "tou": (_tou_diagnostics(household.tou) if household.tou is not None else None),
     }
 

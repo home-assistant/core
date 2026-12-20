@@ -15,10 +15,12 @@ from aioengiebelgium import (
     EngieBeError,
     EpexGranularity,
     EpexSlot,
+    FeatureFlagKey,
     MonthlyPeaks,
     Peak,
     PriceSlot,
     ServicePoint,
+    SolarSurplusForecasts,
     TouGridMeterSchedule,
     bare_ean,
 )
@@ -41,6 +43,7 @@ from .const import (
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
+    SOLAR_SURPLUS_SCAN_INTERVAL,
     TOU_SCAN_INTERVAL,
 )
 
@@ -405,6 +408,49 @@ class EngieBePeaksCoordinator(DataUpdateCoordinator[EngieBePeaksData]):
         return EngieBePeaksData(monthly=monthly, previous_month=previous_month)
 
 
+class EngieBeBoundaryCoordinator[_DataT](DataUpdateCoordinator[_DataT]):
+    """Base for coordinators that wake entities at the next slot boundary."""
+
+    _cancel_boundary: Callable[[], None] | None = None
+    _stopped: bool = False
+
+    def _next_boundary(self, data: _DataT) -> datetime | None:
+        """Return the earliest upcoming slot boundary in the given data, or None."""
+        raise NotImplementedError
+
+    @callback
+    def _async_arm_next_boundary(self, data: _DataT) -> None:
+        """Point a listener at the earliest upcoming slot boundary."""
+        self._async_cancel_boundary()
+        if self._stopped or (boundary := self._next_boundary(data)) is None:
+            return
+        self._cancel_boundary = async_track_point_in_time(
+            self.hass, self._async_slot_boundary, boundary
+        )
+
+    @callback
+    def _async_cancel_boundary(self) -> None:
+        """Cancel the pending slot boundary listener."""
+        if self._cancel_boundary is not None:
+            self._cancel_boundary()
+            self._cancel_boundary = None
+
+    @callback
+    def _async_slot_boundary(self, _now: datetime) -> None:
+        """Wake the entities at a slot boundary and arm the next one."""
+        self._cancel_boundary = None
+        if self.data is not None:
+            self._async_arm_next_boundary(self.data)
+        self.async_update_listeners()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the slot boundary listener and shut down."""
+        self._stopped = True
+        self._async_cancel_boundary()
+        await super().async_shutdown()
+
+
 @dataclass(frozen=True)
 class EngieBeTouData:
     """Time-of-use schedules of each meter's primary grid meter, keyed by EAN."""
@@ -412,7 +458,7 @@ class EngieBeTouData:
     meters: dict[str, TouGridMeterSchedule]
 
 
-class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
+class EngieBeTouCoordinator(EngieBeBoundaryCoordinator[EngieBeTouData]):
     """Coordinator that fetches the time-of-use schedules of one business agreement."""
 
     config_entry: EngieBeConfigEntry
@@ -434,8 +480,6 @@ class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
         )
         self.client = client
         self.ban = ban
-        self._cancel_boundary: Callable[[], None] | None = None
-        self._stopped = False
 
     @override
     async def _async_update_data(self) -> EngieBeTouData:
@@ -452,7 +496,8 @@ class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
         self._async_arm_next_boundary(data)
         return data
 
-    def _next_transition(self, data: EngieBeTouData) -> datetime | None:
+    @override
+    def _next_boundary(self, data: EngieBeTouData) -> datetime | None:
         """Return the earliest slot transition across the given schedules, from now."""
         now = dt_util.now(BRUSSELS_TIME_ZONE)
         transitions: list[datetime] = []
@@ -468,36 +513,129 @@ class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
                         transitions.append(transition)
         return min(transitions, default=None)
 
-    @callback
-    def _async_arm_next_boundary(self, data: EngieBeTouData) -> None:
-        """Point a listener at the earliest slot transition of the given schedules."""
-        self._async_cancel_boundary()
-        if self._stopped or (transition := self._next_transition(data)) is None:
-            return
-        self._cancel_boundary = async_track_point_in_time(
-            self.hass, self._async_slot_boundary, transition
+
+@dataclass(frozen=True)
+class EngieBeSolarSurplusData:
+    """Solar surplus flag state and per-EAN forecasts of one business agreement."""
+
+    flag_on: bool
+    forecasts: Mapping[str, SolarSurplusForecasts]
+
+    def solar_eans(self) -> list[str]:
+        """Return the EANs that currently have real forecast data."""
+        if not self.flag_on:
+            return []
+        return [ean for ean, f in self.forecasts.items() if f.has_solar()]
+
+
+class EngieBeSolarSurplusCoordinator(
+    EngieBeBoundaryCoordinator[EngieBeSolarSurplusData]
+):
+    """Coordinator that fetches solar surplus forecasts for one business agreement."""
+
+    config_entry: EngieBeConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the solar surplus coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_solar_surplus_{mask_identifier(ban)}",
+            update_interval=SOLAR_SURPLUS_SCAN_INTERVAL,
         )
-
-    @callback
-    def _async_cancel_boundary(self) -> None:
-        """Cancel the pending slot boundary listener."""
-        if self._cancel_boundary is not None:
-            self._cancel_boundary()
-            self._cancel_boundary = None
-
-    @callback
-    def _async_slot_boundary(self, _now: datetime) -> None:
-        """Wake the entities at a slot transition and arm the next one."""
-        self._cancel_boundary = None
-        self._async_arm_next_boundary(self.data)
-        self.async_update_listeners()
+        self.client = client
+        self.ban = ban
+        self._electricity_eans: tuple[str, ...] = ()
+        self._service_points_refreshed_at: datetime | None = None
+        self._unavailable_eans: set[str] = set()
 
     @override
-    async def async_shutdown(self) -> None:
-        """Cancel the slot boundary listener and shut down."""
-        self._stopped = True
-        self._async_cancel_boundary()
-        await super().async_shutdown()
+    async def _async_update_data(self) -> EngieBeSolarSurplusData:
+        """Fetch the feature flag and the solar surplus forecasts of each electricity EAN."""
+        with _raise_update_errors():
+            flag = await self.client.async_get_feature_flag(
+                self.ban, FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD
+            )
+        if not flag.value:
+            self._async_cancel_boundary()
+            return EngieBeSolarSurplusData(flag_on=False, forecasts={})
+
+        now = dt_util.utcnow()
+        if (
+            self._service_points_refreshed_at is None
+            or now - self._service_points_refreshed_at
+            >= _SERVICE_POINT_REFRESH_INTERVAL
+        ):
+            try:
+                response = await self.client.async_get_service_points(self.ban)
+            except EngieBeAuthenticationError as err:
+                raise invalid_auth_error() from err
+            except EngieBeError as err:
+                if not self._electricity_eans:
+                    raise _cannot_connect() from err
+                LOGGER.debug(
+                    "Fetching service points for %s failed: %s",
+                    mask_identifier(self.ban),
+                    err,
+                )
+            else:
+                self._electricity_eans = tuple(
+                    item.ean_with_suffix
+                    for item in response.items
+                    if item.division == "ELECTRICITY"
+                    and item.ean_with_suffix is not None
+                )
+                self._service_points_refreshed_at = now
+
+        results = await asyncio.gather(
+            *(
+                self.client.async_get_solar_surplus_forecasts(self.ban, ean)
+                for ean in self._electricity_eans
+            ),
+            return_exceptions=True,
+        )
+        previous = self.data.forecasts if self.data is not None else {}
+        forecasts: dict[str, SolarSurplusForecasts] = {}
+        for ean, result in zip(self._electricity_eans, results, strict=True):
+            if isinstance(result, EngieBeAuthenticationError):
+                raise invalid_auth_error() from result
+            if isinstance(result, EngieBeError):
+                if ean in previous:
+                    forecasts[ean] = previous[ean]
+                if ean not in self._unavailable_eans:
+                    self._unavailable_eans.add(ean)
+                    LOGGER.debug(
+                        "Fetching solar surplus forecast for %s failed: %s",
+                        mask_identifier(ean),
+                        result,
+                    )
+                continue
+            if isinstance(result, BaseException):
+                raise result
+            self._unavailable_eans.discard(ean)
+            forecasts[ean] = result
+
+        data = EngieBeSolarSurplusData(flag_on=True, forecasts=forecasts)
+        self._async_arm_next_boundary(data)
+        return data
+
+    @override
+    def _next_boundary(self, data: EngieBeSolarSurplusData) -> datetime | None:
+        """Return the earliest upcoming slot start across all forecasts."""
+        now = dt_util.utcnow()
+        boundaries = [
+            boundary
+            for forecast in data.forecasts.values()
+            if (boundary := forecast.next_hour_boundary(now)) is not None
+        ]
+        return min(boundaries, default=None)
 
 
 class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):

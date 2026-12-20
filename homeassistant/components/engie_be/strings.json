@@ -373,6 +373,21 @@
       "gas_price_offtake_with_ean": {
         "name": "Gas offtake price ({ean_suffix})"
       },
+      "solar_surplus_current": {
+        "name": "Solar Surplus current hour"
+      },
+      "solar_surplus_forecast": {
+        "name": "Solar Surplus forecast"
+      },
+      "solar_surplus_next_hour": {
+        "name": "Solar Surplus next hour"
+      },
+      "solar_surplus_today_peak": {
+        "name": "Solar Surplus peak today"
+      },
+      "solar_surplus_today_total": {
+        "name": "Solar Surplus total today"
+      },
       "supplier_injection_slot": {
         "name": "Supplier injection slot",
         "state": {
