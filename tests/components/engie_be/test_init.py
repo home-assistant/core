@@ -560,6 +560,68 @@ async def test_ean_moving_between_households_moves_child_device(
     assert moved.parent_device_id == ban_device.id
 
 
+async def test_ean_move_between_households_no_duplicate_entities_on_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an EAN move does not cause duplicate entities on the next refresh."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    make_mocks_ban_aware(client)
+    await setup_entry(hass, mock_config_entry)
+
+    def _moved_service_points(ban: str) -> MeteringServicePointsResponse:
+        if ban == BAN:
+            return build_service_points(
+                ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, BAN_2_OFFTAKE_ONLY_EAN
+            )
+        return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+
+    def _prices_after_move(ban: str) -> PricesResponse:
+        if ban == BAN_2:
+            return PricesResponse(
+                items=tuple(
+                    item
+                    for item in build_prices(BAN_2).items
+                    if item.ean != BAN_2_OFFTAKE_ONLY_EAN
+                )
+            )
+        prices = build_prices(ban)
+        moved_item = next(
+            item
+            for item in build_prices(BAN_2).items
+            if item.ean == BAN_2_OFFTAKE_ONLY_EAN
+        )
+        return PricesResponse(items=(*prices.items, moved_item))
+
+    client.async_get_service_points.side_effect = _moved_service_points
+    client.async_get_prices.side_effect = _prices_after_move
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    moved_unique_id = f"{BAN}_{BAN_2_OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, moved_unique_id
+    )
+    assert entity_id is not None
+
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL)
+
+    entries = [
+        entry
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, mock_config_entry.entry_id
+        )
+        if entry.unique_id == moved_unique_id
+    ]
+    assert len(entries) == 1
+
+
 async def test_orphaned_ean_child_device_removed_at_setup(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

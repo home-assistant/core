@@ -628,16 +628,20 @@ async def _async_sync_households(
             ),
             return_exceptions=True,
         )
+        all_created: set[str] = set()
+        all_removed: set[str] = set()
         for result in results:
             if isinstance(result, ConfigEntryAuthFailed):
                 entry.async_start_reauth(hass)
             elif isinstance(result, BaseException):
                 raise result
             else:
-                for ean in result.created:
-                    runtime_data.async_notify_ean_device_changed(ean)
-                for ean in result.removed:
-                    runtime_data.async_notify_ean_device_removed(ean)
+                all_created.update(result.created)
+                all_removed.update(result.removed)
+        for ean in all_removed:
+            runtime_data.async_notify_ean_device_removed(ean)
+        for ean in all_created:
+            runtime_data.async_notify_ean_device_changed(ean)
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()
