@@ -8,13 +8,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.peblar.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, Platform
+from homeassistant.const import STATE_OFF, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -51,25 +47,25 @@ async def test_entities(
     ("service", "entity_id", "parameter", "parameter_value"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "switch.peblar_ev_charger_force_single_phase",
             "force_single_phase",
             True,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "switch.peblar_ev_charger_force_single_phase",
             "force_single_phase",
             False,
         ),
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "switch.peblar_ev_charger_charge",
             "charge_current_limit",
             16,
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "switch.peblar_ev_charger_charge",
             "charge_current_limit",
             0,
@@ -93,7 +89,7 @@ async def test_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -124,7 +120,7 @@ async def test_switch(
         ),
     ],
 )
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_switch_communication_error(
     hass: HomeAssistant,
@@ -145,7 +141,7 @@ async def test_switch_communication_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -154,7 +150,7 @@ async def test_switch_communication_error(
     assert excinfo.value.translation_placeholders == translation_placeholders
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_switch_authentication_error(
     hass: HomeAssistant,
     mock_peblar: MagicMock,
@@ -178,7 +174,7 @@ async def test_switch_authentication_error(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -205,7 +201,7 @@ async def test_switch_authentication_error(
 
 @pytest.mark.parametrize(
     ("service", "locked"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(SwitchService.TURN_ON, True), (SwitchService.TURN_OFF, False)],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_keep_socket_locked(
@@ -225,7 +221,7 @@ async def test_keep_socket_locked(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 
@@ -241,7 +237,7 @@ async def test_keep_socket_locked_absent_without_socket(hass: HomeAssistant) -> 
 
 @pytest.mark.parametrize(
     ("service", "always_charge"),
-    [(SERVICE_TURN_ON, True), (SERVICE_TURN_OFF, False)],
+    [(SwitchService.TURN_ON, True), (SwitchService.TURN_OFF, False)],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_custom_solar_always_charge(
@@ -261,7 +257,7 @@ async def test_custom_solar_always_charge(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
 

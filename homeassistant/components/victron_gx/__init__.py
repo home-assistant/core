@@ -1,5 +1,6 @@
 """The victron_gx integration."""
 
+import asyncio
 import logging
 
 from homeassistant.components.automation import (
@@ -120,6 +121,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     try:
         await hub.start()
+    except asyncio.CancelledError:
+        await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        hub.unregister_all_new_metric_callbacks()
+        raise
     except Exception as err:
         _LOGGER.error(
             "Error starting hub for entry %s: %s",
@@ -146,8 +151,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -
     _LOGGER.debug("async_unload_entry called for entry: %s", entry.entry_id)
     hub = entry.runtime_data
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await hub.stop()
     hub.unregister_all_new_metric_callbacks()
+    await hub.stop()
 
 
 async def async_remove_config_entry_device(

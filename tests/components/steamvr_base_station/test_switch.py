@@ -17,16 +17,7 @@ from pytest_homeassistant.components.bluetooth import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    STATE_OFF,
-    STATE_ON,
-    STATE_UNKNOWN,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -75,8 +66,8 @@ async def test_state_follows_advertisements(
 @pytest.mark.parametrize(
     ("service", "target"),
     [
-        pytest.param(SERVICE_TURN_ON, PowerState.ON, id="on"),
-        pytest.param(SERVICE_TURN_OFF, PowerState.SLEEP, id="off_sleeps"),
+        pytest.param(SwitchService.TURN_ON, PowerState.ON, id="on"),
+        pytest.param(SwitchService.TURN_OFF, PowerState.SLEEP, id="off_sleeps"),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
@@ -85,7 +76,7 @@ async def test_turn_on_off(
 ) -> None:
     """Test turning the station on and off sends the right power command."""
     await hass.services.async_call(
-        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: SWITCH}, blocking=True
+        SWITCH_DOMAIN, service, {TargetKey.ENTITY_ID: SWITCH}, blocking=True
     )
     mock_set_power.assert_awaited_once_with(ANY, target)
 
@@ -104,7 +95,7 @@ async def test_command_updates_state(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: SWITCH},
+        {TargetKey.ENTITY_ID: SWITCH},
         blocking=True,
     )
     assert hass.states.get(SWITCH).state == STATE_OFF
@@ -118,7 +109,7 @@ async def test_command_error(hass: HomeAssistant, mock_set_power: AsyncMock) -> 
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: SWITCH},
+            {TargetKey.ENTITY_ID: SWITCH},
             blocking=True,
         )
     assert raised.value.translation_key == "cannot_connect"

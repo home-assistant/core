@@ -1,9 +1,15 @@
 """Service calls for the Teslemetry integration."""
 
+from collections.abc import Awaitable
 from enum import StrEnum
 import logging
+from typing import Any
 
 import probatio
+from tesla_fleet_api.exceptions import InvalidResource
+from tesla_fleet_api.tesla import EnergySiteRouter
+from tesla_fleet_api.tesla.powerwall.dispatch import DispatchRoute
+from tesla_fleet_api.teslemetry import EnergySite
 
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CommonServiceArgument
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -11,11 +17,19 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
+    issue_registry as ir,
     service,
 )
 
-from .const import DOMAIN
-from .helpers import handle_command, handle_energy_site_command, handle_vehicle_command
+from .const import DOMAIN, ISSUE_ENERGY_SITE_NOT_PAIRED, ISSUE_REMOTE_SERVICES_DISABLED
+from .helpers import (
+    cloud_energy_site,
+    energy_site_not_paired_issue_id,
+    handle_command,
+    handle_energy_site_command,
+    handle_vehicle_command,
+    remote_services_disabled_issue_id,
+)
 from .models import TeslemetryConfigEntry, TeslemetryEnergyData, TeslemetryVehicleData
 
 
@@ -72,6 +86,8 @@ _LOGGER = logging.getLogger(__name__)
 MAX_DISPATCH_POWER = 100000
 MAX_DISPATCH_DURATION = 86400
 
+ENERGY_REMOTE_ACCESS_DISABLED = "energy_remote_access_disabled"
+
 
 def async_get_device_and_config_for_service_call(
     hass: HomeAssistant, call: ServiceCall
@@ -118,25 +134,113 @@ def async_get_energy_site_for_entry(
     )
 
 
+def async_get_energy_site_for_signed_command(
+    hass: HomeAssistant, call: ServiceCall
+) -> tuple[TeslemetryEnergyData, TeslemetryConfigEntry]:
+    """Get the energy site for a command Teslemetry signs with its own key."""
+    device, config = async_get_device_and_config_for_service_call(hass, call)
+    site = async_get_energy_site_for_entry(hass, device, config)
+    if not site.signed_commands_available(
+        config.runtime_data.metadata_coordinator.data
+    ):
+        # A solar-only site has no gateway to pair, so the fix flow cannot help it.
+        if site.can_local_control:
+            placeholders = {
+                "site": site.device["name"],
+                "link": f"{site.device['configuration_url']}/setup",
+            }
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                energy_site_not_paired_issue_id(config.entry_id, site.id),
+                config_entry_id=config.entry_id,
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
+                translation_placeholders=placeholders,
+                data={
+                    "entry_id": config.entry_id,
+                    "site_id": site.id,
+                    **placeholders,
+                },
+            )
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key=ISSUE_ENERGY_SITE_NOT_PAIRED,
+            translation_placeholders={"site": site.device["name"]},
+        )
+    return site, config
+
+
+def battery_command_api(site: TeslemetryEnergyData) -> EnergySite | EnergySiteRouter:
+    """Return the api to send a battery command through."""
+    if site.battery_command_route is DispatchRoute.LOCAL:
+        return site.api
+    return cloud_energy_site(site.api)
+
+
+async def async_send_battery_command(
+    hass: HomeAssistant,
+    config: TeslemetryConfigEntry,
+    site: TeslemetryEnergyData,
+    command: Awaitable[dict[str, Any]],
+) -> None:
+    """Send a battery command and track whether Remote Services blocks it."""
+    issue_id = remote_services_disabled_issue_id(config.entry_id, site.id)
+
+    async def send() -> dict[str, Any]:
+        try:
+            return await command
+        except InvalidResource as err:
+            if not (
+                isinstance(err.data, dict)
+                and err.data.get("error") == ENERGY_REMOTE_ACCESS_DISABLED
+            ):
+                raise
+            placeholders = {"site": site.device["name"]}
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                issue_id,
+                config_entry_id=config.entry_id,
+                is_fixable=False,
+                is_persistent=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
+                translation_placeholders=placeholders,
+            )
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key=ISSUE_REMOTE_SERVICES_DISABLED,
+                translation_placeholders=placeholders,
+            ) from err
+
+    await handle_energy_site_command(hass, config, send())
+    ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 async def async_dispatch_battery_power(call: ServiceCall) -> None:
     """Charge or discharge the battery at a set power for a set time."""
-    device, config = async_get_device_and_config_for_service_call(call.hass, call)
-    site = async_get_energy_site_for_entry(call.hass, device, config)
+    site, config = async_get_energy_site_for_signed_command(call.hass, call)
 
-    await handle_energy_site_command(
-        site.api.dispatch_battery_power(
+    await async_send_battery_command(
+        call.hass,
+        config,
+        site,
+        battery_command_api(site).dispatch_battery_power(
             call.data[TeslemetryServiceArgument.POWER],
             call.data[TeslemetryServiceArgument.DURATION],
-        )
+        ),
     )
 
 
 async def async_resume_battery_operation(call: ServiceCall) -> None:
     """Return the battery to its configured operating mode."""
-    device, config = async_get_device_and_config_for_service_call(call.hass, call)
-    site = async_get_energy_site_for_entry(call.hass, device, config)
+    site, config = async_get_energy_site_for_signed_command(call.hass, call)
 
-    await handle_energy_site_command(site.api.resume_battery_operation())
+    await async_send_battery_command(
+        call.hass, config, site, battery_command_api(site).resume_battery_operation()
+    )
 
 
 @callback
@@ -149,11 +253,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vehicle = async_get_vehicle_for_entry(hass, device, config)
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.navigation_gps_request(
                 lat=call.data[TeslemetryServiceArgument.GPS][CONF_LATITUDE],
                 lon=call.data[TeslemetryServiceArgument.GPS][CONF_LONGITUDE],
                 order=call.data.get(TeslemetryServiceArgument.ORDER, 0),
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -192,9 +298,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
             time = 0
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.set_scheduled_charging(
                 enable=call.data[TeslemetryServiceArgument.ENABLE], time=time
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -261,6 +369,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
             end_off_peak_time = 0
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.set_scheduled_departure(
                 enable,
                 preconditioning_enabled,
@@ -269,7 +379,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 off_peak_charging_enabled,
                 off_peak_charging_weekdays_only,
                 end_off_peak_time,
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -304,10 +414,12 @@ def async_setup_services(hass: HomeAssistant) -> None:
         vehicle = async_get_vehicle_for_entry(hass, device, config)
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.set_valet_mode(
                 call.data[TeslemetryServiceArgument.ENABLE],
                 call.data[TeslemetryServiceArgument.PIN],
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -333,15 +445,19 @@ def async_setup_services(hass: HomeAssistant) -> None:
         enable = call.data[TeslemetryServiceArgument.ENABLE]
         if enable is True:
             await handle_vehicle_command(
+                hass,
+                config,
                 vehicle.api.speed_limit_activate(
                     call.data[TeslemetryServiceArgument.PIN]
-                )
+                ),
             )
         elif enable is False:
             await handle_vehicle_command(
+                hass,
+                config,
                 vehicle.api.speed_limit_deactivate(
                     call.data[TeslemetryServiceArgument.PIN]
-                )
+                ),
             )
 
     hass.services.async_register(
@@ -369,7 +485,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
         if "tariff_content_v2" in tou_settings:
             tou_settings = tou_settings["tariff_content_v2"]
 
-        resp = await handle_command(site.api.time_of_use_settings(tou_settings))
+        resp = await handle_command(
+            hass, config, site.api.time_of_use_settings(tou_settings)
+        )
         if "error" in resp:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
@@ -430,6 +548,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         name = call.data.get(TeslemetryServiceArgument.NAME)
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.add_charge_schedule(
                 days_of_week=days_of_week,
                 enabled=enabled,
@@ -440,7 +560,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 one_time=one_time,
                 id=schedule_id,
                 name=name,
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -476,9 +596,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schedule_id = call.data[TeslemetryServiceArgument.ID]
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.remove_charge_schedule(
                 id=schedule_id,
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -525,6 +647,8 @@ def async_setup_services(hass: HomeAssistant) -> None:
         name = call.data.get(TeslemetryServiceArgument.NAME)
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.add_precondition_schedule(
                 days_of_week=days_of_week,
                 enabled=enabled,
@@ -534,7 +658,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 id=schedule_id,
                 one_time=one_time,
                 name=name,
-            )
+            ),
         )
 
     hass.services.async_register(
@@ -569,9 +693,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
         schedule_id = call.data[TeslemetryServiceArgument.ID]
 
         await handle_vehicle_command(
+            hass,
+            config,
             vehicle.api.remove_precondition_schedule(
                 id=schedule_id,
-            )
+            ),
         )
 
     hass.services.async_register(

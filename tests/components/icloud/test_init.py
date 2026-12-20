@@ -23,9 +23,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 
-from .const import DEVICE, MOCK_CONFIG, USER_INFO, USERNAME
+from .conftest import MockAppleDevice
+from .const import DEVICE, DEVICE_2, MOCK_CONFIG, USER_INFO, USERNAME
 
 
 class MockDevice(dict):
@@ -674,7 +676,7 @@ async def test_transient_error_in_reauth_keeps_the_stored_session(
 
     built.session.clear_persistence.assert_not_called()
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "unknown"}
+    assert result["errors"] == {"base": "cannot_connect"}
 
 
 async def test_reauth_login_challenged_asks_for_a_code(
@@ -917,15 +919,13 @@ async def test_auth_status_at_login_starts_reauth(
         ),
     ],
 )
-async def test_a_challenge_that_cannot_send_a_code_is_retried(
+async def test_a_challenge_that_cannot_send_a_code_keeps_its_session(
     hass: HomeAssistant, service_2fa: Mock, failure: Exception
 ) -> None:
-    """Test that setup is retried when the challenge can deliver no code.
+    """Test that a challenge with an unknown route still opens code entry.
 
-    The options fetch that sets a delivery route up can be refused on its own.
-    iCloud still reports the challenge, but nothing can send a code for it, so
-    asking leaves the user on a form they cannot complete. Retrying is what
-    recovers this, and both shapes the challenge arrives in have to do it.
+    The code may already be displayed on a trusted device, so both shapes the
+    challenge arrives in have to keep the session for the reauth flow.
     """
     service_2fa.return_value.requires_2fa = False
     service_2fa.return_value.requires_2sa = False
@@ -940,18 +940,20 @@ async def test_a_challenge_that_cannot_send_a_code_is_retried(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not [
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+    assert config_entry.runtime_data.api is service_2fa.return_value
+    assert config_entry.runtime_data.requires_verification_code
 
 
-async def test_a_flagged_challenge_that_cannot_send_a_code_is_retried(
+async def test_a_flagged_challenge_that_cannot_send_a_code_opens_code_entry(
     hass: HomeAssistant, service_2fa: Mock
 ) -> None:
-    """Test that setup is retried when the login ends in a challenge nothing can send.
+    """Test that a flagged challenge with no known route is not discarded.
 
     This is the shape where the service reports the challenge itself instead of
     raising it, and it has to be treated like the other two.
@@ -966,24 +968,19 @@ async def test_a_flagged_challenge_that_cannot_send_a_code_is_retried(
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not [
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+    assert config_entry.runtime_data.api is service_2fa.return_value
 
 
-async def test_reauth_challenge_without_a_delivery_route_asks_for_the_password(
+async def test_reauth_challenge_without_a_delivery_route_accepts_an_existing_code(
     hass: HomeAssistant, service_auth_required: Mock
 ) -> None:
-    """Test that a challenge that can send no code does not open code entry.
-
-    The options fetch that establishes a delivery route can be refused on its
-    own. iCloud still reports the challenge, but the code entry form is then a
-    dead end. Going back to the password is what recovers it: a fresh login
-    raises the challenge again with a route behind it.
-    """
+    """Test that a challenged login with no known route still offers code entry."""
     config_entry = MockConfigEntry(
         domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
     )
@@ -1021,24 +1018,18 @@ async def test_reauth_challenge_without_a_delivery_route_asks_for_the_password(
         )
 
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "send_verification_code"}
-    # The forced challenge goes with the session, or the retry below reads it
-    # and comes straight back here even though the login succeeded.
-    working_api = MagicMock()
-    working_api.requires_2fa = False
-    working_api.requires_2sa = False
-    working_api.two_factor_delivery_method = "unknown"
-    working_api.devices = MockDevices([MockDevice(DEVICE)])
+    assert result["step_id"] == "verification_code"
+    challenged_api.use_existing_trusted_device_code.assert_called()
 
-    with patch(
-        "homeassistant.components.icloud.config_flow.PyiCloudService",
-        return_value=working_api,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_PASSWORD: "new-password"}
-        )
+    challenged_api.validate_2fa_code.side_effect = lambda code: (
+        setattr(challenged_api, "requires_2fa", False) or True
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_VERIFICATION_CODE: "123456"}
+    )
 
     assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
 
 
 async def test_reauth_device_fetch_rejected_as_a_failed_login_is_reported(
@@ -1085,14 +1076,13 @@ async def test_reauth_device_fetch_rejected_as_a_failed_login_is_reported(
     assert result["errors"] == {"base": "unknown"}
 
 
-async def test_an_undeliverable_challenge_drops_the_stored_session(
+async def test_an_undeliverable_challenge_keeps_the_stored_session(
     hass: HomeAssistant, service_2fa: Mock
 ) -> None:
-    """Test that a challenge with no delivery route clears the stored session.
+    """Test that a challenge with no delivery route keeps its session and code form.
 
-    Dropping the service only clears it from memory. The stored session is
-    what the next login reads back, and it is the one that produced a
-    challenge nothing can deliver a code for, so it has to go too.
+    The code may already be on a trusted device, so clearing the session and
+    sending the user back to the password would discard a usable challenge.
     """
     service_2fa.return_value.requires_2fa = True
     service_2fa.return_value.requires_2sa = False
@@ -1105,24 +1095,138 @@ async def test_an_undeliverable_challenge_drops_the_stored_session(
 
     await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-    await config_entry.start_reauth_flow(hass)
 
     flows = [
         flow
         for flow in hass.config_entries.flow.async_progress()
         if flow["context"]["source"] == "reauth"
     ]
+    assert [flow["step_id"] for flow in flows] == ["verification_code"]
+    service_2fa.return_value.use_existing_trusted_device_code.assert_called()
+    service_2fa.return_value.session.clear_persistence.assert_not_called()
 
-    service_2fa.return_value.session.clear_persistence.reset_mock()
 
-    with patch(
-        "homeassistant.components.icloud.config_flow.PyiCloudService",
-        return_value=service_2fa.return_value,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            flows[0]["flow_id"], {CONF_PASSWORD: "new-password"}
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_a_device_apple_stops_reporting_is_removed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    icloud_devices: list[MockAppleDevice],
+) -> None:
+    """Test that a device Apple stops reporting is removed with its entities.
+
+    The account polls a list of what Apple currently reports, and that list
+    can drop a device without saying so; the difference removes the device
+    and everything bound to it. The account's own service device, which
+    Apple never lists, is left alone.
+    """
+    iphone = icloud_devices[0]
+    icloud_devices.append(MockAppleDevice(DEVICE_2))
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    # The first calendars and reminders fetch runs as a background task of the
+    # config entry; waiting for it keeps it from outliving the test.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device1"), config_entry.entry_id
         )
+        is not None
+    )
+    assert entity_registry.async_get("sensor.iphone_battery") is not None
+    # Calendars and to-dos hang off the account's own service device.
+    account_device = device_registry.async_get_or_create(
+        config_entry_id=config_entry.entry_id,
+        identifiers={(DOMAIN, f"{USERNAME}_account")},
+        name=config_entry.title,
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
 
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "send_verification_code"}
-    assert service_2fa.return_value.session.clear_persistence.called
+    icloud_devices.remove(iphone)
+    await hass.async_add_executor_job(config_entry.runtime_data.update_devices)
+    await hass.async_block_till_done()
+
+    # The iPhone follows the list; the iPad Apple still reports and the
+    # account's service device stay.
+    assert set(config_entry.runtime_data.devices) == {"device6"}
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device1"), config_entry.entry_id
+        )
+        is None
+    )
+    assert entity_registry.async_get("sensor.iphone_battery") is None
+    assert hass.states.get("sensor.iphone_battery") is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device6"), config_entry.entry_id
+        )
+        is not None
+    )
+    assert entity_registry.async_get("sensor.ipad_battery") is not None
+    assert device_registry.async_get(account_device.id) is account_device
+
+
+@pytest.mark.usefixtures("mock_icloud_service")
+async def test_a_device_gone_while_hass_was_stopped_is_removed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    icloud_devices: list[MockAppleDevice],
+) -> None:
+    """Test a device Apple stopped reporting between two runs goes.
+
+    The devices this run has fetched so far cannot tell a device that went
+    missing while Home Assistant was off, so the registry of the previous
+    run is what the report is compared against.
+    """
+    ipad = MockAppleDevice(DEVICE_2)
+    icloud_devices.append(ipad)
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=MOCK_CONFIG, entry_id="test", unique_id=USERNAME
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    # The first calendars and reminders fetch runs as a background task of the
+    # config entry; waiting for it keeps it from outliving the test.
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device6"), config_entry.entry_id
+        )
+        is not None
+    )
+    assert entity_registry.async_get("sensor.ipad_battery") is not None
+
+    # Apple stops reporting the iPad while Home Assistant is not running.
+    icloud_devices.remove(ipad)
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    # The iPad is gone with its entities; the iPhone Apple still reports and
+    # the account's own service device stay.
+    assert set(config_entry.runtime_data.devices) == {"device1"}
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device6"), config_entry.entry_id
+        )
+        is None
+    )
+    assert entity_registry.async_get("sensor.ipad_battery") is None
+    assert hass.states.get("sensor.ipad_battery") is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, "device1"), config_entry.entry_id
+        )
+        is not None
+    )
+    assert entity_registry.async_get("sensor.iphone_battery") is not None

@@ -118,9 +118,10 @@ async def async_setup_entry(
             for desc in CIRCULATOR_FAN_PRO_SWITCHES
         )
     else:
-        async_add_entities([SwitchBotSwitch(coordinator)])
+        entities: list[SwitchEntity] = [SwitchBotSwitch(coordinator)]
         if isinstance(coordinator.device, switchbot.Switchbot):
-            async_add_entities([SwitchBotReverseOnOffDirectionsSwitch(coordinator)])
+            entities.append(SwitchBotReverseOnOffDirectionsSwitch(coordinator))
+        async_add_entities(entities)
 
 
 class SwitchbotGenericSwitch(SwitchbotSwitchedEntity, SwitchEntity):

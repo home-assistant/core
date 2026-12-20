@@ -221,8 +221,7 @@ async def _async_name_to_type_map(hass: HomeAssistant) -> dict[str, str]:
     integrations = await async_get_integrations(hass, SUPPORTED_DOMAINS)
     return {
         domain: integration_or_exception.name
-        if (integration_or_exception := integrations[domain])
-        and not isinstance(integration_or_exception, Exception)
+        if not isinstance(integration_or_exception := integrations[domain], Exception)
         else domain
         for domain in SUPPORTED_DOMAINS
     }
@@ -287,10 +286,7 @@ class HomeKitConfigFlow(ConfigFlow, domain=DOMAIN):
 
         hk_data[CONF_NAME] = self._async_available_name(SHORT_BRIDGE_NAME)
         hk_data[CONF_EXCLUDE_ACCESSORY_MODE] = True
-        return self.async_show_form(
-            step_id="pairing",
-            description_placeholders={"name": hk_data[CONF_NAME]},
-        )
+        return self.async_show_form(step_id="pairing")
 
     async def _async_add_entries_for_accessory_mode_entities(
         self, last_assigned_port: int

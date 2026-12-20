@@ -18,19 +18,16 @@ from switchbot import SwitchbotOperationError
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_ON,
     SwitchService,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     EVENT_HOMEASSISTANT_STARTED,
     STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    CommonServiceArgument,
     EntityCategory,
+    TargetKey,
 )
 from homeassistant.core import CoreState, HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -44,6 +41,7 @@ from . import (
     AIR_PURIFIER_US_SERVICE_INFO,
     CIRCULATOR_FAN_PRO_SERVICE_INFO,
     PLUG_MINI_EU_SERVICE_INFO,
+    PLUG_MINI_IT_SERVICE_INFO,
     RELAY_SWITCH_1_SERVICE_INFO,
     RELAY_SWITCH_2PM_SERVICE_INFO,
     STANDING_FAN_SERVICE_INFO,
@@ -101,8 +99,8 @@ async def test_switchbot_switch_with_restore_state(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 async def test_exception_handling_switch(
@@ -132,7 +130,7 @@ async def test_exception_handling_switch(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -294,8 +292,8 @@ async def test_bot_reverse_on_off_directions_unknown_after_read_failure(
 @pytest.mark.parametrize(
     ("service", "initial_setting", "new_setting", "expected_state"),
     [
-        (SERVICE_TURN_ON, False, True, STATE_ON),
-        (SERVICE_TURN_OFF, True, False, STATE_OFF),
+        (SwitchService.TURN_ON, False, True, STATE_ON),
+        (SwitchService.TURN_OFF, True, False, STATE_OFF),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -339,7 +337,7 @@ async def test_set_bot_reverse_on_off_directions(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: REVERSE_DIRECTIONS_ENTITY_ID},
+            {TargetKey.ENTITY_ID: REVERSE_DIRECTIONS_ENTITY_ID},
             blocking=True,
         )
 
@@ -352,8 +350,8 @@ async def test_set_bot_reverse_on_off_directions(
 @pytest.mark.parametrize(
     ("service", "initial_setting", "expected_state"),
     [
-        (SERVICE_TURN_ON, False, STATE_OFF),
-        (SERVICE_TURN_OFF, True, STATE_ON),
+        (SwitchService.TURN_ON, False, STATE_OFF),
+        (SwitchService.TURN_OFF, True, STATE_ON),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -393,7 +391,7 @@ async def test_bot_reverse_on_off_directions_write_failure(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: REVERSE_DIRECTIONS_ENTITY_ID},
+                {TargetKey.ENTITY_ID: REVERSE_DIRECTIONS_ENTITY_ID},
                 blocking=True,
             )
 
@@ -454,6 +452,7 @@ async def test_reverse_on_off_directions_not_created_for_other_devices(
     ("sensor_type", "service_info"),
     [
         ("plug_mini_eu", PLUG_MINI_EU_SERVICE_INFO),
+        ("plug_mini_it", PLUG_MINI_IT_SERVICE_INFO),
         ("relay_switch_1", RELAY_SWITCH_1_SERVICE_INFO),
         ("relay_switch_1pm", WORELAY_SWITCH_1PM_SERVICE_INFO),
     ],
@@ -461,8 +460,8 @@ async def test_reverse_on_off_directions_not_created_for_other_devices(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 async def test_relay_switch_control(
@@ -493,7 +492,7 @@ async def test_relay_switch_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -502,7 +501,7 @@ async def test_relay_switch_control(
 
 @pytest.mark.parametrize(
     ("service", "mock_method"),
-    [(SERVICE_TURN_ON, "turn_on"), (SERVICE_TURN_OFF, "turn_off")],
+    [(SwitchService.TURN_ON, "turn_on"), (SwitchService.TURN_OFF, "turn_off")],
 )
 async def test_relay_switch_2pm_control(
     hass: HomeAssistant,
@@ -530,7 +529,7 @@ async def test_relay_switch_2pm_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id_1},
+            {TargetKey.ENTITY_ID: entity_id_1},
             blocking=True,
         )
 
@@ -541,7 +540,7 @@ async def test_relay_switch_2pm_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id_2},
+            {TargetKey.ENTITY_ID: entity_id_2},
             blocking=True,
         )
 
@@ -570,6 +569,12 @@ async def test_relay_switch_2pm_control(
             "SwitchbotRelaySwitch",
         ),
         (
+            "plug_mini_it",
+            PLUG_MINI_IT_SERVICE_INFO,
+            "switch.test_name",
+            "SwitchbotRelaySwitch",
+        ),
+        (
             "relay_switch_2pm",
             RELAY_SWITCH_2PM_SERVICE_INFO,
             "switch.test_name_channel_1",
@@ -586,8 +591,8 @@ async def test_relay_switch_2pm_control(
 @pytest.mark.parametrize(
     ("service", "mock_method"),
     [
-        (SERVICE_TURN_ON, "turn_on"),
-        (SERVICE_TURN_OFF, "turn_off"),
+        (SwitchService.TURN_ON, "turn_on"),
+        (SwitchService.TURN_OFF, "turn_off"),
     ],
 )
 @pytest.mark.parametrize(
@@ -629,7 +634,7 @@ async def test_relay_switch_control_with_exception(
             await hass.services.async_call(
                 SWITCH_DOMAIN,
                 service,
-                {ATTR_ENTITY_ID: entity_id},
+                {TargetKey.ENTITY_ID: entity_id},
                 blocking=True,
             )
 
@@ -716,7 +721,7 @@ async def test_air_purifier_switch_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -725,7 +730,7 @@ async def test_air_purifier_switch_control(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -775,7 +780,7 @@ async def test_standing_fan_oscillation_switches(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_ON,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         mocked_set.assert_awaited_once_with(True)
@@ -783,7 +788,7 @@ async def test_standing_fan_oscillation_switches(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SwitchService.TURN_OFF,
-            {CommonServiceArgument.ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
         assert mocked_set.await_count == 2
@@ -793,8 +798,8 @@ async def test_standing_fan_oscillation_switches(
 @pytest.mark.parametrize(
     ("service", "mock_method", "expected_arg"),
     [
-        (SERVICE_TURN_ON, "set_vertical_oscillation", True),
-        (SERVICE_TURN_OFF, "set_vertical_oscillation", False),
+        (SwitchService.TURN_ON, "set_vertical_oscillation", True),
+        (SwitchService.TURN_OFF, "set_vertical_oscillation", False),
     ],
 )
 async def test_circulator_fan_pro_vertical_oscillation_switch(
@@ -823,7 +828,7 @@ async def test_circulator_fan_pro_vertical_oscillation_switch(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: "switch.test_name_vertical_oscillation"},
+            {TargetKey.ENTITY_ID: "switch.test_name_vertical_oscillation"},
             blocking=True,
         )
 

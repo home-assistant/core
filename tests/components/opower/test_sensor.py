@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.opower.const import DOMAIN
 from homeassistant.components.recorder import Recorder
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfEnergy, UnitOfVolume
+from homeassistant.const import EntityStateAttribute, UnitOfEnergy, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -50,7 +50,10 @@ async def test_sensors(
         "sensor.elec_account_111111_current_bill_electric_usage_to_date"
     )
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfEnergy.KILO_WATT_HOUR
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfEnergy.KILO_WATT_HOUR
+    )
     assert state.state == "100"
 
     entry = entity_registry.async_get(
@@ -62,7 +65,7 @@ async def test_sensors(
         "sensor.elec_account_111111_current_bill_electric_cost_to_date"
     )
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "USD"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "USD"
     assert state.state == "20.0"
 
     entry = entity_registry.async_get("sensor.elec_account_111111_last_changed")
@@ -87,7 +90,10 @@ async def test_sensors(
     assert entry.unique_id == "pge_222222_gas_usage_to_date"
     state = hass.states.get("sensor.gas_account_222222_current_bill_gas_usage_to_date")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == UnitOfVolume.CUBIC_METERS
+    assert (
+        state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT)
+        == UnitOfVolume.CUBIC_METERS
+    )
     # Convert 50 CCF to m³
     assert float(state.state) == pytest.approx(50 * 2.83168, abs=1e-3)
 
@@ -98,7 +104,7 @@ async def test_sensors(
     assert entry.unique_id == "pge_222222_gas_cost_to_date"
     state = hass.states.get("sensor.gas_account_222222_current_bill_gas_cost_to_date")
     assert state
-    assert state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "USD"
+    assert state.attributes.get(EntityStateAttribute.UNIT_OF_MEASUREMENT) == "USD"
     assert state.state == "15.0"
 
     entry = entity_registry.async_get("sensor.gas_account_222222_last_changed")
