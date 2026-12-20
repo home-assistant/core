@@ -1,8 +1,7 @@
 """Sensor platform for the ENGIE Belgium integration."""
 
-from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from itertools import product
@@ -26,7 +25,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import ChildDeviceInfo, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -39,7 +38,6 @@ from .coordinator import (
     EngieBePricesCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
-    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -47,7 +45,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators
+    from . import EngieBeConfigEntry
 
 PARALLEL_UPDATES = 0
 
@@ -81,15 +79,6 @@ def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> st
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 
-def _duplicate_type_eans(
-    eans: Iterable[str], ean_energy_types: Mapping[str, str | None]
-) -> set[str]:
-    """Return the EANs whose energy type recurs more than once in a household."""
-    type_keys = {ean: _energy_type_key(ean, ean_energy_types) for ean in eans}
-    counts = Counter(type_keys.values())
-    return {ean for ean, type_key in type_keys.items() if counts[type_key] > 1}
-
-
 class EngieBeTouDirection(StrEnum):
     """Direction of a time-of-use schedule."""
 
@@ -105,100 +94,6 @@ class EngieBeTouDirection(StrEnum):
         )
 
 
-class _TouSensorKey(NamedTuple):
-    """Identify one slot sensor within a household."""
-
-    ean: str
-    direction: EngieBeTouDirection
-
-
-def _tou_slot_keys(tou_data: EngieBeTouData) -> list[_TouSensorKey]:
-    """Return the EAN and direction of each multi-rate supplier schedule."""
-    return [
-        _TouSensorKey(ean, direction)
-        for ean, meter in tou_data.meters.items()
-        if (supplier := meter.supplier) is not None
-        for direction in EngieBeTouDirection
-        if (slots := direction.schedule(supplier)) is not None
-        and slots.has_multiple_slot_codes()
-    ]
-
-
-def _has_several_slot_meters(keys: Iterable[_TouSensorKey]) -> bool:
-    """Return True when the slot sensors belong to more than one meter."""
-    return len({key.ean for key in keys}) > 1
-
-
-@dataclass
-class _TouKnownSensors:
-    """Slot sensors already added for one household.
-
-    unsuffixed is True once any of them was named without EAN digits.
-    """
-
-    keys: set[_TouSensorKey] = field(default_factory=set)
-    unsuffixed: bool = False
-
-
-def _new_household_tou_sensors(
-    household: EngieBeHouseholdCoordinators,
-    known: _TouKnownSensors,
-) -> list[EngieBeTouSlotSensor]:
-    """Build the slot sensors of one household's EAN/direction combinations not yet known.
-
-    Names get the last 4 EAN digits when more than one meter of the household has a slot sensor.
-    """
-    tou = household.tou
-    if tou is None or tou.data is None:
-        return []
-    slot_keys = _tou_slot_keys(tou.data)
-    add_ean_suffix = _has_several_slot_meters(slot_keys)
-    new_entities: list[EngieBeTouSlotSensor] = []
-    for key in slot_keys:
-        if key in known.keys:
-            continue
-        known.keys.add(key)
-        new_entities.append(
-            EngieBeTouSlotSensor(
-                tou,
-                device_info=household.prices.device_info,
-                meter_ean=key.ean,
-                direction=key.direction,
-                ean_suffix=bare_ean(key.ean)[-4:] if add_ean_suffix else "",
-            )
-        )
-    if new_entities:
-        known.unsuffixed = known.unsuffixed or not add_ean_suffix
-    return new_entities
-
-
-def _tou_names_outdated(
-    households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: Mapping[str, _TouKnownSensors],
-) -> bool:
-    """Return True when a household has several slot meters while an existing slot sensor was named without EAN digits."""
-    return any(
-        sensors.unsuffixed and _has_several_slot_meters(_tou_slot_keys(tou.data))
-        for ban, sensors in known_sensors.items()
-        if (household := households.get(ban)) is not None
-        and (tou := household.tou) is not None
-        and tou.data is not None
-    )
-
-
-def _new_tou_sensors(
-    households: Mapping[str, EngieBeHouseholdCoordinators],
-    known_sensors: dict[str, _TouKnownSensors],
-) -> list[EngieBeTouSlotSensor]:
-    """Build the slot sensors of any household/EAN/direction combination not yet known."""
-    return [
-        sensor
-        for ban, sensors in known_sensors.items()
-        if (household := households.get(ban)) is not None
-        for sensor in _new_household_tou_sensors(household, sensors)
-    ]
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: EngieBeConfigEntry,
@@ -207,6 +102,7 @@ async def async_setup_entry(
     """Set up the sensor platform."""
     runtime_data = entry.runtime_data
     known_price_sensors: dict[str, set[_PriceSensorKey]] = {}
+    known_tou_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]] = {}
 
     @callback
     def _async_add_new_entities() -> None:
@@ -217,12 +113,8 @@ async def async_setup_entry(
             if prices_data is None:
                 continue
             household_sensors = known_price_sensors[ban]
-            duplicate_eans = _duplicate_type_eans(
-                prices_data.eans, household.prices.ean_energy_types
-            )
             for ean, direction, slot_code in prices_data.slots:
                 type_key = _energy_type_key(ean, household.prices.ean_energy_types)
-                ean_suffix = bare_ean(ean)[-4:] if ean in duplicate_eans else ""
                 per_cubic_meter_options = [False]
                 if (
                     type_key == "gas"
@@ -241,13 +133,13 @@ async def async_setup_entry(
                     new_entities.append(
                         EngieBePriceSensor(
                             household.prices,
+                            device_info=household.ean_device_info(ean),
                             ean=ean,
                             direction=direction,
                             slot_code=slot_code,
                             excl_vat=excl_vat,
                             per_cubic_meter=per_cubic_meter,
                             type_key=type_key,
-                            ean_suffix=ean_suffix,
                         )
                     )
         if new_entities:
@@ -292,24 +184,34 @@ async def async_setup_entry(
 
     runtime_data.async_add_epex_entities(_async_add_epex_sensors)
 
-    known_tou_sensors: dict[str, _TouKnownSensors] = {}
-
-    @callback
-    def _async_reload_once_to_rename_tou_sensors() -> None:
-        """Reload the entry to rename the slot sensors.
-
-        Forgetting the known slot sensors stops later updates from scheduling a second reload.
-        """
-        known_tou_sensors.clear()
-        hass.config_entries.async_schedule_reload(entry.entry_id)
-
     @callback
     def _async_add_new_tou_sensors() -> None:
         """Add slot sensors for any household/EAN/direction combination not yet known."""
-        if _tou_names_outdated(runtime_data.households, known_tou_sensors):
-            _async_reload_once_to_rename_tou_sensors()
-            return
-        new_entities = _new_tou_sensors(runtime_data.households, known_tou_sensors)
+        new_entities: list[EngieBeTouSlotSensor] = []
+        for ban, household in runtime_data.households.items():
+            tou = household.tou
+            if tou is None or tou.data is None:
+                continue
+            household_sensors = known_tou_sensors[ban]
+            for ean, meter in tou.data.meters.items():
+                if (supplier := meter.supplier) is None:
+                    continue
+                for direction in EngieBeTouDirection:
+                    slots = direction.schedule(supplier)
+                    if slots is None or not slots.has_multiple_slot_codes():
+                        continue
+                    key = (ean, direction)
+                    if key in household_sensors:
+                        continue
+                    household_sensors.add(key)
+                    new_entities.append(
+                        EngieBeTouSlotSensor(
+                            tou,
+                            device_info=household.ean_device_info(ean),
+                            meter_ean=ean,
+                            direction=direction,
+                        )
+                    )
         if new_entities:
             async_add_entities(new_entities)
 
@@ -320,7 +222,7 @@ async def async_setup_entry(
             household = runtime_data.households[ban]
             if TYPE_CHECKING:
                 assert household.tou is not None
-            known_tou_sensors[ban] = _TouKnownSensors()
+            known_tou_sensors[ban] = set()
             entry.async_on_unload(
                 household.tou.async_add_listener(_async_add_new_tou_sensors)
             )
@@ -342,17 +244,17 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         self,
         coordinator: EngieBePricesCoordinator,
         *,
+        device_info: ChildDeviceInfo,
         ean: str,
         direction: str,
         slot_code: str,
         excl_vat: bool,
         per_cubic_meter: bool,
         type_key: str,
-        ean_suffix: str,
     ) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
-        self._attr_device_info = coordinator.device_info
+        self._attr_device_info = device_info
         self._ean = ean
         self._direction = direction
         self._slot_code = slot_code
@@ -372,12 +274,8 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
             translation_key = f"{translation_key}_per_m3"
         if excl_vat:
             translation_key = f"{translation_key}_excl_vat"
-        if ean_suffix:
-            translation_key = f"{translation_key}_with_ean"
         self._attr_translation_key = translation_key
         translation_placeholders: dict[str, str] = {}
-        if ean_suffix:
-            translation_placeholders["ean_suffix"] = ean_suffix
         if suffix == _FALLBACK_SLOT_SUFFIX:
             translation_placeholders["slot_code"] = normalized_slot_code.lower()
         self._attr_translation_placeholders = translation_placeholders
@@ -531,7 +429,7 @@ class EngieBeEpexPriceSensor(CoordinatorEntity[EngieBeEpexCoordinator], SensorEn
 
 
 class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntity):
-    """Supplier time-of-use slot sensor on a business-agreement device."""
+    """Supplier time-of-use slot sensor on an EAN child device."""
 
     _attr_attribution = ATTRIBUTION
     _attr_device_class = SensorDeviceClass.ENUM
@@ -542,19 +440,15 @@ class EngieBeTouSlotSensor(CoordinatorEntity[EngieBeTouCoordinator], SensorEntit
         self,
         coordinator: EngieBeTouCoordinator,
         *,
-        device_info: DeviceInfo,
+        device_info: ChildDeviceInfo,
         meter_ean: str,
         direction: EngieBeTouDirection,
-        ean_suffix: str,
     ) -> None:
         """Initialize the slot sensor."""
         super().__init__(coordinator)
         self._attr_device_info = device_info
         self._attr_unique_id = f"{coordinator.ban}_{meter_ean}_supplier_{direction}"
         self._attr_translation_key = f"supplier_{direction}_slot"
-        if ean_suffix:
-            self._attr_translation_key = f"{self._attr_translation_key}_with_ean"
-            self._attr_translation_placeholders = {"ean_suffix": ean_suffix}
         self._meter_ean = meter_ean
         self._direction = direction
         self._warned_codes: set[str] = set()

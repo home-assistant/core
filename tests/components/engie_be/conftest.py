@@ -20,6 +20,8 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     EpexSlot,
+    MeteringServicePoint,
+    MeteringServicePointsResponse,
     MonthlyPeaks,
     Peak,
     PricePeriod,
@@ -57,18 +59,29 @@ SUBJECT = "auth0|69f5b418f3be21cc2ede9c98"
 BAN = "000000000001"
 BAN_2 = "000000000002"
 OFFTAKE_ONLY_EAN = "541448820000000001_ID1"
+OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
+BAN_2_OFFTAKE_ONLY_EAN = "541448820000000003_ID1"
+BAN_2_OFFTAKE_INJECTION_EAN = "541448820000000004_ID1"
 EPEX_CURRENT_HOUR_UNIQUE_ID = f"{BAN}_epex_current_hour"
 EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN}_epex_tomorrow_available"
 OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
-OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
     bare_ean(OFFTAKE_INJECTION_EAN): "ELECTRICITY",
+    bare_ean(BAN_2_OFFTAKE_ONLY_EAN): "GAS",
+    bare_ean(BAN_2_OFFTAKE_INJECTION_EAN): "ELECTRICITY",
 }
+
+
+def eans_for_ban(ban: str) -> tuple[str, str]:
+    """Return the offtake-only and offtake-injection EANs for a BAN."""
+    if ban == BAN_2:
+        return (BAN_2_OFFTAKE_ONLY_EAN, BAN_2_OFFTAKE_INJECTION_EAN)
+    return (OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN)
 
 
 MAIN_STREET_ADDRESS = ConsumptionAddress(
@@ -107,15 +120,17 @@ def build_relations(
 
 
 def build_prices(
+    ban: str = BAN,
     *,
     valid_from: date | None = date(2000, 1, 1),
     valid_to: date | None = date(2099, 12, 31),
 ) -> PricesResponse:
     """Build a prices response with an offtake-only EAN and a dual-direction EAN."""
+    offtake_only_ean, offtake_injection_ean = eans_for_ban(ban)
     return PricesResponse(
         items=(
             EanPrices(
-                ean=OFFTAKE_ONLY_EAN,
+                ean=offtake_only_ean,
                 periods=(
                     PricePeriod(
                         valid_from=valid_from,
@@ -132,7 +147,7 @@ def build_prices(
                 ),
             ),
             EanPrices(
-                ean=OFFTAKE_INJECTION_EAN,
+                ean=offtake_injection_ean,
                 periods=(
                     PricePeriod(
                         valid_from=valid_from,
@@ -184,6 +199,21 @@ def build_service_point(
                 else None
             )
         ),
+    )
+
+
+def build_service_points(ban: str = BAN, *eans: str) -> MeteringServicePointsResponse:
+    """Build a service points response with the given EANs."""
+    if not eans:
+        eans = eans_for_ban(ban)
+    return MeteringServicePointsResponse(
+        items=tuple(
+            MeteringServicePoint(
+                ean=bare_ean(ean),
+                ean_with_suffix=ean,
+            )
+            for ean in eans
+        )
     )
 
 
@@ -246,7 +276,9 @@ def build_single_rate_tou_schedule(
     )
 
 
-def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesResponse:
+def build_tou_schedules(
+    ban: str = BAN, *, supplier: TouSchedule | None = None
+) -> TouSchedulesResponse:
     """Build a ToU schedules response with the given supplier schedule on the electricity EAN."""
     if supplier is None:
         supplier = TouSchedule(
@@ -254,10 +286,11 @@ def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesR
             offtake=build_bi_horaire_tou_schedule(),
             injection=build_bi_horaire_tou_schedule(),
         )
+    _, offtake_injection_ean = eans_for_ban(ban)
     return TouSchedulesResponse(
         items=(
             TouScheduleItem(
-                ean_with_suffix=OFFTAKE_INJECTION_EAN,
+                ean_with_suffix=offtake_injection_ean,
                 grid_meter_schedules=(
                     TouGridMeterSchedule(
                         grid_meter_number="meter-1",
@@ -388,6 +421,7 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_customer_account_relations.return_value = build_relations(BAN)
         client.async_get_prices.return_value = build_prices()
         client.async_get_service_point.side_effect = build_service_point
+        client.async_get_service_points.side_effect = build_service_points
         client.async_get_energy_contracts.return_value = build_contracts()
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
@@ -482,6 +516,18 @@ def contracts_failing_for(
         return build_contracts(dynamic=dynamic)
 
     return _contracts
+
+
+def make_mocks_ban_aware(client: MagicMock) -> None:
+    """Make price, service point and ToU mocks return BAN-specific data.
+
+    Call this in tests that set up multiple BANs. Child device identifiers are
+    globally unique by EAN, so each BAN needs its own EANs. Tests can still
+    override individual mocks afterwards by setting side_effect again.
+    """
+    client.async_get_prices.side_effect = build_prices
+    client.async_get_service_points.side_effect = build_service_points
+    client.async_get_tou_schedules.side_effect = build_tou_schedules
 
 
 def get_state(

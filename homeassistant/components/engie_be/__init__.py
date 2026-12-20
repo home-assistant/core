@@ -48,6 +48,8 @@ class EngieBeHouseholdCoordinators:
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
+    ban_device_id: str
+    ean_device_ids: dict[str, str] = field(default_factory=dict)
     tou: EngieBeTouCoordinator | None = None
 
     @property
@@ -57,6 +59,14 @@ class EngieBeHouseholdCoordinators:
             coordinator
             for coordinator in (self.prices, self.peaks, self.tou)
             if coordinator is not None
+        )
+
+    def ean_device_info(self, ean: str) -> dr.ChildDeviceInfo:
+        """Return the child device info for an EAN."""
+        return dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, ean)},
+            name=ean,
+            parent_device_id=self.ban_device_id,
         )
 
 
@@ -209,14 +219,16 @@ async def _async_create_households(
     for (ban, agreement), is_dynamic in zip(
         agreements.items(), dynamic_flags, strict=True
     ):
+        prices = EngieBePricesCoordinator(hass, entry, client, ban, agreement)
+        ban_device = device_registry.async_get_or_create_from_info(
+            config_entry_id=entry.entry_id, device_info=prices.device_info
+        )
         household = EngieBeHouseholdCoordinators(
-            prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
+            prices=prices,
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
+            ban_device_id=ban_device.id,
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
-        )
-        device_registry.async_get_or_create_from_info(
-            config_entry_id=entry.entry_id, device_info=household.prices.device_info
         )
         households[ban] = household
     await asyncio.gather(
@@ -226,7 +238,50 @@ async def _async_create_households(
             for coordinator in household.coordinators
         )
     )
+    await asyncio.gather(
+        *(
+            _async_reconcile_ean_devices(hass, entry, client, ban, household)
+            for ban, household in households.items()
+        )
+    )
     return households
+
+
+async def _async_reconcile_ean_devices(
+    hass: HomeAssistant,
+    entry: EngieBeConfigEntry,
+    client: EngieBeClient,
+    ban: str,
+    household: EngieBeHouseholdCoordinators,
+) -> None:
+    """Sync the EAN child devices of a household with its current service points."""
+    try:
+        service_points = await client.async_get_service_points(ban)
+    except EngieBeAuthenticationError as err:
+        raise invalid_auth_error() from err
+    except EngieBeError as err:
+        LOGGER.debug(
+            "Fetching service points for %s failed: %s",
+            mask_identifier(ban),
+            err,
+        )
+        return
+    device_registry = dr.async_get(hass)
+    current_eans = {sp.ean_with_suffix or sp.ean for sp in service_points.items}
+    for ean in current_eans:
+        child = device_registry.async_get_or_create_child_from_info(
+            config_entry_id=entry.entry_id,
+            device_info=dr.ChildDeviceInfo(
+                identifiers={(DOMAIN, ean)},
+                name=ean,
+                parent_device_id=household.ban_device_id,
+            ),
+        )
+        household.ean_device_ids[ean] = child.id
+    for ean, device_id in list(household.ean_device_ids.items()):
+        if ean not in current_eans:
+            device_registry.async_remove_device(device_id)
+            del household.ean_device_ids[ean]
 
 
 @callback
@@ -240,6 +295,12 @@ def _async_remove_stale_devices(
     ):
         if device_entry.identifiers.isdisjoint(identifiers):
             device_registry.async_remove_device(device_entry.id)
+    for child_entry in dr.async_child_entries_for_config_entry(
+        device_registry, entry.entry_id
+    ):
+        parent = device_registry.async_get(child_entry.parent_device_id)
+        if parent is None or parent.identifiers.isdisjoint(identifiers):
+            device_registry.async_remove_device(child_entry.id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:
@@ -322,6 +383,14 @@ async def _async_sync_households(
         if removed_bans := runtime_data.households.keys() - agreements.keys():
             await _async_remove_households(runtime_data, removed_bans)
         _async_remove_stale_devices(dr.async_get(hass), entry, set(agreements))
+        await asyncio.gather(
+            *(
+                _async_reconcile_ean_devices(
+                    hass, entry, runtime_data.client, ban, household
+                )
+                for ban, household in runtime_data.households.items()
+            )
+        )
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()
@@ -464,6 +533,12 @@ async def async_remove_config_entry_device(
     """Allow removing the device of a business agreement that is no longer active."""
     _raise_if_removal_not_allowed(entry)
     runtime_data = entry.runtime_data
+    device_registry = dr.async_get(hass)
+    if isinstance(device_entry, dr.ChildDeviceEntry):
+        parent = device_registry.async_get(device_entry.parent_device_id)
+        if parent is None:
+            return True
+        device_entry = parent
     bans = {ban for domain, ban in device_entry.identifiers if domain == DOMAIN}
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)

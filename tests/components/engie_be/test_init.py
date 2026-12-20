@@ -40,6 +40,7 @@ from homeassistant.setup import async_setup_component
 from .conftest import (
     BAN,
     BAN_2,
+    BAN_2_OFFTAKE_ONLY_EAN,
     EPEX_CURRENT_HOUR_UNIQUE_ID,
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
@@ -55,6 +56,7 @@ from .conftest import (
     build_tou_schedules,
     contracts_failing_for,
     get_state,
+    make_mocks_ban_aware,
     price_sensors,
     setup_dynamic_entry,
     setup_entry,
@@ -63,7 +65,7 @@ from .conftest import (
 
 BAN_2_EPEX_CURRENT_HOUR_UNIQUE_ID = f"{BAN_2}_epex_current_hour"
 BAN_2_EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN_2}_epex_tomorrow_available"
-BAN_2_PRICE_UNIQUE_ID = f"{BAN_2}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+BAN_2_PRICE_UNIQUE_ID = f"{BAN_2}_{BAN_2_OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 BAN_2_PEAK_UNIQUE_ID = f"{BAN_2}_capacity_tariff_daily_power_peak"
 NOT_LOADED_MESSAGE = (
     "ENGIE Belgium is not loaded. Try again once the integration is running"
@@ -1269,6 +1271,7 @@ async def test_new_agreement_adds_household(
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
 
+    make_mocks_ban_aware(client)
     await _change_agreements(hass, freezer, client, build_relations(BAN, BAN_2))
 
     assert device_registry.async_get_device_by_identifier(
@@ -1321,6 +1324,7 @@ async def test_returning_agreement_gets_entities_again(
     client.async_get_customer_account_relations.return_value = build_relations(
         BAN, BAN_2
     )
+    make_mocks_ban_aware(client)
     await setup_entry(hass, mock_config_entry)
     await _change_agreements(hass, freezer, client, build_relations(BAN))
     assert not _unique_ids(entity_registry, mock_config_entry, BAN_2)
@@ -1559,6 +1563,7 @@ async def test_new_agreement_tariff_lookup_is_retried(
     """Test a new agreement whose tariff lookup fails gets its EPEX entities on a retry."""
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
+    make_mocks_ban_aware(client)
     client.async_get_energy_contracts.side_effect = contracts_failing_for(BAN_2)
 
     await _change_agreements(hass, freezer, client, build_relations(BAN, BAN_2))
