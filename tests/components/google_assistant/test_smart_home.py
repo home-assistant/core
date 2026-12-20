@@ -1335,9 +1335,15 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
         {"supported_features": CameraEntityFeature.STREAM},
     )
 
-    with patch(
-        "homeassistant.components.camera.async_request_stream",
-        return_value="/api/streams/bla",
+    with (
+        patch(
+            "homeassistant.components.camera.async_request_stream",
+            return_value="/api/streams/bla",
+        ),
+        patch(
+            "homeassistant.components.google_assistant.trait.CameraStreamTrait.supported_by_entity",
+            return_value=True,
+        ),
     ):
         result = await sh.async_handle_message(
             hass,

@@ -12,7 +12,7 @@ from homeassistant.components.remote import (
     RemoteService,
     RemoteServiceArgument,
 )
-from homeassistant.const import ATTR_BATTERY_LEVEL, TargetKey
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 
 
@@ -29,7 +29,7 @@ async def test_ir_transceiver(
 
     assert state
     assert state.state == "off"
-    assert state.attributes[ATTR_BATTERY_LEVEL] == 0
+    assert state.attributes["battery_level"] == 0
 
     # Test turn on
     await hass.services.async_call(
