@@ -5,9 +5,9 @@ rules:
     comment: |
       No custom actions defined
   appropriate-polling:
-    status: exempt
+    status: done
     comment: |
-      No polling
+      Panel state is pushed. The firmware catalog is polled once a day.
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -80,8 +80,5 @@ rules:
 
   # Platinum
   async-dependency: done
-  inject-websession:
-    status: exempt
-    comment: |
-      Integration does not make any HTTP requests.
+  inject-websession: done
   strict-typing: done
