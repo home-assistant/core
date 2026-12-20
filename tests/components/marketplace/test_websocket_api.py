@@ -1374,6 +1374,49 @@ async def test_repository_releases(
     ]
 
 
+@pytest.mark.usefixtures("marketplace")
+async def test_repository_releases_sorted_newest_first(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    response_mocker: MarketplaceResponses,
+) -> None:
+    """Test listing releases orders same-day out-of-order releases newest first."""
+    url = f"https://api.github.com/repos/{REPOSITORY_INTEGRATION}/releases"
+    releases = [
+        {
+            "name": tag,
+            "tag_name": tag,
+            "published_at": published_at,
+            "prerelease": True,
+            "draft": False,
+        }
+        for tag, published_at in (
+            ("v0.1.0-alpha.9", "2026-12-10T13:55:05Z"),
+            ("v0.1.0-alpha.8", "2026-12-10T13:39:13Z"),
+            ("v0.1.0-alpha.12", "2026-12-10T14:41:39Z"),
+            ("v0.1.0-alpha.11", "2026-12-10T14:29:29Z"),
+        )
+    ]
+    response_mocker.add(url, mocked_response(url, json_content=releases))
+    client = await hass_ws_client(hass)
+
+    await client.send_json_auto_id(
+        {
+            "type": "marketplace/repository/releases",
+            "repository_id": REPOSITORY_INTEGRATION_ID,
+        }
+    )
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert [entry["tag"] for entry in response["result"]] == [
+        "v0.1.0-alpha.12",
+        "v0.1.0-alpha.11",
+        "v0.1.0-alpha.9",
+        "v0.1.0-alpha.8",
+    ]
+
+
 async def test_repository_releases_failure(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
@@ -1865,6 +1908,43 @@ async def test_repository_info_shows_the_readme_when_rate_limited(
     assert response["success"]
     # The README comes from raw.githubusercontent.com, the limit does not cover it
     assert response["result"]["additional_info"]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        pytest.param({"language": "de"}, "Deutsch", id="language_of_user"),
+        pytest.param({}, "Deutsch", id="language_of_home_assistant"),
+        pytest.param({"language": "fr"}, "English", id="fallback"),
+    ],
+)
+async def test_repository_info_shows_translated_readme(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+    message: dict[str, str],
+    expected: str,
+) -> None:
+    """Test the README in the language replaces README.md."""
+    await hass.config.async_update(language="de")
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.updated_info = True
+    repository.treefiles = ["README.md", "README.de.md"]
+    repository.additional_info = "English"
+    client = await hass_ws_client(hass)
+
+    with patch.object(repository, "get_documentation", return_value="Deutsch"):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/info",
+                "repository_id": REPOSITORY_INTEGRATION_ID,
+                **message,
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"]["additional_info"] == expected
 
 
 @pytest.mark.parametrize("github_token", [None])

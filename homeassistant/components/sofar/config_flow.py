@@ -4,15 +4,17 @@ from collections.abc import Mapping
 import logging
 from typing import Any, override
 
-from modbus_connection import ModbusError, ModbusTimeoutError
+from modbus_connection import ModbusError
 import probatio
-from sofar_modbus.modern.device import SofarInverter
+from sofar_modbus import InverterSilentError, SofarInverter
 
-from homeassistant.components.modbus import async_get_temporary_unit
+from homeassistant.components.modbus import (
+    ModbusDeviceInUseError,
+    async_get_temporary_unit,
+)
 from homeassistant.config_entries import ConfigEntryState, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_HOST, CONF_PORT, CONF_TYPE
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -71,21 +73,12 @@ STEP_SERIAL_DATA_SCHEMA = probatio.Schema(
 )
 
 
-class _InverterSilentError(Exception):
-    """The adapter is reachable, but the inverter behind it is not answering."""
-
-
 async def _async_probe(hass: HomeAssistant, data: Mapping[str, Any]) -> SofarInverter:
     """Connect to the inverter and identify it, or raise."""
     async with async_get_temporary_unit(
         hass, create_modbus_params(data), data[CONF_UNIT_ID]
     ) as unit:
-        try:
-            return await SofarInverter.async_detect(unit)
-        except ModbusTimeoutError as err:
-            if unit.connected:
-                raise _InverterSilentError from err
-            raise
+        return await SofarInverter.async_detect(unit)
 
 
 class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -233,9 +226,11 @@ class SofarConfigFlow(ConfigFlow, domain=DOMAIN):
         """Probe the inverter, returning it or the errors to show instead."""
         try:
             device = await _async_probe(self.hass, data)
-        except _InverterSilentError:
+        except InverterSilentError:
             return None, {"base": "inverter_silent"}, {}
-        except (ModbusError, HomeAssistantError) as err:
+        except ModbusDeviceInUseError:
+            return None, {"base": "device_in_use"}, {}
+        except ModbusError as err:
             return None, {"base": "cannot_connect"}, {"error": str(err)}
 
         if device.unrecognized:

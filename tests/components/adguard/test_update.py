@@ -16,7 +16,7 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.adguard.const import DOMAIN
-from homeassistant.components.update import ATTR_INSTALLED_VERSION, ATTR_LATEST_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -74,7 +74,7 @@ async def test_update_no_new_version(
 
     state = hass.states.get("update.adguard_home")
     assert state
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
 
 async def test_update_check_failed(
@@ -114,7 +114,9 @@ async def test_update_check_failed(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_adguard.mock_calls == [call.status(), call.update.get()]
     assert (
-        hass.states.get("update.adguard_home").attributes[ATTR_INSTALLED_VERSION]
+        hass.states.get("update.adguard_home").attributes[
+            UpdateEntityStateAttribute.INSTALLED_VERSION
+        ]
         == "v0.107.51"
     )
     device = device_registry.async_get_device_by_identifier(

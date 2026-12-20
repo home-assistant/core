@@ -5,12 +5,12 @@ from unittest.mock import patch
 import pytest
 
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -42,7 +42,7 @@ def test_setup_params(hass: HomeAssistant) -> None:
     state = hass.states.get(ENTITY_SPEED)
     assert state
     assert state.state == "ridiculous_speed"
-    assert state.attributes.get(ATTR_OPTIONS) == [
+    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
         "light_speed",
         "ridiculous_speed",
         "ludicrous_speed",
@@ -61,7 +61,7 @@ async def test_select_option_bad_attr(hass: HomeAssistant) -> None:
             SelectService.SELECT_OPTION,
             {
                 SelectServiceArgument.OPTION: "slow_speed",
-                CommonServiceArgument.ENTITY_ID: ENTITY_SPEED,
+                TargetKey.ENTITY_ID: ENTITY_SPEED,
             },
             blocking=True,
         )
@@ -83,7 +83,7 @@ async def test_select_option(hass: HomeAssistant) -> None:
         SelectService.SELECT_OPTION,
         {
             SelectServiceArgument.OPTION: "light_speed",
-            CommonServiceArgument.ENTITY_ID: ENTITY_SPEED,
+            TargetKey.ENTITY_ID: ENTITY_SPEED,
         },
         blocking=True,
     )

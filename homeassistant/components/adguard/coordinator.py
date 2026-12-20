@@ -31,6 +31,7 @@ from .const import DOMAIN, LOGGER
 type AdGuardConfigEntry = ConfigEntry[AdGuardData]
 
 SWITCH_STATE_FIELDS = {
+    "dhcp": "dhcp_enabled",
     "protection": "status",
     "filtering": "filtering",
     "parental": "parental",
@@ -45,6 +46,7 @@ class AdGuardHomeState:
     """The status of AdGuard Home and the features that can be turned on and off."""
 
     status: Status
+    dhcp_enabled: bool | None
     filtering: FilteringConfig
     parental: bool
     query_log: QueryLogConfig
@@ -121,6 +123,12 @@ class AdGuardHomeStateCoordinator(AdGuardHomeCoordinator[AdGuardHomeState]):
         """Initialize the coordinator."""
         # Often, as these back the switches, which can be changed in AdGuard Home.
         super().__init__(hass, entry, client, "state", timedelta(seconds=10))
+        self._refresh_status = False
+
+    async def async_request_protection_refresh(self) -> None:
+        """Refresh status after pausing protection even if its switch is disabled."""
+        self._refresh_status = True
+        await self.async_request_refresh()
 
     @override
     async def _async_fetch(self) -> AdGuardHomeState:
@@ -135,17 +143,37 @@ class AdGuardHomeStateCoordinator(AdGuardHomeCoordinator[AdGuardHomeState]):
         }
         # The first refresh precedes entity listeners and supplies device info
         # and diagnostics. Later refreshes retain cached data for inactive fields.
-        if self.data:
+        if self.data_or_none is not None:
             fields = {SWITCH_STATE_FIELDS[context] for context in self.async_contexts()}
+            if self._refresh_status:
+                self._refresh_status = False
+                fields.add("status")
+            requests["dhcp_enabled"] = self._async_fetch_dhcp
             requests = {
                 key: request for key, request in requests.items() if key in fields
             }
 
         results = await asyncio.gather(*(request() for request in requests.values()))
         data: dict[str, Any] = dict(zip(requests, results, strict=True))
-        if not self.data:
+        if self.data_or_none is None:
+            # After discovery only supported servers have a DHCP switch context.
+            data["dhcp_enabled"] = (
+                await self._async_fetch_dhcp()
+                if data["status"].dhcp_available
+                else None
+            )
             return AdGuardHomeState(**data)
         return replace(self.data, **data)
+
+    async def _async_fetch_dhcp(self) -> bool | None:
+        """Read the DHCP switch state."""
+        try:
+            config = await self.client.dhcp.config()
+        except AdGuardHomeError:
+            # A failure limited to DHCP must not make the other switches unavailable.
+            LOGGER.debug("Failed to read DHCP configuration", exc_info=True)
+            return None
+        return config.enabled
 
 
 class AdGuardHomeStatisticsCoordinator(AdGuardHomeCoordinator[AdGuardHomeStatistics]):

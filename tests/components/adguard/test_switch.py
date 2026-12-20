@@ -6,7 +6,12 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, call, patch
 
-from adguardhome import AdGuardHomeAuthenticationError, AdGuardHomeError
+from adguardhome import (
+    AdGuardHomeAuthenticationError,
+    AdGuardHomeConnectionError,
+    AdGuardHomeError,
+    DhcpConfig,
+)
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -17,14 +22,18 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.adguard.const import DOMAIN
-from homeassistant.components.switch import SERVICE_TURN_OFF, SERVICE_TURN_ON
-from homeassistant.config_entries import RELOAD_AFTER_UPDATE_DELAY, SOURCE_REAUTH
+from homeassistant.components.switch import SwitchService
+from homeassistant.config_entries import (
+    RELOAD_AFTER_UPDATE_DELAY,
+    SOURCE_REAUTH,
+    ConfigEntryState,
+)
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -32,6 +41,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_component import async_update_entity
 
 SWITCH_KEYS = {
+    "dhcp",
     "protection",
     "filtering",
     "parental",
@@ -70,10 +80,10 @@ def mock_config_entry(
     return mock_config_entry
 
 
-pytestmark = pytest.mark.usefixtures("init_integration")
+DHCP_ENTITY_ID = "switch.adguard_home_dhcp_server"
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("init_integration", "entity_registry_enabled_by_default")
 async def test_switch(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -84,68 +94,68 @@ async def test_switch(
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("init_integration", "entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
     ("switch_name", "service", "call_assertion"),
     [
         (
             "protection",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.enable_protection.assert_called_once(),
         ),
         (
             "protection",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.disable_protection.assert_called_once(),
         ),
         (
             "parental_control",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.parental.enable.assert_called_once(),
         ),
         (
             "parental_control",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.parental.disable.assert_called_once(),
         ),
         (
             "safe_search",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.safesearch.enable.assert_called_once(),
         ),
         (
             "safe_search",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.safesearch.disable.assert_called_once(),
         ),
         (
             "safe_browsing",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.safebrowsing.enable.assert_called_once(),
         ),
         (
             "safe_browsing",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.safebrowsing.disable.assert_called_once(),
         ),
         (
             "filtering",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.filtering.enable.assert_called_once(),
         ),
         (
             "filtering",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.filtering.disable.assert_called_once(),
         ),
         (
             "query_log",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             lambda mock: mock.querylog.enable.assert_called_once(),
         ),
         (
             "query_log",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             lambda mock: mock.querylog.disable.assert_called_once(),
         ),
     ],
@@ -163,7 +173,7 @@ async def test_switch_actions(
     await hass.services.async_call(
         "switch",
         service,
-        {ATTR_ENTITY_ID: f"switch.adguard_home_{switch_name}"},
+        {TargetKey.ENTITY_ID: f"switch.adguard_home_{switch_name}"},
         blocking=True,
     )
 
@@ -173,15 +183,16 @@ async def test_switch_actions(
     mock_adguard.status.assert_called_once()
 
 
+@pytest.mark.usefixtures("init_integration")
 @pytest.mark.parametrize(
     ("service", "expected_message"),
     [
         (
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             "An error occurred while turning on AdGuard Home switch",
         ),
         (
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             "An error occurred while turning off AdGuard Home switch",
         ),
     ],
@@ -200,7 +211,7 @@ async def test_switch_action_failed(
         await hass.services.async_call(
             "switch",
             service,
-            {ATTR_ENTITY_ID: "switch.adguard_home_protection"},
+            {TargetKey.ENTITY_ID: "switch.adguard_home_protection"},
             blocking=True,
         )
 
@@ -258,8 +269,8 @@ async def test_switch_authentication_failed(
 async def test_poll_enabled_switches(
     hass: HomeAssistant,
     mock_adguard: AsyncMock,
-    init_integration: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
     expected_calls: list[tuple],
     updated_fields: list[str],
 ) -> None:
@@ -302,9 +313,9 @@ async def test_poll_enabled_switches(
 async def test_disable_switch(
     hass: HomeAssistant,
     mock_adguard: AsyncMock,
+    freezer: FrozenDateTimeFactory,
     init_integration: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Stop polling a newly disabled switch without stopping the remaining switch."""
     entity_id = entity_registry.async_get_entity_id(
@@ -325,9 +336,9 @@ async def test_disable_switch(
 async def test_enable_switch(
     hass: HomeAssistant,
     mock_adguard: AsyncMock,
+    freezer: FrozenDateTimeFactory,
     init_integration: MockConfigEntry,
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
     platforms: list[Platform],
 ) -> None:
     """Re-enabling a switch fetches fresh state and includes it in later polls."""
@@ -351,3 +362,178 @@ async def test_enable_switch(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert mock_adguard.mock_calls == [call.status(), call.parental.enabled()]
     assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.parametrize(
+    ("enabled_switches", "expected_calls"),
+    [
+        pytest.param({"dhcp"}, [call.dhcp.config()], id="dhcp-only"),
+        pytest.param({"protection"}, [call.status()], id="protection-only"),
+    ],
+)
+async def test_poll_dhcp_capable_server(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    expected_calls: list[tuple],
+) -> None:
+    """Poll DHCP and protection independently after discovering DHCP support."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=True)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_adguard.reset_mock()
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert mock_adguard.mock_calls == expected_calls
+
+
+@pytest.mark.parametrize(
+    ("enabled", "expected"), [(True, STATE_ON), (False, STATE_OFF)]
+)
+async def test_dhcp_state(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    enabled: bool,
+    expected: str,
+) -> None:
+    """Expose the configured DHCP state."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=enabled)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(DHCP_ENTITY_ID)
+    assert state is not None
+    assert state.state == expected
+
+
+@pytest.mark.parametrize(
+    ("service", "method", "enabled", "expected"),
+    [("turn_on", "enable", True, STATE_ON), ("turn_off", "disable", False, STATE_OFF)],
+)
+async def test_dhcp_control(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    method: str,
+    enabled: bool,
+    expected: str,
+) -> None:
+    """Call the DHCP action and refresh its observed state."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=not enabled)
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=enabled)
+
+    await hass.services.async_call(
+        "switch", service, {TargetKey.ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
+    )
+
+    getattr(mock_adguard.dhcp, method).assert_awaited_once()
+    state = hass.states.get(DHCP_ENTITY_ID)
+    assert state is not None
+    assert state.state == expected
+
+
+@pytest.mark.parametrize(
+    ("service", "method"), [("turn_on", "enable"), ("turn_off", "disable")]
+)
+async def test_dhcp_control_error(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    method: str,
+) -> None:
+    """Report failed DHCP actions without assuming a state change."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=False)
+    getattr(mock_adguard.dhcp, method).side_effect = AdGuardHomeError("error")
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "switch", service, {TargetKey.ENTITY_ID: DHCP_ENTITY_ID}, blocking=True
+        )
+    state = hass.states.get(DHCP_ENTITY_ID)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+async def test_dhcp_unavailable_and_recovery(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Keep other controls available and recover DHCP after a read error."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.side_effect = AdGuardHomeConnectionError("offline")
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    dhcp_state = hass.states.get(DHCP_ENTITY_ID)
+    assert dhcp_state is not None
+    assert dhcp_state.state == STATE_UNAVAILABLE
+    protection_state = hass.states.get("switch.adguard_home_protection")
+    assert protection_state is not None
+    assert protection_state.state == STATE_ON
+
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, protection_enabled=False
+    )
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert hass.states.is_state("switch.adguard_home_protection", STATE_OFF)
+    assert hass.states.is_state(DHCP_ENTITY_ID, STATE_UNAVAILABLE)
+
+    mock_adguard.dhcp.config.side_effect = None
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=True)
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    dhcp_state = hass.states.get(DHCP_ENTITY_ID)
+    assert dhcp_state is not None
+    assert dhcp_state.state == STATE_ON
+
+
+async def test_dhcp_unsupported(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Do not query DHCP on platforms without support."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=False
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(DHCP_ENTITY_ID) is None
+    mock_adguard.dhcp.config.assert_not_called()

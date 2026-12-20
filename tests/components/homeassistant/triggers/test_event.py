@@ -7,9 +7,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, mock_component
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.homeassistant.triggers import event as event_trigger
 from homeassistant.components.homeassistant.triggers.event import EventTriggerArgument
-from homeassistant.const import ATTR_ENTITY_ID, ENTITY_MATCH_ALL, SERVICE_TURN_OFF
+from homeassistant.const import ENTITY_MATCH_ALL, TargetKey
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, script, trigger
 from homeassistant.setup import async_setup_component
@@ -54,8 +55,8 @@ async def test_if_fires_on_event(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -91,8 +92,8 @@ async def test_if_fires_on_templated_event(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -153,8 +154,8 @@ async def test_if_fires_on_event_extra_data(
 
     await hass.services.async_call(
         automation.DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+        AutomationService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
         blocking=True,
     )
     assert len(service_calls) == 2
@@ -569,13 +570,18 @@ async def test_event_data_with_list_nested(
 
 
 @pytest.mark.parametrize(
-    "event_type", ["state_reported", ["test_event", "state_reported"]]
+    ("event_type", "expected_got"),
+    [
+        ("state_reported", "'state_reported'"),
+        (["test_event", "state_reported"], "['test_event', 'state_reported']"),
+    ],
 )
 async def test_state_reported_event(
     hass: HomeAssistant,
     service_calls: list[ServiceCall],
     caplog: pytest.LogCaptureFixture,
     event_type: str | list[str],
+    expected_got: str,
 ) -> None:
     """Test triggering on state reported event."""
     context = Context()
@@ -599,8 +605,8 @@ async def test_state_reported_event(
     assert len(service_calls) == 0
     assert (
         "Unnamed automation failed to setup triggers and has been disabled: Can't "
-        "listen to state_reported in event trigger at 'event_type'. Got None"
-        in caplog.text
+        "listen to state_reported in event trigger at 'trigger.event_type'. "
+        f"Got {expected_got}" in caplog.text
     )
 
 

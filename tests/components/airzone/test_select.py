@@ -7,7 +7,6 @@ from aioairzone.common import AirzoneStages, OperationMode, QAdapt
 from aioairzone.const import (
     API_COLD_ANGLE,
     API_DATA,
-    API_HEAT_ANGLE,
     API_HEAT_STAGE,
     API_MODE,
     API_Q_ADAPT,
@@ -24,7 +23,7 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -80,7 +79,7 @@ async def test_airzone_select_sys_qadapt(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.system_1_q_adapt",
+                TargetKey.ENTITY_ID: "select.system_1_q_adapt",
                 SelectServiceArgument.OPTION: "Invalid",
             },
             blocking=True,
@@ -94,7 +93,7 @@ async def test_airzone_select_sys_qadapt(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.system_1_q_adapt",
+                TargetKey.ENTITY_ID: "select.system_1_q_adapt",
                 SelectServiceArgument.OPTION: "silence",
             },
             blocking=True,
@@ -121,7 +120,7 @@ async def test_airzone_select_sys_qadapt(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.system_1_q_adapt",
+                TargetKey.ENTITY_ID: "select.system_1_q_adapt",
                 SelectServiceArgument.OPTION: "silence",
             },
             blocking=True,
@@ -148,7 +147,7 @@ async def test_airzone_select_sleep(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_1_sleep",
+                TargetKey.ENTITY_ID: "select.dorm_1_sleep",
                 SelectServiceArgument.OPTION: "Invalid",
             },
             blocking=True,
@@ -162,7 +161,7 @@ async def test_airzone_select_sleep(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_1_sleep",
+                TargetKey.ENTITY_ID: "select.dorm_1_sleep",
                 SelectServiceArgument.OPTION: "30m",
             },
             blocking=True,
@@ -192,7 +191,7 @@ async def test_airzone_select_mode(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.salon_mode",
+                TargetKey.ENTITY_ID: "select.salon_mode",
                 SelectServiceArgument.OPTION: "Invalid",
             },
             blocking=True,
@@ -206,7 +205,7 @@ async def test_airzone_select_mode(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.salon_mode",
+                TargetKey.ENTITY_ID: "select.salon_mode",
                 SelectServiceArgument.OPTION: "cool",
             },
             blocking=True,
@@ -241,7 +240,7 @@ async def test_airzone_select_grille_angle(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_1_cold_angle",
+                TargetKey.ENTITY_ID: "select.dorm_1_cold_angle",
                 SelectServiceArgument.OPTION: "50deg",
             },
             blocking=True,
@@ -257,7 +256,7 @@ async def test_airzone_select_grille_angle(hass: HomeAssistant) -> None:
             {
                 API_SYSTEM_ID: 1,
                 API_ZONE_ID: 3,
-                API_HEAT_ANGLE: 2,
+                "heatAngle": 2,
             }
         ]
     }
@@ -269,7 +268,7 @@ async def test_airzone_select_grille_angle(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_1_heat_angle",
+                TargetKey.ENTITY_ID: "select.dorm_1_heat_angle",
                 SelectServiceArgument.OPTION: "45deg",
             },
             blocking=True,
@@ -303,7 +302,7 @@ async def test_airzone_select_heat_stage(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_ppal_heat_stage",
+                TargetKey.ENTITY_ID: "select.dorm_ppal_heat_stage",
                 SelectServiceArgument.OPTION: "Invalid",
             },
             blocking=True,
@@ -317,7 +316,7 @@ async def test_airzone_select_heat_stage(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: "select.dorm_ppal_heat_stage",
+                TargetKey.ENTITY_ID: "select.dorm_ppal_heat_stage",
                 SelectServiceArgument.OPTION: "radiant",
             },
             blocking=True,

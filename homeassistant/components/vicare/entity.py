@@ -1,13 +1,14 @@
 """Entities for the ViCare integration."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from functools import partial
 import logging
 from typing import override
 
 from PyViCare.PyViCareDevice import Device as PyViCareDevice
-from PyViCare.PyViCareDeviceConfig import PyViCareDeviceConfig
 from PyViCare.PyViCareHeatingDevice import (
+    HeatingCircuit as PyViCareHeatingCircuit,
     HeatingDeviceWithComponent as PyViCareHeatingDeviceComponent,
 )
 from PyViCare.PyViCareRoomControl import Room as PyViCareRoom
@@ -26,7 +27,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, VIESSMANN_DEVELOPER_PORTAL
 from .coordinator import ViCareCoordinator
-from .utils import get_device_identifier
+from .types import ViCareDevice
+from .utils import get_device_identifier, get_device_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,26 +42,48 @@ class ViCareEntity(Entity):
     def __init__(
         self,
         unique_id_suffix: str,
-        device_serial: str | None,
-        device_config: PyViCareDeviceConfig,
-        device: PyViCareDevice,
+        device: ViCareDevice,
         component: PyViCareHeatingDeviceComponent | None = None,
     ) -> None:
         """Initialize the entity."""
-        gateway_serial = device_config.getConfig().serial
-        model = device_config.getModel().replace("_", " ")
-        identifier = get_device_identifier(device_config, device_serial)
+        gateway_serial = device.config.getConfig().serial
+        model = device.config.getModel().replace("_", " ")
+        identifier = get_device_identifier(device.config, device.serial)
 
-        self._api: PyViCareDevice | PyViCareHeatingDeviceComponent = component or device
+        self._api: PyViCareDevice | PyViCareHeatingDeviceComponent = (
+            component or device.api
+        )
         self._attr_unique_id = f"{identifier}-{unique_id_suffix}"
         if component:
             self._attr_unique_id += f"-{component.id}"
 
         self._gateway_serial = gateway_serial
-        self._device_serial = device_serial
+        self._device_serial = device.serial
         self._device_identifier = identifier
         self._model = model
-        self._room_id = component.id if isinstance(component, PyViCareRoom) else None
+        self._device_name = device.name or model
+        # completed with the parent device id once the entity is added
+        self._child_device_info: Callable[..., ChildDeviceInfo] | None = None
+        if isinstance(component, PyViCareRoom):
+            self._child_device_info = partial(
+                ChildDeviceInfo,
+                identifiers={(DOMAIN, f"{identifier}_room_{component.id}")},
+                translation_key="room",
+                translation_placeholders={"room": component.id},
+            )
+        elif isinstance(component, PyViCareHeatingCircuit):
+            circuit_identifiers = {(DOMAIN, f"{identifier}_circuit_{component.id}")}
+            if circuit_name := get_device_name(component):  # named in the ViCare app
+                self._child_device_info = partial(
+                    ChildDeviceInfo, identifiers=circuit_identifiers, name=circuit_name
+                )
+            else:
+                self._child_device_info = partial(
+                    ChildDeviceInfo,
+                    identifiers=circuit_identifiers,
+                    translation_key="heating_circuit",
+                    translation_placeholders={"circuit": component.id},
+                )
 
     @contextmanager
     def vicare_api_handler(self) -> Generator[None]:
@@ -98,26 +122,19 @@ class ViCareEntity(Entity):
     @override
     def device_info(self) -> DeviceInfo | ChildDeviceInfo:
         """Return device info, resolving the zigbee gateway link at add time."""
-        if self._room_id is not None:
+        if self._child_device_info is not None:
             config_entry = self.platform.config_entry
             assert config_entry is not None
             # registered by async_setup_entry before the platforms
-            room_control = dr.async_get(self.hass).async_get_device_by_identifier(
+            parent = dr.async_get(self.hass).async_get_device_by_identifier(
                 (DOMAIN, self._device_identifier), config_entry.entry_id
             )
-            assert room_control is not None
-            return ChildDeviceInfo(
-                identifiers={
-                    (DOMAIN, f"{self._device_identifier}_room_{self._room_id}")
-                },
-                parent_device_id=room_control.id,
-                translation_key="room",
-                translation_placeholders={"room": self._room_id},
-            )
+            assert parent is not None
+            return self._child_device_info(parent_device_id=parent.id)
 
         device_info = DeviceInfo(
             identifiers={(DOMAIN, self._device_identifier)},
-            name=self._model,
+            name=self._device_name,
             manufacturer="Viessmann",
             model=self._model,
             configuration_url=VIESSMANN_DEVELOPER_PORTAL,
@@ -165,16 +182,12 @@ class ViCareCoordinatorEntity(CoordinatorEntity[ViCareCoordinator], ViCareEntity
         self,
         coordinator: ViCareCoordinator,
         unique_id_suffix: str,
-        device_serial: str | None,
-        device_config: PyViCareDeviceConfig,
-        device: PyViCareDevice,
+        device: ViCareDevice,
         component: PyViCareHeatingDeviceComponent | None = None,
     ) -> None:
         """Initialize the entity."""
         CoordinatorEntity.__init__(self, coordinator)
-        ViCareEntity.__init__(
-            self, unique_id_suffix, device_serial, device_config, device, component
-        )
+        ViCareEntity.__init__(self, unique_id_suffix, device, component)
 
     @override
     async def async_added_to_hass(self) -> None:

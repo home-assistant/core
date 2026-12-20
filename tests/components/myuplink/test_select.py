@@ -9,12 +9,12 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.myuplink.const import DOMAIN
 from homeassistant.components.select import (
-    ATTR_OPTIONS,
     DOMAIN as SELECT_DOMAIN,
+    SelectEntityCapabilityAttribute,
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -38,7 +38,7 @@ async def test_selecting(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+            TargetKey.ENTITY_ID: ENTITY_ID,
             SelectServiceArgument.OPTION: "Economy",
         },
         blocking=True,
@@ -54,7 +54,7 @@ async def test_selecting(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: ENTITY_ID,
+                TargetKey.ENTITY_ID: ENTITY_ID,
                 SelectServiceArgument.OPTION: "Economy",
             },
             blocking=True,
@@ -100,14 +100,17 @@ async def test_decimal_enum_values(
 
     lower_state = hass.states.get(lower_heater)
     assert lower_state.state == "3.0"
-    assert lower_state.attributes[ATTR_OPTIONS] == ["0.0", "3.0"]
+    assert lower_state.attributes[SelectEntityCapabilityAttribute.OPTIONS] == [
+        "0.0",
+        "3.0",
+    ]
     assert hass.states.get(upper_heater).state == "8.7"
 
     await hass.services.async_call(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: upper_heater,
+            TargetKey.ENTITY_ID: upper_heater,
             SelectServiceArgument.OPTION: "0.3",
         },
         blocking=True,

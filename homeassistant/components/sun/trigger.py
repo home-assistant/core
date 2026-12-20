@@ -7,7 +7,6 @@ import astral.sun
 import probatio
 
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_EVENT,
     CONF_FOR,
     CONF_OFFSET,
@@ -17,12 +16,13 @@ from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
+    TargetKey,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.automation import (
     DomainSpec,
-    move_top_level_schema_fields_to_options,
+    validate_top_level_schema_fields_in_options,
 )
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.selector import (
@@ -59,6 +59,7 @@ from .const import (
     ELEVATION_NAUTICAL,
     SunEntityStateAttribute,
 )
+from .entity import async_get_sun_entity_id
 
 # Names of solar events supported by the astral.sun module
 _SUN_EVENT_SOLAR_NOON: Final = "noon"
@@ -104,9 +105,8 @@ _TWILIGHT_ELEVATIONS = {
     _TWILIGHT_ASTRONOMICAL: ELEVATION_ASTRONOMICAL,
 }
 
-# The sun is a singleton, so the elevation triggers always target sun.sun
-# instead of asking the user to pick an entity.
-_SUN_ENTITY_ID = f"{DOMAIN}.{DOMAIN}"
+# The sun is a singleton, so the elevation triggers always target the sun
+# entity instead of asking the user to pick an entity.
 _ELEVATION_DOMAIN_SPECS = {
     DOMAIN: DomainSpec(value_source=SunEntityStateAttribute.ELEVATION)
 }
@@ -147,7 +147,11 @@ class SunElevationTrigger(EntityNumericalStateTriggerBase):
             hass,
             TriggerConfig(
                 key=config.key,
-                target={ATTR_ENTITY_ID: [_SUN_ENTITY_ID]},
+                target={
+                    TargetKey.ENTITY_ID: [entity_id]
+                    if (entity_id := async_get_sun_entity_id(hass))
+                    else []
+                },
                 options=config.options,
             ),
         )
@@ -592,10 +596,10 @@ class LegacySunTrigger(SunEventTrigger):
         cls, hass: HomeAssistant, complete_config: ConfigType
     ) -> ConfigType:
         """Validate complete config, migrating the legacy top-level fields."""
-        complete_config = move_top_level_schema_fields_to_options(
+        with validate_top_level_schema_fields_in_options(
             complete_config, _LEGACY_OPTIONS_SCHEMA_DICT
-        )
-        return await super().async_validate_complete_config(hass, complete_config)
+        ) as config:
+            return await super().async_validate_complete_config(hass, config)
 
     def __init__(self, hass: HomeAssistant, config: TriggerConfig) -> None:
         """Initialize the trigger."""

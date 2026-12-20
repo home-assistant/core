@@ -2,10 +2,10 @@
 
 from pytest_homeassistant.common import load_json_object_fixture
 
-from homeassistant.components.tesla_fleet.const import DOMAIN, TeslaFleetState
+from homeassistant.components.tesla_fleet.const import DOMAIN
 
-VEHICLE_ONLINE = {"response": {"state": TeslaFleetState.ONLINE}, "error": None}
-VEHICLE_ASLEEP = {"response": {"state": TeslaFleetState.ASLEEP}, "error": None}
+VEHICLE_ONLINE = {"response": {"state": "online"}, "error": None}
+VEHICLE_ASLEEP = {"response": {"state": "asleep"}, "error": None}
 
 PRODUCTS = load_json_object_fixture("products.json", DOMAIN)
 VEHICLE_DATA = load_json_object_fixture("vehicle_data.json", DOMAIN)
