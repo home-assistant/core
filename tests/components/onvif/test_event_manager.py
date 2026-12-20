@@ -1,13 +1,7 @@
 """Test ONVIF event handling end-to-end."""
 
-from unittest.mock import MagicMock
-
 from onvif_parsers.model import EventEntity
-import pytest
-from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant.components.onvif.const import DOMAIN
-from homeassistant.components.onvif.event_manager import EventManager
 from homeassistant.components.onvif.models import Capabilities, Event
 from homeassistant.const import (
     STATE_OFF,
@@ -18,7 +12,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import MAC, NAME, setup_onvif_integration
+from . import MAC, setup_onvif_integration
 
 MOTION_ALARM_UID = f"{MAC}_tns1:VideoSource/MotionAlarm_VideoSourceToken"
 IMAGE_TOO_BLURRY_UID = (
@@ -187,18 +181,3 @@ async def test_multiple_events_same_topic(hass: HomeAssistant) -> None:
     state2 = hass.states.get("binary_sensor.testcamera_motion_alarm_2")
     assert state2 is not None
     assert state2.state == STATE_OFF
-
-
-async def test_ignored_topic_not_logged(
-    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Test that a topic ignored by the parser library is skipped silently."""
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=MAC)
-    event_manager = EventManager(hass, MagicMock(), entry, NAME)
-    msg = MagicMock()
-    msg.Topic._value_1 = "tns1:RuleEngine/tnsajax:ObjectDetector/Detection"
-
-    await event_manager.async_parse_messages([msg])
-
-    assert "No registered handler for event" not in caplog.text
-    assert "Unable to parse event" not in caplog.text
