@@ -49,6 +49,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "drying": {
+        "name": "Drying"
+      },
       "sync_chambers": {
         "name": "Sync baskets"
       },
@@ -219,6 +222,9 @@
       },
       "current_voltage": {
         "name": "Current voltage"
+      },
+      "drying_end_time": {
+        "name": "Drying end time"
       },
       "energy_month": {
         "name": "Energy use monthly"
