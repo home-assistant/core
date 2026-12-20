@@ -412,7 +412,12 @@ class SensorGroup(GroupEntity, SensorEntity):
                     # Convert the state to the native unit of
                     # measurement when we have valid units
                     # and a correct device class
-                    if valid_units and uom in valid_units and self._can_convert is True:
+                    if (
+                        valid_units
+                        and uom in valid_units
+                        and self._can_convert is True
+                        and self.native_unit_of_measurement is not None
+                    ):
                         numeric_state = UNIT_CONVERTERS[self.device_class].convert(
                             numeric_state, uom, self.native_unit_of_measurement
                         )
