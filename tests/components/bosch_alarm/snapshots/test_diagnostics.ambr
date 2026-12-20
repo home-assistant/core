@@ -2,7 +2,6 @@
 # name: test_diagnostics[amax_3000-None]
   dict({
     'data': dict({
-      'application_version': None,
       'areas': list([
         dict({
           'alarms': list([
@@ -36,7 +35,7 @@
       'model': 'AMAX 3000',
       'network_modules': list([
         dict({
-          'application_version': 'v3.15.232',
+          'firmware_version': 'v3.15.232',
           'hardware_version': 'v2.0.0',
           'index': 1,
         }),
@@ -107,7 +106,6 @@
 # name: test_diagnostics[b5512-None]
   dict({
     'data': dict({
-      'application_version': 'v3.14.12',
       'areas': list([
         dict({
           'alarms': list([
@@ -135,7 +133,7 @@
         }),
       ]),
       'family': 'B_SERIES',
-      'firmware_version': '1.0.0',
+      'firmware_version': 'v3.14.12',
       'history_events': list([
       ]),
       'model': 'B5512 (US1B)',
@@ -206,7 +204,6 @@
 # name: test_diagnostics[solution_3000-None]
   dict({
     'data': dict({
-      'application_version': None,
       'areas': list([
         dict({
           'alarms': list([
@@ -240,7 +237,7 @@
       'model': 'Solution 3000',
       'network_modules': list([
         dict({
-          'application_version': 'v3.13.218',
+          'firmware_version': 'v3.13.218',
           'hardware_version': 'v2.0.0',
           'index': 1,
         }),

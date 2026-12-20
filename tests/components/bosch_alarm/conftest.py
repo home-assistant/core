@@ -91,11 +91,11 @@ def serial_number(model: str) -> str | None:
 
 
 @pytest.fixture
-def application_version(model: str) -> str | None:
-    """Return the application version reported by the panel."""
+def firmware_version(model: str) -> str:
+    """Return the firmware version reported by the panel."""
     if model == "b5512":
         return "v3.14.12"
-    return None
+    return "1.0.0"
 
 
 @pytest.fixture
@@ -112,7 +112,7 @@ def network_modules(model: str) -> list[NetworkModule]:
 def mock_fetch_catalog() -> Generator[AsyncMock]:
     """Mock fetching the firmware catalog."""
     with patch(
-        "homeassistant.components.bosch_alarm.coordinator.fetch_catalog",
+        "homeassistant.components.bosch_alarm.coordinator.FirmwareCatalog.fetch",
         return_value=FirmwareCatalog(
             load_json_object_fixture("firmware_catalog.json", DOMAIN)
         ),
@@ -211,7 +211,7 @@ def mock_panel(
     panel_model: str,
     serial_number: str | None,
     supported_features: PanelFeature,
-    application_version: str | None,
+    firmware_version: str,
     network_modules: list[NetworkModule],
 ) -> Generator[AsyncMock]:
     """Define a fixture to set up Bosch Alarm."""
@@ -231,8 +231,7 @@ def mock_panel(
         client.faults = []
         client.events = []
         client.panel_faults_ids = []
-        client.firmware_version = "1.0.0"
-        client.application_version = application_version
+        client.firmware_version = firmware_version
         client.network_modules = network_modules
         client.protocol_version = "1.0.0"
         client.serial_number = serial_number

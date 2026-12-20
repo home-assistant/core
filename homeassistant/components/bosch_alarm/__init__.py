@@ -82,7 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BoschAlarmConfigEntry) -
         name=f"Bosch {panel.model.name}",
         manufacturer="Bosch Security Systems",
         model=panel.model.name,
-        sw_version=panel.application_version or panel.firmware_version,
+        sw_version=panel.firmware_version,
     )
 
     if FIRMWARE_COORDINATOR_KEY not in hass.data:

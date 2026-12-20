@@ -3,11 +3,7 @@
 from typing import override
 
 from bosch_alarm_mode2 import Panel
-from bosch_alarm_mode2.firmware import (
-    FirmwareRelease,
-    network_module_in_catalog,
-    panel_in_catalog,
-)
+from bosch_alarm_mode2.firmware import FirmwareCatalog, FirmwareRelease
 from bosch_alarm_mode2.panel import NetworkModule
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
@@ -35,14 +31,14 @@ async def async_setup_entry(
     coordinator = hass.data[FIRMWARE_COORDINATOR_KEY]
 
     entities: list[UpdateEntity] = []
-    if panel_in_catalog(panel.model):
+    if FirmwareCatalog.supports_panel(panel.model):
         entities.append(PanelFirmwareUpdate(panel, unique_id, coordinator))
     entities.extend(
         NetworkModuleFirmwareUpdate(
             hass, panel, unique_id, config_entry.entry_id, coordinator, module
         )
         for module in panel.network_modules
-        if network_module_in_catalog(module)
+        if FirmwareCatalog.supports_network_module(module)
     )
     async_add_entities(entities)
 
@@ -115,7 +111,7 @@ class PanelFirmwareUpdate(BoschAlarmFirmwareUpdate):
     @override
     def installed_version(self) -> str | None:
         """Return the firmware version on the panel."""
-        return self.panel.application_version or self.panel.firmware_version
+        return self.panel.firmware_version
 
 
 class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
@@ -162,7 +158,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
         # The panel replaces its module list when it reloads after a reconnect.
         return next(
             (
-                module.application_version
+                module.firmware_version
                 for module in self.panel.network_modules
                 if module.index == self._module.index
             ),

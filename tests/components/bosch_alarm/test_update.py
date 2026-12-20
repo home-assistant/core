@@ -83,7 +83,7 @@ async def test_installed_version_after_reconnect(
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
 
-    mock_panel.application_version = "v2.1.3"
+    mock_panel.firmware_version = "v2.1.3"
     mock_panel.network_modules = [
         NetworkModule(1, 0x3BC45B194AFB, "v2.0.0", "v3.16.202")
     ]
@@ -115,7 +115,7 @@ async def test_b428_m_firmware(
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(MODULE_ENTITY_ID)
-    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.00.000"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.0.0"
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])

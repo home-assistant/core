@@ -4,11 +4,7 @@ from datetime import timedelta
 import logging
 from typing import override
 
-from bosch_alarm_mode2.firmware import (
-    FirmwareCatalog,
-    FirmwareCatalogError,
-    fetch_catalog,
-)
+from bosch_alarm_mode2.firmware import FirmwareCatalog, FirmwareCatalogError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -41,7 +37,7 @@ class BoschAlarmFirmwareCoordinator(DataUpdateCoordinator[FirmwareCatalog]):
     async def _async_update_data(self) -> FirmwareCatalog:
         """Fetch the firmware catalog."""
         try:
-            return await fetch_catalog(async_get_clientsession(self.hass))
+            return await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
         except FirmwareCatalogError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
