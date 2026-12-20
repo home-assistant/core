@@ -140,6 +140,31 @@ async def test_camera_device_info_preserves_serial_when_omitted(
     assert device_entry.serial_number == TEST_DEVICE_SERIAL_NUMBER
 
 
+async def test_camera_device_info_preserves_firmware_when_omitted(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a missing cached firmware version preserves the existing version."""
+    mock_hikcamera.return_value.firmware_version = ""
+    mock_config_entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, TEST_DEVICE_ID)},
+        sw_version=TEST_DEVICE_FIRMWARE_VERSION,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+    assert device_entry.sw_version == TEST_DEVICE_FIRMWARE_VERSION
+
+
 async def test_camera_device_info_without_optional_metadata(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

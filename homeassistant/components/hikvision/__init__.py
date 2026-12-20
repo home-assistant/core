@@ -1,12 +1,12 @@
 """The Hikvision integration."""
 
-from dataclasses import dataclass, field
 import logging
+from dataclasses import dataclass, field
 from xml.etree.ElementTree import ParseError
 
+import requests
 from pyhik.constants import SENSOR_MAP
 from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
-import requests
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -176,7 +176,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         manufacturer="Hikvision",
         model=camera.device_model or device_type,
         serial_number=camera.serial_number or Undefined,
-        sw_version=camera.firmware_version or None,
+        sw_version=camera.firmware_version or Undefined,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
