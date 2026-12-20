@@ -494,6 +494,52 @@ async def test_sensor_incorrect_state_with_not_ignore_non_numeric(
     assert state.state == "20.0"
 
 
+async def test_sensor_member_unavailable_no_unit_warning_for_valid_members(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test an unavailable member does not flag the valid members' unit."""
+    config = {
+        SENSOR_DOMAIN: {
+            "platform": DOMAIN,
+            "name": "test_mean",
+            "type": "mean",
+            "ignore_non_numeric": False,
+            "entities": ["sensor.test_1", "sensor.test_2"],
+            "unique_id": "very_unique_id",
+        }
+    }
+    attributes = {
+        "device_class": SensorDeviceClass.TEMPERATURE,
+        "state_class": SensorStateClass.MEASUREMENT,
+        "unit_of_measurement": UnitOfTemperature.CELSIUS,
+    }
+    hass.states.async_set("sensor.test_1", "18", attributes)
+    hass.states.async_set("sensor.test_2", "21", attributes)
+
+    assert await async_setup_component(hass, "sensor", config)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_mean")
+    assert state.state == "19.5"
+    assert state.attributes["unit_of_measurement"] == UnitOfTemperature.CELSIUS
+
+    hass.states.async_set("sensor.test_1", STATE_UNAVAILABLE, attributes)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_mean")
+    assert state.state == STATE_UNKNOWN
+    assert "entity sensor.test_1 with value unavailable excluded" in caplog.text
+    assert "Only entities with correct unit of measurement" not in caplog.text
+
+    hass.states.async_set("sensor.test_1", "18", attributes)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("sensor.test_mean")
+    assert state.state == "19.5"
+    assert state.attributes["unit_of_measurement"] == UnitOfTemperature.CELSIUS
+
+
 @pytest.mark.parametrize(
     ("states_list", "expected_group_state"),
     [
