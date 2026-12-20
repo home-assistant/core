@@ -99,7 +99,7 @@ class NINADataUpdateCoordinator(
                     ) from region_update.error
                 for warning_id, error in region_update.warning_errors.items():
                     LOGGER.warning(
-                        "Could not fetch warning %s for region %s: %s",
+                        "Could not fetch full warning %s for region %s: %s",
                         warning_id,
                         region_id,
                         error,
