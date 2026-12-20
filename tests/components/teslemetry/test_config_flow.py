@@ -3013,10 +3013,10 @@ async def test_subentry_credentials_password_by_gateway(
 
 
 @pytest.mark.usefixtures("mock_rsa_key")
-async def test_wall_connector_only_site_not_offered_for_local_control(
+async def _setup_account_with_wall_connector_site(
     hass: HomeAssistant,
-) -> None:
-    """A wall-connector-only site can't do local control; only a Powerwall can."""
+) -> MockConfigEntry:
+    """Set up an account with the Powerwall site and a wall-connector-only site."""
     products = deepcopy(PRODUCTS)
     products["response"].append(
         {
@@ -3045,6 +3045,14 @@ async def test_wall_connector_only_site_not_offered_for_local_control(
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+    return entry
+
+
+async def test_wall_connector_only_site_not_offered_for_local_control(
+    hass: HomeAssistant,
+) -> None:
+    """A wall-connector-only site can't do local control; only a Powerwall can."""
+    entry = await _setup_account_with_wall_connector_site(hass)
 
     assert not entry.get_subentries_of_type(SUBENTRY_TYPE_ENERGY_SITE)
 
@@ -4034,6 +4042,19 @@ async def test_dhcp_discovery_gateway_not_on_account(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_matching_site"
     # Only the battery site can be controlled locally, so only it is looked up.
+    mock_gateway_discovery.assert_awaited_once()
+
+
+async def test_dhcp_discovery_skips_site_without_local_control(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """A wall-connector-only site has no gateway, so its address is never looked up."""
+    await _setup_account_with_wall_connector_site(hass)
+
+    result = await _start_dhcp_flow(hass)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_matching_site"
     mock_gateway_discovery.assert_awaited_once()
 
 
