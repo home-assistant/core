@@ -41,6 +41,7 @@ from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
+    _SERVICE_POINT_ENERGY_TYPES,
     BAN,
     BAN_2,
     BAN_2_OFFTAKE_INJECTION_EAN,
@@ -778,6 +779,80 @@ async def test_ean_child_devices_match_service_points(
     assert mapped_sensors > 0
 
 
+async def test_ean_child_device_names_include_energy_type(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test EAN child devices are named with their energy type and short EAN."""
+    await setup_entry(hass, mock_config_entry)
+
+    gas_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert gas_device is not None
+    assert gas_device.name == "Gas (EAN …0001)"
+    electricity_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
+    )
+    assert electricity_device is not None
+    assert electricity_device.name == "Electricity (EAN …0002)"
+
+
+async def test_ean_child_device_name_without_division(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test a service point without a division gets a plain short EAN name."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = lambda ban: (
+        MeteringServicePointsResponse(
+            items=tuple(
+                MeteringServicePoint(ean=bare_ean(ean), ean_with_suffix=ean)
+                for ean in eans_for_ban(ban)
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "EAN …0001"
+
+
+async def test_ean_child_devices_renamed_once_divisions_are_known(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test fallback device names are replaced once the service points fetch succeeds."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+
+    device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "EAN …0001"
+
+    client.async_get_service_points.side_effect = build_service_points
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == "Gas (EAN …0001)"
+
+
 async def test_service_point_without_suffix_gets_default_suffix(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -790,7 +865,11 @@ async def test_service_point_without_suffix_gets_default_suffix(
     client.async_get_service_points.side_effect = lambda ban: (
         MeteringServicePointsResponse(
             items=tuple(
-                MeteringServicePoint(ean=bare_ean(ean)) for ean in eans_for_ban(ban)
+                MeteringServicePoint(
+                    ean=bare_ean(ean),
+                    division=_SERVICE_POINT_ENERGY_TYPES[bare_ean(ean)],
+                )
+                for ean in eans_for_ban(ban)
             )
         )
     )
@@ -817,8 +896,16 @@ async def test_service_point_suffix_collision_logs_warning(
     client.async_get_service_points.side_effect = lambda ban: (
         MeteringServicePointsResponse(
             items=(
-                MeteringServicePoint(ean=bare, ean_with_suffix=f"{bare}_ID1"),
-                MeteringServicePoint(ean=bare, ean_with_suffix=f"{bare}_ID2"),
+                MeteringServicePoint(
+                    ean=bare,
+                    ean_with_suffix=f"{bare}_ID1",
+                    division=_SERVICE_POINT_ENERGY_TYPES[bare],
+                ),
+                MeteringServicePoint(
+                    ean=bare,
+                    ean_with_suffix=f"{bare}_ID2",
+                    division=_SERVICE_POINT_ENERGY_TYPES[bare],
+                ),
             )
         )
     )

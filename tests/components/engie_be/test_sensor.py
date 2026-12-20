@@ -604,7 +604,11 @@ async def test_same_type_eans_get_separate_slot_sensors(
     """Test two EANs of the same energy type each get their own device and sensors."""
     client = mock_engie_client.return_value
     client.async_get_service_points.side_effect = lambda ban: build_service_points(
-        ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN
+        ban,
+        OFFTAKE_ONLY_EAN,
+        OFFTAKE_INJECTION_EAN,
+        SECOND_ELECTRICITY_EAN,
+        divisions={bare_ean(SECOND_ELECTRICITY_EAN): "ELECTRICITY"},
     )
     client.async_get_tou_schedules.return_value = build_offtake_tou_schedules(
         OFFTAKE_INJECTION_EAN, SECOND_ELECTRICITY_EAN
@@ -626,7 +630,9 @@ async def test_same_type_eans_get_separate_slot_sensors(
         assert entity_entry.device_id == ean_device.id
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.name == f"EAN {ean} Supplier offtake slot"
+        assert state.name == (
+            f"Electricity (EAN …{bare_ean(ean)[-4:]}) Supplier offtake slot"
+        )
 
 
 async def test_period_gap_heals(

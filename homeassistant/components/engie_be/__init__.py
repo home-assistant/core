@@ -42,6 +42,16 @@ from .coordinator import (
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
+_DIVISION_DISPLAY_NAMES = {"ELECTRICITY": "Electricity", "GAS": "Gas"}
+
+
+def _ean_device_name(canonical: str, division: str | None) -> str:
+    """Return the display name of an EAN child device."""
+    short_ean = bare_ean(canonical)[-4:]
+    if (display_name := _DIVISION_DISPLAY_NAMES.get(division or "")) is not None:
+        return f"{display_name} (EAN …{short_ean})"
+    return f"EAN …{short_ean}"
+
 
 @dataclass
 class EngieBeHouseholdCoordinators:
@@ -52,6 +62,7 @@ class EngieBeHouseholdCoordinators:
     is_dynamic: bool | None
     ban_device_id: str
     canonical_eans: dict[str, str] = field(default_factory=dict)
+    ean_divisions: dict[str, str] = field(default_factory=dict)
     service_point_eans: set[str] | None = None
     tou: EngieBeTouCoordinator | None = None
 
@@ -93,7 +104,9 @@ class EngieBeHouseholdCoordinators:
         canonical = self.canonical_ean(ean)
         return dr.ChildDeviceInfo(
             identifiers={(DOMAIN, canonical)},
-            name=f"EAN {canonical}",
+            name=_ean_device_name(
+                canonical, self.ean_divisions.get(bare_ean(canonical))
+            ),
             parent_device_id=self.ban_device_id,
         )
 
@@ -366,6 +379,14 @@ async def _async_create_households(
     return households
 
 
+class _CurrentServicePoints(NamedTuple):
+    """The service points currently on a business agreement."""
+
+    eans: set[str]
+    canonical_eans: dict[str, str]
+    divisions: dict[str, str]
+
+
 class _EanReconcileResult(NamedTuple):
     """Result of reconciling EAN child devices with service points."""
 
@@ -375,16 +396,18 @@ class _EanReconcileResult(NamedTuple):
 
 async def _async_fetch_current_eans(
     client: EngieBeClient, ban: str
-) -> tuple[set[str], dict[str, str]]:
-    """Fetch the EANs of the service points currently on a business agreement.
+) -> _CurrentServicePoints:
+    """Fetch the service points currently on a business agreement.
 
-    Returns the set of canonical EANs and a mapping from bare EAN to canonical
-    EAN for device identifier consistency across endpoints. A service point
-    without a suffixed EAN gets the default delivery-point suffix, matching
-    the form the other endpoints return.
+    Returns the set of canonical EANs, a mapping from bare EAN to canonical
+    EAN for device identifier consistency across endpoints, and the division
+    per bare EAN for device naming. A service point without a suffixed EAN
+    gets the default delivery-point suffix, matching the form the other
+    endpoints return.
     """
     service_points = await client.async_get_service_points(ban)
     canonical_eans: dict[str, str] = {}
+    divisions: dict[str, str] = {}
     for sp in service_points.items:
         canonical = sp.ean_with_suffix or sp.ean
         if "_" not in canonical:
@@ -400,7 +423,11 @@ async def _async_fetch_current_eans(
                 mask_identifier(canonical),
             )
         canonical_eans[bare] = canonical
-    return set(canonical_eans.values()), canonical_eans
+        if sp.division is not None:
+            divisions[bare] = sp.division
+    return _CurrentServicePoints(
+        set(canonical_eans.values()), canonical_eans, divisions
+    )
 
 
 async def _async_reconcile_ean_devices(
@@ -418,12 +445,12 @@ async def _async_reconcile_ean_devices(
     )
     if fetched is None:
         return _EanReconcileResult(set(), set())
-    current_eans, canonical_eans = fetched
-    household.canonical_eans = canonical_eans
-    household.service_point_eans = {bare_ean(ean) for ean in current_eans}
+    household.canonical_eans = fetched.canonical_eans
+    household.service_point_eans = {bare_ean(ean) for ean in fetched.eans}
+    household.ean_divisions = fetched.divisions
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
-    for ean in current_eans:
+    for ean in fetched.eans:
         existing = device_registry.async_get_child_device_by_identifier(
             (DOMAIN, ean), entry.entry_id
         )
@@ -436,7 +463,7 @@ async def _async_reconcile_ean_devices(
             config_entry_id=entry.entry_id,
             device_info=household.ean_device_info(ean),
         )
-    current_identifiers = {(DOMAIN, ean) for ean in current_eans}
+    current_identifiers = {(DOMAIN, ean) for ean in fetched.eans}
     removed_eans: set[str] = set()
     for child_entry in dr.async_child_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -728,7 +755,7 @@ async def _async_remove_ean_device(
     current_eans: set[str] = set()
     for ban in bans:
         try:
-            fetched_eans, _ = await _async_fetch_current_eans(runtime_data.client, ban)
+            fetched = await _async_fetch_current_eans(runtime_data.client, ban)
         except EngieBeAuthenticationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -738,7 +765,7 @@ async def _async_remove_ean_device(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
         else:
-            current_eans.update(fetched_eans)
+            current_eans.update(fetched.eans)
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
         if not eans.isdisjoint(current_eans):

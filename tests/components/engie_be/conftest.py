@@ -1,7 +1,7 @@
 """Common fixtures for the ENGIE Belgium tests."""
 
 import asyncio
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -219,15 +219,25 @@ def build_service_point(
     )
 
 
-def build_service_points(ban: str = BAN, *eans: str) -> MeteringServicePointsResponse:
-    """Build a service points response with the given EANs."""
+def build_service_points(
+    ban: str = BAN,
+    *eans: str,
+    divisions: Mapping[str, str | None] | None = None,
+) -> MeteringServicePointsResponse:
+    """Build a service points response with the given EANs.
+
+    Divisions default to _SERVICE_POINT_ENERGY_TYPES. Pass divisions to
+    override the division of a bare EAN, or None to leave it unknown.
+    """
     if not eans:
         eans = eans_for_ban(ban)
+    known_divisions = {**_SERVICE_POINT_ENERGY_TYPES, **(divisions or {})}
     return MeteringServicePointsResponse(
         items=tuple(
             MeteringServicePoint(
                 ean=bare_ean(ean),
                 ean_with_suffix=ean,
+                division=known_divisions.get(bare_ean(ean)),
             )
             for ean in eans
         )
