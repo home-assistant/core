@@ -13,15 +13,14 @@ from pytest_homeassistant.common import async_fire_time_changed, mock_component
 from pytest_homeassistant.components.common import assert_trigger_options_supported
 
 from homeassistant.components import automation, sun
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.components.sun.trigger import _next_polar_transition
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.sun import (
@@ -105,8 +104,8 @@ async def test_sunset_trigger(
 
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 1
@@ -118,8 +117,8 @@ async def test_sunset_trigger(
     with freeze_time(now):
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 2
@@ -1115,6 +1114,32 @@ async def test_golden_blue_hour_period_validation(
                 )
             ],
             id="options",
+        ),
+        pytest.param(
+            {"platform": "sun"},
+            [([0, "event"], "required key not provided at '[0].event'")],
+            id="top_level_missing_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "offset": "bad"},
+            [
+                (
+                    [0, "offset"],
+                    "offset bad should be format 'HH:MM', 'HH:MM:SS' or 'HH:MM:SS.F' at '[0].offset'",
+                ),
+                ([0, "event"], "required key not provided at '[0].event'"),
+            ],
+            id="top_level_missing_field_and_invalid_field",
+        ),
+        pytest.param(
+            {"platform": "sun", "options": {}},
+            [
+                (
+                    [0, "options", "event"],
+                    "required key not provided at '[0].options.event'",
+                )
+            ],
+            id="options_missing_field",
         ),
     ],
 )

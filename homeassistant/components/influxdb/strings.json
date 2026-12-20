@@ -41,7 +41,7 @@
           "organization": "The name of the organization.",
           "ssl_ca_cert": "Path to the SSL certificate"
         },
-        "title": "InfluxDB configuration"
+        "title": "[%key:component::influxdb::config::step::configure_v1::title%]"
       },
       "reconfigure_v1": {
         "data": {
@@ -74,7 +74,7 @@
           "ssl_ca_cert": "[%key:component::influxdb::config::step::configure_v2::data_description::ssl_ca_cert%]"
         },
         "description": "Update the connection settings for your InfluxDB v2.x / v3 server.",
-        "title": "[%key:component::influxdb::config::step::configure_v2::title%]"
+        "title": "[%key:component::influxdb::config::step::configure_v1::title%]"
       },
       "user": {
         "menu_options": {

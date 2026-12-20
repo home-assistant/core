@@ -14,6 +14,8 @@ from pytest_homeassistant.common import (
     load_json_array_fixture,
     load_json_object_fixture,
 )
+from zwave_js_server.const import CommandClass
+from zwave_js_server.const.command_class.sound_switch import TONE_ID_PROPERTY
 from zwave_js_server.event import Event
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node
@@ -208,6 +210,14 @@ def climate_heatit_z_trm2fx_state_fixture() -> dict[str, Any]:
 def climate_heatit_z_trm3_no_value_state_fixture() -> dict[str, Any]:
     """Load the climate HEATIT Z-TRM3 thermostat node w/no value state fixture data."""
     return load_json_object_fixture("climate_heatit_z_trm3_no_value_state.json", DOMAIN)
+
+
+@pytest.fixture(name="climate_thermostat_namron_16a_touch_state")
+def climate_thermostat_namron_16a_touch_state_fixture() -> dict[str, Any]:
+    """Load the climate Namron 16A Touch thermostat node state fixture data."""
+    return load_json_object_fixture(
+        "climate_thermostat_namron_16a_touch_state.json", DOMAIN
+    )
 
 
 @pytest.fixture(name="ring_keypad_state")
@@ -975,6 +985,16 @@ def climate_heatit_z_trm2fx_fixture(client, climate_heatit_z_trm2fx_state) -> No
     return node
 
 
+@pytest.fixture(name="climate_thermostat_namron_16a_touch")
+def climate_thermostat_namron_16a_touch_fixture(
+    client: MagicMock, climate_thermostat_namron_16a_touch_state: dict[str, Any]
+) -> Node:
+    """Mock a climate Namron 16A Touch node."""
+    node = Node(client, climate_thermostat_namron_16a_touch_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="nortek_thermostat")
 def nortek_thermostat_fixture(client, nortek_thermostat_state) -> Node:
     """Mock a nortek thermostat node."""
@@ -1381,6 +1401,17 @@ def aeotec_zw164_siren_fixture(client, aeotec_zw164_siren_state) -> Node:
     return node
 
 
+@pytest.fixture(name="aeotec_zw164_siren_no_tone_id_endpoint_2")
+def aeotec_zw164_siren_no_tone_id_endpoint_2_fixture(
+    client: MagicMock, aeotec_zw164_siren_state: dict[str, Any]
+) -> Node:
+    """Mock an Aeotec ZW164 siren without the tone ID value on endpoint 2."""
+    node = Node(client, aeotec_zw164_siren_state)
+    del node.values[f"{node.node_id}-{CommandClass.SOUND_SWITCH}-2-{TONE_ID_PROPERTY}"]
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="lock_popp_electric_strike_lock_control")
 def lock_popp_electric_strike_lock_control_fixture(
     client, lock_popp_electric_strike_lock_control_state
@@ -1559,6 +1590,117 @@ def aeotec_smart_switch_7_fixture(
     return node
 
 
+@pytest.fixture(name="aeotec_smart_switch_7_notification_sensors")
+def aeotec_smart_switch_7_notification_sensors_fixture(
+    client: MagicMock, aeotec_smart_switch_7_state: NodeDataType
+) -> Node:
+    """Load Aeotec Smart Switch 7 node with added Notification CC values.
+
+    The added values only get a sensor: a value with one state is an enum
+    sensor, an unknown notification type and an unknown notification variable
+    without states are plain sensors and a value with only the idle state also
+    gets the idle button.
+    """
+    node_state = copy.deepcopy(aeotec_smart_switch_7_state)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "Mains status",
+                "propertyName": "Power Management",
+                "propertyKeyName": "Mains status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Mains status",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"2": "AC mains disconnected"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 2,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "UNKNOWN_0x99",
+                "propertyName": "UNKNOWN_0x99",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Unknown notification (0x99)",
+                    "ccSpecific": {"notificationType": 153},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 5,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Power Management",
+                "propertyKey": "unknown",
+                "propertyName": "Power Management",
+                "propertyKeyName": "unknown",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Power Management: Unknown value",
+                    "ccSpecific": {"notificationType": 8},
+                    "min": 0,
+                    "max": 255,
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 99,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 113,
+                "commandClassName": "Notification",
+                "property": "Weather Alarm",
+                "propertyKey": "Moisture alarm status",
+                "propertyName": "Weather Alarm",
+                "propertyKeyName": "Moisture alarm status",
+                "ccVersion": 4,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "Moisture alarm status",
+                    "ccSpecific": {"notificationType": 16},
+                    "min": 0,
+                    "max": 255,
+                    "states": {"0": "idle"},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 0,
+            },
+        ]
+    )
+    node = Node(client, node_state)
+    node.values[f"{node.node_id}-113-0-alarmType"].update({"value": 22})
+    node.values[f"{node.node_id}-113-0-alarmLevel"].update({"value": 1})
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
 @pytest.fixture(name="zcombo_smoke_co_alarm")
 def zcombo_smoke_co_alarm_fixture(
     client: MagicMock, zcombo_smoke_co_alarm_state: NodeDataType
@@ -1619,3 +1761,129 @@ def fibaro_fgms001_unknown_firmware_fixture(
     node = Node(client, state)
     client.driver.controller.nodes[node.node_id] = node
     return node
+
+
+@pytest.fixture(name="zooz_zse44_sensor_alarm")
+def zooz_zse44_sensor_alarm_fixture(client: MagicMock) -> Node:
+    """Load Zooz ZSE44 node with added Sensor Alarm values.
+
+    The state, severity and duration values are the ones zwave-js defines for
+    the Alarm Sensor CC. The string value and the number with another property
+    don't exist in zwave-js and must not get an entity.
+    """
+    node_state = load_json_object_fixture("zooz_zse44_state.json", DOMAIN)
+    node_state["values"].extend(
+        [
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "state",
+                "propertyKey": 0,
+                "propertyName": "state",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "boolean",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose state",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": True,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "severity",
+                "propertyKey": 0,
+                "propertyName": "severity",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "min": 1,
+                    "max": 100,
+                    "unit": "%",
+                    "label": "General Purpose severity",
+                    "ccSpecific": {"sensorType": 0},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 50,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "duration",
+                "propertyKey": 0,
+                "propertyName": "duration",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "unit": "s",
+                    "label": "General Purpose duration",
+                    "description": "For how long the alarm should be active",
+                    "ccSpecific": {"sensorType": 0},
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 30,
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "text",
+                "propertyKey": 0,
+                "propertyName": "text",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "string",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose text",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": "alarm",
+            },
+            {
+                "endpoint": 0,
+                "commandClass": 156,
+                "commandClassName": "Alarm Sensor",
+                "property": "level",
+                "propertyKey": 0,
+                "propertyName": "level",
+                "propertyKeyName": "General Purpose",
+                "ccVersion": 1,
+                "metadata": {
+                    "type": "number",
+                    "readable": True,
+                    "writeable": False,
+                    "label": "General Purpose level",
+                    "stateful": True,
+                    "secret": False,
+                },
+                "value": 3,
+            },
+        ]
+    )
+    node = Node(client, node_state)
+    client.driver.controller.nodes[node.node_id] = node
+    return node
+
+
+@pytest.fixture(name="lock_node")
+def lock_node_fixture(request: pytest.FixtureRequest) -> Node:
+    """Load the node fixture named by the test parameter."""
+    return request.getfixturevalue(request.param)

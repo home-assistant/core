@@ -5,7 +5,7 @@ from collections.abc import Generator
 from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aiobambulab import BambuLabConnectionError
+from aiobambulab import BambuLabConnectionError, PrinterFeature
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
@@ -17,7 +17,7 @@ from homeassistant.components.camera import (
     async_get_stream_source,
 )
 from homeassistant.components.stream import CONF_USE_WALLCLOCK_AS_TIMESTAMPS
-from homeassistant.const import ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -41,7 +41,7 @@ def mock_access_token() -> Generator[None]:
 @pytest.fixture
 def mock_image_camera(mock_bambu_lab_client: MagicMock) -> MagicMock:
     """Return the client of a printer that sends images of its camera."""
-    mock_bambu_lab_client.supports_camera_images = True
+    mock_bambu_lab_client.features = PrinterFeature.CAMERA_IMAGES
     mock_bambu_lab_client.camera_image.return_value = b"image"
     return mock_bambu_lab_client
 
@@ -101,7 +101,9 @@ async def test_image(
     image = await async_get_image(hass, CAMERA)
 
     assert image.content == b"image"
-    assert not hass.states.get(CAMERA).attributes[ATTR_SUPPORTED_FEATURES]
+    assert not hass.states.get(CAMERA).attributes[
+        EntityStateAttribute.SUPPORTED_FEATURES
+    ]
 
 
 async def test_image_error(
@@ -124,7 +126,7 @@ async def test_stream(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -
 
     assert await async_get_stream_source(hass, CAMERA) == STREAM_URL
     assert (
-        hass.states.get(CAMERA).attributes[ATTR_SUPPORTED_FEATURES]
+        hass.states.get(CAMERA).attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         == CameraEntityFeature.STREAM
     )
 
