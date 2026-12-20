@@ -418,7 +418,6 @@ async def _async_create_households(
 class _CurrentServicePoints(NamedTuple):
     """The service points currently on a business agreement."""
 
-    eans: set[str]
     canonical_eans: dict[str, set[str]]
     divisions: dict[str, str]
 
@@ -435,12 +434,12 @@ async def _async_fetch_current_eans(
 ) -> _CurrentServicePoints:
     """Fetch the service points currently on a business agreement.
 
-    Returns the set of canonical EANs, a mapping from bare EAN to its
-    canonical forms for device identifier consistency across endpoints, and
-    the division per bare EAN for device naming. A service point without a
-    suffixed EAN gets the default delivery-point suffix, matching the form
-    the other endpoints return. Multiple service points can share a bare EAN
-    with different suffixes and all their forms are kept.
+    Returns a mapping from bare EAN to its canonical forms for device
+    identifier consistency across endpoints, and the division per bare EAN
+    for device naming. A service point without a suffixed EAN gets the
+    default delivery-point suffix, matching the form the other endpoints
+    return. Multiple service points can share a bare EAN with different
+    suffixes and all their forms are kept.
     """
     service_points = await client.async_get_service_points(ban)
     canonical_eans: dict[str, set[str]] = {}
@@ -461,11 +460,7 @@ async def _async_fetch_current_eans(
         forms.add(canonical)
         if sp.division is not None:
             divisions[bare] = sp.division
-    return _CurrentServicePoints(
-        {form for forms in canonical_eans.values() for form in forms},
-        canonical_eans,
-        divisions,
-    )
+    return _CurrentServicePoints(canonical_eans, divisions)
 
 
 async def _async_reconcile_ean_devices(
@@ -485,8 +480,9 @@ async def _async_reconcile_ean_devices(
         return _EanReconcileResult(set(), set())
     household.update_service_points(fetched)
     device_registry = dr.async_get(hass)
+    all_eans = {form for forms in fetched.canonical_eans.values() for form in forms}
     created_eans: set[str] = set()
-    for ean in fetched.eans:
+    for ean in all_eans:
         existing = device_registry.async_get_child_device_by_identifier(
             (DOMAIN, ean), entry.entry_id
         )
@@ -499,7 +495,7 @@ async def _async_reconcile_ean_devices(
             config_entry_id=entry.entry_id,
             device_info=household.ean_device_info(ean),
         )
-    current_identifiers = {(DOMAIN, ean) for ean in fetched.eans}
+    current_identifiers = {(DOMAIN, ean) for ean in all_eans}
     removed_eans: set[str] = set()
     for child_entry in dr.async_child_entries_for_config_entry(
         device_registry, entry.entry_id
@@ -805,9 +801,10 @@ async def _async_remove_ean_device(
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
         current_bare_eans = {
-            bare_ean(ean)
+            bare_ean(form)
             for fetched in fetched_per_ban.values()
-            for ean in fetched.eans
+            for forms in fetched.canonical_eans.values()
+            for form in forms
         }
         if not {bare_ean(ean) for ean in eans}.isdisjoint(current_bare_eans):
             raise HomeAssistantError(

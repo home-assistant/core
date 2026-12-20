@@ -1,19 +1,12 @@
 """Sensor platform for the ENGIE Belgium integration."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import (
-    EpexGranularity,
-    EpexSlot,
-    Peak,
-    TouGridMeterSchedule,
-    TouSlotCode,
-    bare_ean,
-)
+from aioengiebelgium import EpexGranularity, EpexSlot, Peak, TouSlotCode, bare_ean
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -36,7 +29,6 @@ from .coordinator import (
     EngieBePricesCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
-    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -92,15 +84,16 @@ class _SensorTracker:
     add_price_sensors: Callable[[str | None], None] = field(init=False)
     add_tou_sensors: Callable[[str | None], None] = field(init=False)
 
+    @staticmethod
+    def _clear_where[_T](known: set[_T], predicate: Callable[[_T], bool]) -> None:
+        """Remove all entries from a set matching a predicate."""
+        known.difference_update({key for key in known if predicate(key)})
+
     @callback
     def clear_ean(self, ean: str) -> None:
         """Clear the known sensors of a device EAN so they get recreated."""
-        self.known_price.difference_update(
-            {key for key in self.known_price if key.device_ean == ean}
-        )
-        self.known_tou.difference_update(
-            {key for key in self.known_tou if key.device_ean == ean}
-        )
+        self._clear_where(self.known_price, lambda k: k.device_ean == ean)
+        self._clear_where(self.known_tou, lambda k: k.device_ean == ean)
 
     @callback
     def recreate_ean(self, ean: str) -> None:
@@ -112,16 +105,12 @@ class _SensorTracker:
     @callback
     def clear_ban_price(self, ban: str) -> None:
         """Clear the known price sensors of a BAN."""
-        self.known_price.difference_update(
-            {key for key in self.known_price if key.ban == ban}
-        )
+        self._clear_where(self.known_price, lambda k: k.ban == ban)
 
     @callback
     def clear_ban_tou(self, ban: str) -> None:
         """Clear the known ToU sensors of a BAN."""
-        self.known_tou.difference_update(
-            {key for key in self.known_tou if key.ban == ban}
-        )
+        self._clear_where(self.known_tou, lambda k: k.ban == ban)
 
 
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
@@ -143,34 +132,19 @@ def _scan_ean(
     return canonical
 
 
-def _iter_scanned_slots(
+def _iter_scanned[_T](
     household: EngieBeHouseholdCoordinators,
-    prices_data: EngieBePricesData,
+    items: Iterable[tuple[str, _T]],
     only_ean: str | None,
-) -> Iterator[tuple[str, str, EngieBeTouDirection, str]]:
-    """Yield (raw_ean, canonical, direction, slot_code) for scannable price slots."""
-    for raw_ean, direction, slot_code in prices_data.slots:
+) -> Iterator[tuple[str, str, _T]]:
+    """Yield (raw_ean, canonical, payload) for items passing all EAN filters."""
+    for raw_ean, payload in items:
         if not household.has_service_point(raw_ean):
             continue
         canonical = _scan_ean(household, raw_ean, only_ean)
         if canonical is None:
             continue
-        yield raw_ean, canonical, direction, slot_code
-
-
-def _iter_scanned_meters(
-    household: EngieBeHouseholdCoordinators,
-    tou_data: EngieBeTouData,
-    only_ean: str | None,
-) -> Iterator[tuple[str, str, TouGridMeterSchedule]]:
-    """Yield (canonical, raw_ean, meter) for scannable ToU meters."""
-    for raw_ean, meter in tou_data.meters.items():
-        if not household.has_service_point(raw_ean):
-            continue
-        canonical = _scan_ean(household, raw_ean, only_ean)
-        if canonical is None:
-            continue
-        yield canonical, raw_ean, meter
+        yield raw_ean, canonical, payload
 
 
 async def async_setup_entry(
@@ -190,8 +164,13 @@ async def async_setup_entry(
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
-            for raw_ean, canonical, direction, slot_code in _iter_scanned_slots(
-                household, prices_data, ean
+            for raw_ean, canonical, (direction, slot_code) in _iter_scanned(
+                household,
+                (
+                    (key_ean, (key_direction, key_slot_code))
+                    for key_ean, key_direction, key_slot_code in prices_data.slots
+                ),
+                ean,
             ):
                 type_key = _energy_type_key(raw_ean, household.prices.ean_energy_types)
                 per_cubic_meter_options = [False]
@@ -238,8 +217,8 @@ async def async_setup_entry(
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            for canonical, raw_ean, meter in _iter_scanned_meters(
-                household, tou.data, ean
+            for raw_ean, canonical, meter in _iter_scanned(
+                household, tou.data.meters.items(), ean
             ):
                 if (supplier := meter.supplier) is None:
                     continue
