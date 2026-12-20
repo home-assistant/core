@@ -611,7 +611,7 @@ async def test_frame_interval_property(hass: HomeAssistant) -> None:
 
     request = Mock()
     with patch(
-        "homeassistant.components.camera.entity.async_get_still_stream"
+        "homeassistant.components.generic.camera.async_get_still_stream"
     ) as mock_get_stream:
         await async_get_mjpeg_stream(hass, request, "camera.config_test")
 
@@ -628,10 +628,26 @@ async def test_stream_resends_cached_image_on_failure(
     }
     await help_setup_mock_config_entry(hass, options)
 
+    results = iter(
+        [
+            (b"frame", False),
+            (b"frame", False),
+            (b"frame", True),
+            (b"frame", True),
+            (b"recovered", False),
+            (None, False),
+        ]
+    )
+
+    async def _async_camera_image(self: Any, *args: Any, **kwargs: Any) -> bytes | None:
+        image, failed = next(results)
+        self._last_fetch_failed = failed
+        return image
+
     client = await hass_client()
     with patch(
         "homeassistant.components.generic.camera.GenericCamera.async_camera_image",
-        AsyncMock(side_effect=[b"frame", b"frame", b"frame", b"recovered", None]),
+        _async_camera_image,
     ):
         response = await client.get(
             "/api/camera_proxy_stream/camera.config_test?interval=0.5"

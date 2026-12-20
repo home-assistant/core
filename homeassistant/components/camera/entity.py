@@ -69,7 +69,7 @@ async def async_get_still_stream(
     image_cb: Callable[[], Awaitable[bytes | None]],
     content_type: str,
     interval: float,
-    resend_unchanged: bool = False,
+    fetch_failed: Callable[[], bool] | None = None,
 ) -> web.StreamResponse:
     """Generate an HTTP MJPEG stream from camera images.
 
@@ -79,19 +79,17 @@ async def async_get_still_stream(
     response.content_type = CONTENT_TYPE_MULTIPART.format("--frameboundary")
     await response.prepare(request)
 
-    # Close the MIME preamble so the first part starts on a boundary line.
-    await response.write(b"--frameboundary\r\n")
-
     async def write_to_mjpeg_stream(img_bytes: bytes) -> None:
         """Write image to stream."""
         await response.write(
             bytes(
+                "--frameboundary\r\n"
                 f"Content-Type: {content_type}\r\n"
                 f"Content-Length: {len(img_bytes)}\r\n\r\n",
                 "utf-8",
             )
             + img_bytes
-            + b"\r\n--frameboundary\r\n"
+            + b"\r\n"
         )
 
     last_image = None
@@ -103,22 +101,26 @@ async def async_get_still_stream(
         if not img_bytes:
             break
 
+        failed = fetch_failed is not None and fetch_failed()
         unchanged = img_bytes == last_image
-        # One cached resend is enough to make Chromium show the last frame;
-        # further failed polls stay quiet until a new image arrives.
-        if not (unchanged and recovering) and (resend_unchanged or not unchanged):
+
+        if failed:
+            # A failed fetch returns the cached image. Resend it once so
+            # Chromium paints it, then stay quiet until a new image arrives.
+            if not recovering:
+                await write_to_mjpeg_stream(img_bytes)
+                recovering = True
+        elif not unchanged:
             await write_to_mjpeg_stream(img_bytes)
             # Chromium paints the n-1 part. Duplicate the first frame so it
-            # shows at all, and the first one after failed fetches so the
+            # shows at all, and the first frame after failed fetches so the
             # stream catches up. Other frames stay single-copy.
             # https://issues.chromium.org/issues/41199053
             # https://issues.chromium.org/issues/40791855
-            if last_image is None or (
-                resend_unchanged and recovering and not unchanged
-            ):
+            if last_image is None or recovering:
                 await write_to_mjpeg_stream(img_bytes)
             last_image = img_bytes
-            recovering = unchanged
+            recovering = False
 
         next_fetch = last_fetch + interval
         now = time.monotonic()
