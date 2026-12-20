@@ -33,7 +33,11 @@ from .models import (
     entry_is_accessory,
     running_entry_data,
 )
-from .repairs import async_rename_new_bridge_issue
+from .repairs import (
+    async_create_new_bridge_issue,
+    async_rename_new_bridge_issue,
+    new_bridge_issue_exists,
+)
 from .rules import Preview, Rules, async_merge_exceptions
 from .util import with_yaml_identity
 
@@ -90,6 +94,13 @@ async def async_take_over(
     ):
         raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
     async_keep_climate_types(storages, plan.moves)
+    # Dropping a bridge drops its reminder to pair it, which one that
+    # cannot be removed gets back
+    to_pair = {
+        entry_id
+        for entry_id in plan.removed_bridges
+        if new_bridge_issue_exists(hass, entry_id)
+    }
     for entry_id in plan.removed_bridges:
         manager.async_drop_bridge(entry_id)
     for entry_id, entities in plan.entities.items():
@@ -130,6 +141,10 @@ async def async_take_over(
                 _async_update_bridge(
                     hass, entry_id, name=names_if_kept[entry_id], devices=[]
                 )
+            if entry_id in to_pair and (
+                entry := hass.config_entries.async_get_entry(entry_id)
+            ):
+                async_create_new_bridge_issue(hass, entry)
             # Kept as a bridge that shares nothing, which the page shows
             await manager.async_keep_bridge_not_removed(entry_id)
             await manager.async_save()
