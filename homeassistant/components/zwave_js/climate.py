@@ -263,15 +263,17 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         target = self._writing_mode
         if target is None:
             target = next(reversed(self._pending_modes), None)
-        # Resume can report any mode, including one we requested earlier.
-        if target != ThermostatMode.RESUME_ON and reported in self._pending_modes:
-            # Match an older occurrence before confirming a repeated target.
+        # Reports can be coalesced. A match confirms the latest target even
+        # if an earlier write requested the same mode. Resume accepts any mode.
+        if reported in self._pending_modes and target not in (
+            reported,
+            ThermostatMode.RESUME_ON,
+        ):
             if self._pending_modes[reported] > 1:
                 self._pending_modes[reported] -= 1
-                return
-            if self._writing_mode is not None or reported != target:
+            else:
                 del self._pending_modes[reported]
-                return
+            return
 
         self._writing_mode = None
         self._pending_modes.clear()

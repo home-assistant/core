@@ -1834,20 +1834,31 @@ async def test_report_during_mode_write(
 @pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
 @pytest.mark.parametrize("during_write", [True, False], ids=["during", "after"])
 @pytest.mark.parametrize(
-    ("modes", "writes", "clear"),
+    ("modes", "writes", "reports", "clear"),
     [
-        pytest.param(("Energy heat", HVACMode.COOL), [11, 2], [], id="preset-cool"),
+        pytest.param(
+            ("Energy heat", HVACMode.COOL), [11, 2], [(1, 11)], [], id="preset-cool"
+        ),
         pytest.param(
             (HVACMode.COOL, "Energy heat", HVACMode.COOL),
             [2, 11, 2],
-            [],
-            id="cool-preset-cool",
+            [(1, 2), (2, 11)],
+            [1],
+            id="confirmed-cool-then-external-preset",
         ),
         pytest.param(
             ("Energy heat", HVACMode.COOL, "Energy heat"),
             [11, 2, 11],
-            [1],
-            id="preset-cool-preset",
+            [(1, 11), (11, 2)],
+            [2],
+            id="confirmed-preset-then-external-cool",
+        ),
+        pytest.param(
+            ("Energy heat", "Energy heat", HVACMode.COOL),
+            [11, 11, 2],
+            [(1, 11), (11, 11)],
+            [],
+            id="repeated-earlier-preset",
         ),
     ],
 )
@@ -1858,13 +1869,15 @@ async def test_delayed_preset_report(
     during_write: bool,
     modes: tuple[HVACMode | str, ...],
     writes: list[int],
+    reports: list[tuple[int, int]],
     clear: list[int],
 ) -> None:
-    """Reports for earlier writes must not supersede the final request."""
+    """Ignore delayed reports only until the requested mode is confirmed."""
     node = climate_heatit_z_trm2fx
+    remaining_reports = iter(reports)
 
     async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        _report_mode(node, 1, writes[0])
+        _report_mode(node, *next(remaining_reports))
         return {"result": {"status": SetValueStatus.SUCCESS}}
 
     client.async_send_command.reset_mock()
@@ -1877,10 +1890,8 @@ async def test_delayed_preset_report(
     calls = client.async_send_command.call_args_list
     assert [call.args[0]["value"] for call in calls] == writes
 
-    if not during_write:
-        _report_mode(node, 1, writes[0])
-    if len(writes) == 3:
-        _report_mode(node, writes[0], writes[1])
+    for previous, current in remaining_reports:
+        _report_mode(node, previous, current)
 
     await _set_floor_mode(hass, PRESET_NONE)
     assert [call.args[0]["value"] for call in calls] == writes + clear
