@@ -77,22 +77,30 @@ async def test_switches(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("name", "on", "off"),
+    ("api_class", "name", "on", "off"),
     [
         (
+            "EnergySite",
             "energy_site_storm_watch",
             "storm_mode",
             "storm_mode",
         ),
         (
+            "EnergySite",
             "energy_site_allow_charging_from_grid",
             "grid_import_export",
             "grid_import_export",
         ),
+        (
+            "Vehicle",
+            "test_guest_mode",
+            "enable_guest",
+            "disable_guest",
+        ),
     ],
 )
 async def test_switch_services(
-    hass: HomeAssistant, name: str, on: str, off: str
+    hass: HomeAssistant, api_class: str, name: str, on: str, off: str
 ) -> None:
     """Tests that the switch service calls work."""
 
@@ -100,7 +108,7 @@ async def test_switch_services(
 
     entity_id = f"switch.{name}"
     with patch(
-        f"tesla_fleet_api.tessie.EnergySite.{on}",
+        f"tesla_fleet_api.tessie.{api_class}.{on}",
         return_value=RESPONSE_OK,
     ) as call:
         await hass.services.async_call(
@@ -114,7 +122,7 @@ async def test_switch_services(
         call.assert_called_once()
 
     with patch(
-        f"tesla_fleet_api.tessie.EnergySite.{off}",
+        f"tesla_fleet_api.tessie.{api_class}.{off}",
         return_value=RESPONSE_OK,
     ) as call:
         await hass.services.async_call(

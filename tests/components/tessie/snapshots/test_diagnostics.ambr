@@ -360,6 +360,7 @@
           'vehicle_state_feature_bitmask': 'fbdffbff,7f',
           'vehicle_state_fp_window': 0,
           'vehicle_state_ft': 0,
+          'vehicle_state_guest_mode': False,
           'vehicle_state_is_user_present': False,
           'vehicle_state_locked': True,
           'vehicle_state_media_info_audio_volume': 2.3333,
