@@ -4095,11 +4095,19 @@ async def test_refresh_without_the_tree_of_the_new_version(
     repository.tree = _tree(("custom_components/test/manifest.json", False))
     repository.tree_ref = "1.0.0"
     last_fetched = repository.data.last_fetched
+    writes = repository.readme_writes
 
     async def new_repository_object(*, ignore_issues: bool, force: bool) -> bool:
         repository.data.etag_repository = "2.0.0"
         repository.data.default_branch = "next"
         return True
+
+    async def failed_tree(ref: str) -> list[GitHubGitTreeEntryModel]:
+        # The page reads the README of the new version meanwhile
+        repository.additional_info = "The README of 2.0.0"
+        raise MarketplaceError(
+            translation_domain=DOMAIN, translation_key="github_failed"
+        )
 
     with (
         patch.object(
@@ -4112,13 +4120,7 @@ async def test_refresh_without_the_tree_of_the_new_version(
             "get_releases",
             return_value=[GitHubReleaseModel({"tag_name": "2.0.0"})],
         ),
-        patch.object(
-            repository,
-            "get_tree",
-            side_effect=MarketplaceError(
-                translation_domain=DOMAIN, translation_key="github_failed"
-            ),
-        ) as get_tree,
+        patch.object(repository, "get_tree", side_effect=failed_tree) as get_tree,
         patch.object(repository, "async_get_readme_contents") as readme,
     ):
         assert await repository.common_update(ignore_issues, force) is False
@@ -4134,6 +4136,9 @@ async def test_refresh_without_the_tree_of_the_new_version(
     assert [release.tag_name for release in repository.releases.objects] == ["1.0.0"]
     assert repository.ref == "1.0.0"
     assert repository.tree_ref == "1.0.0"
+    # Dropped, and a README still being read is not kept either
+    assert repository.additional_info == ""
+    assert repository.readme_writes == writes + 1
 
 
 async def test_refresh_without_the_fallback_tree_keeps_the_download_count(

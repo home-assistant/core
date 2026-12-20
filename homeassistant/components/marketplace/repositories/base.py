@@ -1729,6 +1729,9 @@ class Repository:
                 # The next refresh asks for the tree again, not a 304
                 self.data.etag_repository = None
                 self.releases.objects, self.ref = known_releases, known_ref
+                # A README the page read meanwhile is of the version rolled back
+                self.additional_info = ""
+                self.readme_writes += 1
         # A count the catalog wrote meanwhile is newer than the release's
         if "downloads" in self.catalog_values:
             self.data.downloads = self.catalog_values["downloads"]
