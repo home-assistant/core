@@ -29,6 +29,7 @@ FIXTURES = [
     "aqara_motion_p2",
     "aqara_multi_state_p100",
     "aqara_presence_fp300",
+    "aqara_presence_fp400",
     "aqara_sensor_w100",
     "aqara_shutter_switch_h2",
     "aqara_thermostat_hub_w200",
@@ -86,6 +87,7 @@ FIXTURES = [
     "mock_door_lock",
     "mock_door_lock_with_unbolt",
     "mock_doorbell",
+    "mock_electrical_grid_conditions",
     "mock_electrical_utility_meter",
     "mock_extractor_hood",
     "mock_fan",
@@ -152,6 +154,8 @@ FIXTURES = [
     "yandex_smart_socket",
     "zemismart_mt25b",
     "zemismart_wifi_smart_switch",
+    "zimi_smarter_power_point",
+    "zimi_smarter_switch_6_gang",
 ]
 
 
@@ -176,6 +180,45 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
         for endpoint_id in range(1, 7)
     },
     **{f"{endpoint_id}/29/65532": 1 for endpoint_id in range(1, 7)},
+}
+
+
+# The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
+EVSE_V2X_ATTRIBUTES = {
+    "1/153/0": 4,
+    "1/153/1": 2,
+    "1/153/4": None,
+    "1/153/8": 0,
+    "1/153/67": 1500000,
+    "1/153/65532": 25,
+    "1/153/65529": [1, 2, 3, 5, 6, 7, 4],
+    "1/153/65531": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        35,
+        36,
+        37,
+        38,
+        39,
+        64,
+        65,
+        66,
+        67,
+        65528,
+        65529,
+        65531,
+        65532,
+        65533,
+    ],
 }
 
 

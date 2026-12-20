@@ -25,9 +25,6 @@
       }
     },
     "sensor": {
-      "alarm_sound_mode": {
-        "default": "mdi:alarm"
-      },
       "last_alarm_type_code": {
         "default": "mdi:alarm"
       },

@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from typing import Any, override
 
 import requests
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper import DeviceWrapper
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 from tuya_sharing.exceptions import ApiRequestException, TuyaSDKException
 
 from homeassistant.exceptions import HomeAssistantError
@@ -33,11 +34,11 @@ class TuyaEntityDescription(EntityDescription):
     """Describes a Tuya entity."""
 
     channel_index: int | None = None
-    channel_condition: Callable[[CustomerDevice], bool] | None = None
+    channel_condition: Callable[[TuyaDevice], bool] | None = None
 
 
 def get_child_device_info(
-    device: CustomerDevice,
+    device: TuyaDevice,
     parent_device_id: str,
     description: TuyaEntityDescription,
 ) -> ChildDeviceInfo | None:
@@ -66,7 +67,7 @@ class TuyaEntity(Entity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaEntityDescription,
         *,
@@ -80,7 +81,7 @@ class TuyaEntity(Entity):
         self._attr_unique_id = f"tuya.{device.id}{description.key}"  # pylint: disable=home-assistant-entity-unique-id-redundant-domain
         self.entity_description = description
         # TuyaEntity initialize mq can subscribe
-        device.set_up = True
+        device.sdk_device.set_up = True
         self.device = device
         self.device_manager = device_manager
 
@@ -88,7 +89,7 @@ class TuyaEntity(Entity):
     @override
     def available(self) -> bool:
         """Return if the device is available."""
-        return self.device.online
+        return self.device.sdk_device.online
 
     @override
     async def async_added_to_hass(self) -> None:
