@@ -586,22 +586,25 @@ async def test_shutdown_during_selected_binding(
         (ConfigEntryState.UNLOAD_IN_PROGRESS, False),
     ],
 )
-@pytest.mark.parametrize("changed", [CONF_HOST, CONF_PORT])
-async def test_known_endpoint_update(
+@pytest.mark.parametrize("changed", [CONF_HOST, CONF_PORT, "mid"])
+async def test_known_connection_update(
     hass: HomeAssistant,
     device: MagicMock,
     state: ConfigEntryState,
     reload: bool,
     changed: str,
 ) -> None:
-    """Changed endpoints persist and reload only states Core can safely recover."""
-    data = device_info_to_data(device().device_info)
+    """Changed connection settings persist and reload only recoverable entries."""
+    data = {**device_info_to_data(device().device_info), "mid": "10001"}
     stored = {
         **data,
         CONF_IDENTIFIER: "AA:BB:CC:11:22:33",
     }
     entry = add_entry(hass, stored, state=state)
-    observed = {**data, changed: {CONF_HOST: "192.0.2.2", CONF_PORT: 7001}[changed]}
+    observed = {
+        **data,
+        changed: {CONF_HOST: "192.0.2.2", CONF_PORT: 7001, "mid": "10014"}[changed],
+    }
     with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
@@ -624,12 +627,20 @@ async def test_known_endpoint_update(
     device().bind.assert_not_awaited()
 
 
-@pytest.mark.parametrize("metadata", [{}, {"name": "New name", "model": "New model"}])
-async def test_known_unchanged_endpoint(
-    hass: HomeAssistant, device: MagicMock, metadata: dict[str, str]
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        pytest.param({}, id="unchanged"),
+        pytest.param({"name": "New name", "model": "New model"}, id="metadata_only"),
+        pytest.param({"mid": None}, id="missing_mid"),
+        pytest.param({"mid": ""}, id="empty_mid"),
+    ],
+)
+async def test_known_unchanged_connection(
+    hass: HomeAssistant, device: MagicMock, metadata: dict[str, str | None]
 ) -> None:
-    """Neither unchanged nor metadata-only observations reload a retrying unit."""
-    data = device_info_to_data(device().device_info)
+    """An unchanged connection retains its MID without reloading."""
+    data = {**device_info_to_data(device().device_info), "mid": "10001"}
     entry = add_entry(hass, data, state=ConfigEntryState.SETUP_RETRY)
     with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
         result = await hass.config_entries.flow.async_init(
@@ -638,7 +649,7 @@ async def test_known_unchanged_endpoint(
             data={**data, **metadata},
         )
     assert result["reason"] == "already_configured"
-    assert entry.data == {**data, **metadata}
+    assert entry.data == {**data, **metadata, "mid": "10001"}
     schedule.assert_not_called()
     device().bind.assert_not_awaited()
 

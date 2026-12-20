@@ -154,17 +154,19 @@ class GreeConfigFlow(ConfigFlow, domain=DOMAIN):
         if entry is not None:
             if entry.source == SOURCE_IGNORE:
                 return self.async_abort(reason="already_configured")
-            endpoint_changed = any(
-                entry.data.get(key) != data[key] for key in (CONF_HOST, CONF_PORT)
-            )
             updates = {
                 **entry.data,
                 **data,
                 CONF_IDENTIFIER: entry.data[CONF_IDENTIFIER],
+                "mid": data["mid"] or entry.data["mid"],
             }
+            connection_changed = any(
+                entry.data.get(key) != updates[key]
+                for key in (CONF_HOST, CONF_PORT, "mid")
+            )
             if (
                 self.hass.config_entries.async_update_entry(entry, data=updates)
-                and endpoint_changed
+                and connection_changed
                 and entry.disabled_by is None
                 and (
                     entry.state.recoverable
