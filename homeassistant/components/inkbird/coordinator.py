@@ -125,8 +125,10 @@ class INKBIRDActiveBluetoothProcessorCoordinator(
     @callback
     def _async_device_data_changed(self, new_device_data: dict[str, Any]) -> None:
         """Handle device data changed."""
+        # Copy new_device_data: the library changes it in place.
         self.hass.config_entries.async_update_entry(
-            self._entry, data={**self._entry.data, CONF_DEVICE_DATA: new_device_data}
+            self._entry,
+            data={**self._entry.data, CONF_DEVICE_DATA: dict(new_device_data)},
         )
 
     @callback
