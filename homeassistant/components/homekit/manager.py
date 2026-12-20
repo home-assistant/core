@@ -1184,6 +1184,15 @@ class AppleHomeManager:
     @callback
     def _async_assign(self) -> set[str]:
         """Update the entities of each bridge, returning the bridges that changed."""
+        states = {state.entity_id: state for state in self.hass.states.async_all()}
+        lookup = LocationLookup(self.hass)
+        changed = self._async_prune(states)
+        self._async_find_no_longer_matching(states, lookup)
+        return changed | self._async_add_new(states, lookup)
+
+    @callback
+    def _async_prune(self, states: Mapping[str, State]) -> set[str]:
+        """Drop gone bridges and entities, returning the bridges that changed."""
         hass = self.hass
         data = self.data
         ent_reg = er.async_get(hass)
@@ -1195,11 +1204,7 @@ class AppleHomeManager:
             _LOGGER.info("Dropping HomeKit bridge %s, as its entry is gone", entry_id)
             self._async_drop_bridge(entry_id)
 
-        states = {state.entity_id: state for state in hass.states.async_all()}
-        accessories = self.accessory_entries()
-        lookup = LocationLookup(hass)
         changed: set[str] = set()
-        assigned: set[str] = set()
         added_states, self._added_states = self._added_states, set()
         # Entities without a registry entry have no removal event, so one is
         # only gone when it is still missing once Home Assistant has started
@@ -1227,12 +1232,17 @@ class AppleHomeManager:
             # A running bridge skips entities without a state, so add them now
             if not added_states.isdisjoint(keep):
                 changed.add(entry_id)
-            assigned.update(keep)
         # Its state goes after the registry entry, so the entity leaves then
         self._removed_entities |= removed.intersection(states)
+        return changed
 
+    @callback
+    def _async_find_no_longer_matching(
+        self, states: Mapping[str, State], lookup: LocationLookup
+    ) -> None:
+        """Note the entities a bridge has that its rules no longer pick."""
         self.no_longer_matching = {}
-        for entry_id, entities in data.bridges.items():
+        for entry_id, entities in self.data.bridges.items():
             rules = self.rules_for(entry_id)
             for entity_id in entities:
                 state = states.get(entity_id)
@@ -1242,6 +1252,16 @@ class AppleHomeManager:
                 if not async_match_state(rules, state, lookup):
                     self.no_longer_matching.setdefault(entry_id, set()).add(entity_id)
 
+    @callback
+    def _async_add_new(
+        self, states: Mapping[str, State], lookup: LocationLookup
+    ) -> set[str]:
+        """Put entities the rules pick on a bridge, returning the bridges that changed.
+
+        One that only full bridges pick waits for room.
+        """
+        hass = self.hass
+        data = self.data
         # A disabled bridge does not run, so new entities go elsewhere
         order = [
             entry_id
@@ -1252,40 +1272,49 @@ class AppleHomeManager:
         self.waiting = {}
         # Nothing is shared before Apple Home is set up
         if not order:
-            return changed
-        apple_home_rules = self.rules_for(None)
-        bridge_rules = {entry_id: self.rules_for(entry_id) for entry_id in order}
+            return set()
+        auto = data.management == MANAGEMENT_AUTO
+        # Only the rules that decide: Apple Home's, or each bridge's
+        rules: dict[str | None, Rules] = (
+            {None: self.rules_for(None)}
+            if auto
+            else {entry_id: self.rules_for(entry_id) for entry_id in order}
+        )
         capacity = {entry_id: self.capacity(entry_id) for entry_id in order}
+        # Bridges from before can share an entity more than once
+        assigned = {
+            entity_id for entities in data.bridges.values() for entity_id in entities
+        }
+        accessories = self.accessory_entries()
+        changed: set[str] = set()
         for entity_id, state in states.items():
             if entity_id in assigned or entity_id in accessories:
                 continue
-            if data.management == MANAGEMENT_AUTO:
-                if not async_match_state(apple_home_rules, state, lookup):
+            target: str | None = None
+            # The bridge it waits for; Apple Home as a whole when it manages them
+            waits_for: str | None = None
+            if auto:
+                if not async_match_state(rules[None], state, lookup):
                     continue
-                candidates = order
+                target = next(
+                    (e for e in order if len(data.bridges[e]) < capacity[e]), None
+                )
             else:
-                candidates = [
-                    entry_id
-                    for entry_id in order
-                    if async_match_state(bridge_rules[entry_id], state, lookup)
-                ]
-                if not candidates:
-                    continue
-            target = next(
-                (
-                    entry_id
-                    for entry_id in candidates
-                    if len(data.bridges[entry_id]) < capacity[entry_id]
-                ),
-                None,
-            )
+                for entry_id in order:
+                    if not async_match_state(rules[entry_id], state, lookup):
+                        continue
+                    if len(data.bridges[entry_id]) < capacity[entry_id]:
+                        target = entry_id
+                        break
+                    waits_for = waits_for or entry_id
+                else:
+                    if waits_for is None:
+                        continue
             if target is None:
-                key = None if data.management == MANAGEMENT_AUTO else candidates[0]
-                self.waiting.setdefault(key, set()).add(entity_id)
+                self.waiting.setdefault(waits_for, set()).add(entity_id)
                 continue
             data.bridges[target].append(entity_id)
             changed.add(target)
-
         return changed
 
     @callback
