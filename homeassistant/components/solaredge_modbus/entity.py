@@ -213,7 +213,6 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
         meters = entry.runtime_data.solaredge.meters
         meter = meters[index - 1]
         identity = attachment_identity(meters, index)
-        name_key, name_placeholders = meter_name(meters, index)
         super().__init__(
             entry=entry,
             subsystem=f"meters[{index - 1}]",
@@ -228,11 +227,15 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
             # What a meter reports is a part number, like "SE-MTR-3Y-400V-A",
             # and there is no shorter name it is sold under to put beside it.
             model_id=meter.model or None,
-            translation_key=name_key,
-            translation_placeholders=name_placeholders,
             serial_number=meter.serial_number or None,
             via_device_id=entry.runtime_data.inverter_device_id,
         )
+        if index in entry.runtime_data.slot_named_meters:
+            self._attr_device_info.name = f"Meter {index}"
+        else:
+            name_key, name_placeholders = meter_name(meters, index)
+            self._attr_device_info.translation_key = name_key
+            self._attr_device_info.translation_placeholders = name_placeholders
 
 
 class SolarEdgeModbusBatteryEntity(SolarEdgeModbusEntity):

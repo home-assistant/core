@@ -14,7 +14,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.solaredge_modbus.const import SCAN_INTERVAL
+from homeassistant.components.solaredge_modbus.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -267,6 +267,52 @@ async def test_meters_are_named_for_where_they_are_installed(
     }
     assert names[METER_SERIAL_NUMBER] == first_name
     assert names["7E5B22D3"] == second_name
+
+
+async def test_meters_keep_the_name_they_had(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+) -> None:
+    """A meter named for its slot before meters were named for their place keeps it.
+
+    Renaming it would rename every one of its entities on an update. A meter
+    seen for the first time is named for where it is installed.
+    """
+    add_second_meter(mock_modbus_unit, "7E5B22D3")
+    set_meter_option(mock_modbus_unit, 1, "Production")
+    set_meter_option(mock_modbus_unit, 2, "Export+Import")
+    mock_config_entry.add_to_hass(hass)
+    identifiers = {(DOMAIN, f"{SERIAL_NUMBER}_meter_{METER_SERIAL_NUMBER}")}
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers=identifiers,
+        name="Meter 1",
+    )
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == "Meter 1"
+    assert names["7E5B22D3"] == "Import/export meter"
+
+    # And so it stays when the integration loads again.
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == "Meter 1"
+    assert names["7E5B22D3"] == "Import/export meter"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
