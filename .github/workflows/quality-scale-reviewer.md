@@ -420,9 +420,11 @@ Not checked: `async-dependency` (library source not available).
 <details><summary>Metadata</summary>
 
 commit: ${{ needs.prepare.outputs.head_sha }}
+checked: `config-flow`, `entity-unique-id`, `test-before-setup` (`peblar`)
 </details>
 ```
 
-Leave out the "Not checked" line when you checked every selected rule. When
-you posted findings, use `❌ Findings are posted as inline comments.` instead
-of `✅ LGTM.`.
+List the rules you checked on the `checked` line, one line per domain, or
+write `checked: none` when you checked no rule. Leave out the "Not checked"
+line when you checked every selected rule. When you posted findings, use
+`❌ Findings are posted as inline comments.` instead of `✅ LGTM.`.
