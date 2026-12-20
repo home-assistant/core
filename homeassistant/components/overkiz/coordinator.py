@@ -104,6 +104,8 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.devices: dict[str, Device] = {d.device_url: d for d in devices}
         self.setup_device_urls = set(self.devices)
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
+        self._execution_generation = 0
+        self._execution_generations: dict[str, int] = {}
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -123,13 +125,13 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     @override
     async def _async_update_data(self) -> dict[str, Device]:
         """Fetch Overkiz data via event listener."""
-        # Snapshot before awaiting so executions started while the poll is in
-        # flight are never pruned when that earlier response returns.
+        # Snapshot execution generations before awaiting so executions started or
+        # merged under an existing id while the poll is in flight are not pruned.
         pending_executions = (
-            set(self.executions)
+            dict(self._execution_generations)
             if self.is_stateless
             and self._default_update_interval >= UPDATE_INTERVAL_ALL_ASSUMED_STATE
-            else set()
+            else {}
         )
         try:
             events = await self.client.fetch_events()
@@ -169,6 +171,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             raise UpdateFailedUnreachable("Failed to connect.") from exception
         except ServerDisconnectedError:
             self.executions = {}
+            self._execution_generations.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -195,10 +198,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 await event_handler(self, event)
 
         # On stateless hubs (60 min poll), completed executions may expire from
-        # the cloud event buffer before the next poll; prune unseen ones so
-        # entities do not stay stuck in opening/closing indefinitely.
-        for exec_id in pending_executions - seen_executions:
-            self.executions.pop(exec_id, None)
+        # the cloud event buffer before the next poll; prune unseen ones that
+        # were not updated while the poll was in flight.
+        for exec_id, generation in pending_executions.items():
+            if (
+                exec_id not in seen_executions
+                and self._execution_generations.get(exec_id) == generation
+            ):
+                self.clear_execution(exec_id)
 
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
@@ -253,6 +260,13 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             for action in actions
             for command in action.commands
         )
+        self._execution_generation += 1
+        self._execution_generations[exec_id] = self._execution_generation
+
+    def clear_execution(self, exec_id: str) -> None:
+        """Stop tracking an execution and its registration generation."""
+        self.executions.pop(exec_id, None)
+        self._execution_generations.pop(exec_id, None)
 
 
 @EVENT_HANDLERS.register(EventName.GATEWAY_DOWN)
@@ -367,4 +381,4 @@ async def on_execution_state_changed(
         ExecutionState.COMPLETED,
         ExecutionState.FAILED,
     ]:
-        del coordinator.executions[event.exec_id]
+        coordinator.clear_execution(event.exec_id)

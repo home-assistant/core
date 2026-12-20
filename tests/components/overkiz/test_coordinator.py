@@ -503,6 +503,24 @@ async def test_stateless_hub_clears_stale_execution_without_event(
 
     assert hass.states.get(RTS_SHUTTER.entity_id).state == CoverState.OPENING
 
+    # Re-registering under the same exec-1 while a poll is in flight preserves it
+    async def _fetch_while_same_exec_reused() -> list[object]:
+        mock_client.execute_action_group.side_effect = lambda *args, **kwargs: "exec-1"
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: RTS_SHUTTER.entity_id},
+            blocking=True,
+        )
+        return []
+
+    mock_client.fetch_events.side_effect = _fetch_while_same_exec_reused
+    freezer.tick(UPDATE_INTERVAL_ALL_ASSUMED_STATE)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(RTS_SHUTTER.entity_id).state == CoverState.OPENING
+
     mock_client.fetch_events.side_effect = None
     mock_client.fetch_events.return_value = [
         execution_state_changed_event(
