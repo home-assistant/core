@@ -938,6 +938,7 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         self._device_name = f"{self._model} {self._home_name}"
 
         self._attr_native_value = initial_state
+        self._meter_id = coordinator.meter_id
         self._attr_unique_id = f"{self._tibber_home.home_id}_rt_{description.key}"
 
         if description.key in ("accumulatedCost", "accumulatedReward"):
@@ -959,6 +960,11 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         if not (live_measurement := self.coordinator.get_live_measurement()):
             self.async_write_ha_state()
             return
+        if self._meter_id != self.coordinator.meter_id:
+            # The value of a meter that was replaced is not kept.
+            self._meter_id = self.coordinator.meter_id
+            self._attr_native_value = None
+            self._attr_last_reset = None
         state = live_measurement.get(self.entity_description.key)
         if state is None:
             self.async_write_ha_state()
@@ -1088,6 +1094,7 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
     ) -> None:
         """Initialize the data handler."""
         self._add_sensor_callback = add_sensor_callback
+        self.meter_id: str | None = None
         super().__init__(
             hass,
             _LOGGER,
@@ -1153,11 +1160,15 @@ class TibberRtDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):  # pylint:
         }
         if data and measurement.timestamp is not None:
             data["timestamp"] = measurement.timestamp
+        self.meter_id = measurement.device_id
         self.async_set_updated_data(data)
 
     @callback
     def async_stream_error(self, error: Exception) -> None:
         """Handle live errors while the library reconnects."""
+        if self._async_remove_device_updates_handler is None:
+            # Unloaded or stopping, and the library may still report an error.
+            return
         if not self.data and isinstance(error, RealTimeConsumptionDisabledError):
             return
         # The library retries a first 401 at once with a fresh token.

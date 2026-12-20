@@ -20,6 +20,7 @@ from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     UnitOfLength,
 )
 from homeassistant.core import HomeAssistant
@@ -34,6 +35,7 @@ from homeassistant.util import dt as dt_util
 from .conftest import create_tibber_device, create_tibber_home
 
 RT_POWER_ENTITY_ID = "sensor.tibber_pulse_home_power"
+RT_VOLTAGE_ENTITY_ID = "sensor.tibber_pulse_home_voltage_phase1"
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
@@ -106,13 +108,41 @@ async def test_realtime_follows_the_meter_the_library_streams(
     subscribe = realtime_home.subscribe_live_measurements.call_args
     assert subscribe.kwargs["max_devices"] == 1
 
-    subscribe.args[0](LiveMeasurement(device_id="pulse", power=100))
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=100, voltage_l1=230))
     await hass.async_block_till_done()
+    subscribe.args[0](LiveMeasurement(device_id="pulse", power=200))
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(RT_VOLTAGE_ENTITY_ID)) is not None
+    assert state.state == "230"
+
     subscribe.args[0](LiveMeasurement(device_id="replacement", power=750))
     await hass.async_block_till_done()
 
     assert (state := hass.states.get(RT_POWER_ENTITY_ID)) is not None
     assert state.state == "750"
+    # The replacement has not reported a voltage, and the old meter's is not kept.
+    assert (state := hass.states.get(RT_VOLTAGE_ENTITY_ID)) is not None
+    assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_realtime_error_after_unload_is_ignored(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    realtime_home: MagicMock,
+) -> None:
+    """A stream error that arrives after unload does not start reauthentication."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_error = realtime_home.subscribe_live_measurements.call_args.kwargs["on_error"]
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+    on_error(InsufficientScopeError(403, "Forbidden"))
+    await hass.async_block_till_done()
+
+    assert hass.config_entries.flow.async_progress() == []
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
