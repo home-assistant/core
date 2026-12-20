@@ -785,6 +785,32 @@ async def test_camera_proxy_stream(hass_client: ClientSessionGenerator) -> None:
 
 
 @pytest.mark.usefixtures("mock_camera")
+async def test_camera_proxy_stream_first_frame_twice(
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test only the first MJPEG frame is sent twice."""
+    client = await hass_client()
+
+    with patch(
+        "homeassistant.components.demo.camera.DemoCamera.async_camera_image",
+        AsyncMock(side_effect=[b"first", b"second", None]),
+    ):
+        response = await client.get(
+            "/api/camera_proxy_stream/camera.demo_camera?interval=0.5"
+        )
+        body = await response.read()
+
+    assert response.status == HTTPStatus.OK
+    assert body.startswith(b"--frameboundary\r\n")
+    segments = body.split(b"--frameboundary\r\n")[1:]
+    assert not any(segment == b"\r\n" for segment in segments)
+    parts = [segment for segment in segments if b"\r\n\r\n" in segment]
+    assert [
+        part.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for part in parts
+    ] == [b"first", b"first", b"second"]
+
+
+@pytest.mark.usefixtures("mock_camera")
 async def test_camera_proxy_unauthenticated(
     hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator
 ) -> None:

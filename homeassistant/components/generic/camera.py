@@ -6,11 +6,16 @@ import logging
 import time
 from typing import Any, override
 
+from aiohttp import web
 import httpx2
 import probatio
 import yarl
 
-from homeassistant.components.camera import Camera, CameraEntityFeature
+from homeassistant.components.camera import (
+    Camera,
+    CameraEntityFeature,
+    async_get_still_stream,
+)
 from homeassistant.components.stream import (
     CONF_RTSP_TRANSPORT,
     CONF_USE_WALLCLOCK_AS_TIMESTAMPS,
@@ -127,6 +132,19 @@ class GenericCamera(Camera):
     def use_stream_for_stills(self) -> bool:
         """Whether or not to use stream to generate stills."""
         return not self._still_image_url
+
+    @override
+    async def handle_async_still_stream(
+        self, request: web.Request, interval: float
+    ) -> web.StreamResponse:
+        """Generate an MJPEG stream, resending cached images after failed fetches."""
+        return await async_get_still_stream(
+            request,
+            self.async_camera_image,
+            self.content_type,
+            interval,
+            resend_unchanged=True,
+        )
 
     @override
     async def async_camera_image(

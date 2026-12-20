@@ -616,3 +616,32 @@ async def test_frame_interval_property(hass: HomeAssistant) -> None:
         await async_get_mjpeg_stream(hass, request, "camera.config_test")
 
     assert mock_get_stream.call_args_list[0][0][3] == pytest.approx(0.2)
+
+
+async def test_stream_resends_cached_image_on_failure(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Test one cached resend per failure and a duplicated recovery frame."""
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+    }
+    await help_setup_mock_config_entry(hass, options)
+
+    client = await hass_client()
+    with patch(
+        "homeassistant.components.generic.camera.GenericCamera.async_camera_image",
+        AsyncMock(side_effect=[b"frame", b"frame", b"frame", b"recovered", None]),
+    ):
+        response = await client.get(
+            "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+        )
+        body = await response.read()
+
+    assert response.status == HTTPStatus.OK
+    parts = [
+        segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
+        for segment in body.split(b"--frameboundary\r\n")[1:]
+        if b"\r\n\r\n" in segment
+    ]
+    assert parts == [b"frame", b"frame", b"frame", b"recovered", b"recovered"]
