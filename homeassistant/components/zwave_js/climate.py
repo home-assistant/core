@@ -218,7 +218,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
             self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
             self._mode_lock = asyncio.Lock()
             self._writing_mode: int | None = None
-            self._pending_modes: dict[int, None] = {}
+            self._pending_modes: dict[int, int] = {}
         if HVACMode.OFF in self._hvac_modes:
             self._attr_supported_features |= ClimateEntityFeature.TURN_OFF
             # We can only support turn on if we are able to turn the device off,
@@ -264,12 +264,14 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         if target is None:
             target = next(reversed(self._pending_modes), None)
         # Resume can report any mode, including one we requested earlier.
-        if reported in self._pending_modes and target not in (
-            ThermostatMode.RESUME_ON,
-            reported,
-        ):
-            del self._pending_modes[reported]
-            return
+        if target != ThermostatMode.RESUME_ON and reported in self._pending_modes:
+            # Match an older occurrence before confirming a repeated target.
+            if self._pending_modes[reported] > 1:
+                self._pending_modes[reported] -= 1
+                return
+            if self._writing_mode is not None or reported != target:
+                del self._pending_modes[reported]
+                return
 
         self._writing_mode = None
         self._pending_modes.clear()
@@ -664,10 +666,9 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
                     result is not None and result.status not in SET_VALUE_SUCCESS
                 ):
                     return
-                # Keep the latest request last, bounded by the supported modes.
+                # Count outstanding writes and keep the latest target last.
                 if self._pending_modes or mode != self._current_mode.value:
-                    self._pending_modes.pop(mode, None)
-                    self._pending_modes[mode] = None
+                    self._pending_modes[mode] = self._pending_modes.pop(mode, 0) + 1
             finally:
                 self._writing_mode = None
 

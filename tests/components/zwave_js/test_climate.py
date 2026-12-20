@@ -1833,31 +1833,57 @@ async def test_report_during_mode_write(
 
 @pytest.mark.usefixtures("climate_heatit_z_trm2fx", "integration")
 @pytest.mark.parametrize("during_write", [True, False], ids=["during", "after"])
+@pytest.mark.parametrize(
+    ("modes", "writes", "clear"),
+    [
+        pytest.param(("Energy heat", HVACMode.COOL), [11, 2], [], id="preset-cool"),
+        pytest.param(
+            (HVACMode.COOL, "Energy heat", HVACMode.COOL),
+            [2, 11, 2],
+            [],
+            id="cool-preset-cool",
+        ),
+        pytest.param(
+            ("Energy heat", HVACMode.COOL, "Energy heat"),
+            [11, 2, 11],
+            [1],
+            id="preset-cool-preset",
+        ),
+    ],
+)
 async def test_delayed_preset_report(
     hass: HomeAssistant,
     client: MagicMock,
     climate_heatit_z_trm2fx: Node,
     during_write: bool,
+    modes: tuple[HVACMode | str, ...],
+    writes: list[int],
+    clear: list[int],
 ) -> None:
-    """An earlier preset report must not undo a newer cooling request."""
+    """Reports for earlier writes must not supersede the final request."""
     node = climate_heatit_z_trm2fx
 
     async def send_command(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        _report_energy_heat(node)
+        _report_mode(node, 1, writes[0])
         return {"result": {"status": SetValueStatus.SUCCESS}}
 
-    await _set_floor_mode(hass, "Energy heat")
     client.async_send_command.reset_mock()
+    for mode in modes[:-1]:
+        await _set_floor_mode(hass, mode)
     if during_write:
         client.async_send_command.side_effect = send_command
-    await _set_floor_mode(hass, HVACMode.COOL)
+    await _set_floor_mode(hass, modes[-1])
     client.async_send_command.side_effect = None
+    calls = client.async_send_command.call_args_list
+    assert [call.args[0]["value"] for call in calls] == writes
+
     if not during_write:
-        _report_energy_heat(node)
+        _report_mode(node, 1, writes[0])
+    if len(writes) == 3:
+        _report_mode(node, writes[0], writes[1])
 
     await _set_floor_mode(hass, PRESET_NONE)
-    calls = client.async_send_command.call_args_list
-    assert [call.args[0]["value"] for call in calls] == [2]
+    assert [call.args[0]["value"] for call in calls] == writes + clear
 
 
 @pytest.mark.usefixtures("integration")
@@ -1886,13 +1912,13 @@ async def test_clear_after_resume(
     calls = client.async_send_command.call_args_list
     assert [call.args[0]["value"] for call in calls] == [11, 5]
 
-    _report_energy_heat(node, previous=0)
+    _report_mode(node, 0, 11)
     await _set_floor_mode(hass, PRESET_NONE)
     assert [call.args[0]["value"] for call in calls] == [11, 5, 1]
 
 
-def _report_energy_heat(node: Node, previous: int = 1) -> None:
-    """Report the floor thermostat's Energy heat preset."""
+def _report_mode(node: Node, previous: int, current: int) -> None:
+    """Report a thermostat mode transition."""
     node.receive_event(
         Event(
             type="value updated",
@@ -1905,7 +1931,7 @@ def _report_energy_heat(node: Node, previous: int = 1) -> None:
                     "commandClassName": "Thermostat Mode",
                     "endpoint": 1,
                     "propertyName": "mode",
-                    "newValue": 11,
+                    "newValue": current,
                     "prevValue": previous,
                 },
             },
