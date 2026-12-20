@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
-from bosch_alarm_mode2.firmware import FirmwareCatalogError
+from bosch_alarm_mode2.firmware import FirmwareCatalog, FirmwareCatalogError
 from bosch_alarm_mode2.panel import NetworkModule
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -20,7 +20,13 @@ from homeassistant.components.bosch_alarm.coordinator import (
     BoschAlarmFirmwareCoordinator,
 )
 from homeassistant.components.update import UpdateEntityStateAttribute
-from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -71,7 +77,7 @@ async def test_catalog_unavailable(
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
 
     mock_fetch_catalog.side_effect = None
-    freezer.tick(timedelta(hours=24))
+    freezer.tick(timedelta(hours=1))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
@@ -174,3 +180,43 @@ async def test_network_module_replaced(
     state = hass.states.get(MODULE_ENTITY_ID)
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v0.9.16"
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.0.0"
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_first_catalog_fetch_failed(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed first catalog fetch is retried within the hour."""
+    mock_fetch_catalog.side_effect = FirmwareCatalogError
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_fetch_catalog.side_effect = None
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_malformed_catalog_entry(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a malformed catalog entry leaves the latest version unknown."""
+    mock_fetch_catalog.return_value = FirmwareCatalog(
+        {
+            "Solution_2000_3000": {"latest_version": 1},
+            "Module_B426_M": {"latest_version": "v3.16.202"},
+        }
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNKNOWN
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNKNOWN

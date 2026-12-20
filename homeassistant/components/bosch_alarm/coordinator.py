@@ -16,6 +16,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 FIRMWARE_SCAN_INTERVAL = timedelta(hours=24)
+FIRMWARE_RETRY_INTERVAL = timedelta(hours=1)
 
 FIRMWARE_COORDINATOR_KEY: HassKey[BoschAlarmFirmwareCoordinator] = HassKey(DOMAIN)
 
@@ -37,9 +38,13 @@ class BoschAlarmFirmwareCoordinator(DataUpdateCoordinator[FirmwareCatalog]):
     async def _async_update_data(self) -> FirmwareCatalog:
         """Fetch the firmware catalog."""
         try:
-            return await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
+            catalog = await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
         except FirmwareCatalogError as err:
+            # The network may not be up yet, for example right after boot.
+            self.update_interval = FIRMWARE_RETRY_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="firmware_check_failed",
             ) from err
+        self.update_interval = FIRMWARE_SCAN_INTERVAL
+        return catalog

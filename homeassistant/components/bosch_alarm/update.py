@@ -3,7 +3,11 @@
 from typing import override
 
 from bosch_alarm_mode2 import Panel
-from bosch_alarm_mode2.firmware import FirmwareCatalog, FirmwareRelease
+from bosch_alarm_mode2.firmware import (
+    FirmwareCatalog,
+    FirmwareCatalogError,
+    FirmwareRelease,
+)
 from bosch_alarm_mode2.panel import NetworkModule
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
@@ -60,6 +64,13 @@ class BoschAlarmFirmwareUpdate(BoschAlarmEntity, UpdateEntity):
 
     @property
     def _release(self) -> FirmwareRelease | None:
+        try:
+            return self._catalog_release(self._coordinator.data)
+        except FirmwareCatalogError:
+            # The catalog entries are only validated when looked up.
+            return None
+
+    def _catalog_release(self, catalog: FirmwareCatalog) -> FirmwareRelease | None:
         raise NotImplementedError
 
     @property
@@ -106,10 +117,9 @@ class PanelFirmwareUpdate(BoschAlarmFirmwareUpdate):
         super().__init__(panel, unique_id, coordinator)
         self._attr_unique_id = f"{unique_id}_firmware"
 
-    @property
     @override
-    def _release(self) -> FirmwareRelease | None:
-        return self._coordinator.data.panel_release(self.panel.model)
+    def _catalog_release(self, catalog: FirmwareCatalog) -> FirmwareRelease | None:
+        return catalog.panel_release(self.panel.model)
 
     @property
     @override
@@ -162,12 +172,11 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
             None,
         )
 
-    @property
     @override
-    def _release(self) -> FirmwareRelease | None:
+    def _catalog_release(self, catalog: FirmwareCatalog) -> FirmwareRelease | None:
         if (module := self._current_module) is None:
             return None
-        return self._coordinator.data.network_module_release(module)
+        return catalog.network_module_release(module)
 
     @property
     @override
