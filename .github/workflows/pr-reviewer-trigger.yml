@@ -15,10 +15,7 @@ run-name: "#${{ github.event.pull_request.number }}"
 # marking it ready then triggers the review through `ready_for_review`.
 # yamllint disable-line rule:truthy
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
-    branches:
-      - dev
+  workflow_dispatch:
 
 permissions: {}
 

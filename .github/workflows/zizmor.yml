@@ -4,15 +4,6 @@ name: Zizmor GitHub Actions security analysis
 # findings to GitHub Code Scanning.
 
 "on":
-  push:
-    branches:
-      - dev
-      - rc
-      - master
-  pull_request: ~
-  schedule:
-    # Weekly re-scan (Mondays 05:30 UTC) so the code scanning results stay fresh.
-    - cron: "30 5 * * 1"
   workflow_dispatch: ~
 
 permissions: {}

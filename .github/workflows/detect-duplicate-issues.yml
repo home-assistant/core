@@ -2,8 +2,7 @@ name: Auto-detect duplicate issues
 
 # yamllint disable-line rule:truthy
 on:
-  issues:
-    types: [labeled]
+  workflow_dispatch:
 
 permissions: {}
 

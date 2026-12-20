@@ -14,10 +14,7 @@ run-name: "#${{ github.event.pull_request.number }} ${{ github.event.pull_reques
 
 # yamllint disable-line rule:truthy
 on:
-  pull_request:
-    types: [opened, reopened, ready_for_review, synchronize]
-    branches-ignore:
-      - master
+  workflow_dispatch:
 
 permissions: {}
 

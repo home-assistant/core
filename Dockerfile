@@ -22,6 +22,9 @@ ENV \
 
 WORKDIR /usr/src
 
+# Pull in Alpine security fixes published after the base image was built
+RUN apk upgrade --no-cache
+
 # Home Assistant S6-Overlay
 COPY rootfs /
 

@@ -2,28 +2,7 @@ name: Verify agentic workflow lock files
 
 # yamllint disable-line rule:truthy
 on:
-  push:
-    branches:
-      - dev
-    paths:
-      - ".claude/agents/**"
-      - ".github/agents/**"
-      - ".github/aw/**"
-      - ".github/workflows/*.md"
-      - ".github/workflows/*.lock.yml"
-      - ".github/workflows/agentic-workflows-lock.yml"
-      - ".github/workflows/aw.json"
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - ".claude/agents/**"
-      - ".github/agents/**"
-      - ".github/aw/**"
-      - ".github/workflows/*.md"
-      - ".github/workflows/*.lock.yml"
-      - ".github/workflows/agentic-workflows-lock.yml"
-      - ".github/workflows/aw.json"
+  workflow_dispatch:
 
 permissions: {}
 

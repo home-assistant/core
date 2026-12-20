@@ -11,10 +11,11 @@ on:
       image_prefixes:
         description: "JSON array of image prefixes to test. Will be prefixed to `-homeassistant`"
         default: >-
-          ["generic-x86-64", "khadas-vim3", "odroid-c2", "odroid-c4",
-          "odroid-m1", "odroid-n2", "qemuarm-64", "qemux86-64",
-          "raspberrypi3-64", "raspberrypi4-64", "raspberrypi5-64",
-          "yellow", "green"]
+          ["amd64", "aarch64"]
+        required: true
+      registry:
+        description: "Registry (lowercase) holding the images, e.g. ghcr.io/oldemarjesus"
+        default: "ghcr.io/oldemarjesus"
         required: true
   workflow_call:
     inputs:
@@ -24,6 +25,10 @@ on:
         type: string
       image_prefixes:
         description: "JSON array of image prefixes to test. Will be prefixed to `-homeassistant`"
+        required: true
+        type: string
+      registry:
+        description: "Registry (lowercase) holding the images, e.g. ghcr.io/oldemarjesus"
         required: true
         type: string
 
@@ -36,7 +41,9 @@ concurrency:
 jobs:
   boot_check:
     name: Boot check ${{ matrix.image_prefix }} image
-    if: github.repository_owner == 'home-assistant'
+    permissions:
+      contents: read # To check out the repository
+      packages: read # To pull the images from GHCR
     # amd64 images need an x86 runner; all others are aarch64
     runs-on: ${{ contains(fromJson('["amd64", "generic-x86-64", "qemux86-64"]'), matrix.image_prefix) && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
     timeout-minutes: 20
@@ -49,7 +56,10 @@ jobs:
     services:
       homeassistant:
         # Digests are referenced with '@', tags with ':'
-        image: ghcr.io/home-assistant/${{ matrix.image_prefix }}-homeassistant${{ startsWith(inputs.version, 'sha256:') && '@' || ':' }}${{ inputs.version }} # zizmor: ignore[unpinned-images]
+        image: ${{ inputs.registry }}/${{ matrix.image_prefix }}-homeassistant${{ startsWith(inputs.version, 'sha256:') && '@' || ':' }}${{ inputs.version }} # zizmor: ignore[unpinned-images]
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         ports:
           - 8123:8123
         # Gate steps until Home Assistant answers (60 x 5s ≈ 300s startup budget)

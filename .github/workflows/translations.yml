@@ -3,11 +3,6 @@ name: Translations
 # yamllint disable-line rule:truthy
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - dev
-    paths:
-      - "**strings.json"
 
 permissions: {}
 

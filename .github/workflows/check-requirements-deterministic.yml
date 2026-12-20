@@ -8,14 +8,6 @@ name: Check requirements (deterministic)
 
 # yamllint disable-line rule:truthy
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches-ignore:
-      - master
-    paths:
-      - "requirements*.txt"
-      - "**/requirements*.txt"
-      - "homeassistant/package_constraints.txt"
   workflow_dispatch:
     inputs:
       pull_request_number:

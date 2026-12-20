@@ -2,8 +2,7 @@ name: Auto-detect non-English issues
 
 # yamllint disable-line rule:truthy
 on:
-  issues:
-    types: [opened]
+  workflow_dispatch:
 
 permissions: {}
 

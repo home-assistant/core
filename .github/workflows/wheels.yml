@@ -3,18 +3,6 @@ name: Build wheels
 # yamllint disable-line rule:truthy
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "0 4 * * *"
-  push:
-    branches:
-      - dev
-      - rc
-    paths:
-      - ".github/workflows/wheels.yml"
-      - "homeassistant/package_constraints.txt"
-      - "requirements_all.txt"
-      - "requirements.txt"
-      - "script/gen_requirements_all.py"
 
 permissions: {}
 

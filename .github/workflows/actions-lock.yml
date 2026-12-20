@@ -2,19 +2,7 @@ name: Verify actions lockfile
 
 # yamllint disable-line rule:truthy
 on:
-  push:
-    branches:
-      - dev
-      - rc
-      - master
-    paths:
-      - ".github/actions/**"
-      - ".github/workflows/**"
-  pull_request:
-    branches:
-      - dev
-      - rc
-      - master
+  workflow_dispatch:
 
 permissions: {}
 
