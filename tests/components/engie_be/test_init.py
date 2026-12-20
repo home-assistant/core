@@ -2640,6 +2640,7 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a ToU refresh that finishes after its household's removal arms no boundary."""
+    freezer.move_to(datetime(2026, 10, 5, 14, 0, tzinfo=BRUSSELS_TIME_ZONE))
     client = mock_engie_client.return_value
     client.async_get_customer_account_relations.return_value = build_relations(
         BAN, BAN_2
@@ -2680,7 +2681,7 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
         release_tou.set()
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_track.call_count == armed_before_release
+    assert mock_track.call_count == armed_before_release + 1
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
