@@ -174,11 +174,29 @@ async def test_send_message_with_attachments(
     assert hass.states.get(ENTITY_ID).state != STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("tts_media_id", "identifier"),
+    [
+        pytest.param(
+            "media-source://tts/tts.test?message=Hello",
+            "tts.test?message=Hello",
+            id="message",
+        ),
+        pytest.param(
+            "media-source://tts/-stream-/token.mp3",
+            "-stream-/token.mp3",
+            id="result_stream",
+        ),
+    ],
+)
 async def test_tts_attachment(
-    hass: HomeAssistant, entity: MockNotifyEntityAttachments
+    hass: HomeAssistant,
+    entity: MockNotifyEntityAttachments,
+    tts_media_id: str,
+    identifier: str,
 ) -> None:
     """Test TTS audio is generated and saved to a temporary file."""
-    tts_media_id = "media-source://tts/tts.test?message=Hello"
+    hass.config.components.add("tts")
     with patch(
         "homeassistant.components.tts.async_get_media_source_audio",
         return_value=("mp3", b"audio"),
@@ -188,13 +206,41 @@ async def test_tts_attachment(
             [{"media_content_id": tts_media_id, "media_content_type": "audio/mpeg"}],
         )
 
-    mock_get_audio.assert_awaited_once_with(hass, tts_media_id)
+    mock_get_audio.assert_awaited_once_with(hass, identifier)
     (attachment,) = entity.received_attachments
     assert attachment.media_content_id == tts_media_id
     assert attachment.mime_type == "audio/mpeg"
     assert attachment.path.suffix == ".mp3"
     assert entity.paths_existed == [True]
     assert not attachment.path.exists()
+
+
+async def test_tts_attachment_tts_not_loaded(
+    hass: HomeAssistant, entity: MockNotifyEntityAttachments
+) -> None:
+    """Test TTS attachments go through media source when TTS is not loaded."""
+    with (
+        patch(
+            "homeassistant.components.tts.async_get_media_source_audio",
+        ) as mock_get_audio,
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=media_source.Unresolvable("Unknown media source: tts"),
+        ),
+        pytest.raises(media_source.Unresolvable, match="Unknown media source: tts"),
+    ):
+        await _send(
+            hass,
+            [
+                {
+                    "media_content_id": "media-source://tts/tts.test?message=Hello",
+                    "media_content_type": "audio/mpeg",
+                }
+            ],
+        )
+
+    mock_get_audio.assert_not_called()
+    entity.send_message_mock.assert_not_awaited()
 
 
 @pytest.mark.usefixtures("mock_media")
@@ -411,11 +457,13 @@ async def test_unknown_media_source(
 
 
 @pytest.mark.parametrize("domain", ["camera", "image"])
+@pytest.mark.parametrize("suffix", ["", "\n"], ids=["plain", "trailing_newline"])
 async def test_attachment_permission_denied(
     hass: HomeAssistant,
     entity: MockNotifyEntityAttachments,
     hass_admin_user: MockUser,
     domain: str,
+    suffix: str,
 ) -> None:
     """Test entity attachments need read permission on the entity."""
     hass_admin_user.mock_policy(
@@ -428,7 +476,9 @@ async def test_attachment_permission_denied(
             hass,
             [
                 {
-                    "media_content_id": f"media-source://{domain}/{attachment_entity_id}",
+                    "media_content_id": (
+                        f"media-source://{domain}/{attachment_entity_id}{suffix}"
+                    ),
                     "media_content_type": "image/jpeg",
                 }
             ],
@@ -437,6 +487,50 @@ async def test_attachment_permission_denied(
 
     assert err.value.entity_id == attachment_entity_id
     assert err.value.permission == POLICY_READ
+    entity.send_message_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "media_content_id",
+    [
+        pytest.param("https://example.com/image.jpg", id="not_media_source"),
+        pytest.param("media-source://camera", id="no_identifier"),
+        pytest.param("media-source://media_source/local/image.jpg", id="other"),
+    ],
+)
+async def test_attachment_permission_not_entity(
+    hass: HomeAssistant,
+    entity: MockNotifyEntityAttachments,
+    hass_admin_user: MockUser,
+    media_content_id: str,
+) -> None:
+    """Test attachments that are not entities need no entity permission."""
+    hass_admin_user.mock_policy(
+        {"entities": {"entity_ids": {ENTITY_ID: {"control": True}}}}
+    )
+
+    with (
+        patch(
+            "homeassistant.components.media_source.async_get_media_image",
+            return_value=None,
+        ),
+        patch(
+            "homeassistant.components.media_source.async_resolve_media",
+            side_effect=media_source.Unresolvable("Not resolvable"),
+        ),
+        pytest.raises(media_source.Unresolvable),
+    ):
+        await _send(
+            hass,
+            [
+                {
+                    "media_content_id": media_content_id,
+                    "media_content_type": "image/jpeg",
+                }
+            ],
+            Context(user_id=hass_admin_user.id),
+        )
+
     entity.send_message_mock.assert_not_awaited()
 
 

@@ -43,17 +43,21 @@ async def async_check_attachment_permissions(
         raise UnknownUser(context=context)
 
     for attachment in attachments:
-        media_content_id: str = attachment["media_content_id"]
-        for domain in ("camera", "image"):
-            prefix = f"media-source://{domain}/"
-            if not media_content_id.startswith(prefix):
-                continue
-            entity_id = media_content_id.removeprefix(prefix)
-            if not user.permissions.check_entity(entity_id, POLICY_READ):
-                raise Unauthorized(
-                    context=context, entity_id=entity_id, permission=POLICY_READ
-                )
-            break
+        # Parse the id like media source does, so the checked entity id is the
+        # one that is resolved.
+        try:
+            item = media_source.MediaSourceItem.from_uri(
+                hass, attachment["media_content_id"], None
+            )
+        except ValueError:
+            continue
+        if item.domain not in ("camera", "image") or not item.identifier:
+            continue
+        entity_id = item.identifier
+        if not user.permissions.check_entity(entity_id, POLICY_READ):
+            raise Unauthorized(
+                context=context, entity_id=entity_id, permission=POLICY_READ
+            )
 
 
 def _save_temp_file(content: bytes, suffix: str | None) -> Path:
@@ -93,15 +97,18 @@ async def async_resolve_attachments(
         for attachment in attachments:
             media_content_id: str = attachment["media_content_id"]
 
-            if media_content_id.startswith(TTS_MEDIA_SOURCE_PREFIX):
+            if media_content_id.startswith(TTS_MEDIA_SOURCE_PREFIX) and (
+                "tts" in hass.config.components
+            ):
                 # Generated speech is only in the TTS file cache once it is
                 # done, so wait for the audio and save it to a temporary file.
                 # Import locally so notify does not load tts and its
                 # dependencies unless a TTS attachment is sent.
                 from homeassistant.components import tts  # noqa: PLC0415
 
+                # The helper parses the identifier without the source prefix.
                 extension, audio = await tts.async_get_media_source_audio(
-                    hass, media_content_id
+                    hass, media_content_id.removeprefix(TTS_MEDIA_SOURCE_PREFIX)
                 )
                 path = await hass.async_add_executor_job(
                     _save_temp_file, audio, f".{extension}"
