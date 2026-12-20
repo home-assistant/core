@@ -12,23 +12,21 @@ from homeassistant.components.switch import (
 )
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_HOST, CONF_NAME
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
-from homeassistant.util import yaml as yaml_util
 
 from . import SonyProjectorConfigEntry
 from .const import DEFAULT_NAME, DOMAIN
+from .issue import async_create_deprecated_yaml_issue, async_create_import_failed_issue
 
 _LOGGER = logging.getLogger(__name__)
-
-BREAKS_IN_HA_VERSION = "2027.7.0"
 
 PLATFORM_SCHEMA = SWITCH_PLATFORM_SCHEMA.extend(
     {
@@ -49,42 +47,14 @@ async def async_setup_platform(
         DOMAIN, context={"source": SOURCE_IMPORT}, data=config
     )
 
-    translation_placeholders = {"domain": DOMAIN, "integration_title": DEFAULT_NAME}
-
     if (
         result["type"] is FlowResultType.ABORT
         and result["reason"] != "already_configured"
     ):
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            f"deprecated_yaml_import_issue_cannot_connect_{config[CONF_HOST]}",
-            breaks_in_ha_version=BREAKS_IN_HA_VERSION,
-            is_fixable=False,
-            issue_domain=DOMAIN,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key="deprecated_yaml_import_issue_cannot_connect",
-            translation_placeholders={
-                **translation_placeholders,
-                # Other options, such as scan_interval, may not be YAML serializable.
-                "config": yaml_util.dump(
-                    {CONF_HOST: config[CONF_HOST], CONF_NAME: config[CONF_NAME]}
-                ),
-            },
-        )
+        async_create_import_failed_issue(hass, config)
         return
 
-    ir.async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders=translation_placeholders,
-    )
+    async_create_deprecated_yaml_issue(hass)
 
 
 async def async_setup_entry(
