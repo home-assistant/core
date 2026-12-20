@@ -31,6 +31,30 @@ def mock_get_state():
 
 
 @pytest.fixture(autouse=True)
+def mock_fleet_telemetry_config():
+    """Mock get_fleet_telemetry_config to disable streaming in polling tests by default."""
+    with patch(
+        "tesla_fleet_api.tessie.Vehicle.get_fleet_telemetry_config",
+        new_callable=AsyncMock,
+        return_value={"synced": False},
+    ) as mock_config:
+        yield mock_config
+
+
+@pytest.fixture(autouse=True)
+def mock_tessie_stream_start():
+    """Prevent real WebSocket connections during unit tests."""
+    with (
+        patch("homeassistant.components.tessie.TessieStream.start") as mock_start,
+        patch(
+            "homeassistant.components.tessie.TessieStream.async_close",
+            new_callable=AsyncMock,
+        ),
+    ):
+        yield mock_start
+
+
+@pytest.fixture(autouse=True)
 def mock_get_state_of_all_vehicles():
     """Mock get_state_of_all_vehicles function."""
     with patch(

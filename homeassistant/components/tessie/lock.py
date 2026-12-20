@@ -5,16 +5,20 @@ from typing import Any, override
 from tessie_api import lock, open_unlock_charge_port, unlock
 
 from homeassistant.components.lock import LockEntity
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import TessieConfigEntry
 from .const import DOMAIN, TessieChargeCableLockStates
-from .entity import TessieEntity
+from .entity import TessieEntity, TessieStreamEntity
 from .models import TessieVehicleData
 
 PARALLEL_UPDATES = 0
+
+ENGAGED_LATCH_VALUES = frozenset(
+    {TessieChargeCableLockStates.ENGAGED, "ChargePortLatchEngaged"}
+)
 
 
 async def async_setup_entry(
@@ -22,14 +26,23 @@ async def async_setup_entry(
     entry: TessieConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Tessie sensor platform from a config entry."""
+    """Set up the Tessie lock platform from a config entry."""
     data = entry.runtime_data
 
-    async_add_entities(
-        klass(vehicle)
-        for klass in (TessieLockEntity, TessieCableLockEntity)
-        for vehicle in data.vehicles
-    )
+    entities: list[LockEntity] = []
+    for vehicle in data.vehicles:
+        entities.append(
+            TessieStreamingLockEntity(vehicle)
+            if vehicle.streams_fields("Locked")
+            else TessieLockEntity(vehicle)
+        )
+        entities.append(
+            TessieStreamingCableLockEntity(vehicle)
+            if vehicle.streams_fields("ChargePortLatch")
+            else TessieCableLockEntity(vehicle)
+        )
+
+    async_add_entities(entities)
 
 
 class TessieLockEntity(TessieEntity, LockEntity):
@@ -39,7 +52,7 @@ class TessieLockEntity(TessieEntity, LockEntity):
         self,
         vehicle: TessieVehicleData,
     ) -> None:
-        """Initialize the sensor."""
+        """Initialize the lock."""
         super().__init__(vehicle, "vehicle_state_locked")
 
     @property
@@ -61,6 +74,43 @@ class TessieLockEntity(TessieEntity, LockEntity):
         self.set((self.key, False))
 
 
+class TessieStreamingLockEntity(TessieStreamEntity, LockEntity):
+    """Streaming lock entity for Tessie."""
+
+    def __init__(self, vehicle: TessieVehicleData) -> None:
+        """Initialize the streaming lock."""
+        super().__init__(vehicle, "vehicle_state_locked")
+        self._attr_is_locked = self.get_initial()
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to Locked telemetry updates."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.stream_vehicle.listen_field("Locked", self._handle_locked)
+        )
+
+    @callback
+    def _handle_locked(self, value: bool | None) -> None:
+        """Handle a streamed Locked update."""
+        self._attr_is_locked = value
+        self.async_write_ha_state()
+
+    @override
+    async def async_lock(self, **kwargs: Any) -> None:
+        """Lock the vehicle."""
+        await self.run(lock)
+        self._attr_is_locked = True
+        self.async_write_ha_state()
+
+    @override
+    async def async_unlock(self, **kwargs: Any) -> None:
+        """Unlock the vehicle."""
+        await self.run(unlock)
+        self._attr_is_locked = False
+        self.async_write_ha_state()
+
+
 class TessieCableLockEntity(TessieEntity, LockEntity):
     """Cable Lock entity for Tessie."""
 
@@ -68,7 +118,7 @@ class TessieCableLockEntity(TessieEntity, LockEntity):
         self,
         vehicle: TessieVehicleData,
     ) -> None:
-        """Initialize the sensor."""
+        """Initialize the cable lock."""
         super().__init__(vehicle, "charge_state_charge_port_latch")
 
     @property
@@ -90,3 +140,44 @@ class TessieCableLockEntity(TessieEntity, LockEntity):
         """Unlock charge cable lock."""
         await self.run(open_unlock_charge_port)
         self.set((self.key, TessieChargeCableLockStates.DISENGAGED))
+
+
+class TessieStreamingCableLockEntity(TessieStreamEntity, LockEntity):
+    """Streaming cable lock entity for Tessie."""
+
+    def __init__(self, vehicle: TessieVehicleData) -> None:
+        """Initialize the streaming cable lock."""
+        super().__init__(vehicle, "charge_state_charge_port_latch")
+        initial = self.get_initial()
+        self._attr_is_locked = (
+            None if initial is None else initial in ENGAGED_LATCH_VALUES
+        )
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to ChargePortLatch telemetry updates."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            self.stream_vehicle.listen_field("ChargePortLatch", self._handle_latch)
+        )
+
+    @callback
+    def _handle_latch(self, value: str | None) -> None:
+        """Handle a streamed ChargePortLatch update."""
+        self._attr_is_locked = None if value is None else value in ENGAGED_LATCH_VALUES
+        self.async_write_ha_state()
+
+    @override
+    async def async_lock(self, **kwargs: Any) -> None:
+        """Charge cable Lock cannot be manually locked."""
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="no_cable",
+        )
+
+    @override
+    async def async_unlock(self, **kwargs: Any) -> None:
+        """Unlock charge cable lock."""
+        await self.run(open_unlock_charge_port)
+        self._attr_is_locked = False
+        self.async_write_ha_state()

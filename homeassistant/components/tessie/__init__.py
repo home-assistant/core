@@ -16,7 +16,7 @@ from tesla_fleet_api.exceptions import (
     SubscriptionRequired,
     TeslaFleetError,
 )
-from tesla_fleet_api.tessie import Tessie
+from tesla_fleet_api.tessie import Tessie, TessieStream
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ACCESS_TOKEN, Platform
@@ -96,6 +96,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
             translation_key="cannot_connect",
         ) from e
 
+    def _handle_stream_error(err: TeslaFleetError) -> None:
+        if isinstance(err, (InvalidToken, Forbidden)):
+            entry.async_start_reauth(hass)
+
+    stream = TessieStream(
+        session,
+        api_key,
+        on_auth_error=_handle_stream_error,
+    )
+
     vehicles: list[TessieVehicleData] = []
     for vehicle in state_of_all_vehicles["results"]:
         if vehicle["last_state"] is None:
@@ -103,6 +113,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
 
         vin = vehicle["vin"]
         vehicle_api = tessie.vehicles.create(vin)
+
+        streamed_fields: frozenset[str] = frozenset()
+        stream_vehicle = None
+        try:
+            telemetry_config = await vehicle_api.get_fleet_telemetry_config()
+        except (TeslaFleetError, ClientError) as err:
+            _LOGGER.debug(
+                "Could not fetch Fleet Telemetry config for %s; using polling: %s",
+                vin,
+                err,
+            )
+        else:
+            if (
+                isinstance(telemetry_config, dict)
+                and telemetry_config.get("synced")
+                and isinstance(
+                    fields := telemetry_config.get("config", {}).get("fields"), dict
+                )
+                and fields
+            ):
+                streamed_fields = frozenset(fields)
+                stream_vehicle = stream.get_vehicle(vin)
+
         vehicles.append(
             TessieVehicleData(
                 api=vehicle_api,
@@ -130,6 +163,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
                     hw_version=vehicle["last_state"]["vehicle_config"]["driver_assist"],
                     serial_number=vin,
                 ),
+                stream_vehicle=stream_vehicle,
+                streamed_fields=streamed_fields,
             )
         )
 
@@ -236,7 +271,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
             ),
         )
 
-    entry.runtime_data = TessieData(vehicles, energysites)
+    active_stream = stream if stream.vehicles else None
+    entry.runtime_data = TessieData(vehicles, energysites, stream=active_stream)
 
     # Register energy site devices before forwarding to platforms so wall
     # connector entities can resolve their via_device parent at construction.
@@ -247,6 +283,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> No
         )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if active_stream is not None:
+        entry.async_on_unload(active_stream.async_close)
+        active_stream.start()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: TessieConfigEntry) -> None:

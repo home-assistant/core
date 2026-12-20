@@ -8,6 +8,7 @@ from typing import Any, override
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -120,6 +121,74 @@ class TessieEntity(TessieBaseEntity):
     def _async_update_attrs(self) -> None:
         """Update the attributes of the entity."""
         # Not used in this class yet
+
+
+def stream_float(value: Any) -> float | None:
+    """Coerce a Fleet Telemetry numeric or stringValue payload to float."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except TypeError, ValueError:
+        return None
+
+
+def stream_int(value: Any) -> int | None:
+    """Coerce a Fleet Telemetry numeric or stringValue payload to int."""
+    number = stream_float(value)
+    return None if number is None else int(number)
+
+
+class TessieStreamEntity(Entity):
+    """Parent class for Tessie Fleet Telemetry streaming vehicle entities."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(
+        self,
+        vehicle: TessieVehicleData,
+        key: str,
+        data_key: str | None = None,
+    ) -> None:
+        """Initialize common aspects of a Tessie streaming vehicle entity."""
+        assert vehicle.stream_vehicle is not None
+        self.vehicle = vehicle
+        self.stream_vehicle = vehicle.stream_vehicle
+        self.api = vehicle.api
+        self.vin = vehicle.vin
+        self._session = vehicle.data_coordinator.session
+        self._api_key = vehicle.data_coordinator.api_key
+        self._initial_data = vehicle.data_coordinator.data
+        self.key = key
+        self.data_key = data_key or key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{vehicle.vin}-{key}"
+        self._attr_device_info = vehicle.device
+
+    def get_initial(self, key: str | None = None, default: Any = None) -> Any:
+        """Return an initial value from the startup /state snapshot."""
+        return self._initial_data.get(key or self.data_key, default)
+
+    async def run(
+        self,
+        command: Callable[..., Awaitable[dict[str, Any]]] | Awaitable[dict[str, Any]],
+        **kargs: Any,
+    ) -> None:
+        """Run a legacy tessie_api command function or awaitable Vehicle command."""
+        if isawaitable(command):
+            await handle_command(command)
+            return
+
+        await handle_legacy_command(
+            command(
+                session=self._session,
+                vin=self.vin,
+                api_key=self._api_key,
+                **kargs,
+            ),
+            name=getattr(self, "name", self.entity_id),
+        )
 
 
 class TessieEnergyEntity(TessieBaseEntity):
