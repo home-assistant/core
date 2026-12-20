@@ -252,6 +252,15 @@ def _entity_info(
     """Return where Apple Home shares entities."""
     wanted = set(entity_ids) if entity_ids is not None else None
     entity_config = manager.data.entity_config
+    overrides = manager.data.entity_config_overrides
+
+    def _show_as(entry_id: str, entity_id: str) -> str | None:
+        # A bridge from before Apple Home can keep options of its own
+        options = overrides.get(entry_id, {}).get(entity_id)
+        if options is None:
+            options = entity_config.get(entity_id, {})
+        return options.get(CONF_TYPE)
+
     info: dict[str, dict[str, Any]] = {}
     for entry_id, entities in manager.data.bridges.items():
         entry = hass.config_entries.async_get_entry(entry_id)
@@ -270,7 +279,7 @@ def _entity_info(
                     info[entity_id].update(
                         entry_id=entry_id,
                         kind="bridge",
-                        show_as=entity_config.get(entity_id, {}).get(CONF_TYPE),
+                        show_as=_show_as(entry_id, entity_id),
                     )
                 continue
             info[entity_id] = {
@@ -278,7 +287,7 @@ def _entity_info(
                 "entry_ids": [entry_id],
                 # The bridge failed to add it, so Apple Home does not have it
                 "kind": "not_added" if entity_id in not_added else "bridge",
-                "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
+                "show_as": _show_as(entry_id, entity_id),
             }
     for key, entity_ids_waiting in manager.waiting.items():
         for entity_id in entity_ids_waiting:
@@ -307,7 +316,7 @@ def _entity_info(
                 "entry_id": entry.entry_id,
                 "entry_ids": [entry.entry_id, *paired_again, *bridged_on],
                 "kind": "accessory",
-                "show_as": entity_config.get(entity_id, {}).get(CONF_TYPE),
+                "show_as": _show_as(entry.entry_id, entity_id),
             }
     return info
 
