@@ -151,5 +151,7 @@ async def test_get_redirect_url_with_my(hass: HomeAssistant) -> None:
 
 async def test_get_redirect_url_without_my(hass: HomeAssistant) -> None:
     """Test the host callback is used when my is not loaded."""
-    await async_process_ha_core_config(hass, {"external_url": "https://example.com"})
-    assert get_redirect_url(hass) == "https://example.com/auth/external/callback"
+    await async_process_ha_core_config(
+        hass, {"external_url": "https://example.com:8123"}
+    )
+    assert get_redirect_url(hass) == "https://example.com:8123/auth/external/callback"

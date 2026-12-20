@@ -97,10 +97,7 @@ async def test_reauth_flow(
     assert result["step_id"] == "reauth_confirm"
     placeholders = result["description_placeholders"]
     assert placeholders["viessmann_developer_portal"] == VIESSMANN_DEVELOPER_PORTAL
-    assert (
-        placeholders["redirect_url"]
-        == "https://YOUR_DOMAIN:PORT/auth/external/callback"
-    )
+    assert placeholders["redirect_url"] == "https://your_domain/auth/external/callback"
 
     # User confirms, gets redirected to OAuth
     result = await hass.config_entries.flow.async_configure(

@@ -19,6 +19,7 @@ from PyViCare.PyViCareUtils import (
     PyViCareRateLimitError,
 )
 import requests
+from yarl import URL
 
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
@@ -247,5 +248,5 @@ def get_redirect_url(hass: HomeAssistant) -> str:
     """Return the redirect URI the OAuth flow sends to Viessmann."""
     if "my" in hass.config.components:
         return config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
-    ha_host = hass.config.external_url or "https://YOUR_DOMAIN:PORT"
-    return f"{ha_host}{config_entry_oauth2_flow.AUTH_CALLBACK_PATH}"
+    base = URL(hass.config.external_url or "https://your_domain")
+    return str(base.with_path(config_entry_oauth2_flow.AUTH_CALLBACK_PATH))
