@@ -7,7 +7,8 @@ rules:
   appropriate-polling:
     status: done
     comment: |
-      Panel state is pushed. The firmware catalog is polled once a day.
+      Panel state is pushed, or polled every second by the library on panels
+      without subscription support. The firmware catalog is polled once a day.
   brands: done
   common-modules: done
   config-flow-test-coverage: done
@@ -58,7 +59,10 @@ rules:
   docs-supported-functions: done
   docs-troubleshooting: done
   docs-use-cases: done
-  dynamic-devices: done
+  dynamic-devices:
+    status: exempt
+    comment: |
+      Device type integration
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done
@@ -70,7 +74,11 @@ rules:
     status: exempt
     comment: |
       No repairs
-  stale-devices: done
+  stale-devices:
+    status: exempt
+    comment: |
+      Device type integration
+
   # Platinum
   async-dependency: done
   inject-websession: done
