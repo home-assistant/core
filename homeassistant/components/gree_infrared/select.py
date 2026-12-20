@@ -239,11 +239,11 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
 
         last_state = await self.async_get_last_state()
         if (
-            last_state is not None
+            not self._runtime_data.has_live_state
+            and last_state is not None
             and last_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
             and last_state.state in self.options
         ):
-            self._attr_current_option = last_state.state
             restore_fn = (
                 self.entity_description.restore_value_fn
                 or self.entity_description.set_value_fn
@@ -261,9 +261,18 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
                 and restored_extra.swing_active is not None
             ):
                 changes[swing_field] = restored_extra.swing_active
-            self._runtime_data.ac_state = replace(
-                self._runtime_data.ac_state, **changes
-            )
+            filtered_changes = {
+                field: value
+                for field, value in changes.items()
+                if field not in self._runtime_data.restored_climate_fields
+            }
+            if filtered_changes:
+                self._runtime_data.ac_state = replace(
+                    self._runtime_data.ac_state, **filtered_changes
+                )
+        self._attr_current_option = self.entity_description.value_fn(
+            self._runtime_data.ac_state
+        )
 
     @override
     async def async_select_option(self, option: str) -> None:

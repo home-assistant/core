@@ -245,6 +245,7 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
         last_state = await self.async_get_last_state()
         swing_v = self._runtime_data.ac_state.swing_v
         swing_h = self._runtime_data.ac_state.swing_h
+        restored_fields: set[str] = set()
         if last_state is not None and last_state.state not in (
             STATE_UNAVAILABLE,
             STATE_UNKNOWN,
@@ -264,6 +265,7 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             ) in self._attr_swing_modes:
                 swing_v = swing_mode == SWING_ON
                 self._attr_swing_mode = swing_mode
+                restored_fields.add("swing_v")
             if (
                 swing_h_mode := last_state.attributes.get(
                     ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE
@@ -271,6 +273,7 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             ) in self._attr_swing_horizontal_modes:
                 swing_h = swing_h_mode == SWING_ON
                 self._attr_swing_horizontal_mode = swing_h_mode
+                restored_fields.add("swing_h")
             if (
                 climate_data := await self.async_get_last_climate_data(
                     validate_range=True
@@ -348,9 +351,26 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                     else GreeYap1fHorizontalSwing.STOP
                 ),
             )
+            restored_fields.update(
+                {
+                    "sleep",
+                    "anion",
+                    "fresh_air",
+                    "is_fahrenheit",
+                    "received_fahrenheit_temperature",
+                    "swing_v_position",
+                    "swing_h_position",
+                }
+            )
         elif self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES:
             state = replace(state, sleep=False)
+            restored_fields.add("sleep")
 
+        if self._runtime_data.has_live_state:
+            self._sync_from_runtime_data()
+            return
+
+        self._runtime_data.restored_climate_fields.update(restored_fields)
         self._runtime_data.ac_state = state
         self._sync_from_runtime_data()
         self._runtime_data.notify_listeners()

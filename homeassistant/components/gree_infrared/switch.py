@@ -142,18 +142,25 @@ class GreeAcSwitch(GreeIrEmitterEntity, SwitchEntity, RestoreEntity):
         )
 
         last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state not in (
-            STATE_UNAVAILABLE,
-            STATE_UNKNOWN,
+        if (
+            not self._runtime_data.has_live_state
+            and last_state is not None
+            and last_state.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN)
         ):
             restored_on = last_state.state == STATE_ON
-            self._attr_is_on = restored_on
             changes = self.entity_description.set_value_fn(
                 self._runtime_data.ac_state, restored_on
             )
-            self._runtime_data.ac_state = replace(
-                self._runtime_data.ac_state, **changes
-            )
+            filtered_changes = {
+                field: value
+                for field, value in changes.items()
+                if field not in self._runtime_data.restored_climate_fields
+            }
+            if filtered_changes:
+                self._runtime_data.ac_state = replace(
+                    self._runtime_data.ac_state, **filtered_changes
+                )
+        self._attr_is_on = self.entity_description.value_fn(self._runtime_data.ac_state)
 
     @property
     def _transport_available(self) -> bool:

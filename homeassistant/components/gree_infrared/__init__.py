@@ -26,7 +26,6 @@ from homeassistant.components.infrared import InfraredReceivedSignal
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_MODEL, Platform, UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -63,7 +62,6 @@ _ACTIVE_SWING_H_POSITIONS = (
 class _PendingEcho:
     """Outgoing frame state retained briefly to identify IR receiver echoes."""
 
-    seq: int
     state: GreeAcState
     expires_at: datetime | None = None
 
@@ -253,8 +251,8 @@ class GreeIrRuntimeData:
     _pending_echoes: deque[_PendingEcho] = field(
         default_factory=lambda: deque(maxlen=_MAX_PENDING_ECHOES)
     )
-    _echo_seq: int = 0
-    _latest_sent_echo_seq: int = 0
+    restored_climate_fields: set[str] = field(default_factory=set)
+    _live_state_active: bool = False
 
     @property
     def is_yap1f(self) -> bool:
@@ -305,22 +303,19 @@ class GreeIrRuntimeData:
             signal_seq = self._signal_seq
             command = normalized.to_command(self.model)
             self._prune_expired_echoes(dt_util.utcnow())
-            self._echo_seq += 1
             pending_echo = _PendingEcho(
-                seq=self._echo_seq,
                 state=self._received_state_from_command(command),
             )
             self._pending_echoes.append(pending_echo)
+            sent = False
             try:
                 await sender.async_send_ir_command(command)
-            except HomeAssistantError:
-                if pending_echo in self._pending_echoes:
+                sent = True
+            finally:
+                if not sent and pending_echo in self._pending_echoes:
                     self._pending_echoes.remove(pending_echo)
-                raise
             pending_echo.expires_at = dt_util.utcnow() + _EMITTER_ECHO_WINDOW
-            self._latest_sent_echo_seq = max(
-                self._latest_sent_echo_seq, pending_echo.seq
-            )
+            self._live_state_active = True
             # Only the fields asked for are written back: a frame from the remote
             # may have landed while this one was going out, and the rest of what it
             # carries is not this call's to undo.
@@ -345,6 +340,7 @@ class GreeIrRuntimeData:
             if clear_received_fahrenheit:
                 candidate = replace(candidate, received_fahrenheit_temperature=None)
             self.ac_state = candidate
+            self._live_state_active = True
             self.notify_listeners()
 
     def _received_state_from_command(self, command: GreeCommand) -> GreeAcState:
@@ -367,23 +363,19 @@ class GreeIrRuntimeData:
             self._pending_echoes.clear()
             self._pending_echoes.extend(kept)
 
-    def _consume_matching_echo(
-        self, state: GreeAcState, now: datetime
-    ) -> tuple[bool, bool]:
-        """Consume a matching recent outgoing frame, returning (is_echo, is_stale)."""
+    @property
+    def has_live_state(self) -> bool:
+        """Return whether live IR or service activity has updated ac_state."""
+        return self._live_state_active
+
+    def _consume_matching_echo(self, state: GreeAcState, now: datetime) -> bool:
+        """Consume a matching recent outgoing frame if one is pending."""
         self._prune_expired_echoes(now)
-        matched: _PendingEcho | None = None
         for pending in self._pending_echoes:
             if pending.state == state:
-                matched = pending
-                break
-        if matched is None:
-            return False, False
-        self._pending_echoes.remove(matched)
-        is_stale = matched.seq < self._latest_sent_echo_seq or any(
-            pending.seq > matched.seq for pending in self._pending_echoes
-        )
-        return True, is_stale
+                self._pending_echoes.remove(pending)
+                return True
+        return False
 
     @callback
     def apply_received_signal(self, signal: InfraredReceivedSignal) -> bool:
@@ -412,17 +404,16 @@ class GreeIrRuntimeData:
 
         state = self._received_state_from_command(command)
         now = dt_util.utcnow()
-        is_echo, is_stale_echo = self._consume_matching_echo(state, now)
-        if is_echo and is_stale_echo:
+        if self._consume_matching_echo(state, now):
             self._last_signal = signal
             self._last_signal_recognized = True
             return True
 
         self.ac_state = state
+        self._live_state_active = True
         self._last_signal = signal
         self._last_signal_recognized = True
-        if not is_echo:
-            self._signal_seq += 1
+        self._signal_seq += 1
         self.notify_listeners()
         return True
 

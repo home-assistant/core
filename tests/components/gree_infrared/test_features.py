@@ -1,5 +1,6 @@
 """Tests for Gree IR Wave 1 features: swing, vane, sleep, health, fresh air."""
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -43,7 +44,10 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
+from homeassistant.helpers.restore_state import (
+    STORAGE_KEY as RESTORE_STATE_KEY,
+    RestoreEntity,
+)
 from homeassistant.util import dt as dt_util
 
 from .conftest import ENTRY_ID
@@ -898,3 +902,207 @@ async def test_mode_gated_switch_subscribes_to_receiver_while_power_off(
 
     assert entry.runtime_data.ac_state.power is True
     assert _state_value(hass, sleep_entity) == "on"
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+async def test_cancelled_send_clears_pending_echo(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """A cancelled outgoing send does not leave a phantom pending echo behind."""
+
+    async def _cancel_send(_cmd: Any) -> None:
+        raise asyncio.CancelledError
+
+    with (
+        patch.object(
+            mock_infrared_emitter_entity,
+            "async_send_command",
+            side_effect=_cancel_send,
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _turn_on_mode(hass, HVACMode.COOL)
+
+    assert not mock_config_entry.runtime_data._pending_echoes
+
+    remote_timings = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=16,
+    ).get_raw_timings()
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=remote_timings)
+    )
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.runtime_data.ac_state.power is True
+    assert mock_config_entry.runtime_data.ac_state.mode is GreeAcMode.COOL
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.usefixtures("init_integration")
+async def test_delayed_latest_emitter_echo_does_not_revert_local_off_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """A delayed echo of the latest send is ignored and preserves local off-state edits."""
+    await _turn_on_mode(hass, HVACMode.COOL)
+    await hass.services.async_call(
+        "climate",
+        "turn_off",
+        {ATTR_ENTITY_ID: _CLIMATE},
+        blocking=True,
+    )
+    off_echo_timings = _last_command(mock_infrared_emitter_entity).get_raw_timings()
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {ATTR_ENTITY_ID: _CLIMATE, "temperature": 21},
+        blocking=True,
+    )
+    assert mock_config_entry.runtime_data.ac_state.temperature == 21
+
+    mock_infrared_receiver_entity._handle_received_signal(
+        InfraredReceivedSignal(timings=off_echo_timings)
+    )
+    await hass.async_block_till_done()
+
+    state = mock_config_entry.runtime_data.ac_state
+    assert state.power is False
+    assert state.temperature == 21
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+async def test_restored_climate_beats_stale_select_and_switch_caches(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Climate extra restore takes precedence over stale select and switch caches."""
+    entity_registry.async_get_or_create(
+        Platform.SELECT,
+        DOMAIN,
+        f"{ENTRY_ID}_fresh_air",
+        suggested_object_id="gree_ac_fresh_air",
+    )
+    entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        f"{ENTRY_ID}_health",
+        suggested_object_id="gree_ac_health",
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    _CLIMATE,
+                    HVACMode.COOL,
+                    {
+                        "temperature": 24,
+                        "fan_mode": "auto",
+                        "swing_mode": "off",
+                        "swing_horizontal_mode": "off",
+                    },
+                ),
+                {
+                    **_STORED_CLIMATE_DATA,
+                    "last_active_hvac_mode": HVACMode.COOL.value,
+                    "fresh_air": int(GreeAcFreshAir.LEVEL_2),
+                    "anion": True,
+                },
+            ),
+            (State("select.gree_ac_fresh_air", "off"), {}),
+            (State("switch.gree_ac_health", "off"), {}),
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = mock_config_entry.runtime_data.ac_state
+    assert state.fresh_air is GreeAcFreshAir.LEVEL_2
+    assert state.anion is True
+    assert _state_value(hass, _entity_id(hass, "select", "fresh_air")) == "level_2"
+    assert _state_value(hass, _entity_id(hass, "switch", "health")) == "on"
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+async def test_live_state_beats_stale_select_and_switch_caches_on_late_restore(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Late select/switch restore does not overwrite newer live IR state."""
+    entity_registry.async_get_or_create(
+        Platform.CLIMATE,
+        DOMAIN,
+        ENTRY_ID,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    entity_registry.async_get_or_create(
+        Platform.SELECT,
+        DOMAIN,
+        f"{ENTRY_ID}_fresh_air",
+        suggested_object_id="gree_ac_fresh_air",
+    )
+    entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        f"{ENTRY_ID}_health",
+        suggested_object_id="gree_ac_health",
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (State("select.gree_ac_fresh_air", "off"), {}),
+            (State("switch.gree_ac_health", "off"), {}),
+        ],
+    )
+
+    orig_get_last_state = RestoreEntity.async_get_last_state
+    live_signal_sent = False
+
+    async def _get_last_state_with_live_ir(entity: RestoreEntity) -> State | None:
+        nonlocal live_signal_sent
+        state = await orig_get_last_state(entity)
+        if not live_signal_sent:
+            live_signal_sent = True
+            timings = GreeYap1fCommand(
+                power=True,
+                mode=GreeAcMode.COOL,
+                temperature=24,
+                fresh_air=GreeAcFreshAir.LEVEL_1,
+                anion=True,
+            ).get_raw_timings()
+            mock_infrared_receiver_entity._handle_received_signal(
+                InfraredReceivedSignal(timings=timings)
+            )
+        return state
+
+    with patch.object(
+        RestoreEntity,
+        "async_get_last_state",
+        autospec=True,
+        side_effect=_get_last_state_with_live_ir,
+    ):
+        mock_config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    state = mock_config_entry.runtime_data.ac_state
+    assert state.fresh_air is GreeAcFreshAir.LEVEL_1
+    assert state.anion is True
+    assert _state_value(hass, _entity_id(hass, "select", "fresh_air")) == "level_1"
+    assert _state_value(hass, _entity_id(hass, "switch", "health")) == "on"
