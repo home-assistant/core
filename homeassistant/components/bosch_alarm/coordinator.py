@@ -8,7 +8,10 @@ from bosch_alarm_mode2.firmware import FirmwareCatalog, FirmwareCatalogError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailedUnreachable,
+)
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
@@ -41,7 +44,7 @@ class BoschAlarmFirmwareCoordinator(DataUpdateCoordinator[FirmwareCatalog]):
             return await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
         except FirmwareCatalogError as err:
             # The network may not be up yet, for example right after boot.
-            raise UpdateFailed(
+            raise UpdateFailedUnreachable(
                 translation_domain=DOMAIN,
                 translation_key="firmware_check_failed",
                 retry_after=FIRMWARE_RETRY_INTERVAL.total_seconds(),
