@@ -267,6 +267,57 @@ async def test_scan_selects_only_one_device(
     other.bind.assert_not_awaited()
 
 
+@pytest.mark.parametrize("pause_at", ["bind", "entry_setup"])
+async def test_overlapping_submissions_to_same_picker(
+    hass: HomeAssistant,
+    device: MagicMock,
+    discovery: MagicMock,
+    discovery_entry: MockConfigEntry,
+    mock_setup_entry: AsyncMock,
+    pause_at: str,
+) -> None:
+    """A second submission cannot change the entry created for the first device."""
+    first = device()
+    other = build_device_mock("Other unit", "192.0.2.2", "AA:BB:CC:11:22:44")
+    discovery.mock_devices = [first, other]
+    picker = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause(*args: object) -> None:
+        started.set()
+        await release.wait()
+
+    {"bind": first.bind, "entry_setup": mock_setup_entry}[pause_at].side_effect = pause
+    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+        submission = group.create_task(
+            hass.config_entries.flow.async_configure(
+                picker["flow_id"],
+                {CONF_DEVICE: normalize_identifier(first.device_info.mac)},
+            )
+        )
+        await started.wait()
+        # If the second submission rescans, it won't update the selected device.
+        discovery.mock_devices = [first]
+        duplicate = await hass.config_entries.flow.async_configure(
+            picker["flow_id"],
+            {CONF_DEVICE: normalize_identifier(other.device_info.mac)},
+        )
+        release.set()
+
+    result = submission.result()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.unique_id == normalize_identifier(first.device_info.mac)
+    assert entry.data == device_info_to_data(first.device_info)
+    assert hass.config_entries.async_entries(DOMAIN) == [discovery_entry, entry]
+    assert duplicate["type"] is FlowResultType.FORM
+    assert duplicate["step_id"] == "pick_device"
+    assert not duplicate["errors"]
+
+
 @pytest.mark.parametrize(
     ("failure", "reason"),
     [
@@ -401,7 +452,7 @@ async def test_validation_cancelled(
     discovery_entry: MockConfigEntry,
     step: str,
 ) -> None:
-    """Cancellation propagates rather than becoming a connection error form."""
+    """Cancellation propagates without preventing the user from retrying."""
     data = device_info_to_data(device().device_info)
     result = await start_selected_step(hass, step, data)
     submission = {
@@ -418,6 +469,12 @@ async def test_validation_cancelled(
         await hass.config_entries.flow.async_configure(result["flow_id"], submission)
     device().close.assert_called_once_with()
     assert hass.config_entries.async_entries(DOMAIN) == [discovery_entry]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], submission
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].data == data
 
 
 @pytest.mark.parametrize("step", ["pick_device", "discovery_confirm"])
