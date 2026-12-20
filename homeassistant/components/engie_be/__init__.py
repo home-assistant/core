@@ -89,11 +89,9 @@ class EngieBeHouseholdCoordinators:
         """Return the canonical EAN for device identification, or None when ambiguous.
 
         Maps a bare or suffixed EAN to the authoritative form from the service
-        points endpoint, preventing duplicate child devices when endpoints
-        return different EAN formats for the same meter. A bare EAN matching
-        multiple service points is ambiguous and returns None. Without a
-        fetched mapping, a bare EAN gets the default delivery-point suffix and
-        a suffixed EAN is returned unchanged.
+        points endpoint, preventing duplicate child devices. A bare EAN matching
+        multiple service points is ambiguous. Without a fetched mapping, a bare
+        EAN gets the default delivery-point suffix.
         """
         if self.canonical_eans is None:
             return ensure_ean_suffix(ean)
@@ -126,8 +124,8 @@ class EngieBeHouseholdCoordinators:
     def has_service_point(self, ean: str) -> bool:
         """Return whether the EAN is on the last fetched service-point list.
 
-        Returns True when no list has been fetched successfully yet, so an
-        unavailable service-points endpoint does not suppress sensors.
+        True when no list has been fetched yet, so an unavailable endpoint
+        does not suppress sensors.
         """
         return self.canonical_eans is None or bare_ean(ean) in self.canonical_eans
 
