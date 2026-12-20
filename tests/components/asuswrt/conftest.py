@@ -9,6 +9,7 @@ from asusrouter import AsusRouter, AsusRouterError
 from asusrouter.modules.clients import ARClientsSource
 from asusrouter.modules.clock import ARClockField, ARClockSource
 from asusrouter.modules.common.metrics import ARMetricType
+from asusrouter.modules.led import ARLedField, ARLedSource
 from asusrouter.modules.sysinfo import ARSysInfoSource, ARSysInfoType
 from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
 from asusrouter.modules.temperature import ARTemperatureSource, ARTemperatureType
@@ -230,10 +231,13 @@ def mock_controller_connect_http(mock_devices_http):
             ARTemperatureSource: MOCK_DATA_TEMPERATURE,
             ARSystemStatusSource: MOCK_DATA_SYSTEM_STATUS,
             ARClockSource: MOCK_DATA_CLOCK,
+            # Routers without LED control report no state
+            ARLedSource: {},
         }
         instance.async_fetch_data.side_effect = lambda source, *args, **kwargs: {
             source: data[type(source)]
         }
+        instance.async_run_action.return_value = True
 
         yield service_mock
 
@@ -248,6 +252,20 @@ def make_async_fetch_data_side_effect(fail_types=None):
             raise AsusRouterError(f"{source} unavailable")
 
     return side_effect
+
+
+@pytest.fixture(name="connect_http_led")
+def mock_controller_connect_http_led(connect_http):
+    """Mock a successful connection with http library to a router with LEDs."""
+    fetch_data = connect_http.return_value.async_fetch_data.side_effect
+
+    def side_effect(source, *args, **kwargs):
+        if isinstance(source, ARLedSource):
+            return {source: {ARLedField.STATE: True}}
+        return fetch_data(source, *args, **kwargs)
+
+    connect_http.return_value.async_fetch_data.side_effect = side_effect
+    return connect_http
 
 
 @pytest.fixture(name="connect_http_sens_fail")

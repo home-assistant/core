@@ -14,6 +14,7 @@ from asusrouter.config.connection import ARConnectionConfigKey
 from asusrouter.modules.clients import ARClient, ARClientsSourceUniversal
 from asusrouter.modules.clock import ARClockSourceUniversal
 from asusrouter.modules.common.metrics import ARMetricType
+from asusrouter.modules.led import ARLedAction, ARLedField, ARLedSourceUniversal
 from asusrouter.modules.source import ARDataSource
 from asusrouter.modules.sysinfo import ARSysInfoSourceUniversal, ARSysInfoType
 from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
@@ -47,6 +48,7 @@ from .const import (
     PROTOCOL_HTTPS,
     PROTOCOL_TELNET,
     SENSORS_BYTES,
+    SENSORS_LED,
     SENSORS_LOAD_AVG,
     SENSORS_MEMORY,
     SENSORS_RATES,
@@ -68,6 +70,7 @@ from .helpers import (
 SENSORS_TYPE_BYTES = "sensors_bytes"
 SENSORS_TYPE_COUNT = "sensors_count"
 SENSORS_TYPE_CPU = "sensors_cpu"
+SENSORS_TYPE_LED = "sensors_led"
 SENSORS_TYPE_LOAD_AVG = "sensors_load_avg"
 SENSORS_TYPE_MEMORY = "sensors_memory"
 SENSORS_TYPE_RATES = "sensors_rates"
@@ -214,6 +217,10 @@ class AsusWrtBridge(ABC):
     @abstractmethod
     async def async_get_available_sensors(self) -> dict[str, dict[str, Any]]:
         """Return a dictionary of available sensors for this bridge."""
+
+    async def async_set_led(self, turn_on: bool) -> None:
+        """Turn the router LEDs on or off."""
+        raise NotImplementedError
 
 
 class AsusWrtLegacyBridge(AsusWrtBridge):
@@ -504,11 +511,21 @@ class AsusWrtHttpBridge(AsusWrtBridge):
                 KEY_SENSORS: SENSORS_UPTIME,
                 KEY_METHOD: self._get_uptime,
             },
+            SENSORS_TYPE_LED: {
+                KEY_SENSORS: await self._get_sensors(self._get_known_led),
+                KEY_METHOD: self._get_led,
+            },
             SENSORS_TYPE_TEMPERATURES: {
                 KEY_SENSORS: await self._get_sensors(self._get_temperatures),
                 KEY_METHOD: self._get_temperatures,
             },
         }
+
+    @override
+    async def async_set_led(self, turn_on: bool) -> None:
+        """Turn the router LEDs on or off."""
+        if not await self._api.async_run_action(ARLedAction(state=turn_on)):
+            raise AsusRouterError("Router did not accept the LED command")
 
     async def _get_wan(self) -> dict[ARMetricType, Any]:
         """Fetch the WAN traffic of the router."""
@@ -570,3 +587,17 @@ class AsusWrtHttpBridge(AsusWrtBridge):
     async def _get_uptime(self) -> dict[str, Any]:
         """Fetch uptime from the router."""
         return rename(await self._get_data(ARClockSourceUniversal), UPTIME)
+
+    async def _get_led(self) -> dict[str, bool | None]:
+        """Fetch the LED state from the router."""
+        data = await self._get_data(ARLedSourceUniversal)
+        return {SENSORS_LED[0]: data.get(ARLedField.STATE)}
+
+    async def _get_known_led(self) -> dict[str, bool]:
+        """Fetch the LED state if the router reports one."""
+        # Routers without LED control report no state
+        return {
+            key: value
+            for key, value in (await self._get_led()).items()
+            if value is not None
+        }
