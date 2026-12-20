@@ -13,9 +13,11 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
+    MeteringServicePoint,
     MeteringServicePointsResponse,
     PricesResponse,
     TouSchedulesResponse,
+    bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -59,6 +61,7 @@ from .conftest import (
     build_service_points,
     build_tou_schedules,
     contracts_failing_for,
+    eans_for_ban,
     get_state,
     make_mocks_ban_aware,
     price_sensors,
@@ -665,6 +668,56 @@ async def test_ean_formats_consistent_across_endpoints(
             f"child device with EANs {device_eans} not matching any known "
             f"child device identifier from {child_identifiers}"
         )
+
+
+async def test_service_point_without_suffix_gets_default_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a service point without a suffixed EAN gets the default delivery-point suffix."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = lambda ban: (
+        MeteringServicePointsResponse(
+            items=tuple(
+                MeteringServicePoint(ean=bare_ean(ean)) for ean in eans_for_ban(ban)
+            )
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    for ean in eans_for_ban(BAN):
+        assert device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean), mock_config_entry.entry_id
+        )
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+    )
+
+
+async def test_service_point_suffix_collision_logs_warning(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test service points sharing a bare EAN with different suffixes are logged."""
+    client = mock_engie_client.return_value
+    bare = bare_ean(OFFTAKE_ONLY_EAN)
+    client.async_get_service_points.side_effect = lambda ban: (
+        MeteringServicePointsResponse(
+            items=(
+                MeteringServicePoint(ean=bare, ean_with_suffix=f"{bare}_ID1"),
+                MeteringServicePoint(ean=bare, ean_with_suffix=f"{bare}_ID2"),
+            )
+        )
+    )
+    with caplog.at_level(logging.WARNING, logger="homeassistant.components.engie_be"):
+        await setup_entry(hass, mock_config_entry)
+
+    assert "share bare EAN" in caplog.text
 
 
 async def test_existing_entities_move_to_ean_child_devices(

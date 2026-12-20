@@ -13,6 +13,7 @@ from aioengiebelgium import (
     EngieBeClient,
     EngieBeError,
     bare_ean,
+    ean_with_delivery_point_suffix,
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -367,13 +368,27 @@ async def _async_fetch_current_eans(
     """Fetch the EANs of the service points currently on a business agreement.
 
     Returns the set of canonical EANs and a mapping from bare EAN to canonical
-    EAN for device identifier consistency across endpoints.
+    EAN for device identifier consistency across endpoints. A service point
+    without a suffixed EAN gets the default delivery-point suffix, matching
+    the form the other endpoints return.
     """
     service_points = await client.async_get_service_points(ban)
     canonical_eans: dict[str, str] = {}
     for sp in service_points.items:
         canonical = sp.ean_with_suffix or sp.ean
-        canonical_eans[bare_ean(canonical)] = canonical
+        if "_" not in canonical:
+            canonical = ean_with_delivery_point_suffix(canonical)
+        bare = bare_ean(canonical)
+        previous = canonical_eans.get(bare)
+        if previous is not None and previous != canonical:
+            LOGGER.warning(
+                "Service points of %s share bare EAN %s with different suffixes: %s and %s",
+                mask_identifier(ban),
+                mask_identifier(bare),
+                mask_identifier(previous),
+                mask_identifier(canonical),
+            )
+        canonical_eans[bare] = canonical
     return set(canonical_eans.values()), canonical_eans
 
 
