@@ -18,7 +18,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
-from homeassistant.const import EntityCategory, STATE_UNKNOWN
+from homeassistant.const import STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -318,9 +318,13 @@ async def test_eleva_sensor_state(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    for key, (value, unit, device_class, state_class, category) in (
-        expected_sensors.items()
-    ):
+    for key, (
+        value,
+        unit,
+        device_class,
+        state_class,
+        category,
+    ) in expected_sensors.items():
         entity_id = entity_registry.async_get_entity_id(
             SENSOR_DOMAIN, "vesync", f"{device['cid']}-{key}"
         )
