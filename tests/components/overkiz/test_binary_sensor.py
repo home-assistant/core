@@ -82,6 +82,42 @@ async def test_binary_sensor_entities_snapshot(
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
 
 
+async def test_contact_state_update(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test both open contact values and a subsequent close."""
+    await setup_overkiz_integration(fixture=CONTACT_SENSOR.fixture)
+
+    for value, expected in (
+        ("open", STATE_ON),
+        ("opened", STATE_ON),
+        ("closed", STATE_OFF),
+    ):
+        await async_deliver_events(
+            hass,
+            freezer,
+            mock_client,
+            [
+                device_state_changed_event(
+                    CONTACT_SENSOR.device_url,
+                    [
+                        {
+                            "name": OverkizState.CORE_CONTACT.value,
+                            "type": 3,
+                            "value": value,
+                        }
+                    ],
+                )
+            ],
+        )
+        state = hass.states.get(CONTACT_SENSOR.entity_id)
+        assert state
+        assert state.state == expected
+
+
 async def test_binary_sensor_smoke_state_update(
     hass: HomeAssistant,
     setup_overkiz_integration: SetupOverkizIntegration,
