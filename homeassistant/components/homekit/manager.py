@@ -707,10 +707,11 @@ class AppleHomeManager:
         entry_ids: Iterable[str],
         action: Callable[[str, HomeKit], Awaitable[Any]],
         failure: str,
-    ) -> None:
+    ) -> set[str]:
         """Run an action on each running bridge or accessory.
 
         One that fails is logged, and does not keep the others from it.
+        Returns the ones that failed.
         """
         running = [
             (entry_data, entry_id)
@@ -721,12 +722,15 @@ class AppleHomeManager:
             *(action(entry_id, entry_data.homekit) for entry_data, entry_id in running),
             return_exceptions=True,
         )
+        failed: set[str] = set()
         for (_, entry_id), result in zip(running, results, strict=True):
             if isinstance(result, BaseException):
                 entry = self.hass.config_entries.async_get_entry(entry_id)
                 _LOGGER.error(
                     failure, entry.title if entry else entry_id, exc_info=result
                 )
+                failed.add(entry_id)
+        return failed
 
     async def _async_started(self, _hass: HomeAssistant) -> None:
         """Convert legacy bridges once every entity had the chance to load."""
@@ -1152,11 +1156,13 @@ class AppleHomeManager:
 
     async def _async_push(self, entry_ids: Iterable[str]) -> None:
         """Bring running bridges in line with their entities."""
-        await self._async_on_each_running(
+        failed = await self._async_on_each_running(
             entry_ids,
             lambda _, homekit: homekit.async_sync_bridged_entities(),
             "Could not update the entities of %s",
         )
+        # Tried again on the next reconcile, as their entities did not change
+        self._push_pending.update(failed.intersection(self.data.bridges))
 
     @callback
     def _async_assign(self) -> set[str]:
