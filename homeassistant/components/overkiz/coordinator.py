@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, override
 
@@ -44,6 +44,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
+from homeassistant.util import dt as dt_util
 from homeassistant.util.decorator import Registry
 
 from .const import (
@@ -63,6 +64,8 @@ if TYPE_CHECKING:
 EVENT_HANDLERS: Registry[
     str, Callable[[OverkizDataUpdateCoordinator, Any], Coroutine[Any, Any, None]]
 ] = Registry()
+
+STATELESS_EXECUTION_STALE_AFTER = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -106,6 +109,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self.executions: dict[str, set[OverkizDeviceCommand]] = {}
         self._execution_generation = 0
         self._execution_generations: dict[str, int] = {}
+        self._execution_registered_at: dict[str, datetime] = {}
         # A gateway reports its devices' states from cache while it is
         # unreachable, so nothing in the device payload reveals the outage.
         self.unreachable_gateways: set[str] = {
@@ -172,6 +176,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         except ServerDisconnectedError:
             self.executions = {}
             self._execution_generations.clear()
+            self._execution_registered_at.clear()
 
             # During the relogin, similar exceptions can be thrown.
             try:
@@ -198,12 +203,22 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 await event_handler(self, event)
 
         # On stateless hubs (60 min poll), completed executions may expire from
-        # the cloud event buffer before the next poll; prune unseen ones that
-        # were not updated while the poll was in flight.
+        # the cloud event buffer before the next poll; prune unseen ones only
+        # after they are old enough so manual refreshes during movement do not
+        # clear active executions.
+        now = dt_util.utcnow()
+        for exec_id in seen_executions:
+            if exec_id in self.executions:
+                self._execution_registered_at[exec_id] = now
         for exec_id, generation in pending_executions.items():
+            registered_at = self._execution_registered_at.get(exec_id)
             if (
                 exec_id not in seen_executions
                 and self._execution_generations.get(exec_id) == generation
+                and (
+                    registered_at is None
+                    or now - registered_at >= STATELESS_EXECUTION_STALE_AFTER
+                )
             ):
                 self.clear_execution(exec_id)
 
@@ -262,11 +277,13 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         )
         self._execution_generation += 1
         self._execution_generations[exec_id] = self._execution_generation
+        self._execution_registered_at[exec_id] = dt_util.utcnow()
 
     def clear_execution(self, exec_id: str) -> None:
-        """Stop tracking an execution and its registration generation."""
+        """Stop tracking an execution and its registration metadata."""
         self.executions.pop(exec_id, None)
         self._execution_generations.pop(exec_id, None)
+        self._execution_registered_at.pop(exec_id, None)
 
 
 @EVENT_HANDLERS.register(EventName.GATEWAY_DOWN)

@@ -32,6 +32,7 @@ from homeassistant.components.overkiz.const import (
     UPDATE_INTERVAL_EXECUTION,
     UPDATE_INTERVAL_SAUTER_SMART_CONTROL,
 )
+from homeassistant.components.overkiz.coordinator import STATELESS_EXECUTION_STALE_AFTER
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, TargetKey
 from homeassistant.core import HomeAssistant
@@ -512,6 +513,8 @@ async def test_stateless_hub_clears_stale_execution_without_event(
             {TargetKey.ENTITY_ID: RTS_SHUTTER.entity_id},
             blocking=True,
         )
+        # Advance past stale timeout so only the generation check protects exec-1
+        freezer.tick(STATELESS_EXECUTION_STALE_AFTER)
         return []
 
     mock_client.fetch_events.side_effect = _fetch_while_same_exec_reused
@@ -535,7 +538,17 @@ async def test_stateless_hub_clears_stale_execution_without_event(
 
     assert hass.states.get(RTS_SHUTTER.entity_id).state == CoverState.OPENING
 
+    # An empty manual refresh shortly after registration must not clear exec-1
     mock_client.fetch_events.return_value = []
+    freezer.tick(timedelta(seconds=30))
+    await hass.services.async_call(
+        "homeassistant",
+        "update_entity",
+        {TargetKey.ENTITY_ID: RTS_SHUTTER.entity_id},
+        blocking=True,
+    )
+    assert hass.states.get(RTS_SHUTTER.entity_id).state == CoverState.OPENING
+
     freezer.tick(UPDATE_INTERVAL_ALL_ASSUMED_STATE)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
