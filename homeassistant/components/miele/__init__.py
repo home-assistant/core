@@ -2,6 +2,7 @@
 
 from pymiele import MieleAPI
 
+from homeassistant.components.application_credentials import AuthImplementation
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, device_registry as dr
@@ -12,8 +13,8 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 )
 from homeassistant.helpers.typing import ConfigType
 
-from .api import AsyncConfigEntryAuth
-from .const import DOMAIN
+from .api import AsyncConfigEntryAuth, DeviceSpecificAuth
+from .const import CONF_DEVICE_SPECIFIC, DOMAIN
 from .coordinator import (
     MieleAuxDataUpdateCoordinator,
     MieleConfigEntry,
@@ -47,6 +48,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: MieleConfigEntry) -> None:
     """Set up Miele from a config entry."""
     implementation = await async_get_config_entry_implementation(hass, entry)
+
+    # Entries created before provider selection have legacy refresh tokens.
+    if entry.data.get(CONF_DEVICE_SPECIFIC) and isinstance(
+        implementation, AuthImplementation
+    ):
+        implementation = DeviceSpecificAuth(implementation)
 
     session = OAuth2Session(hass, entry, implementation)
     auth = AsyncConfigEntryAuth(async_get_clientsession(hass), session)

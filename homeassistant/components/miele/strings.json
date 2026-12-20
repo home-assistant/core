@@ -27,6 +27,15 @@
         },
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
+      "provider": {
+        "data": {
+          "device_specific": "Choose which appliances to share"
+        },
+        "data_description": {
+          "device_specific": "Allow Home Assistant to read and control only the appliances you select. If this option is unavailable in your country, turn it off to use the legacy sign-in."
+        },
+        "title": "Choose how to sign in to Miele"
+      },
       "reauth_confirm": {
         "description": "The Miele integration needs to re-authenticate your account",
         "title": "[%key:common::config_flow::title::reauth%]"

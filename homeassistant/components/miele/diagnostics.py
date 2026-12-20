@@ -11,7 +11,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry, DeviceEntry
 
 from .coordinator import MieleConfigEntry
 
-TO_REDACT = {"access_token", "refresh_token", "fabNumber"}
+TO_REDACT = {"access_token", "id_token", "refresh_token", "fabNumber"}
 
 
 def hash_identifier(key: str) -> str:
