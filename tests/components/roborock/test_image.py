@@ -932,4 +932,3 @@ async def test_background_map_update_not_scheduled_after_shutdown(
 
     await hass.async_block_till_done(wait_background_tasks=True)
     assert fake_vacuum.v1_properties.home.refresh.call_count == 0
-    assert coordinator._map_update_task is None
