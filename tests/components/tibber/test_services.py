@@ -392,6 +392,30 @@ async def test_get_prices_start_time_is_local(
     }
 
 
+async def test_get_prices_accepts_the_longest_range_across_a_time_change(
+    mock_tibber_setup: MagicMock,
+    hass: HomeAssistant,
+) -> None:
+    """Test 31 days are accepted when summer time starts within the range."""
+    await hass.config.async_set_time_zone("Europe/Oslo")
+    start = dt.datetime(2026, 3, 1, 12, tzinfo=dt.UTC)
+    mock_home = _mock_home("home")
+    mock_tibber_setup.get_homes.return_value = [mock_home]
+
+    await hass.services.async_call(
+        DOMAIN,
+        TibberService.GET_PRICES,
+        {
+            "start": start.isoformat(),
+            "end": (start + dt.timedelta(days=31)).isoformat(),
+        },
+        blocking=True,
+        return_response=True,
+    )
+
+    mock_home.get_prices.assert_awaited_once()
+
+
 async def test_get_prices_rejects_a_too_long_range(
     mock_tibber_setup: MagicMock,
     hass: HomeAssistant,
