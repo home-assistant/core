@@ -190,6 +190,7 @@ def _mock_config_entry_with_options_populated():
     """Create a mock config entry with options populated."""
     return MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         data={CONF_NAME: "mock_name", CONF_PORT: 12345},
         options={
             "filter": {
@@ -301,6 +302,7 @@ async def test_options_flow_include_mode_with_non_existant_entity(
     """Test config flow options in include mode with a non-existent entity."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         data={CONF_NAME: "mock_name", CONF_PORT: 12345},
         options={
             "filter": {
@@ -373,6 +375,7 @@ async def test_options_flow_exclude_mode_with_non_existant_entity(
     """Test config flow options in exclude mode with a non-existent entity."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         data={CONF_NAME: "mock_name", CONF_PORT: 12345},
         options={
             "filter": {
@@ -944,6 +947,7 @@ async def test_options_flow_blocked_when_from_yaml(hass: HomeAssistant) -> None:
 
     config_entry = MockConfigEntry(
         domain=DOMAIN,
+        version=2,
         data={CONF_NAME: "mock_name", CONF_PORT: 12345},
         options={
             "devices": [],
