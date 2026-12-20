@@ -13,6 +13,7 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     snapshot_platform,
 )
+from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bosch_alarm.coordinator import (
@@ -292,3 +293,30 @@ async def test_network_module_added(
     # A later reconnect must not add the same module again.
     await call_observable(hass, mock_panel.connection_status_observer)
     assert len(hass.states.async_entity_ids(UPDATE_DOMAIN)) == 2
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_network_module_readded_after_device_removed(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a module in the slot of a removed module device gets an entity again."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client(hass)
+    modules = mock_panel.network_modules
+
+    mock_panel.network_modules = []
+    await call_observable(hass, mock_panel.connection_status_observer)
+    module_device_id = entity_registry.async_get(MODULE_ENTITY_ID).device_id
+    response = await client.remove_device(module_device_id)
+    assert response["success"]
+    await hass.async_block_till_done()
+    assert hass.states.get(MODULE_ENTITY_ID) is None
+
+    mock_panel.network_modules = modules
+    await call_observable(hass, mock_panel.connection_status_observer)
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
