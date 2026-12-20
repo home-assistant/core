@@ -361,16 +361,22 @@ class MediaSearchAndPlayHandler(intent.IntentHandler):
             _LOGGER.error("Error calling search_media: %s", err)
             raise intent.IntentHandleError(f"Error searching media: {err}") from err
 
-        if (
-            not search_response
-            or not (
-                entity_response := cast(
-                    SearchMedia | None, search_response.get(target_entity_id)
-                )
+        if not search_response or not (
+            entity_response := cast(
+                SearchMedia | None, search_response.get(target_entity_id)
             )
-            or not (results := entity_response.result)
         ):
-            raise intent.IntentHandleError(f"No results found for {search_query}")
+            raise intent.IntentHandleError("Missing media search response")
+
+        if not (results := entity_response.result):
+            response_key = {
+                MediaClass.ARTIST: "media_artist_not_found",
+                MediaClass.TRACK: "media_track_not_found",
+                MediaClass.ALBUM: "media_album_not_found",
+            }.get(media_class_value, "media_not_found")
+            raise intent.IntentHandleError(
+                f"No results found for {search_query}", response_key=response_key
+            )
 
         # 2. Play Media (first result)
         first_result = results[0]
