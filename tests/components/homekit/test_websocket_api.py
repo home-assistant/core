@@ -105,6 +105,7 @@ from .util import (
     async_set_up_apple_home,
     async_setup_homekit,
     bridged_entities,
+    legacy_bridge,
     mock_device_triggers,
     store_aids,
     stored_apple_home,
@@ -160,32 +161,6 @@ def _add_device(
     hass.config.components.add("test")
     return device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={("test", name)}, name=name
-    )
-
-
-def _legacy_bridge(
-    name: str,
-    port: int,
-    entity_filter: dict[str, list[str]],
-    entity_config: dict[str, Any] | None = None,
-    source: str = SOURCE_USER,
-) -> MockConfigEntry:
-    return MockConfigEntry(
-        domain=DOMAIN,
-        source=source,
-        title=name,
-        data={CONF_NAME: name, CONF_PORT: port},
-        options={
-            CONF_HOMEKIT_MODE: HOMEKIT_MODE_BRIDGE,
-            CONF_FILTER: {
-                CONF_INCLUDE_DOMAINS: [],
-                CONF_INCLUDE_ENTITIES: [],
-                CONF_EXCLUDE_DOMAINS: [],
-                CONF_EXCLUDE_ENTITIES: [],
-                **entity_filter,
-            },
-            "entity_config": entity_config or {},
-        },
     )
 
 
@@ -522,12 +497,12 @@ async def test_legacy_bridges_migrate_unchanged(
 ) -> None:
     """Test existing bridges keep exactly what their filters shared, overlap included."""
     _set_states(hass)
-    first = _legacy_bridge(
+    first = legacy_bridge(
         "First",
         21063,
         {CONF_INCLUDE_DOMAINS: ["light"], CONF_EXCLUDE_ENTITIES: ["light.porch"]},
     )
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen", "media_player.tv"]}
     )
     first.add_to_hass(hass)
@@ -603,7 +578,7 @@ async def test_manual_mode_full_bridge_raises_repair(
 ) -> None:
     """Test a full bridge you manage yourself asks to add one or share less."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     hass.states.async_set("light.garage", "off")
@@ -683,7 +658,7 @@ async def test_ha_names_the_main_bridge(
 ) -> None:
     """Test the main bridge takes Home Assistant's name once Home Assistant manages it."""
     _set_states(hass)
-    entry = _legacy_bridge(
+    entry = legacy_bridge(
         "Living room bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}, source=source
     )
     entry.add_to_hass(hass)
@@ -836,14 +811,14 @@ async def test_switch_to_ha_keeps_the_fullest_bridges(
     """Test switching back keeps the bridges that need the fewest moves."""
     for index in range(5):
         hass.states.async_set(f"light.lamp_{index}", "on")
-    empty = _legacy_bridge("Empty", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
-    small = _legacy_bridge(
+    empty = legacy_bridge("Empty", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
+    small = legacy_bridge(
         "Small",
         21064,
         {CONF_INCLUDE_ENTITIES: ["light.lamp_0"]},
         {"light.lamp_0": {"name": "Reading lamp"}},
     )
-    big = _legacy_bridge(
+    big = legacy_bridge(
         "Big",
         21065,
         {CONF_INCLUDE_ENTITIES: ["light.lamp_1", "light.lamp_2", "light.lamp_3"]},
@@ -1225,9 +1200,9 @@ async def test_stop_sharing_on_every_bridge_you_manage(
 ) -> None:
     """Test switching sharing off keeps another bridge whose rules pick it from taking it."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -1346,7 +1321,7 @@ async def test_sharing_off_outlasts_a_speaker_without_features(
     """
     hass.states.async_set("media_player.speaker", "playing", SPEAKER)
     entries = [
-        _legacy_bridge(name, port, {CONF_INCLUDE_DOMAINS: ["media_player"]})
+        legacy_bridge(name, port, {CONF_INCLUDE_DOMAINS: ["media_player"]})
         for name, port in (("First", 21063), ("Second", 21070))[:bridges]
     ]
     for entry in entries:
@@ -1392,7 +1367,7 @@ async def test_sharing_off_a_speaker_shared_by_name_leaves_no_exception(
     """
     _set_states(hass)
     hass.states.async_set("media_player.speaker", "playing", SPEAKER)
-    bridge = _legacy_bridge(
+    bridge = legacy_bridge(
         "First",
         21063,
         {
@@ -2037,7 +2012,7 @@ async def test_changing_a_yaml_bridge_keeps_its_yaml_identity(
     once both change.
     """
     _set_states(hass)
-    bridge = _legacy_bridge(
+    bridge = legacy_bridge(
         "Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}, source=SOURCE_IMPORT
     )
     bridge.add_to_hass(hass)
@@ -2124,9 +2099,9 @@ async def test_entity_added_by_one_of_its_bridges(
 ) -> None:
     """Test an entity two bridges share counts as shared when one added it."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     second.add_to_hass(hass)
 
     def _get_accessory(*args: Any) -> HomeAccessory | None:
@@ -2148,9 +2123,7 @@ async def test_accessory_not_added_changes_nothing(
 ) -> None:
     """Test an accessory that is not added leaves its bridge as it was."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
@@ -2198,8 +2171,8 @@ async def test_merging_reports_duplicates(
 ) -> None:
     """Test merging bridges tells which entities lose their second accessory."""
     _set_states(hass)
-    _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}).add_to_hass(hass)
-    _legacy_bridge(
+    legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}).add_to_hass(hass)
+    legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen", "switch.fountain"]}
     ).add_to_hass(hass)
     await async_setup_homekit(hass)
@@ -2224,8 +2197,8 @@ async def test_merging_moves_trigger_devices(
     doorbell = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={("test", "doorbell")}
     )
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
-    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
+    other = legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     main.add_to_hass(hass)
     other.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -2482,7 +2455,7 @@ async def test_unregistered_entity_keeps_its_bridge_while_unloaded(
 async def test_legacy_bridges_wait_for_start(hass: HomeAssistant) -> None:
     """Test legacy bridges are converted once Home Assistant has started."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     hass.set_state(CoreState.starting)
     await async_setup_homekit(hass)
@@ -2510,7 +2483,7 @@ async def test_legacy_bridge_keeps_entities_not_loaded_yet(
         "lock", "test", "front_door", suggested_object_id="front_door"
     )
     hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "lock"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "lock"]})
     bridge.add_to_hass(hass)
     hass_storage[f"{DOMAIN}.{bridge.entry_id}.aids"] = {
         "version": 1,
@@ -2534,9 +2507,7 @@ async def test_legacy_duplicate_of_an_accessory_stays_on_its_bridge(
 ) -> None:
     """Test a TV that is on a bridge and paired on its own keeps both."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     MockConfigEntry(
         domain=DOMAIN,
@@ -2568,9 +2539,9 @@ async def test_removing_on_one_bridge_keeps_the_others(
     Another bridge whose rules pick a removed entity does not take it either.
     """
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
     await ws_client.command(
@@ -2822,7 +2793,7 @@ async def test_bridged_camera_keeps_its_stream_on_its_own(
     New cameras copy their stream instead; this one did not before.
     """
     hass.states.async_set("camera.porch", "idle")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["camera.porch"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["camera.porch"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
@@ -2868,9 +2839,7 @@ async def test_stop_sharing_removes_every_copy(
 ) -> None:
     """Test switching off a TV that is paired on its own and bridged removes both."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     accessory = MockConfigEntry(
         domain=DOMAIN,
@@ -2905,9 +2874,9 @@ async def test_disabled_bridge_takes_no_new_entities(
 ) -> None:
     """Test a new entity goes to a running bridge, not a disabled one."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_DOMAINS: ["light"]})
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_DOMAINS: ["light"]})
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
     # The main bridge takes what no other bridge picks, so the first goes first
@@ -3039,7 +3008,7 @@ async def test_removed_bridge_leaves_options_to_its_entities(
 async def test_legacy_bridge_starts_once_converted(hass: HomeAssistant) -> None:
     """Test a legacy bridge waits for its conversion to start, with its accessories."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     loading = asyncio.Event()
     release = asyncio.Event()
@@ -3172,7 +3141,7 @@ async def test_stopped_sharing_raises_no_new_accessory_repair(
 ) -> None:
     """Test a TV shared before Apple Home is not new once it stops being shared."""
     _set_states(hass)
-    bridge = _legacy_bridge(
+    bridge = legacy_bridge(
         "First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen", "media_player.tv"]}
     )
     bridge.add_to_hass(hass)
@@ -3196,9 +3165,7 @@ async def test_bridged_copy_stays_until_the_accessory_runs(
     It leaves the bridge once the accessory starts, also when that is late.
     """
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
@@ -3262,9 +3229,7 @@ async def test_move_to_an_accessory_follows_a_rename(
         "media_player", "test", "tv", suggested_object_id="tv"
     )
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -3384,14 +3349,14 @@ async def test_missing_trigger_device_takes_no_slot(
 async def test_oldest_bridge_options_win(hass: HomeAssistant) -> None:
     """Test the oldest bridge's options win where bridges from before disagree."""
     _set_states(hass)
-    first = _legacy_bridge(
+    first = legacy_bridge(
         "First",
         21063,
         {CONF_INCLUDE_DOMAINS: ["light"]},
         {"light.porch": {CONF_NAME: "First porch"}},
     )
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second",
         21070,
         {CONF_INCLUDE_DOMAINS: ["light"]},
@@ -3463,7 +3428,7 @@ async def test_full_legacy_bridge_keeps_what_it_paired(
     """
     hass.states.async_set("light.kitchen", "on")
     hass.states.async_set("light.porch", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     hass_storage[f"{DOMAIN}.{bridge.entry_id}.aids"] = {
         "version": 1,
@@ -3495,9 +3460,9 @@ async def test_bridge_failing_to_convert_does_not_start(
     the next start tries again.
     """
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -3574,7 +3539,7 @@ async def test_rename_keeps_accessory_id_on_a_disabled_bridge(
 ) -> None:
     """Test a bridge that is off keeps the accessory ID of a renamed entity."""
     hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     key = f"{DOMAIN}.{bridge.entry_id}.aids"
     hass_storage[key] = {
@@ -3665,7 +3630,7 @@ async def test_legacy_bridge_added_while_running_keeps_what_it_paired(
     )
     hass.states.async_set("light.kitchen", "on")
     await async_setup_homekit(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "lock"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light", "lock"]})
     bridge.add_to_hass(hass)
     hass_storage[f"{DOMAIN}.{bridge.entry_id}.aids"] = {
         "version": 1,
@@ -3832,9 +3797,9 @@ async def test_disabled_main_bridge_takes_nothing_when_taking_over(
 ) -> None:
     """Test a disabled main bridge takes no entities when Home Assistant takes over."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -3857,7 +3822,7 @@ async def test_accessory_keeps_the_name_of_home_assistant(
 ) -> None:
     """Test an accessory named after Home Assistant keeps the name when taking over."""
     _set_states(hass)
-    bridge = _legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     accessory = MockConfigEntry(
         domain=DOMAIN,
@@ -3892,11 +3857,9 @@ async def test_moved_climate_keeps_its_thermostat(
     """
     _set_states(hass)
     _set_office_climate(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
-    )
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]})
     second.add_to_hass(hass)
     store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
@@ -3935,7 +3898,7 @@ async def test_main_bridge_from_before_without_a_name(
         disabled_by=ConfigEntryDisabler.USER,
     )
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -3958,8 +3921,8 @@ async def test_main_bridge_reloads_once_when_taking_over(
     doorbell = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={("test", "doorbell")}
     )
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
-    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    other = legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     main.add_to_hass(hass)
     other.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -4066,7 +4029,7 @@ async def test_bridge_unloaded_while_it_waits_does_not_start(
 ) -> None:
     """Test a bridge unloaded while it waits to be converted does not start."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     release = asyncio.Event()
     paired = AppleHomeManager._async_paired
@@ -4127,7 +4090,7 @@ async def test_paused_apple_home_loads_after_a_restart(
 async def test_bridge_reloaded_while_it_waits_starts_once(hass: HomeAssistant) -> None:
     """Test only the setup a bridge has now starts it, after a reload while it waited."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     release = asyncio.Event()
     paired = AppleHomeManager._async_paired
@@ -4160,7 +4123,7 @@ async def test_bridge_reloaded_while_it_waits_starts_once(hass: HomeAssistant) -
 async def test_second_switch_waits_for_the_first(hass: HomeAssistant) -> None:
     """Test switching back while Home Assistant takes over ends up switched back."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -4225,9 +4188,9 @@ async def test_taking_over_saves_before_removing_bridges(
 ) -> None:
     """Test the merged assignments are saved before a merged bridge goes."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -4269,11 +4232,9 @@ async def test_rename_while_taking_over_is_kept(
     )
     _set_states(hass)
     _set_office_climate(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
-    )
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]})
     second.add_to_hass(hass)
     store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
@@ -4316,8 +4277,8 @@ async def test_buttons_reach_their_bridge_before_theirs_goes(
     doorbell = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers={("test", "doorbell")}
     )
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
-    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    other = legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     main.add_to_hass(hass)
     other.add_to_hass(hass)
     hass.config_entries.async_update_entry(
@@ -4374,7 +4335,7 @@ async def test_rename_before_the_bridge_starts_keeps_its_accessory_id(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test a rename before a bridge starts reaches the accessory IDs it stores."""
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     key = f"{DOMAIN}.{bridge.entry_id}.aids"
     hass_storage[key] = {
@@ -4402,7 +4363,7 @@ async def test_conversion_saves_before_marking_the_bridge_converted(
 ) -> None:
     """Test a bridge's places are saved before the rules that mark it converted."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     saved: list[list[str] | None] = []
     write = AppleHomeManager._async_write_bridge_rules
@@ -4528,7 +4489,7 @@ async def test_entity_on_a_bridge_and_on_its_own(
 ) -> None:
     """Test an entity paired on its own still lists the older bridge sharing it."""
     _set_states(hass)
-    bridge = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
+    bridge = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     accessory = MockConfigEntry(
         domain=DOMAIN,
@@ -4605,8 +4566,8 @@ async def test_rules_without_a_bridge_are_the_main_bridges_in_manual_mode(
     The other bridge keeps what it shares.
     """
     _set_states(hass)
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
-    other = _legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    other = legacy_bridge("Other", 21070, {CONF_INCLUDE_ENTITIES: ["light.porch"]})
     main.add_to_hass(hass)
     other.add_to_hass(hass)
     await async_setup_homekit(hass)
@@ -4748,9 +4709,7 @@ async def test_bridged_tv_sharing_off_while_it_is_paired_on_its_own(
 ) -> None:
     """Test sharing off a bridged TV while it is paired on its own ends up off."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -4833,9 +4792,7 @@ async def test_accessory_from_a_bridge_links_sensors_as_it_did(
 ) -> None:
     """Test a TV paired on its own links the sensors its bridge linked."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         bridge,
@@ -4892,8 +4849,8 @@ async def test_merging_keeps_bridges_not_converted_yet(
     What it shares is not known, so it is not removed as an empty one.
     """
     _set_states(hass)
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     main.add_to_hass(hass)
     other.add_to_hass(hass)
     convert = AppleHomeManager._async_convert
@@ -4932,8 +4889,8 @@ async def test_merging_moves_options_a_bridge_had_of_its_own(
     """Test an entity moved by merging keeps the options its bridge had of its own."""
     for index in range(4):
         hass.states.async_set(f"light.lamp_{index}", "on")
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
-    small = _legacy_bridge(
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_ENTITIES: ["light.none"]})
+    small = legacy_bridge(
         "Small",
         21064,
         {CONF_INCLUDE_ENTITIES: ["light.lamp_0"]},
@@ -4979,11 +4936,9 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
     """Test a climate entity moving to a bridge that is starting stays a Thermostat."""
     _set_states(hass)
     _set_office_climate(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
-    )
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]})
     second.add_to_hass(hass)
     store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
@@ -5105,9 +5060,7 @@ async def test_move_is_saved_before_waiting_for_the_accessory(
 ) -> None:
     """Test a move is saved while it waits, so a restart meanwhile finishes it."""
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5131,7 +5084,7 @@ async def test_move_waits_when_rules_bridged_it_while_it_was_created(
 ) -> None:
     """Test pairing an entity on its own waits for it to start, when rules saved meanwhile bridged it."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5173,9 +5126,7 @@ async def test_move_waits_when_renamed_while_it_was_created(
         "media_player", "demo", "tv", suggested_object_id="tv"
     )
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5218,9 +5169,7 @@ async def test_move_finishes_when_its_request_is_cancelled(
     Its entry is registered before the move off its bridge is recorded.
     """
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5257,9 +5206,7 @@ async def test_accessory_starts_once_its_entity_returns(
     Its entity then leaves the bridge it was moved from.
     """
     _set_states(hass)
-    bridge = _legacy_bridge(
-        "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
-    )
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5430,8 +5377,8 @@ async def test_one_bridge_failing_to_update_options_leaves_the_others(
 ) -> None:
     """Test options reach every bridge, also when one fails to take them."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
-    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     first.add_to_hass(hass)
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
@@ -5460,7 +5407,7 @@ async def test_rename_while_a_bridge_loads_its_ids_reaches_them(
 ) -> None:
     """Test a rename that comes while a bridge loads its accessory IDs changes those."""
     hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     key = f"{DOMAIN}.{bridge.entry_id}.aids"
     hass_storage[key] = {
@@ -5504,7 +5451,7 @@ async def test_aid_storage_of_a_bridge_still_setting_up(
 ) -> None:
     """Test Apple Home changes the accessory IDs a bridge loaded, before it is set up."""
     hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
     aid_storage = bridge.runtime_data.homekit.aid_storage
@@ -5525,7 +5472,7 @@ async def test_stored_bridge_without_entry_is_dropped(
 ) -> None:
     """Test a stored bridge whose entry is gone is dropped, and logged."""
     hass.states.async_set("light.kitchen", "on")
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         bridge.entry_id, {bridge.entry_id: ["light.kitchen"], "gone": []}
@@ -5543,7 +5490,7 @@ async def test_entry_update_checks_only_a_changed_name_and_port(
 ) -> None:
     """Test a name or port two entries shared before does not block other edits."""
     await async_setup_homekit(hass)
-    first = _legacy_bridge(BRIDGE_NAME, DEFAULT_PORT, {})
+    first = legacy_bridge(BRIDGE_NAME, DEFAULT_PORT, {})
     first.add_to_hass(hass)
     # From YAML and never set up since, so it uses the same name and port
     second = MockConfigEntry(
@@ -5658,9 +5605,9 @@ async def test_rules_not_saved_when_the_main_bridge_changed(
     Both bridges share the same, so only the bridge it covers tells them apart.
     """
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge("Second", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second = legacy_bridge("Second", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
     manager = hass.data[DATA_MANAGER]
@@ -5694,11 +5641,9 @@ async def test_management_not_switched_when_the_plan_changes_while_taking_over(
     """
     _set_states(hass)
     _set_office_climate(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
-    second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
-    )
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]})
     second.add_to_hass(hass)
     store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
@@ -5972,7 +5917,7 @@ async def test_bridge_converted_on_a_retry_loses_its_repair(
 ) -> None:
     """Test a bridge that converts when reloaded drops the repair that it is off."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     with patch(
         "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
@@ -6023,7 +5968,7 @@ async def test_rule_changes_wait_for_a_legacy_bridge(
     what it paired.
     """
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     store_aids(hass_storage, bridge, {"light.kitchen": 100, "light.porch": 101})
     hass.set_state(CoreState.starting)
@@ -6048,7 +5993,7 @@ async def test_rule_changes_wait_for_a_bridge_failing_to_convert(
 ) -> None:
     """Test rules do not change while a legacy bridge fails to convert."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     store_aids(hass_storage, bridge, {"light.kitchen": 100, "light.porch": 101})
     with patch(
@@ -6074,9 +6019,9 @@ async def test_bridge_whose_conversion_never_ran_does_not_start(
     Removing it cancels loading its accessory IDs.
     """
     _set_states(hass)
-    removed = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    removed = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     removed.add_to_hass(hass)
-    kept = _legacy_bridge("Second", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    kept = legacy_bridge("Second", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     kept.add_to_hass(hass)
     store_aids(hass_storage, removed, {"light.kitchen": 100})
     store_aids(hass_storage, kept, {"switch.fountain": 101})
@@ -6216,14 +6161,14 @@ async def test_bridge_failing_to_convert_keeps_its_entity_options(
     repair asks.
     """
     _set_states(hass)
-    first = _legacy_bridge(
+    first = legacy_bridge(
         "First",
         21063,
         {CONF_INCLUDE_ENTITIES: ["switch.fountain"]},
         {"switch.fountain": {CONF_TYPE: TYPE_OUTLET}},
     )
     first.add_to_hass(hass)
-    second = _legacy_bridge(
+    second = legacy_bridge(
         "Second", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
     )
     second.add_to_hass(hass)
@@ -6343,7 +6288,7 @@ async def test_take_over_stays_with_a_bridge_not_converted_yet(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     other.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         main.entry_id,
@@ -6360,9 +6305,9 @@ async def test_taking_over_adds_nothing_a_disabled_bridge_picks(
 ) -> None:
     """Test a disabled bridge keeps what it shares, but its rules add nothing new."""
     _set_states(hass)
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     other.add_to_hass(hass)
     await async_setup_homekit(hass)
     await hass.config_entries.async_set_disabled_by(
@@ -6589,7 +6534,7 @@ async def test_renamed_main_bridge_keeps_its_pairing_reminder_current(
 ) -> None:
     """Test the reminder to pair a bridge names it as it is called after taking over."""
     _set_states(hass)
-    entry = _legacy_bridge(
+    entry = legacy_bridge(
         "Living room bridge", 21063, {CONF_INCLUDE_DOMAINS: ["light"]}
     )
     entry.add_to_hass(hass)
@@ -6614,7 +6559,7 @@ async def test_take_over_waits_for_the_main_bridge_to_convert(
     Its rules become Apple Home's, which would otherwise be empty.
     """
     _set_states(hass)
-    main = _legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main = legacy_bridge("Main", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     main.add_to_hass(hass)
     with patch(
         "homeassistant.components.homekit.manager.async_rules_from_legacy_config",
@@ -6634,11 +6579,11 @@ async def test_pausing_skips_an_entry_removed_meanwhile(
 ) -> None:
     """Test pausing goes on past an entry removed while another reloads."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
     second = _legacy_accessory("media_player.tv", 21080)
     second.add_to_hass(hass)
-    third = _legacy_bridge("Third", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    third = legacy_bridge("Third", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     third.add_to_hass(hass)
     await async_setup_homekit(hass)
     reload = hass.config_entries.async_reload
@@ -6689,7 +6634,7 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_shares(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     other.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         main.entry_id,
@@ -6730,7 +6675,7 @@ async def test_bridge_converted_after_taking_over_keeps_never_shared(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     other.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         main.entry_id,
@@ -6760,7 +6705,7 @@ async def test_move_of_an_entry_switched_to_a_bridge_moves_nothing(
         },
     )
     main.add_to_hass(hass)
-    switched = _legacy_bridge(
+    switched = legacy_bridge(
         "Switched", 21064, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]}
     )
     switched.add_to_hass(hass)
@@ -6793,7 +6738,7 @@ async def test_bridge_converted_after_taking_over_leaves_moved_entities(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     other.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         main.entry_id,
@@ -6822,7 +6767,7 @@ async def test_rules_saved_while_a_bridge_fails_to_convert_are_kept(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     other.add_to_hass(hass)
     hass_storage[STORAGE_KEY] = stored_apple_home(
         main.entry_id,
@@ -6941,7 +6886,7 @@ async def test_bridge_converted_after_taking_over_keeps_what_it_paired(
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     other.add_to_hass(hass)
     key = f"{DOMAIN}.{other.entry_id}.aids"
     hass_storage[key] = {
@@ -7003,7 +6948,7 @@ async def test_bridge_converted_after_taking_over_keeps_paired_and_always_shared
         options={CONF_RULES: Rules(domains=frozenset({"light"})).as_dict()},
     )
     main.add_to_hass(hass)
-    other = _legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
+    other = legacy_bridge("Other", 21064, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]})
     other.add_to_hass(hass)
     key = f"{DOMAIN}.{other.entry_id}.aids"
     hass_storage[key] = {
@@ -7077,7 +7022,7 @@ async def test_hidden_tv_on_a_bridge_is_suggested_on_its_own(
         hidden_by=er.RegistryEntryHider.USER,
     )
     _set_states(hass)
-    _legacy_bridge(
+    legacy_bridge(
         "First", 21063, {CONF_INCLUDE_ENTITIES: ["media_player.tv"]}
     ).add_to_hass(hass)
     await async_setup_homekit(hass)
@@ -7095,7 +7040,7 @@ async def test_cancelled_action_on_a_bridge_is_logged(
 ) -> None:
     """Test an action cut short on one bridge is logged like a failed one."""
     _set_states(hass)
-    bridge = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    bridge = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     bridge.add_to_hass(hass)
     await async_setup_homekit(hass)
 
@@ -7457,9 +7402,9 @@ async def test_take_over_renames_a_merged_bridge_it_could_not_remove(
     Otherwise both would be named after Home Assistant.
     """
     _set_states(hass)
-    main = _legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    main = legacy_bridge("Living room", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     main.add_to_hass(hass)
-    named = _legacy_bridge("Home Assistant", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    named = legacy_bridge("Home Assistant", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
     named.add_to_hass(hass)
     await async_setup_homekit(hass)
 

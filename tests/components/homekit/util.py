@@ -17,12 +17,27 @@ from syrupy.types import PropertyMatcher, PropertyPath, SerializableData
 
 from homeassistant.components.device_automation import DEVICE_TRIGGER_BASE_SCHEMA
 from homeassistant.components.homekit.accessories import HomeAccessory
-from homeassistant.components.homekit.const import DOMAIN, MANAGEMENT_AUTO
+from homeassistant.components.homekit.const import (
+    CONF_ENTITY_CONFIG,
+    CONF_EXCLUDE_ACCESSORY_MODE,
+    CONF_FILTER,
+    CONF_HOMEKIT_MODE,
+    DOMAIN,
+    HOMEKIT_MODE_BRIDGE,
+    MANAGEMENT_AUTO,
+)
 from homeassistant.components.homekit.manager import NOTIFY_COOLDOWN
 from homeassistant.components.homekit.rules import Rules
 from homeassistant.components.homekit.store import STORAGE_KEY
-from homeassistant.const import CONF_NAME, CONF_PORT
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import CONF_DEVICES, CONF_NAME, CONF_PORT
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entityfilter import (
+    CONF_EXCLUDE_DOMAINS,
+    CONF_EXCLUDE_ENTITIES,
+    CONF_INCLUDE_DOMAINS,
+    CONF_INCLUDE_ENTITIES,
+)
 from homeassistant.setup import async_setup_component
 
 PATH_HOMEKIT = "homeassistant.components.homekit"
@@ -200,6 +215,42 @@ def apple_home_matcher(hass: HomeAssistant) -> PropertyMatcher:
         return titles.get(data, data)
 
     return _matcher
+
+
+def legacy_bridge(
+    title: str,
+    port: int,
+    entity_filter: dict[str, list[str]] | None = None,
+    entity_config: dict[str, Any] | None = None,
+    *,
+    exclude_accessory_mode: bool = False,
+    source: str = SOURCE_USER,
+    options_devices: list[str] | None = None,
+    **kwargs: Any,
+) -> MockConfigEntry:
+    """Return a bridge entry as legacy HomeKit left it once it had been set up."""
+    data: dict[str, Any] = {CONF_NAME: title, CONF_PORT: port}
+    if exclude_accessory_mode:
+        data[CONF_EXCLUDE_ACCESSORY_MODE] = True
+    return MockConfigEntry(
+        domain=DOMAIN,
+        source=source,
+        title=title,
+        data=data,
+        options={
+            CONF_HOMEKIT_MODE: HOMEKIT_MODE_BRIDGE,
+            CONF_FILTER: {
+                CONF_INCLUDE_DOMAINS: [],
+                CONF_INCLUDE_ENTITIES: [],
+                CONF_EXCLUDE_DOMAINS: [],
+                CONF_EXCLUDE_ENTITIES: [],
+                **(entity_filter or {}),
+            },
+            CONF_ENTITY_CONFIG: entity_config or {},
+            **({CONF_DEVICES: options_devices} if options_devices else {}),
+        },
+        **kwargs,
+    )
 
 
 def store_aids(
