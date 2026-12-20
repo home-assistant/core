@@ -7,7 +7,13 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.sony_projector.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PLATFORM, STATE_ON
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_NAME,
+    CONF_PLATFORM,
+    CONF_SCAN_INTERVAL,
+    STATE_ON,
+)
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -59,17 +65,26 @@ async def test_yaml_import_already_configured(
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
+@pytest.mark.parametrize(
+    "extra_config",
+    [
+        pytest.param({}, id="minimal"),
+        pytest.param({CONF_SCAN_INTERVAL: 60}, id="scan_interval"),
+    ],
+)
 async def test_yaml_import_failure(
     hass: HomeAssistant,
     mock_projector: MagicMock,
     issue_registry: ir.IssueRegistry,
+    extra_config: dict[str, int],
 ) -> None:
     """Test each failed YAML import raises its own issue and creates no entry."""
     mock_projector.get_power.side_effect = ConnectionRefusedError
     hosts = [TEST_HOST, "192.0.2.11"]
     config = {
         SWITCH_DOMAIN: [
-            YAML_CONFIG[SWITCH_DOMAIN][0] | {CONF_HOST: host} for host in hosts
+            YAML_CONFIG[SWITCH_DOMAIN][0] | extra_config | {CONF_HOST: host}
+            for host in hosts
         ]
     }
 
@@ -83,6 +98,9 @@ async def test_yaml_import_failure(
             )
         )
         assert issue.severity is ir.IssueSeverity.ERROR
+        assert issue.translation_placeholders["config"] == (
+            f"host: {host}\nname: Living Room Projector\n"
+        )
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )

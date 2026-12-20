@@ -21,6 +21,7 @@ from homeassistant.helpers.entity_platform import (
     AddEntitiesCallback,
 )
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
+from homeassistant.util import yaml as yaml_util
 
 from . import SonyProjectorConfigEntry
 from .const import DEFAULT_NAME, DOMAIN
@@ -63,7 +64,13 @@ async def async_setup_platform(
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.ERROR,
             translation_key="deprecated_yaml_import_issue_cannot_connect",
-            translation_placeholders=translation_placeholders,
+            translation_placeholders={
+                **translation_placeholders,
+                # Other options, such as scan_interval, may not be YAML serializable.
+                "config": yaml_util.dump(
+                    {CONF_HOST: config[CONF_HOST], CONF_NAME: config[CONF_NAME]}
+                ),
+            },
         )
         return
 
