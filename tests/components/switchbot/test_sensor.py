@@ -13,7 +13,7 @@ from switchbot import SwitchBotAdvertisement, SwitchbotModel
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.components.switchbot import PLATFORMS_BY_TYPE
 from homeassistant.components.switchbot.const import (
     CONF_ENCRYPTION_KEY,
@@ -21,9 +21,6 @@ from homeassistant.components.switchbot.const import (
     DOMAIN,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     CONF_ADDRESS,
     CONF_NAME,
     CONF_PASSWORD,
@@ -32,6 +29,7 @@ from homeassistant.const import (
     STATE_ON,
     STATE_UNKNOWN,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -199,20 +197,28 @@ async def test_leak_sensor(hass: HomeAssistant) -> None:
     battery_sensor = hass.states.get("sensor.test_name_battery")
     battery_sensor_attrs = battery_sensor.attributes
     assert battery_sensor.state == "86"
-    assert battery_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery"
-    assert battery_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert battery_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        battery_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Battery"
+    )
+    assert battery_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        battery_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor.state == "-60"
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
     leak_sensor = hass.states.get("binary_sensor.test_name")
     leak_sensor_attrs = leak_sensor.attributes
     assert leak_sensor.state == "off"
-    assert leak_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name"
+    assert leak_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -301,20 +307,31 @@ async def test_universal_remote_sensor(hass: HomeAssistant) -> None:
     battery_sensor = hass.states.get("sensor.test_name_battery")
     battery_sensor_attrs = battery_sensor.attributes
     assert battery_sensor.state == "80"
-    assert battery_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery"
-    assert battery_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert battery_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        battery_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Battery"
+    )
+    assert battery_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        battery_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor.state == "-60"
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
     charging_sensor = hass.states.get("binary_sensor.test_name_charging")
     charging_sensor_attrs = charging_sensor.attributes
     assert charging_sensor.state == STATE_OFF
-    assert charging_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Charging"
+    assert (
+        charging_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Charging"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -465,33 +482,54 @@ async def test_hub4_sensor(hass: HomeAssistant) -> None:
     temperature_sensor = hass.states.get("sensor.test_name_temperature")
     temperature_sensor_attrs = temperature_sensor.attributes
     assert temperature_sensor.state == "25.3"
-    assert temperature_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Temperature"
-    assert temperature_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temperature_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temperature_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Temperature"
+    )
+    assert temperature_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temperature_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     humidity_sensor = hass.states.get("sensor.test_name_humidity")
     humidity_sensor_attrs = humidity_sensor.attributes
     assert humidity_sensor.state == "52"
-    assert humidity_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Humidity"
-    assert humidity_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humidity_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        humidity_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Humidity"
+    )
+    assert humidity_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        humidity_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor.state == "-60"
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
     light_level_sensor = hass.states.get("sensor.test_name_light_level")
     light_level_sensor_attrs = light_level_sensor.attributes
     assert light_level_sensor.state == "20"
-    assert light_level_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Light level"
-    assert light_level_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        light_level_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Light level"
+    )
+    assert (
+        light_level_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     assert hass.states.get("sensor.test_name_illuminance") is None
     motion = hass.states.get("binary_sensor.test_name_motion")
     assert motion.state == "on"
-    assert motion.attributes[ATTR_DEVICE_CLASS] == "motion"
+    assert motion.attributes[EntityStateAttribute.DEVICE_CLASS] == "motion"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -578,37 +616,57 @@ async def test_plug_mini_eu_sensor(
     power_sensor = hass.states.get("sensor.test_name_power")
     power_sensor_attrs = power_sensor.attributes
     assert power_sensor.state == "500"
-    assert power_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Power"
-    assert power_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "W"
-    assert power_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert power_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Power"
+    assert power_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "W"
+    assert (
+        power_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     voltage_sensor = hass.states.get("sensor.test_name_voltage")
     voltage_sensor_attrs = voltage_sensor.attributes
     assert voltage_sensor.state == "230"
-    assert voltage_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Voltage"
-    assert voltage_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "V"
-    assert voltage_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        voltage_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Voltage"
+    )
+    assert voltage_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "V"
+    assert (
+        voltage_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     current_sensor = hass.states.get("sensor.test_name_current")
     current_sensor_attrs = current_sensor.attributes
     assert current_sensor.state == "0.5"
-    assert current_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Current"
-    assert current_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "A"
-    assert current_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        current_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Current"
+    )
+    assert current_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "A"
+    assert (
+        current_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     energy_sensor = hass.states.get("sensor.test_name_energy")
     energy_sensor_attrs = energy_sensor.attributes
     assert energy_sensor.state == "0.4"
-    assert energy_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Energy"
-    assert energy_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "kWh"
-    assert energy_sensor_attrs[ATTR_STATE_CLASS] == "total_increasing"
+    assert energy_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Energy"
+    assert energy_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "kWh"
+    assert (
+        energy_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "total_increasing"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor.state == "-60"
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
-    assert rssi_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -689,38 +747,58 @@ async def test_climate_panel_sensor(hass: HomeAssistant) -> None:
     temperature_sensor = hass.states.get("sensor.test_name_temperature")
     temperature_sensor_attrs = temperature_sensor.attributes
     assert temperature_sensor.state == "26.6"
-    assert temperature_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Temperature"
-    assert temperature_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "°C"
-    assert temperature_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temperature_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Temperature"
+    )
+    assert temperature_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "°C"
+    assert (
+        temperature_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     humidity_sensor = hass.states.get("sensor.test_name_humidity")
     humidity_sensor_attrs = humidity_sensor.attributes
     assert humidity_sensor.state == "44"
-    assert humidity_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Humidity"
-    assert humidity_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "%"
-    assert humidity_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        humidity_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Humidity"
+    )
+    assert humidity_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "%"
+    assert (
+        humidity_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor.state == "-60"
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
     battery_sensor = hass.states.get("sensor.test_name_battery")
     battery_sensor_attrs = battery_sensor.attributes
     assert battery_sensor.state == "95"
-    assert battery_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery"
-    assert battery_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        battery_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Battery"
+    )
+    assert (
+        battery_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     light_sensor = hass.states.get("binary_sensor.test_name_light")
     light_sensor_attrs = light_sensor.attributes
     assert light_sensor.state == STATE_ON
-    assert light_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Light"
+    assert light_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Light"
 
     motion_sensor = hass.states.get("binary_sensor.test_name_motion")
     motion_sensor_attrs = motion_sensor.attributes
     assert motion_sensor.state == STATE_ON
-    assert motion_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Motion"
+    assert motion_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Motion"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -752,31 +830,46 @@ async def test_presence_sensor(hass: HomeAssistant) -> None:
     battery_sensor_attrs = battery_sensor.attributes
     assert battery_sensor
     assert battery_sensor.state == "100"
-    assert battery_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery"
-    assert battery_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        battery_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME] == "test-name Battery"
+    )
+    assert (
+        battery_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == "measurement"
+    )
 
     battery_range_sensor = hass.states.get("sensor.test_name_battery_range")
     assert battery_range_sensor is not None
     assert battery_range_sensor.state == "high"
     assert (
-        battery_range_sensor.attributes[ATTR_FRIENDLY_NAME] == "test-name Battery range"
+        battery_range_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Battery range"
     )
 
     light_level_sensor = hass.states.get("sensor.test_name_light_level")
     light_level_sensor_attrs = light_level_sensor.attributes
     assert light_level_sensor
-    assert light_level_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Light level"
+    assert (
+        light_level_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Light level"
+    )
 
     rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
     rssi_sensor_attrs = rssi_sensor.attributes
     assert rssi_sensor
-    assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-    assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+    assert (
+        rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Bluetooth signal"
+    )
+    assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
     occupancy_sensor = hass.states.get("binary_sensor.test_name_occupancy")
     occupancy_sensor_attrs = occupancy_sensor.attributes
     assert occupancy_sensor
-    assert occupancy_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Occupancy"
+    assert (
+        occupancy_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "test-name Occupancy"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -833,23 +926,35 @@ async def test_presence_sensor_without_battery(hass: HomeAssistant) -> None:
         assert battery_range_sensor is not None
         br_sensor_attrs = battery_range_sensor.attributes
         assert battery_range_sensor.state == "high"
-        assert br_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery range"
+        assert (
+            br_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Battery range"
+        )
 
         light_level_sensor = hass.states.get("sensor.test_name_light_level")
         light_level_sensor_attrs = light_level_sensor.attributes
         assert light_level_sensor
-        assert light_level_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Light level"
+        assert (
+            light_level_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Light level"
+        )
 
         rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
         rssi_sensor_attrs = rssi_sensor.attributes
         assert rssi_sensor
-        assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-        assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+        assert (
+            rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Bluetooth signal"
+        )
+        assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
         occupancy_sensor = hass.states.get("binary_sensor.test_name_occupancy")
         occupancy_sensor_attrs = occupancy_sensor.attributes
         assert occupancy_sensor
-        assert occupancy_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Occupancy"
+        assert (
+            occupancy_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Occupancy"
+        )
 
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
@@ -991,38 +1096,59 @@ async def test_keypad_vision_sensor(
         battery_sensor = hass.states.get("sensor.test_name_battery")
         battery_sensor_attrs = battery_sensor.attributes
         assert battery_sensor
-        assert battery_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Battery"
-        assert battery_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+        assert (
+            battery_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Battery"
+        )
+        assert (
+            battery_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS]
+            == "measurement"
+        )
 
         rssi_sensor = hass.states.get("sensor.test_name_bluetooth_signal")
         rssi_sensor_attrs = rssi_sensor.attributes
         assert rssi_sensor
-        assert rssi_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Bluetooth signal"
-        assert rssi_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == "dBm"
+        assert (
+            rssi_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Bluetooth signal"
+        )
+        assert rssi_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "dBm"
 
         tamper_sensor = hass.states.get("binary_sensor.test_name_tamper")
         tamper_sensor_attrs = tamper_sensor.attributes
         assert tamper_sensor
-        assert tamper_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Tamper"
+        assert (
+            tamper_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Tamper"
+        )
         assert tamper_sensor.state == STATE_OFF
 
         charging_sensor = hass.states.get("binary_sensor.test_name_charging")
         charging_sensor_attrs = charging_sensor.attributes
         assert charging_sensor
-        assert charging_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Charging"
+        assert (
+            charging_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Charging"
+        )
         assert charging_sensor.state == charging_state
 
         duress_sensor = hass.states.get("binary_sensor.test_name_duress_alarm")
         duress_sensor_attrs = duress_sensor.attributes
         assert duress_sensor
-        assert duress_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Duress alarm"
-        assert duress_sensor_attrs[ATTR_DEVICE_CLASS] == "safety"
+        assert (
+            duress_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Duress alarm"
+        )
+        assert duress_sensor_attrs[EntityStateAttribute.DEVICE_CLASS] == "safety"
         assert duress_sensor.state == duress_state
         lockout_sensor = hass.states.get("binary_sensor.test_name_lockout_alarm")
         lockout_sensor_attrs = lockout_sensor.attributes
         assert lockout_sensor
-        assert lockout_sensor_attrs[ATTR_FRIENDLY_NAME] == "test-name Lockout alarm"
-        assert lockout_sensor_attrs[ATTR_DEVICE_CLASS] == "problem"
+        assert (
+            lockout_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Lockout alarm"
+        )
+        assert lockout_sensor_attrs[EntityStateAttribute.DEVICE_CLASS] == "problem"
         assert lockout_sensor.state == lockout_state
 
         high_temperature_sensor = hass.states.get(
@@ -1045,7 +1171,7 @@ async def test_keypad_vision_sensor(
         for key, expected_state in trigger_sensors.items():
             trigger_sensor = hass.states.get(f"sensor.test_name_{key}")
             assert trigger_sensor
-            assert trigger_sensor.attributes[ATTR_FRIENDLY_NAME] == (
+            assert trigger_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME] == (
                 f"test-name {expected_names[key]}"
             )
             assert trigger_sensor.state == expected_state
@@ -1145,10 +1271,16 @@ async def test_air_purifier_filter_usage_sensor(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == "46"
-        assert state.attributes[ATTR_FRIENDLY_NAME] == "test-name Filter usage"
-        assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == "h"
-        assert state.attributes[ATTR_DEVICE_CLASS] == "duration"
-        assert state.attributes[ATTR_STATE_CLASS] == "measurement"
+        assert (
+            state.attributes[EntityStateAttribute.FRIENDLY_NAME]
+            == "test-name Filter usage"
+        )
+        assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == "h"
+        assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == "duration"
+        assert (
+            state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+            == "measurement"
+        )
         assert (
             entity_registry.async_get(entity_id).entity_category
             is EntityCategory.DIAGNOSTIC

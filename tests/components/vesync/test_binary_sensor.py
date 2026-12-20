@@ -79,3 +79,40 @@ async def test_dark_room_needs_light_detection(
     state = hass.states.get("binary_sensor.air_purifier_vital_200s_dark_room")
     assert state is not None
     assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    ("drying_state", "expected_state"),
+    [
+        pytest.param(0, STATE_OFF, id="done"),
+        pytest.param(1, STATE_ON, id="running"),
+        pytest.param(2, STATE_OFF, id="paused"),
+    ],
+)
+async def test_drying(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    drying_state: int,
+    expected_state: str,
+) -> None:
+    """Test the drying sensor is on only while the humidifier is drying."""
+    mock_devices_response(
+        aioclient_mock,
+        "Humidifier 6000s",
+        details_override={
+            "dryingMode": {
+                "dryingLevel": 1,
+                "autoDryingSwitch": 1,
+                "dryingState": drying_state,
+                "dryingRemain": 1664,
+            }
+        },
+    )
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("binary_sensor.humidifier_6000s_drying")
+    assert state is not None
+    assert state.state == expected_state

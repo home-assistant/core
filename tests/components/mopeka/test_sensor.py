@@ -6,11 +6,10 @@ from pytest_homeassistant.components.bluetooth import inject_bluetooth_service_i
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.mopeka.const import DOMAIN
-from homeassistant.components.sensor import ATTR_STATE_CLASS
+from homeassistant.components.sensor import SensorEntityCapabilityAttribute
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
-    ATTR_UNIT_OF_MEASUREMENT,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     UnitOfLength,
     UnitOfTemperature,
 )
@@ -44,16 +43,32 @@ async def test_sensors_unusable_signal(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.pro_plus_eeff_temperature")
     temp_sensor_attrs = temp_sensor.attributes
     assert temp_sensor.state == "30"
-    assert temp_sensor_attrs[ATTR_FRIENDLY_NAME] == "Pro Plus EEFF Temperature"
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Pro Plus EEFF Temperature"
+    )
+    assert (
+        temp_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        temp_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     tank_sensor = hass.states.get("sensor.pro_plus_eeff_tank_level")
     tank_sensor_attrs = tank_sensor.attributes
     assert tank_sensor.state == STATE_UNKNOWN
-    assert tank_sensor_attrs[ATTR_FRIENDLY_NAME] == "Pro Plus EEFF Tank Level"
-    assert tank_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.MILLIMETERS
-    assert tank_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        tank_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Pro Plus EEFF Tank Level"
+    )
+    assert (
+        tank_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfLength.MILLIMETERS
+    )
+    assert (
+        tank_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -78,16 +93,32 @@ async def test_sensors_poor_signal(hass: HomeAssistant) -> None:
     temp_sensor = hass.states.get("sensor.pro_plus_eeff_temperature")
     temp_sensor_attrs = temp_sensor.attributes
     assert temp_sensor.state == "30"
-    assert temp_sensor_attrs[ATTR_FRIENDLY_NAME] == "Pro Plus EEFF Temperature"
-    assert temp_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == UnitOfTemperature.CELSIUS
-    assert temp_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        temp_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Pro Plus EEFF Temperature"
+    )
+    assert (
+        temp_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfTemperature.CELSIUS
+    )
+    assert (
+        temp_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     tank_sensor = hass.states.get("sensor.pro_plus_eeff_tank_level")
     tank_sensor_attrs = tank_sensor.attributes
     assert tank_sensor.state == "0"
-    assert tank_sensor_attrs[ATTR_FRIENDLY_NAME] == "Pro Plus EEFF Tank Level"
-    assert tank_sensor_attrs[ATTR_UNIT_OF_MEASUREMENT] == UnitOfLength.MILLIMETERS
-    assert tank_sensor_attrs[ATTR_STATE_CLASS] == "measurement"
+    assert (
+        tank_sensor_attrs[EntityStateAttribute.FRIENDLY_NAME]
+        == "Pro Plus EEFF Tank Level"
+    )
+    assert (
+        tank_sensor_attrs[EntityStateAttribute.UNIT_OF_MEASUREMENT]
+        == UnitOfLength.MILLIMETERS
+    )
+    assert (
+        tank_sensor_attrs[SensorEntityCapabilityAttribute.STATE_CLASS] == "measurement"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

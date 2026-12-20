@@ -4,7 +4,7 @@ from pytest_homeassistant.common import snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME
+from homeassistant.const import EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
@@ -26,7 +26,7 @@ async def test_button_calibrate(
         BUTTON_DOMAIN,
         "press",
         {
-            ATTR_ENTITY_ID: (
+            TargetKey.ENTITY_ID: (
                 f"button.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_calibrate"
             )
         },
@@ -47,7 +47,7 @@ async def test_button_stop_pump(
         f"button.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_stop_pump"
     )
     assert (
-        state.attributes.get(ATTR_FRIENDLY_NAME)
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME)
         == f"{BED_NAME} SleepNumber {BED_NAME} Stop Pump"
     )
 
@@ -61,7 +61,7 @@ async def test_button_stop_pump(
         BUTTON_DOMAIN,
         "press",
         {
-            ATTR_ENTITY_ID: (
+            TargetKey.ENTITY_ID: (
                 f"button.{BED_NAME_LOWER}_sleepnumber_{BED_NAME_LOWER}_stop_pump"
             )
         },

@@ -20,8 +20,8 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.device_tracker import (
-    ATTR_IP,
     DOMAIN as DEVICE_TRACKER_DOMAIN,
+    ScannerEntityStateAttribute,
 )
 from homeassistant.components.device_tracker.const import CONF_CONSIDER_HOME
 from homeassistant.components.snmp.const import (
@@ -333,7 +333,10 @@ async def test_device_tracker_update(
     entity_id_1 = _tracker_entity_id(entity_registry, entry, MAC)
     assert entity_id_1 is not None
     assert hass.states.get(entity_id_1).state == STATE_HOME
-    assert hass.states.get(entity_id_1).attributes[ATTR_IP] == "192.168.1.1"
+    assert (
+        hass.states.get(entity_id_1).attributes[ScannerEntityStateAttribute.IP]
+        == "192.168.1.1"
+    )
 
     mock_walk.side_effect = mock_walk_2
 
@@ -441,7 +444,7 @@ async def test_device_tracker_initial_macs(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_NOT_HOME
-    assert state.attributes.get(ATTR_IP) is None
+    assert state.attributes.get(ScannerEntityStateAttribute.IP) is None
 
 
 async def test_device_tracker_update_empty_data(
@@ -479,7 +482,7 @@ async def test_device_tracker_update_empty_data(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_NOT_HOME
-    assert state.attributes.get(ATTR_IP) is None
+    assert state.attributes.get(ScannerEntityStateAttribute.IP) is None
 
 
 @pytest.mark.parametrize(
@@ -592,7 +595,7 @@ async def test_ip_extraction(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_HOME
-    assert state.attributes.get(ATTR_IP) == expected_ip
+    assert state.attributes.get(ScannerEntityStateAttribute.IP) == expected_ip
 
 
 @pytest.mark.parametrize(

@@ -12,10 +12,8 @@ from requests_mock import Mocker
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.media_player import (
-    ATTR_INPUT_SOURCE,
-    ATTR_MEDIA_TITLE,
-    ATTR_MEDIA_VOLUME_MUTED,
     DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityStateAttribute,
     MediaPlayerServiceArgument,
 )
 from homeassistant.components.soundtouch.const import DOMAIN
@@ -81,7 +79,10 @@ async def test_playing_radio(
 
     entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
     assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_MEDIA_TITLE] == "MockStation"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.MEDIA_TITLE]
+        == "MockStation"
+    )
 
 
 async def test_playing_aux(
@@ -94,7 +95,9 @@ async def test_playing_aux(
 
     entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
     assert entity_state.state == STATE_PLAYING
-    assert entity_state.attributes[ATTR_INPUT_SOURCE] == "AUX"
+    assert (
+        entity_state.attributes[MediaPlayerEntityStateAttribute.INPUT_SOURCE] == "AUX"
+    )
 
 
 async def test_playing_bluetooth(
@@ -159,7 +162,9 @@ async def test_is_muted(
         await setup_soundtouch(hass, device1_config)
 
         entity_state = hass.states.get(DEVICE_1_ENTITY_ID)
-        assert entity_state.attributes[ATTR_MEDIA_VOLUME_MUTED]
+        assert entity_state.attributes[
+            MediaPlayerEntityStateAttribute.MEDIA_VOLUME_MUTED
+        ]
 
 
 async def test_should_turn_off(

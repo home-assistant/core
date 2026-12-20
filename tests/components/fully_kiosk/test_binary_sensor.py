@@ -19,12 +19,11 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.fully_kiosk.binary_sensor import MOTION_OFF_DELAY
 from homeassistant.components.fully_kiosk.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -110,8 +109,13 @@ async def test_motion_binary_sensor(
     state = hass.states.get(MOTION_ENTITY_ID)
     assert state
     assert state.state == STATE_OFF
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == BinarySensorDeviceClass.MOTION
-    assert state.attributes.get(ATTR_FRIENDLY_NAME) == "Amazon Fire Motion"
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == BinarySensorDeviceClass.MOTION
+    )
+    assert (
+        state.attributes.get(EntityStateAttribute.FRIENDLY_NAME) == "Amazon Fire Motion"
+    )
 
     entry = entity_registry.async_get(MOTION_ENTITY_ID)
     assert entry

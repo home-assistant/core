@@ -23,9 +23,9 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.components.qingping.const import DOMAIN
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -88,7 +88,10 @@ async def test_binary_sensor_restore_state(hass: HomeAssistant) -> None:
 
     motion_sensor = hass.states.get("binary_sensor.motion_light_eeff_motion")
     assert motion_sensor.state == STATE_OFF
-    assert motion_sensor.attributes[ATTR_FRIENDLY_NAME] == "Motion & Light EEFF Motion"
+    assert (
+        motion_sensor.attributes[EntityStateAttribute.FRIENDLY_NAME]
+        == "Motion & Light EEFF Motion"
+    )
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
