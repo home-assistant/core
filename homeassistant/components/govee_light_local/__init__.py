@@ -74,13 +74,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeLocalConfigEntry) -
     """Set up Govee light local from a config entry."""
 
     _async_create_legacy_lamp_entries(hass, entry)
+    # Before acquiring, so a split lamp is not left to the entry it came from.
+    _async_adopt_registry_entries(hass, entry)
     coordinator = await _async_acquire_coordinator(hass)
     entry.async_on_unload(partial(async_release_coordinator, hass, coordinator))
 
     if TYPE_CHECKING:
         assert entry.unique_id is not None
-
-    _async_adopt_registry_entries(hass, entry)
 
     device = await coordinator.async_wait_for_device(
         entry.unique_id, entry.data[CONF_IP_ADDRESS]

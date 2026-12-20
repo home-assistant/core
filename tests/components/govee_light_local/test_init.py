@@ -554,6 +554,45 @@ async def test_legacy_entry_keeps_its_offline_lamp(
     assert second_entry.state is config_entries.ConfigEntryState.LOADED
 
 
+async def test_legacy_split_moves_registry_entries_without_network(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a split lamp takes over its registry entries when it cannot listen."""
+
+    legacy_entry = create_legacy_entry(hass)
+    first = create_device(mock_govee_api, fingerprint="first")
+    second = create_device(
+        mock_govee_api, ip="192.168.1.101", fingerprint="second", sku="H615B"
+    )
+    _register_legacy_light(device_registry, entity_registry, legacy_entry, first)
+    second_entity = _register_legacy_light(
+        device_registry, entity_registry, legacy_entry, second
+    )
+
+    with patch(
+        "homeassistant.components.network.async_get_adapters",
+        return_value=DISABLED_NETWORK_ADAPTERS,
+    ):
+        await hass.config_entries.async_setup(legacy_entry.entry_id)
+        await hass.async_block_till_done()
+
+    second_entry = hass.config_entries.async_entry_for_domain_unique_id(
+        DOMAIN, "second"
+    )
+    assert second_entry is not None
+    assert legacy_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    assert second_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    entity_entry = entity_registry.async_get(second_entity.entity_id)
+    assert entity_entry is not None
+    assert entity_entry.config_entry_id == second_entry.entry_id
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, "second"), second_entry.entry_id
+    )
+
+
 async def test_legacy_split_resumes_after_restart(
     hass: HomeAssistant,
     mock_govee_api: AsyncMock,

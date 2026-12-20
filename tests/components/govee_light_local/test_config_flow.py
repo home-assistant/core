@@ -1,7 +1,7 @@
 """Test Govee light local config flow."""
 
 import asyncio
-from errno import EADDRINUSE
+from errno import EADDRINUSE, ENETUNREACH
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -134,6 +134,24 @@ async def test_user_flow_no_devices(
     assert mock_govee_api.start.await_count == start_calls
     assert mock_govee_api.cleanup.call_count == cleanup_calls
     mock_setup_entry.assert_not_called()
+
+
+@pytest.mark.usefixtures("mock_network_adapters", "mock_setup_entry")
+async def test_user_flow_scan_error(
+    hass: HomeAssistant, mock_govee_api: AsyncMock
+) -> None:
+    """Test the user flow aborts and releases the port when the scan fails."""
+    mock_govee_api.send_discovery_message.side_effect = OSError(
+        ENETUNREACH, "Network is unreachable"
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_devices_found"
+    mock_govee_api.cleanup.assert_called_once()
 
 
 async def test_user_flow_with_devices_set_up(

@@ -36,6 +36,9 @@ async def _async_scan(hass: HomeAssistant) -> list[GoveeDevice]:
 
     try:
         devices = await coordinator.async_scan()
+    except OSError as ex:
+        _LOGGER.error("Scan failed, errno: %d", ex.errno)
+        return []
     finally:
         await async_release_coordinator(hass, coordinator)
 
