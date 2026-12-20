@@ -147,14 +147,20 @@ def async_create_new_bridge_issue(
     )
 
 
+def new_bridge_issue_exists(hass: HomeAssistant, entry_id: str) -> bool:
+    """Return if a bridge has a reminder to pair it."""
+    return (
+        ir.async_get(hass).async_get_issue(DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry_id}")
+        is not None
+    )
+
+
 @callback
 def async_rename_new_bridge_issue(
     hass: HomeAssistant, entry: HomeKitConfigEntry
 ) -> None:
     """Name a renamed bridge as it is now in its reminder to pair, if it has one."""
-    if ir.async_get(hass).async_get_issue(
-        DOMAIN, f"{ISSUE_NEW_BRIDGE}_{entry.entry_id}"
-    ):
+    if new_bridge_issue_exists(hass, entry.entry_id):
         async_create_new_bridge_issue(hass, entry)
 
 
