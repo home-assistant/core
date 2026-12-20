@@ -1,5 +1,6 @@
 """Tests for the switchbot select platform."""
 
+import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -22,6 +23,8 @@ from homeassistant.components.select import (
 )
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     TargetKey,
@@ -331,6 +334,7 @@ async def test_standing_fan_night_light_select(
 
 QUICK_KEY_FUNCTION_ENTITY_ID = "select.test_name_quick_key_function"
 QUICK_KEY_TRIGGER_ENTITY_ID = "select.test_name_quick_key_trigger"
+QUICK_KEY_SWITCH_ENTITY_ID = "switch.test_name_quick_key"
 
 
 @pytest.mark.parametrize(
@@ -578,5 +582,83 @@ async def test_quick_key_selects_unavailable_and_recover(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == "lock_and_unlock"
-    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state != STATE_UNAVAILABLE
+    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == "single_press"
     assert caplog.text.count("Quick Key settings of test-name can be read again") == 1
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_quick_key_entities_share_one_read(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test the Quick Key entities read the settings once between them."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory("lock_ultra")
+    entry.add_to_hass(hass)
+
+    read_done = asyncio.Event()
+
+    async def get_quick_key() -> dict[str, Any]:
+        await read_done.wait()
+        return dict(LOCK_ULTRA_QUICK_KEY_SETTINGS)
+
+    mock_get_quick_key = AsyncMock(side_effect=get_quick_key)
+    with patch.multiple(
+        "switchbot.SwitchbotLockUltra",
+        update=AsyncMock(return_value=None),
+        get_quick_key=mock_get_quick_key,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        read_done.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    mock_get_quick_key.assert_awaited_once()
+    assert hass.states.get(QUICK_KEY_FUNCTION_ENTITY_ID).state == "lock_and_unlock"
+    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == "single_press"
+    assert hass.states.get(QUICK_KEY_SWITCH_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_quick_key_write_reads_back_for_all_entities(
+    hass: HomeAssistant,
+    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
+) -> None:
+    """Test the readback after a write also updates the other Quick Key entities."""
+    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
+    entry = mock_entry_encrypted_factory("lock_ultra")
+    entry.add_to_hass(hass)
+
+    current = dict(LOCK_ULTRA_QUICK_KEY_SETTINGS)
+
+    async def get_quick_key() -> dict[str, Any]:
+        return dict(current)
+
+    async def set_quick_key(**kwargs: Any) -> bool:
+        current.update(kwargs)
+        return True
+
+    with patch.multiple(
+        "switchbot.SwitchbotLockUltra",
+        update=AsyncMock(return_value=None),
+        get_quick_key=AsyncMock(side_effect=get_quick_key),
+        set_quick_key=AsyncMock(side_effect=set_quick_key),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert hass.states.get(QUICK_KEY_SWITCH_ENTITY_ID).state == STATE_ON
+
+        # Changed on the lock itself, for example from the SwitchBot app.
+        current["enabled"] = False
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: QUICK_KEY_TRIGGER_ENTITY_ID,
+                SelectServiceArgument.OPTION: "double_press",
+            },
+            blocking=True,
+        )
+
+    assert hass.states.get(QUICK_KEY_TRIGGER_ENTITY_ID).state == "double_press"
+    assert hass.states.get(QUICK_KEY_SWITCH_ENTITY_ID).state == STATE_OFF

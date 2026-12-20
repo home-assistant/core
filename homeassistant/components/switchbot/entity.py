@@ -115,10 +115,6 @@ class SwitchbotConnectionPolledEntity(SwitchbotEntity):
         """Read the value from the device into the entity attributes."""
         raise NotImplementedError
 
-    @callback
-    def _async_read_failed(self) -> None:
-        """Handle a read that could not reach the device or failed."""
-
     @override
     async def async_added_to_hass(self) -> None:
         """Register callbacks and read the value once startup is over."""
@@ -143,7 +139,6 @@ class SwitchbotConnectionPolledEntity(SwitchbotEntity):
             self.hass, self._address, connectable=True
         ):
             _LOGGER.debug("No connectable path to %s, skipping update", self._address)
-            self._async_read_failed()
             return
         try:
             await self._async_read_value()
@@ -154,7 +149,7 @@ class SwitchbotConnectionPolledEntity(SwitchbotEntity):
                 self._address,
                 exc_info=True,
             )
-            self._async_read_failed()
+            return
 
 
 class SwitchbotQuickKeyEntity(SwitchbotConnectionPolledEntity):
@@ -175,18 +170,9 @@ class SwitchbotQuickKeyEntity(SwitchbotConnectionPolledEntity):
         return super().available and self.coordinator.quick_key_available
 
     @override
-    async def _async_read_value(self) -> None:
-        """Fetch the Quick Key settings from the lock and share them."""
-        if (settings := await self._device.get_quick_key()) is None:
-            self._async_read_failed()
-            return
-        self.coordinator.async_set_quick_key_settings(settings)
-
-    @callback
-    @override
-    def _async_read_failed(self) -> None:
-        """Mark every Quick Key entity of the lock unavailable."""
-        self.coordinator.async_set_quick_key_unavailable()
+    async def async_update(self) -> None:
+        """Read the Quick Key settings through the coordinator."""
+        await self.coordinator.async_read_quick_key()
 
     @callback
     @override

@@ -448,9 +448,6 @@
       "pir_triggered_level": {
         "name": "PIR triggered level"
       },
-      "quick_key_config_byte": {
-        "name": "Quick Key config byte"
-      },
       "radar_triggered_distance": {
         "name": "Radar triggered distance"
       },

@@ -14,7 +14,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.sensor import SensorEntityCapabilityAttribute
-from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.switchbot import PLATFORMS_BY_TYPE
 from homeassistant.components.switchbot.const import (
     CONF_ENCRYPTION_KEY,
@@ -32,7 +31,6 @@ from homeassistant.const import (
     EntityCategory,
     EntityStateAttribute,
     Platform,
-    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -52,8 +50,6 @@ from . import (
     KEYPAD_VISION_INFO,
     KEYPAD_VISION_PRO_INFO,
     LEAK_SERVICE_INFO,
-    LOCK_ULTRA_QUICK_KEY_SETTINGS,
-    LOCK_ULTRA_SERVICE_INFO,
     PLUG_MINI_EU_SERVICE_INFO,
     PLUG_MINI_IT_SERVICE_INFO,
     PRESENCE_SENSOR_SERVICE_INFO,
@@ -65,7 +61,6 @@ from . import (
     WOHUB2_SERVICE_INFO,
     WOMETERTHPC_SERVICE_INFO,
     WORELAY_SWITCH_1PM_SERVICE_INFO,
-    patch_lock_ultra_quick_key,
 )
 
 
@@ -1379,55 +1374,3 @@ async def test_weather_station_sensor(
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_lock_ultra_quick_key_config_byte_sensor(
-    hass: HomeAssistant,
-    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
-) -> None:
-    """Test the diagnostic sensor shows the raw Quick Key config byte."""
-    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
-    entry = mock_entry_encrypted_factory("lock_ultra")
-    entry.add_to_hass(hass)
-
-    patcher, _ = patch_lock_ultra_quick_key(LOCK_ULTRA_QUICK_KEY_SETTINGS)
-    with patcher:
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get("sensor.test_name_quick_key_config_byte")
-    assert state.state == "0x9a"
-    assert (
-        state.attributes[EntityStateAttribute.FRIENDLY_NAME]
-        == "test-name Quick Key config byte"
-    )
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_lock_ultra_quick_key_config_byte_updates_after_write(
-    hass: HomeAssistant,
-    mock_entry_encrypted_factory: Callable[[str], MockConfigEntry],
-) -> None:
-    """Test the diagnostic sensor updates from the post-write Quick Key readback."""
-    inject_bluetooth_service_info(hass, LOCK_ULTRA_SERVICE_INFO)
-    entry = mock_entry_encrypted_factory("lock_ultra")
-    entry.add_to_hass(hass)
-
-    patcher, _ = patch_lock_ultra_quick_key(
-        LOCK_ULTRA_QUICK_KEY_SETTINGS, post_write_raw=0x8A
-    )
-    with patcher:
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done(wait_background_tasks=True)
-
-        assert hass.states.get("sensor.test_name_quick_key_config_byte").state == "0x9a"
-
-        await hass.services.async_call(
-            SWITCH_DOMAIN,
-            SwitchService.TURN_OFF,
-            {TargetKey.ENTITY_ID: "switch.test_name_quick_key"},
-            blocking=True,
-        )
-
-    assert hass.states.get("sensor.test_name_quick_key_config_byte").state == "0x8a"

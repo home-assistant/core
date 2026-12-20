@@ -1855,7 +1855,6 @@ LOCK_ULTRA_QUICK_KEY_SETTINGS: dict[str, Any] = {
 def patch_lock_ultra_quick_key(
     settings: dict[str, Any],
     write_result: bool = True,
-    post_write_raw: int | None = None,
 ) -> tuple[Any, AsyncMock]:
     """Patch a Lock Ultra whose Quick Key writes read back like on the device."""
     current = dict(settings)
@@ -1866,8 +1865,6 @@ def patch_lock_ultra_quick_key(
     async def set_quick_key(**kwargs: Any) -> bool:
         if write_result:
             current.update(kwargs)
-            if post_write_raw is not None:
-                current["raw"] = post_write_raw
         return write_result
 
     mock_set_quick_key = AsyncMock(side_effect=set_quick_key)
