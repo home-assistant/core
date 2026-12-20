@@ -260,6 +260,21 @@ async def test_scans_are_fresh(hass: HomeAssistant, discovery: MagicMock) -> Non
     assert all(instance.closed for instance in discovery.instances)
 
 
+async def test_scan_skips_invalid_identifier(
+    hass: HomeAssistant, discovery: MagicMock
+) -> None:
+    """An unusable response does not hide valid devices from the scan."""
+    first = build_device_mock(identifier="AA:BB:CC:11:22:33")
+    invalid = build_device_mock(identifier=":-.")
+    last = build_device_mock(identifier="aabbcc112244")
+    discovery.mock_devices[:] = [first, invalid, last]
+
+    assert await async_get_discovery(hass).async_scan() == {
+        "aabbcc112233": first.device_info,
+        "aabbcc112244": last.device_info,
+    }
+
+
 async def test_concurrent_scans_serialize(
     hass: HomeAssistant, discovery: MagicMock, device: MagicMock
 ) -> None:

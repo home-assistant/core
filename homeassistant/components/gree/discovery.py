@@ -76,7 +76,14 @@ class DiscoveryService:
                 )
                 if self._stopped or self.hass.is_stopping:
                     return {}
-                return {normalize_identifier(info.mac): info for info in devices}
+                observations: dict[str, DeviceInfo] = {}
+                for info in devices:
+                    try:
+                        identifier = normalize_identifier(info.mac)
+                    except ValueError:
+                        continue
+                    observations[identifier] = info
+                return observations
             finally:
                 if self._discovery is discovery:
                     self._discovery = None
