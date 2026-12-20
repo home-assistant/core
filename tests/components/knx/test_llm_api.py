@@ -69,6 +69,7 @@ _EXPECTED_TOOLS = {
     "knx__decode_payload",
     "knx__delete_device",
     "knx__delete_entity",
+    "knx__delete_expose",
     "knx__describe_dpt",
     "knx__describe_channel",
     "knx__describe_entity_group_addresses",
@@ -80,6 +81,7 @@ _EXPECTED_TOOLS = {
     "knx__get_connection_status",
     "knx__get_entity_config",
     "knx__get_entity_schema",
+    "knx__get_expose_config",
     "knx__get_last_values",
     "knx__get_project_info",
     "knx__get_store_capabilities",
@@ -91,13 +93,16 @@ _EXPECTED_TOOLS = {
     "knx__list_dpts",
     "knx__list_entities",
     "knx__list_entity_suggestions",
+    "knx__list_exposes",
     "knx__list_functions",
     "knx__list_group_address_usage",
     "knx__list_spaces",
     "knx__list_group_addresses",
     "knx__query_telegrams",
+    "knx__set_expose",
     "knx__update_entity",
     "knx__validate_entity",
+    "knx__validate_expose",
     *_BUS_TOOLS,
 }
 
@@ -227,6 +232,17 @@ async def test_llm_api_requires_admin(
         ),
         pytest.param(
             "knx__delete_device", False, True, False, False, id="delete_device"
+        ),
+        pytest.param("knx__list_exposes", True, False, True, False, id="list_exposes"),
+        pytest.param(
+            "knx__get_expose_config", True, False, True, False, id="get_expose_config"
+        ),
+        pytest.param(
+            "knx__validate_expose", True, False, True, False, id="validate_expose"
+        ),
+        pytest.param("knx__set_expose", False, True, False, True, id="set_expose"),
+        pytest.param(
+            "knx__delete_expose", False, True, False, False, id="delete_expose"
         ),
     ],
 )
@@ -456,6 +472,10 @@ def test_serialize_normalizes_nested_containers(
             {"device_address": "1.1.1", "channel_identifier": "CH-1", "limit": 1001},
             id="similar_channels_limit_above_maximum",
         ),
+        pytest.param(
+            "knx__list_exposes", {"limit": 1001}, id="exposes_limit_above_maximum"
+        ),
+        pytest.param("knx__list_exposes", {"offset": -1}, id="exposes_negative_offset"),
         pytest.param(
             "knx__query_telegrams", {"delta_before_ms": -1}, id="negative_delta_before"
         ),
@@ -1908,6 +1928,355 @@ async def test_group_address_usage_includes_exposes(
         "cover.test",
         "sensor.yaml_only",
     ]
+
+
+_YAML_EXPOSES = {
+    CONF_KNX_EXPOSE: [
+        {
+            CONF_TYPE: "percent",
+            KNX_ADDRESS: "1/0/0",
+            CONF_ENTITY_ID: "cover.test",
+            CONF_ATTRIBUTE: "current_tilt_position",
+        },
+        {
+            CONF_TYPE: "temperature",
+            KNX_ADDRESS: "1/0/1",
+            CONF_ENTITY_ID: "sensor.yaml_only",
+        },
+    ]
+}
+
+
+async def test_list_exposes(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """Exposed entities are listed with their addresses, UI and YAML told apart."""
+    await knx.setup_integration(
+        _YAML_EXPOSES, config_store_fixture="config_store_expose.json"
+    )
+
+    result = await _call_api(hass, hass_admin_user, "knx__list_exposes", {})
+    assert result == {
+        "exposes": [
+            {
+                "entity_id": "cover.test",
+                "group_addresses": [
+                    {"address": "1/1/1", "ui": True},
+                    {"address": "2/2/2", "ui": True},
+                    {"address": "1/0/0", "ui": False},
+                ],
+            },
+            {
+                "entity_id": "sensor.yaml_only",
+                "group_addresses": [{"address": "1/0/1", "ui": False}],
+            },
+        ],
+        "total_count": 2,
+        "offset": 0,
+        "next_offset": None,
+        "limit_reached": False,
+    }
+
+    result = await _call_api(
+        hass, hass_admin_user, "knx__list_exposes", {"limit": 1, "offset": 1}
+    )
+    assert [expose["entity_id"] for expose in result["exposes"]] == ["sensor.yaml_only"]
+    assert result["total_count"] == 2
+    assert result["limit_reached"] is False
+
+    result = await _call_api(hass, hass_admin_user, "knx__list_exposes", {"limit": 1})
+    assert [expose["entity_id"] for expose in result["exposes"]] == ["cover.test"]
+    assert result["next_offset"] == 1
+
+
+async def test_get_expose_config(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """The stored configuration is returned in the form knx__set_expose takes."""
+    await knx.setup_integration(config_store_fixture="config_store_expose.json")
+
+    config = await _call_api(
+        hass, hass_admin_user, "knx__get_expose_config", {"entity_id": "cover.test"}
+    )
+    assert config == {
+        "entity_id": "cover.test",
+        "options": [
+            {"ga": {"write": "1/1/1", "dpt": "1.001"}},
+            {
+                "ga": {"write": "2/2/2", "dpt": "5.001"},
+                "attribute": "current_position",
+                "value_template": "{{ 100 - value }}",
+                "cooldown": 5.0,
+            },
+        ],
+        "notes": "Invert cover position for KNX uses 0: open",
+    }
+    assert await _call_api(hass, hass_admin_user, "knx__validate_expose", config) == {
+        "success": True,
+        "entity_id": "cover.test",
+    }
+
+
+async def test_expose_round_trip(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    hass_admin_user: MockUser,
+    hass_storage: dict[str, Any],
+) -> None:
+    """An expose is created, read, changed and deleted, and sends while it exists."""
+    await knx.setup_integration()
+    entity_id = "sensor.outdoor"
+    hass.states.async_set(entity_id, "20")
+    stored = hass.data[KNX_MODULE_KEY].config_store.data["expose"]
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "knx__set_expose",
+        {
+            "entity_id": entity_id,
+            "options": [{"ga": {"write": "1/2/3", "dpt": "9.001"}}],
+            "notes": "Outdoor temperature",
+        },
+    )
+    assert result == {"success": True, "entity_id": entity_id}
+    await hass.async_block_till_done()
+    # the state at creation initializes the expose without sending
+    await knx.assert_no_telegram()
+    assert stored == {
+        entity_id: {
+            "options": [{"ga": {"write": "1/2/3", "dpt": "9.001"}}],
+            "notes": "Outdoor temperature",
+        }
+    }
+    assert hass_storage["knx/config_store.json"]["data"]["expose"] == stored
+
+    hass.states.async_set(entity_id, "21.5")
+    await hass.async_block_till_done()
+    await knx.assert_write("1/2/3", (0x0C, 0x33))
+
+    result = await _call_api(hass, hass_admin_user, "knx__list_exposes", {})
+    assert result["exposes"] == [
+        {"entity_id": entity_id, "group_addresses": [{"address": "1/2/3", "ui": True}]}
+    ]
+
+    config = await _call_api(
+        hass, hass_admin_user, "knx__get_expose_config", {"entity_id": entity_id}
+    )
+    assert config == {"entity_id": entity_id, **stored[entity_id]}
+
+    config["options"][0]["ga"]["write"] = "1/2/9"
+    config["options"].append(
+        {
+            "ga": {"write": "1/2/10", "dpt": "5.001"},
+            "attribute": "battery",
+            "send_on_init": True,
+        }
+    )
+    hass.states.async_set(entity_id, "21.5", {"battery": 100})
+    await hass.async_block_till_done()
+    await knx.assert_no_telegram()
+    assert await _call_api(hass, hass_admin_user, "knx__set_expose", config) == {
+        "success": True,
+        "entity_id": entity_id,
+    }
+    await hass.async_block_till_done()
+    await knx.assert_write("1/2/10", (0xFF,))
+    assert [option["ga"]["write"] for option in stored[entity_id]["options"]] == [
+        "1/2/9",
+        "1/2/10",
+    ]
+    assert stored[entity_id]["options"][1]["send_on_init"] is True
+
+    hass.states.async_set(entity_id, "22", {"battery": 100})
+    await hass.async_block_till_done()
+    await knx.assert_write("1/2/9", (0x0C, 0x4C))
+
+    assert await _call_api(
+        hass, hass_admin_user, "knx__delete_expose", {"entity_id": entity_id}
+    ) == {"success": True}
+    assert stored == {}
+    assert hass_storage["knx/config_store.json"]["data"]["expose"] == {}
+    hass.states.async_set(entity_id, "23", {"battery": 50})
+    await hass.async_block_till_done()
+    await knx.assert_no_telegram()
+    result = await _call_api(hass, hass_admin_user, "knx__list_exposes", {})
+    assert result["exposes"] == []
+
+
+@pytest.mark.parametrize("tool_name", ["knx__validate_expose", "knx__set_expose"])
+@pytest.mark.parametrize(
+    ("option", "path"),
+    [
+        pytest.param(
+            {"ga": {"write": "1/2/3"}},
+            ["data", "options", "0", "ga", "dpt"],
+            id="missing_dpt",
+        ),
+        pytest.param(
+            {"ga": {"write": "1/2/3", "dpt": "9.001"}, "value_template": "static"},
+            ["data", "options", "0", "value_template"],
+            id="static_template",
+        ),
+        pytest.param(
+            {"ga": {"write": "1/2/3", "dpt": "9.001"}, "cooldown": -1},
+            ["data", "options", "0", "cooldown"],
+            id="negative_cooldown",
+        ),
+    ],
+)
+async def test_invalid_expose_configuration_is_a_result(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    tool_name: str,
+    option: dict[str, Any],
+    path: list[str],
+    hass_admin_user: MockUser,
+) -> None:
+    """An invalid configuration tells what to correct instead of raising."""
+    await knx.setup_integration()
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        tool_name,
+        {"entity_id": "sensor.outdoor", "options": [option]},
+    )
+
+    assert result["success"] is False
+    assert result["errors"][0]["path"] == path
+    assert hass.data[KNX_MODULE_KEY].config_store.data["expose"] == {}
+
+
+async def test_validate_expose_does_not_store(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """A valid configuration is confirmed without exposing anything."""
+    await knx.setup_integration()
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "knx__validate_expose",
+        {
+            "entity_id": "sensor.outdoor",
+            "options": [
+                {"ga": {"write": "1/2/3", "dpt": "9.001"}, "send_on_init": True}
+            ],
+        },
+    )
+
+    assert result == {"success": True, "entity_id": "sensor.outdoor"}
+    assert hass.data[KNX_MODULE_KEY].config_store.data["expose"] == {}
+    hass.states.async_set("sensor.outdoor", "20")
+    await hass.async_block_till_done()
+    await knx.assert_no_telegram()
+
+
+def test_expose_requires_an_option() -> None:
+    """An expose without options is what knx__delete_expose is for."""
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__set_expose")
+    with pytest.raises(probatio.Invalid):
+        tool.parameters({"entity_id": "sensor.outdoor", "options": []})
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args", "error"),
+    [
+        pytest.param(
+            "knx__get_expose_config",
+            {"entity_id": "sensor.yaml_only"},
+            "configured in YAML",
+            id="get_yaml",
+        ),
+        pytest.param(
+            "knx__delete_expose",
+            {"entity_id": "sensor.yaml_only"},
+            "configured in YAML",
+            id="delete_yaml",
+        ),
+        pytest.param(
+            "knx__set_expose",
+            {
+                "entity_id": "sensor.yaml_only",
+                "options": [{"ga": {"write": "1/0/1", "dpt": "9.001"}}],
+            },
+            "exposed to 1/0/1 in YAML",
+            id="set_yaml",
+        ),
+        pytest.param(
+            "knx__validate_expose",
+            {
+                "entity_id": "cover.test",
+                "options": [
+                    {"ga": {"write": "1/1/1", "dpt": "1.001"}},
+                    {"ga": {"write": "1/0/0", "dpt": "5.001"}},
+                ],
+            },
+            "exposed to 1/0/0 in YAML",
+            id="validate_yaml",
+        ),
+        pytest.param(
+            "knx__get_expose_config",
+            {"entity_id": "sensor.unknown"},
+            "Entity not found in expose configuration",
+            id="get_unknown",
+        ),
+        pytest.param(
+            "knx__delete_expose",
+            {"entity_id": "sensor.unknown"},
+            "Entity not found in expose configuration",
+            id="delete_unknown",
+        ),
+    ],
+)
+async def test_yaml_and_unknown_exposes_are_tool_errors(
+    hass: HomeAssistant,
+    knx: KNXTestKit,
+    tool_name: str,
+    args: dict[str, Any],
+    error: str,
+    hass_admin_user: MockUser,
+) -> None:
+    """An expose configured in YAML is not read, replaced or deleted."""
+    await knx.setup_integration(
+        _YAML_EXPOSES, config_store_fixture="config_store_expose.json"
+    )
+    config_store = hass.data[KNX_MODULE_KEY].config_store
+    stored = json.loads(json.dumps(config_store.data["expose"]))
+
+    with pytest.raises(HomeAssistantError, match=error) as err:
+        await _call_api(hass, hass_admin_user, tool_name, args)
+
+    assert err.value.translation_key == "llm_tool_failed"
+    assert config_store.data["expose"] == stored
+
+
+async def test_expose_next_to_yaml_expose(
+    hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
+) -> None:
+    """An entity exposed in YAML can be exposed to another address."""
+    await knx.setup_integration(_YAML_EXPOSES)
+
+    result = await _call_api(
+        hass,
+        hass_admin_user,
+        "knx__set_expose",
+        {
+            "entity_id": "sensor.yaml_only",
+            "options": [{"ga": {"write": "1/0/9", "dpt": "9.001"}}],
+        },
+    )
+
+    assert result == {"success": True, "entity_id": "sensor.yaml_only"}
+    result = await _call_api(hass, hass_admin_user, "knx__list_exposes", {})
+    assert result["exposes"][1] == {
+        "entity_id": "sensor.yaml_only",
+        "group_addresses": [
+            {"address": "1/0/9", "ui": True},
+            {"address": "1/0/1", "ui": False},
+        ],
+    }
 
 
 def _addressed_channel_project() -> dict[str, Any]:

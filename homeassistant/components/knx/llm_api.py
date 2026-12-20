@@ -39,6 +39,7 @@ from .storage.entity_store_validation import (
 )
 from .storage.entity_suggestions import async_get_entity_suggestions
 from .storage.entity_suggestions.const import SuggestionFilter
+from .storage.expose_controller import validate_expose_data
 from .storage.serialize import get_serialized_schema
 
 if TYPE_CHECKING:
@@ -62,7 +63,14 @@ API_PROMPT = (
     "knx__validate_entity to check a configuration without creating anything. "
     "Entities can be grouped in a device made by knx__create_device. Entities "
     "created this way are listed by knx__list_entities; knx__update_entity "
-    "replaces the configuration knx__get_entity_config returns."
+    "replaces the configuration knx__get_entity_config returns.\n"
+    "Tools to send Home Assistant entity states to KNX (exposes): find the "
+    "group address and its DPT in the ETS project, and check with "
+    "knx__list_group_address_usage that no entity is exposed to it already. "
+    "Check the configuration with knx__validate_expose, then write it with "
+    "knx__set_expose, which holds all exposes of an entity: to add or change "
+    "one, start from knx__get_expose_config. knx__list_exposes lists them; "
+    "exposes configured in YAML can not be read or changed."
 )
 
 
@@ -111,6 +119,11 @@ _CONFIG_REPLACE = llm.ToolAnnotations(
 )
 _CONFIG_REMOVE = llm.ToolAnnotations(
     read_only=False, destructive=True, idempotent=False, open_world=False
+)
+# Replaces the exposes of an entity, which restarts them: `send_on_init` sends
+# to the bus right away, again on every call.
+_EXPOSE_REPLACE = llm.ToolAnnotations(
+    read_only=False, destructive=True, idempotent=False, open_world=True
 )
 
 # The library ``_paginate`` helpers treat a negative limit as "no limit", which
@@ -681,9 +694,94 @@ async def _delete_device(knx: KNXModule, args: Mapping[str, Any]) -> Any:
     return {"success": True}
 
 
-def _normalized_address(address: str) -> str:
+def _normalized_address(address: str | int) -> str:
     """A group address as the integration spells it, whatever style was given."""
     return str(parse_device_group_address(address))
+
+
+async def _list_exposes(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+    """The exposed entities with their group addresses, UI and YAML."""
+    exposes = [
+        {
+            CONF_ENTITY_ID: entity_id,
+            "group_addresses": [
+                {
+                    "address": _normalized_address(group_address["ga"]),
+                    "ui": group_address["ui"],
+                }
+                for group_address in group_addresses
+            ],
+        }
+        for entity_id, group_addresses in sorted(knx.get_expose_groups().items())
+    ]
+    return _paginate(exposes, args, "exposes")
+
+
+def _require_ui_expose(knx: KNXModule, entity_id: str) -> None:
+    """Raise if no expose of the entity is stored, telling a YAML one apart."""
+    if entity_id in knx.config_store.get_expose_groups():
+        return
+    if entity_id in knx.get_expose_groups():
+        raise ValueError(
+            f"The expose of {entity_id} is configured in YAML and can not be "
+            "read or changed"
+        )
+    raise ValueError(f"Entity not found in expose configuration: {entity_id}")
+
+
+async def _get_expose_config(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+    """The stored expose configuration of an entity."""
+    entity_id: str = args[CONF_ENTITY_ID]
+    _require_ui_expose(knx, entity_id)
+    return {CONF_ENTITY_ID: entity_id, **knx.config_store.get_expose_config(entity_id)}
+
+
+def _expose_func(*, write: bool) -> _ToolFunc:
+    """Validate an expose configuration, and store it if asked to.
+
+    As for an entity, an invalid configuration is a result, not an error. A
+    group address the entity is exposed to in YAML is an error: the YAML expose
+    stays as it is, so the value would be sent twice.
+    """
+
+    async def _call(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+        data: dict[str, Any] = {"options": args["options"]}
+        if (notes := args.get("notes")) is not None:
+            data["notes"] = notes
+        try:
+            validated = validate_expose_data(
+                {CONF_ENTITY_ID: args[CONF_ENTITY_ID], CONF_DATA: data}
+            )
+        except EntityStoreValidationException as err:
+            return err.validation_error
+        entity_id = validated["entity_id"]
+        config = validated["data"]
+        yaml_addresses = {
+            _normalized_address(group_address["ga"])
+            for group_address in knx.get_expose_groups().get(entity_id, ())
+            if not group_address["ui"]
+        }
+        for option in config.options:
+            if TYPE_CHECKING:
+                assert option.ga.write is not None
+            if (address := _normalized_address(option.ga.write)) in yaml_addresses:
+                raise ValueError(
+                    f"{entity_id} is exposed to {address} in YAML, which can "
+                    "not be changed"
+                )
+        if write:
+            await knx.config_store.update_expose(entity_id, config)
+        return {"success": True, CONF_ENTITY_ID: entity_id}
+
+    return _call
+
+
+async def _delete_expose(knx: KNXModule, args: Mapping[str, Any]) -> Any:
+    """Delete the stored expose configuration of an entity."""
+    entity_id: str = args[CONF_ENTITY_ID]
+    _require_ui_expose(knx, entity_id)
+    await knx.config_store.delete_expose(entity_id)
+    return {"success": True}
 
 
 async def _list_group_address_usage(knx: KNXModule, args: Mapping[str, Any]) -> Any:
@@ -871,6 +969,42 @@ _ENTITY_MARKERS: dict[Any, Any] = {
             "those of the suggestion."
         ),
     ): dict,
+}
+
+_EXPOSE_ENTITY_MARKER = probatio.Required(
+    CONF_ENTITY_ID,
+    description='Id of the exposed Home Assistant entity, e.g. "sensor.outdoor".',
+)
+_EXPOSE_MARKERS: dict[Any, Any] = {
+    probatio.Required(
+        CONF_ENTITY_ID,
+        description=(
+            "Id of the Home Assistant entity to expose, of any integration, "
+            'e.g. "sensor.outdoor".'
+        ),
+    ): str,
+    probatio.Required(
+        "options",
+        description=(
+            "All exposes of the entity, one object per group address. `ga` "
+            '(required) is {"write": "1/2/3", "dpt": "9.001"}: the group address '
+            "to send to and its DPT - 1.x for on/off states, a numeric DPT for "
+            "numbers, 16.x for text. Optional: `attribute` (expose this "
+            "attribute instead of the state), `value_template` (a template "
+            'converting `value`, e.g. "{{ value * 10 }}"), `default` (value '
+            "used while the state is unknown or unavailable or the attribute "
+            "is missing; without it nothing is sent then), `cooldown` (minimum "
+            "seconds between two telegrams; the latest value is sent after "
+            "it), `periodic_send` (seconds after which an unchanged value is "
+            "sent again), `send_on_init` (send the current value when the "
+            "expose starts instead of waiting for the first change; default "
+            "false) and `respond_to_read` (answer read requests from the bus; "
+            "default true)."
+        ),
+    ): probatio.All([dict], probatio.Length(min=1)),
+    probatio.Optional(
+        "notes", description="Free text kept with the configuration."
+    ): probatio.Any(None, str),
 }
 
 
@@ -1352,6 +1486,58 @@ def _tool_specs() -> list[_ToolSpec]:
                 }
             ),
             _delete_device,
+            _CONFIG_REMOVE,
+        ),
+        _ToolSpec(
+            "knx__list_exposes",
+            "List exposes",
+            "Home Assistant entities whose state or attributes are sent to KNX "
+            "group addresses. An address with `ui` true is part of the "
+            "configuration knx__get_expose_config returns; one with `ui` false "
+            "is configured in YAML and can not be read or changed. Exposes of "
+            "time and date are not included.",
+            probatio.Schema(dict(_PAGINATION_MARKERS)),
+            _list_exposes,
+            _READ_ONLY,
+        ),
+        _ToolSpec(
+            "knx__get_expose_config",
+            "Expose configuration",
+            "The stored expose configuration of an entity from "
+            "knx__list_exposes: its `options`, one per group address, and "
+            "`notes`. Options left at their default are omitted.",
+            probatio.Schema({_EXPOSE_ENTITY_MARKER: str}),
+            _get_expose_config,
+            _READ_ONLY,
+        ),
+        _ToolSpec(
+            "knx__validate_expose",
+            "Validate an expose configuration",
+            "Check an expose configuration without storing it. Reports the "
+            "options that are invalid and why.",
+            probatio.Schema(dict(_EXPOSE_MARKERS)),
+            _expose_func(write=False),
+            _READ_ONLY,
+        ),
+        _ToolSpec(
+            "knx__set_expose",
+            "Create or replace the exposes of an entity",
+            "Send the state or attributes of a Home Assistant entity to KNX "
+            "group addresses whenever they change. Replaces the whole expose "
+            "configuration of the entity: to add or change one group address, "
+            "start from knx__get_expose_config and pass all options again. "
+            "Returns the invalid options if the configuration is not valid.",
+            probatio.Schema(dict(_EXPOSE_MARKERS)),
+            _expose_func(write=True),
+            _EXPOSE_REPLACE,
+        ),
+        _ToolSpec(
+            "knx__delete_expose",
+            "Delete the exposes of an entity",
+            "Stop exposing an entity from knx__list_exposes and delete its "
+            "expose configuration. The entity itself is not touched.",
+            probatio.Schema({_EXPOSE_ENTITY_MARKER: str}),
+            _delete_expose,
             _CONFIG_REMOVE,
         ),
         _ToolSpec(
