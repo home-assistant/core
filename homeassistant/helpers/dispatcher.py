@@ -212,8 +212,7 @@ def async_dispatcher_send_internal[*_Ts](
 
     for target, job in list(target_list.items()):
         if target not in target_list:
-            # Removed by an earlier target during this send; do not
-            # call it, and do not re-add it by caching its job below.
+            # Removed by an earlier target during this send
             continue
         if job is None:
             job = _generate_job(signal, target)
