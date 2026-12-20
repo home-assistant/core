@@ -489,6 +489,7 @@ async def _async_reconcile_ean_devices(
     device_registry = dr.async_get(hass)
     all_eans = {form for forms in fetched.canonical_eans.values() for form in forms}
     created_eans: set[str] = set()
+    removed_eans: set[str] = set()
     for ean in all_eans:
         existing = device_registry.async_get_child_device_by_identifier(
             (DOMAIN, ean), entry.entry_id
@@ -497,13 +498,13 @@ async def _async_reconcile_ean_devices(
             created_eans.add(ean)
         elif existing.parent_device_id != household.ban_device_id:
             device_registry.async_remove_device(existing.id)
+            removed_eans.add(ean)
             created_eans.add(ean)
         device_registry.async_get_or_create_child_from_info(
             config_entry_id=entry.entry_id,
             device_info=household.ean_device_info(ean),
         )
     current_identifiers = {(DOMAIN, ean) for ean in all_eans}
-    removed_eans: set[str] = set()
     for child_entry in dr.async_child_entries_for_config_entry(
         device_registry, entry.entry_id
     ):
@@ -811,6 +812,19 @@ async def _async_remove_ean_device(
             ) from err
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
+        current_child = device_registry.async_get(device_entry.id)
+        if current_child is None:
+            return True
+        if not isinstance(current_child, dr.ChildDeviceEntry):
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_concurrent_modification",
+            )
+        if current_child.parent_device_id != device_entry.parent_device_id:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="remove_device_concurrent_modification",
+            )
         current_bare_eans = {
             bare_ean(form)
             for fetched in fetched_per_ban.values()

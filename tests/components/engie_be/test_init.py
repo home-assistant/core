@@ -27,6 +27,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
+from homeassistant.components.engie_be import (
+    _async_remove_ean_device,
+    _async_sync_households,
+)
 from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
     CONTRACTS_RETRY_INTERVAL,
@@ -39,6 +43,7 @@ from homeassistant.components.engie_be.const import (
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
@@ -2863,3 +2868,169 @@ async def test_contracts_retry_resolving_fixed_and_dynamic(
         unique_id.endswith("_supplier_offtake") for unique_id in ban_2_unique_ids
     )
     client.async_get_tou_schedules.assert_called_once_with(BAN)
+
+
+async def test_remove_ean_device_refused_when_parent_changed_during_fetch(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test removal is refused when a sync moves the EAN during the service points fetch."""
+    assert await async_setup_component(hass, "config", {})
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    make_mocks_ban_aware(client)
+    await setup_entry(hass, mock_config_entry)
+
+    ean_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert ean_device is not None
+    original_parent_id = ean_device.parent_device_id
+
+    fetch_started = asyncio.Event()
+    fetch_release = asyncio.Event()
+    call_count = 0
+
+    async def _fetch(ban: str) -> MeteringServicePointsResponse:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            fetch_started.set()
+            await fetch_release.wait()
+            return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+        if ban == BAN:
+            return build_service_points(
+                ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, BAN_2_OFFTAKE_ONLY_EAN
+            )
+        return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+
+    client.async_get_service_points.side_effect = _fetch
+
+    removal_task = asyncio.create_task(
+        _async_remove_ean_device(hass, mock_config_entry, ean_device)
+    )
+    await fetch_started.wait()
+
+    await _async_sync_households(hass, mock_config_entry)
+
+    moved = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert moved is not None
+    assert moved.parent_device_id != original_parent_id
+
+    fetch_release.set()
+    with pytest.raises(HomeAssistantError):
+        await removal_task
+
+    still_there = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert still_there is not None
+
+
+async def test_ean_device_changed_does_not_clear_live_sensor_tracking(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test firing ean_device_changed for an EAN with live sensors adds no duplicates."""
+    await setup_entry(hass, mock_config_entry)
+
+    entries_before = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    count_before = len(entries_before)
+    assert count_before > 0
+
+    runtime_data = mock_config_entry.runtime_data
+    runtime_data.async_notify_ean_device_changed(OFFTAKE_ONLY_EAN)
+    await hass.async_block_till_done()
+
+    entries_after = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    )
+    assert len(entries_after) == count_before
+    unique_ids = [entry.unique_id for entry in entries_after]
+    assert len(unique_ids) == len(set(unique_ids))
+
+
+async def test_ean_move_between_households_recreates_sensors_under_new_ban(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensors follow an EAN moving between households and back."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    make_mocks_ban_aware(client)
+    await setup_entry(hass, mock_config_entry)
+
+    moved_unique_id = f"{BAN_2}_{BAN_2_OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, moved_unique_id
+    )
+    assert entity_id is not None
+
+    def _moved_to_ban(ban: str) -> MeteringServicePointsResponse:
+        if ban == BAN:
+            return build_service_points(
+                ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, BAN_2_OFFTAKE_ONLY_EAN
+            )
+        return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+
+    def _prices_moved_to_ban(ban: str) -> PricesResponse:
+        if ban == BAN_2:
+            return PricesResponse(
+                items=tuple(
+                    item
+                    for item in build_prices(BAN_2).items
+                    if item.ean != BAN_2_OFFTAKE_ONLY_EAN
+                )
+            )
+        prices = build_prices(ban)
+        moved_item = next(
+            item
+            for item in build_prices(BAN_2).items
+            if item.ean == BAN_2_OFFTAKE_ONLY_EAN
+        )
+        return PricesResponse(items=(*prices.items, moved_item))
+
+    client.async_get_service_points.side_effect = _moved_to_ban
+    client.async_get_prices.side_effect = _prices_moved_to_ban
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    new_unique_id = f"{BAN}_{BAN_2_OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, new_unique_id
+    )
+    assert entity_id is not None
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, moved_unique_id)
+        is None
+    )
+
+    client.async_get_service_points.side_effect = build_service_points
+    client.async_get_prices.side_effect = build_prices
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, moved_unique_id
+    )
+    assert entity_id is not None
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, new_unique_id)
+        is None
+    )

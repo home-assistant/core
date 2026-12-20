@@ -287,6 +287,9 @@
     "remove_device_active_service_point": {
       "message": "This metering point is still part of your ENGIE account and is added back automatically."
     },
+    "remove_device_concurrent_modification": {
+      "message": "This device changed while it was being removed. Try again."
+    },
     "remove_device_not_loaded": {
       "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
     },

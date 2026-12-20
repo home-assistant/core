@@ -96,9 +96,8 @@ class _SensorTracker:
         self._clear_where(self.known_tou, lambda k: k.device_ean == ean)
 
     @callback
-    def recreate_ean(self, ean: str) -> None:
-        """Recreate the sensors of an EAN whose child device was recreated."""
-        self.clear_ean(ean)
+    def ensure_ean_sensors(self, ean: str) -> None:
+        """Add the sensors of an EAN whose child device was created or recreated."""
         self.add_price_sensors(ean)
         self.add_tou_sensors(ean)
 
@@ -300,7 +299,7 @@ async def async_setup_entry(
 
     entry.async_on_unload(runtime_data.async_add_tou_entities(_async_add_tou_sensors))
     entry.async_on_unload(
-        runtime_data.async_add_ean_device_changed_listener(tracker.recreate_ean)
+        runtime_data.async_add_ean_device_changed_listener(tracker.ensure_ean_sensors)
     )
     entry.async_on_unload(
         runtime_data.async_add_ean_device_removed_listener(tracker.clear_ean)
