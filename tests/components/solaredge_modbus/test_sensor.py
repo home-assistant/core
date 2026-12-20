@@ -239,6 +239,7 @@ async def test_meters_sharing_a_serial_number(
         # Two meters in the same place would share a name, so neither takes it.
         ("Production", "Production", "Meter 1", "Meter 2"),
         ("Export+Import", "Export + Import", "Meter 1", "Meter 2"),
+        ("Export+Import", "Import+Export", "Meter 1", "Meter 2"),
     ],
 )
 async def test_meters_are_named_for_where_they_are_installed(

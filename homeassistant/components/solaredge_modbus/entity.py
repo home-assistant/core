@@ -107,8 +107,13 @@ _METER_NAME_KEYS = {
 
 
 def _meter_location(meter: Meter) -> str:
-    """Return where a meter is installed, as compared with the others."""
-    return "".join((meter.option or "").split()).casefold()
+    """Return where a meter is installed, as compared with the others.
+
+    Two spellings of one place, like "Export+Import" and "Import+Export",
+    are the same place, and would give two meters the same name.
+    """
+    location = "".join((meter.option or "").split()).casefold()
+    return _METER_NAME_KEYS.get(location, location)
 
 
 def meter_name(meters: Sequence[Meter], index: int) -> tuple[str, dict[str, str]]:
@@ -125,7 +130,9 @@ def meter_name(meters: Sequence[Meter], index: int) -> tuple[str, dict[str, str]
     placeholders = {"index": str(index), "location": (meter.option or "").strip()}
     if not location or sum(_meter_location(m) == location for m in meters) > 1:
         return "meter", placeholders
-    return _METER_NAME_KEYS.get(location, "installed_meter"), placeholders
+    if location in _METER_NAME_KEYS.values():
+        return location, placeholders
+    return "installed_meter", placeholders
 
 
 def inverter_device_info(solaredge: SolarEdge, serial_number: str) -> DeviceInfo:
