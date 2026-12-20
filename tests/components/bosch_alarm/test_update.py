@@ -327,3 +327,21 @@ async def test_network_module_readded_after_device_removed(
     mock_panel.network_modules = modules
     await call_observable(hass, mock_panel.connection_status_observer)
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_reload_retries_failed_catalog_fetch(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reloading the entry retries a failed catalog fetch."""
+    mock_fetch_catalog.side_effect = FirmwareCatalogError
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_fetch_catalog.side_effect = None
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
