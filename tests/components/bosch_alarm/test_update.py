@@ -16,6 +16,7 @@ from pytest_homeassistant.common import (
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.bosch_alarm.const import DOMAIN
 from homeassistant.components.bosch_alarm.coordinator import (
     FIRMWARE_COORDINATOR_KEY,
     BoschAlarmFirmwareCoordinator,
@@ -28,6 +29,7 @@ from homeassistant.components.update import (
     DOMAIN as UPDATE_DOMAIN,
     UpdateEntityStateAttribute,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_OFF,
@@ -345,3 +347,38 @@ async def test_reload_retries_failed_catalog_fetch(
     await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_catalog_shared_between_panels(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test panels share one catalog fetch that keeps running when one unloads."""
+    second_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="second_panel", data=mock_config_entry.data
+    )
+    second_entry.add_to_hass(hass)
+    # Setting up the integration sets up both panels at the same time.
+    await setup_integration(hass, mock_config_entry)
+    assert second_entry.state is ConfigEntryState.LOADED
+    assert mock_fetch_catalog.call_count == 1
+    assert [state.state for state in hass.states.async_all(UPDATE_DOMAIN)] == [
+        STATE_ON
+    ] * 4
+
+    await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_fetch_catalog.call_count == 2
+    assert [
+        hass.states.get(entry.entity_id).state
+        for entry in er.async_entries_for_config_entry(
+            entity_registry, second_entry.entry_id
+        )
+    ] == [STATE_ON] * 2
