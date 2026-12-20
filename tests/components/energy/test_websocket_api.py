@@ -83,6 +83,37 @@ async def test_get_preferences_default(
     assert msg["result"] == data.EnergyManager.default_preferences()
 
 
+@pytest.mark.parametrize(
+    "devices",
+    [
+        [
+            {"stat_consumption": "sensor.a", "floor_id": "ground"},
+            {"stat_consumption": "sensor.b", "floor_id": "ground"},
+        ],
+        [
+            {
+                "stat_consumption": "sensor.a",
+                "floor_id": "ground",
+                "included_in_stat": "sensor.b",
+            }
+        ],
+        [{"stat_consumption": "sensor.a", "floor_id": ""}],
+    ],
+)
+async def test_invalid_floor_meter(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    devices: list[dict[str, str]],
+) -> None:
+    """A floor has one top-level electricity meter."""
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {"id": 1, "type": "energy/save_prefs", "device_consumption": devices}
+    )
+    msg = await client.receive_json()
+    assert msg["error"]["code"] == "invalid_format"
+
+
 async def test_save_preferences(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -179,7 +210,12 @@ async def test_save_preferences(
                 "name": "My Device",
                 "included_in_stat": "sensor.some_other_device",
                 "stat_rate": "sensor.some_device_power",
-            }
+            },
+            {
+                "stat_consumption": "sensor.floor_energy",
+                "stat_rate": "sensor.floor_power",
+                "floor_id": "ground",
+            },
         ],
         "device_consumption_water": [
             {

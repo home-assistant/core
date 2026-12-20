@@ -319,6 +319,9 @@ class DeviceConsumption(TypedDict):
     # that includes this device's consumption in its total
     included_in_stat: NotRequired[str]
 
+    # The floor measured by an electricity meter, independent of its location.
+    floor_id: NotRequired[str]
+
 
 class FixedCostType(TypedDict):
     """Dictionary holding a fixed cost, like a standing charge."""
@@ -891,13 +894,28 @@ ENERGY_SOURCE_SCHEMA = probatio.All(
     _validate_battery_stat_uniqueness,
 )
 
+_DEVICE_CONSUMPTION_FIELDS = {
+    probatio.Required("stat_consumption"): str,
+    probatio.Optional("stat_rate"): str,
+    probatio.Optional("name"): str,
+}
+
 DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
+    {**_DEVICE_CONSUMPTION_FIELDS, probatio.Optional("included_in_stat"): str}
+)
+
+ELECTRICITY_DEVICE_SCHEMA = probatio.Schema(
     {
-        probatio.Required("stat_consumption"): str,
-        probatio.Optional("stat_rate"): str,
-        probatio.Optional("name"): str,
-        probatio.Optional("included_in_stat"): str,
+        **_DEVICE_CONSUMPTION_FIELDS,
+        probatio.Exclusive("included_in_stat", "meter_parent"): str,
+        probatio.Exclusive("floor_id", "meter_parent"): probatio.All(
+            str, probatio.Length(min=1)
+        ),
     }
+)
+
+ELECTRICITY_DEVICES_SCHEMA = probatio.All(
+    [ELECTRICITY_DEVICE_SCHEMA], _generate_unique_value_validator("floor_id")
 )
 
 

@@ -473,6 +473,15 @@ async def test_update_preferences_round_trip(
             {"fixed_costs": [FIXED_COST, {**FIXED_COST, "type": "gas"}]},
             "Cannot specify standing_charge more than once",
         ),
+        (
+            {
+                "device_consumption": [
+                    {"stat_consumption": "sensor.a", "floor_id": "ground"},
+                    {"stat_consumption": "sensor.b", "floor_id": "ground"},
+                ]
+            },
+            "Cannot specify ground more than once",
+        ),
     ],
 )
 async def test_update_preferences_invalid(

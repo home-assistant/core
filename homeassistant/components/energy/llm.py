@@ -22,6 +22,8 @@ from homeassistant.util.json import JsonObjectType, json_loads_object
 from .const import BATTERY_DIRECTIONS, DOMAIN
 from .data import (
     DEVICE_CONSUMPTION_SCHEMA,
+    ELECTRICITY_DEVICE_SCHEMA,
+    ELECTRICITY_DEVICES_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
     FIXED_COSTS_SCHEMA,
     EnergyManager,
@@ -191,8 +193,12 @@ _PARAMETERS = probatio.Schema(
             ),
         ): [_HOME_SOURCE],
         probatio.Optional(
-            "device_consumption", description=f"Electricity {_DEVICE_DESCRIPTION}"
-        ): [DEVICE_CONSUMPTION_SCHEMA],
+            "device_consumption",
+            description=(
+                f"Electricity {_DEVICE_DESCRIPTION} Set floor_id on one meter per "
+                "floor to measure its total. A floor meter cannot have included_in_stat."
+            ),
+        ): [ELECTRICITY_DEVICE_SCHEMA],
         probatio.Optional(
             "device_consumption_water", description=f"Water {_DEVICE_DESCRIPTION}"
         ): [DEVICE_CONSUMPTION_SCHEMA],
@@ -332,6 +338,13 @@ class UpdatePreferencesTool(Tool):
         current = manager.data or EnergyManager.default_preferences()
 
         update: dict[str, Any] = {key: args[key] for key in _DEVICE_KEYS if key in args}
+        if "device_consumption" in args:
+            try:
+                update["device_consumption"] = ELECTRICITY_DEVICES_SCHEMA(
+                    args["device_consumption"]
+                )
+            except probatio.Invalid as err:
+                return ToolResult(data={"error": str(err)}, error=True)
         if any(key in args for key in _SOURCE_KEYS.values()):
             lists = {**_format_preferences(current), **args}
             sources = [
