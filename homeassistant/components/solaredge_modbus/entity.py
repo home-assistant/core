@@ -96,25 +96,36 @@ def attachment_identity(
 
 
 # What a meter reports as its option is where the installer said it measures,
-# which names it better than the slot it is wired to.
+# which names it better than the slot it is wired to. SolarEdge writes these with
+# and without spaces, and in either case, so they are matched without either.
 _METER_NAME_KEYS = {
-    "Consumption": "consumption_meter",
-    "Export+Import": "export_import_meter",
-    "Production": "production_meter",
+    "consumption": "consumption_meter",
+    "export+import": "export_import_meter",
+    "import+export": "export_import_meter",
+    "production": "production_meter",
 }
 
 
-def meter_name_key(meters: Sequence[Meter], index: int) -> str:
-    """Return the translation key for a meter's name.
+def _meter_location(meter: Meter) -> str:
+    """Return where a meter is installed, as compared with the others."""
+    return "".join((meter.option or "").split()).casefold()
 
-    A meter is named for where it is installed when the inverter says so. Two
-    in the same place would get the same name, and nothing would tell them
-    apart, so they and any meter in a place not known here keep their slot.
+
+def meter_name(meters: Sequence[Meter], index: int) -> tuple[str, dict[str, str]]:
+    """Return the translation key and placeholders for a meter's name.
+
+    A meter is named for where it is installed when the inverter says so: by a
+    translated name where the place is known here, and as the inverter reports
+    it otherwise. Two in the same place would get the same name, and nothing
+    would tell them apart, so they keep their slot, as does a meter that says
+    nothing.
     """
-    option = meters[index - 1].option
-    if not option or sum(meter.option == option for meter in meters) > 1:
-        return "meter"
-    return _METER_NAME_KEYS.get(option, "meter")
+    meter = meters[index - 1]
+    location = _meter_location(meter)
+    placeholders = {"index": str(index), "location": (meter.option or "").strip()}
+    if not location or sum(_meter_location(m) == location for m in meters) > 1:
+        return "meter", placeholders
+    return _METER_NAME_KEYS.get(location, "installed_meter"), placeholders
 
 
 def inverter_device_info(solaredge: SolarEdge, serial_number: str) -> DeviceInfo:
@@ -195,6 +206,7 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
         meters = entry.runtime_data.solaredge.meters
         meter = meters[index - 1]
         identity = attachment_identity(meters, index)
+        name_key, name_placeholders = meter_name(meters, index)
         super().__init__(
             entry=entry,
             subsystem=f"meters[{index - 1}]",
@@ -209,8 +221,8 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
             # What a meter reports is a part number, like "SE-MTR-3Y-400V-A",
             # and there is no shorter name it is sold under to put beside it.
             model_id=meter.model or None,
-            translation_key=meter_name_key(meters, index),
-            translation_placeholders={"index": str(index)},
+            translation_key=name_key,
+            translation_placeholders=name_placeholders,
             serial_number=meter.serial_number or None,
             via_device_id=entry.runtime_data.inverter_device_id,
         )

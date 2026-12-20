@@ -105,6 +105,9 @@
     "export_import_meter": {
       "name": "Import/export meter"
     },
+    "installed_meter": {
+      "name": "{location} meter"
+    },
     "meter": {
       "name": "Meter {index}"
     },

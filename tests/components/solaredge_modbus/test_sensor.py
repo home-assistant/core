@@ -224,10 +224,21 @@ async def test_meters_sharing_a_serial_number(
     [
         ("Production", "Export+Import", "Production meter", "Import/export meter"),
         ("Consumption", "Export+Import", "Consumption meter", "Import/export meter"),
-        # Nothing to go by, or something not known, keeps the slot.
-        ("", "Something else", "Meter 1", "Meter 2"),
+        # SolarEdge spells these with and without spaces, and in either case.
+        ("consumption", "Export + Import", "Consumption meter", "Import/export meter"),
+        ("Production", "Import + Export", "Production meter", "Import/export meter"),
+        # A place not known here is named as the inverter reports it.
+        (
+            "Site Production",
+            "Export+Import",
+            "Site Production meter",
+            "Import/export meter",
+        ),
+        # Nothing to go by keeps the slot.
+        ("", "", "Meter 1", "Meter 2"),
         # Two meters in the same place would share a name, so neither takes it.
         ("Production", "Production", "Meter 1", "Meter 2"),
+        ("Export+Import", "Export + Import", "Meter 1", "Meter 2"),
     ],
 )
 async def test_meters_are_named_for_where_they_are_installed(
