@@ -95,6 +95,28 @@ def attachment_identity(
     return serial_number
 
 
+# What a meter reports as its option is where the installer said it measures,
+# which names it better than the slot it is wired to.
+_METER_NAME_KEYS = {
+    "Consumption": "consumption_meter",
+    "Export+Import": "export_import_meter",
+    "Production": "production_meter",
+}
+
+
+def meter_name_key(meters: Sequence[Meter], index: int) -> str:
+    """Return the translation key for a meter's name.
+
+    A meter is named for where it is installed when the inverter says so. Two
+    in the same place would get the same name, and nothing would tell them
+    apart, so they and any meter in a place not known here keep their slot.
+    """
+    option = meters[index - 1].option
+    if not option or sum(meter.option == option for meter in meters) > 1:
+        return "meter"
+    return _METER_NAME_KEYS.get(option, "meter")
+
+
 def inverter_device_info(solaredge: SolarEdge, serial_number: str) -> DeviceInfo:
     """Return device information for the inverter itself."""
     common = solaredge.common
@@ -187,7 +209,8 @@ class SolarEdgeModbusMeterEntity(SolarEdgeModbusEntity):
             # What a meter reports is a part number, like "SE-MTR-3Y-400V-A",
             # and there is no shorter name it is sold under to put beside it.
             model_id=meter.model or None,
-            name=f"Meter {index}",
+            translation_key=meter_name_key(meters, index),
+            translation_placeholders={"index": str(index)},
             serial_number=meter.serial_number or None,
             via_device_id=entry.runtime_data.inverter_device_id,
         )

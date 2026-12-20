@@ -98,6 +98,20 @@
       }
     }
   },
+  "device": {
+    "consumption_meter": {
+      "name": "Consumption meter"
+    },
+    "export_import_meter": {
+      "name": "Import/export meter"
+    },
+    "meter": {
+      "name": "Meter {index}"
+    },
+    "production_meter": {
+      "name": "Production meter"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "on_grid": {

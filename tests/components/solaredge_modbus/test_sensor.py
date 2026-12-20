@@ -26,6 +26,7 @@ from .conftest import (
     STORAGE_CAPACITY_BASE,
     add_second_meter,
     add_storage_capacity,
+    set_meter_option,
 )
 
 LIFETIME_ENERGY_ENTITY = "sensor.solaredge_se10000h_energy"
@@ -216,6 +217,44 @@ async def test_meters_sharing_a_serial_number(
     second_device = device_registry.async_get(second.device_id)
     assert second_device is not None
     assert second_device.serial_number == METER_SERIAL_NUMBER
+
+
+@pytest.mark.parametrize(
+    ("first_option", "second_option", "first_name", "second_name"),
+    [
+        ("Production", "Export+Import", "Production meter", "Import/export meter"),
+        ("Consumption", "Export+Import", "Consumption meter", "Import/export meter"),
+        # Nothing to go by, or something not known, keeps the slot.
+        ("", "Something else", "Meter 1", "Meter 2"),
+        # Two meters in the same place would share a name, so neither takes it.
+        ("Production", "Production", "Meter 1", "Meter 2"),
+    ],
+)
+async def test_meters_are_named_for_where_they_are_installed(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_modbus_unit: MockModbusUnit,
+    first_option: str,
+    second_option: str,
+    first_name: str,
+    second_name: str,
+) -> None:
+    """A meter's name says what it measures, when the inverter says so."""
+    add_second_meter(mock_modbus_unit, "7E5B22D3")
+    set_meter_option(mock_modbus_unit, 1, first_option)
+    set_meter_option(mock_modbus_unit, 2, second_option)
+
+    await _setup_sensor_platform(hass, mock_config_entry)
+
+    names = {
+        device.serial_number: device.name
+        for device in dr.async_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+    }
+    assert names[METER_SERIAL_NUMBER] == first_name
+    assert names["7E5B22D3"] == second_name
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
