@@ -1256,7 +1256,8 @@ class CoffeeSystemProgramId(MieleEnum, missing_to_none=True):
     japanese_tea = 24022, 29054, 24086, 24118, 24150
     chai_latte = 24023
     # special programs
-    coffee_pot = 24400
+    coffee_pot = 24400, 24030
+    tea_pot = 24031
     barista_assistant = 24407
     # machine settings menu
     appliance_settings = (
