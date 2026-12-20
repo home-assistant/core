@@ -242,7 +242,7 @@
         "name": "Filter lifetime"
       },
       "filter_remaining_days": {
-        "name": "Filter remaining days"
+        "name": "Filter remaining time"
       },
       "hepa_filter_life": {
         "name": "HEPA filter lifetime"

@@ -129,7 +129,6 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         value_fn=lambda device: device.state.filter_life,
         exists_fn=lambda device: rgetattr(device, "state.filter_life") is not None,
     ),
-    # Air quality and filter maintenance sensors.
     VeSyncSensorEntityDescription(
         key="aqi",
         device_class=SensorDeviceClass.AQI,
