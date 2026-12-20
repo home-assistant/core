@@ -100,8 +100,22 @@ async def test_protect_loop_sleep_get_current_frame_raises() -> None:
         time.sleep(0)  # noqa: ASYNC251
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs", "exception"),
+    [
+        (("not_loaded_module",), {}, ImportError),
+        ((), {"name": "not_loaded_module"}, ImportError),
+        ((".not_loaded_module", "homeassistant"), {}, ImportError),
+        ((".not_loaded_module",), {"package": "homeassistant"}, ImportError),
+        ((".block_async_io",), {}, TypeError),
+        ((".block_async_io", 1), {}, TypeError),
+    ],
+)
 async def test_protect_loop_importlib_import_module_non_integration(
     caplog: pytest.LogCaptureFixture,
+    args: tuple[Any, ...],
+    kwargs: dict[str, str],
+    exception: type[Exception],
 ) -> None:
     """Test import_module in the loop for non-loaded module."""
     frames = extract_stack_to_frame(
@@ -125,14 +139,24 @@ async def test_protect_loop_importlib_import_module_non_integration(
         ),
     ):
         block_async_io.enable()
-        with pytest.raises(ImportError):
-            importlib.import_module("not_loaded_module")
+        with pytest.raises(exception):
+            importlib.import_module(*args, **kwargs)
 
     assert "Detected blocking call to import_module" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("args", "kwargs"),
+    [
+        (("sys",), {}),
+        ((".block_async_io", "homeassistant"), {}),
+        ((".block_async_io",), {"package": "homeassistant"}),
+    ],
+)
 async def test_protect_loop_importlib_import_loaded_module_non_integration(
     caplog: pytest.LogCaptureFixture,
+    args: tuple[str, ...],
+    kwargs: dict[str, str],
 ) -> None:
     """Test import_module in the loop for a loaded module."""
     frames = extract_stack_to_frame(
@@ -156,7 +180,7 @@ async def test_protect_loop_importlib_import_loaded_module_non_integration(
         ),
     ):
         block_async_io.enable()
-        importlib.import_module("sys")
+        importlib.import_module(*args, **kwargs)
 
     assert "Detected blocking call to import_module" not in caplog.text
 
