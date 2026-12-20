@@ -182,20 +182,6 @@ async def async_ensure_discovery(hass: HomeAssistant) -> pizone.DiscoveryService
     return service
 
 
-async def async_discover_all_endpoints(
-    hass: HomeAssistant,
-) -> dict[str, pizone.ControllerEndpoint]:
-    """Scan and return all verified endpoints for user / HomeKit setup.
-
-    Starts shared discovery if needed.
-
-    Raises:
-        OSError: Discovery UDP socket could not be bound.
-    """
-    service = await async_ensure_discovery(hass)
-    return {endpoint.uid: endpoint for endpoint in await service.discover_all()}
-
-
 async def async_search(hass: HomeAssistant) -> None:
     """Search the LAN, offering verified controllers and logging the rest.
 
