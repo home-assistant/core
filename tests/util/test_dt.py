@@ -257,6 +257,10 @@ def test_parse_datetime_raises_for_incorrect_format() -> None:
         ("1MT10M", None),
         ("P1MT100M", None),
         ("P1234", None),
+        ("P999999999D", timedelta(days=999999999)),
+        ("9999999999 days", None),
+        ("PT99999999999999H", None),
+        ("P999999999DT24H", None),
     ],
 )
 def test_parse_duration(
