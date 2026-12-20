@@ -19,8 +19,13 @@ from homeassistant.components.bosch_alarm.coordinator import (
     FIRMWARE_COORDINATOR_KEY,
     BoschAlarmFirmwareCoordinator,
 )
+from homeassistant.components.homeassistant import (
+    DOMAIN as HOMEASSISTANT_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -29,6 +34,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from . import call_observable, setup_integration
 
@@ -220,3 +226,44 @@ async def test_malformed_catalog_entry(
 
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNKNOWN
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_manual_update_refreshes_catalog(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_fetch_catalog: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test updating the entity fetches the firmware catalog again."""
+    await async_setup_component(hass, HOMEASSISTANT_DOMAIN, {})
+    mock_fetch_catalog.side_effect = FirmwareCatalogError
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    mock_fetch_catalog.side_effect = None
+    await hass.services.async_call(
+        HOMEASSISTANT_DOMAIN,
+        HomeAssistantService.UPDATE_ENTITY,
+        {ATTR_ENTITY_ID: PANEL_ENTITY_ID},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_network_module_removed(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the update entity of a removed module becomes unavailable."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
+
+    mock_panel.network_modules = []
+    await call_observable(hass, mock_panel.connection_status_observer)
+
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON

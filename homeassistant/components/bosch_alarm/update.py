@@ -95,6 +95,10 @@ class BoschAlarmFirmwareUpdate(BoschAlarmEntity, UpdateEntity):
         """Return the release notes URL of the latest firmware."""
         return release.release_notes_url if (release := self._release) else None
 
+    async def async_update(self) -> None:
+        """Request a refresh of the firmware catalog."""
+        await self._coordinator.async_request_refresh()
+
     @override
     async def async_added_to_hass(self) -> None:
         """Observe the panel and the firmware catalog."""
@@ -159,6 +163,12 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
                 hass, (DOMAIN, unique_id), config_entry_id=config_entry_id
             ),
         )
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True if the module is still fitted to the panel."""
+        return super().available and self._current_module is not None
 
     @property
     def _current_module(self) -> NetworkModule | None:
