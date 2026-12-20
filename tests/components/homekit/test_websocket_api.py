@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -56,7 +57,10 @@ from homeassistant.components.homekit.rules import Rules, async_rules_from_legac
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.components.homekit.takeover import async_keep_climate_types
 from homeassistant.components.homekit.util import async_import_new_bridges_from_yaml
-from homeassistant.components.media_player import MediaPlayerDeviceClass
+from homeassistant.components.media_player import (
+    MediaPlayerDeviceClass,
+    MediaPlayerEntityFeature,
+)
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     SOURCE_IMPORT,
@@ -71,6 +75,7 @@ from homeassistant.const import (
     CONF_PORT,
     CONF_TYPE,
     EVENT_HOMEASSISTANT_STARTED,
+    STATE_UNAVAILABLE,
     EntityStateAttribute,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, CoreState, HomeAssistant
@@ -107,6 +112,10 @@ from .util import (
 pytestmark = pytest.mark.usefixtures("mock_homekit_runtime")
 
 SHARED_BY_DEFAULT = {"light.kitchen", "light.porch", "switch.fountain"}
+SPEAKER = {
+    EntityStateAttribute.SUPPORTED_FEATURES: MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.PAUSE
+}
 
 
 def _entity_config(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
@@ -125,6 +134,19 @@ def _set_states(hass: HomeAssistant) -> None:
         {
             EntityStateAttribute.DEVICE_CLASS: MediaPlayerDeviceClass.TV,
             EntityStateAttribute.SUPPORTED_FEATURES: 1,
+        },
+    )
+
+
+def _set_office_climate(hass: HomeAssistant, entity_id: str = "climate.office") -> None:
+    """Set a climate entity a bridge from before has as a Thermostat."""
+    hass.states.async_set(
+        entity_id,
+        "cool",
+        {
+            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
+            "fan_modes": ["low", "high"],
+            "hvac_modes": ["off", "cool", "heat"],
         },
     )
 
@@ -1178,6 +1200,148 @@ async def test_stop_sharing_on_every_bridge_you_manage(
 
     assert bridged_entities(hass, first.entry_id) == {"light.porch"}
     assert bridged_entities(hass, second.entry_id) == {"switch.fountain"}
+
+
+@pytest.mark.parametrize("bridges", [1, 2])
+async def test_sharing_off_outlasts_a_speaker_without_features(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    freezer: FrozenDateTimeFactory,
+    bridges: int,
+) -> None:
+    """Test switching off a speaker that lost its features keeps it off once they return.
+
+    Without features HomeKit cannot bridge it, but the rules still pick it,
+    as do the rules of another bridge.
+    """
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    entries = [
+        _legacy_bridge(name, port, {CONF_INCLUDE_DOMAINS: ["media_player"]})
+        for name, port in (("First", 21063), ("Second", 21070))[:bridges]
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    [first, *_] = entries
+    assert bridged_entities(hass, first.entry_id) == {"media_player.speaker"}
+
+    hass.states.async_set("media_player.speaker", STATE_UNAVAILABLE)
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.speaker", share=False
+    )
+    assert bridged_entities(hass, first.entry_id) == set()
+
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    hass.states.async_set("light.other", "on")
+    await async_reconcile(hass, freezer)
+
+    manager = hass.data[DATA_MANAGER]
+    for entry in entries:
+        assert manager.rules_for(entry.entry_id).names_never("media_player.speaker")
+        assert "media_player.speaker" not in bridged_entities(hass, entry.entry_id)
+    await hass.config_entries.async_reload(first.entry_id)
+    await async_reconcile(hass, freezer)
+    assert "media_player.speaker" not in bridged_entities(hass, first.entry_id)
+
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.speaker", share=True
+    )
+    await async_reconcile(hass, freezer)
+
+    assert "media_player.speaker" in bridged_entities(hass, first.entry_id)
+
+
+async def test_sharing_off_a_speaker_shared_by_name_leaves_no_exception(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test switching off a speaker only an exception shared drops the exception.
+
+    The rules would not pick it once it has its features again, so keeping
+    it off needs nothing more.
+    """
+    _set_states(hass)
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    bridge = _legacy_bridge(
+        "First",
+        21063,
+        {
+            CONF_INCLUDE_DOMAINS: ["light"],
+            CONF_INCLUDE_ENTITIES: ["media_player.speaker"],
+        },
+    )
+    bridge.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    assert "media_player.speaker" in bridged_entities(hass, bridge.entry_id)
+
+    hass.states.async_set("media_player.speaker", STATE_UNAVAILABLE)
+    await ws_client.command(
+        type="homekit/entity/share", entity_id="media_player.speaker", share=False
+    )
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    await async_reconcile(hass, freezer)
+
+    rules = hass.data[DATA_MANAGER].rules_for(bridge.entry_id)
+    assert "media_player.speaker" not in rules.always
+    assert "media_player.speaker" not in rules.never
+    assert "media_player.speaker" not in bridged_entities(hass, bridge.entry_id)
+
+
+async def test_failed_bridge_update_is_tried_again(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test a bridge that failed to take on its entities does on the next reconcile.
+
+    Another bridge updated meanwhile is not held up by it.
+    """
+    _set_states(hass)
+    main = await _set_up_recommended(hass, ws_client)
+    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
+        "entry_id"
+    ]
+    await ws_client.command(
+        type="homekit/rules/update",
+        entry_id=second,
+        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    )
+    await async_reconcile(hass, freezer)
+    manager = hass.data[DATA_MANAGER]
+    failing = hass.config_entries.async_get_entry(second).runtime_data.homekit
+    sync = HomeKit.async_sync_bridged_entities
+
+    async def _failing_sync(homekit: HomeKit) -> None:
+        if homekit is failing:
+            raise RuntimeError("temporary")
+        await sync(homekit)
+
+    with patch.object(HomeKit, "async_sync_bridged_entities", _failing_sync):
+        hass.states.async_set("light.garage", "off")
+        hass.states.async_set("switch.pump", "off")
+        await async_reconcile(hass, freezer)
+
+    assert "light.garage" in manager.bridge_entities(second)
+    assert "light.garage" not in bridged_entities(hass, second)
+    assert "switch.pump" in bridged_entities(hass, main)
+
+    await manager.async_reconcile()
+
+    assert "light.garage" in bridged_entities(hass, second)
+
+    with patch.object(HomeKit, "async_sync_bridged_entities", _failing_sync):
+        await ws_client.command(
+            type="homekit/entity/share", entity_id="light.garage", share=False
+        )
+
+    assert "light.garage" not in manager.bridge_entities(second)
+    assert "light.garage" in bridged_entities(hass, second)
+
+    await manager.async_reconcile()
+
+    assert "light.garage" not in bridged_entities(hass, second)
+    with patch.object(HomeKit, "async_sync_bridged_entities") as sync_again:
+        await manager.async_reconcile()
+    sync_again.assert_not_called()
 
 
 async def test_store_survives_restart(
@@ -3459,28 +3623,14 @@ async def test_moved_climate_keeps_its_thermostat(
     Its own options stay as they are.
     """
     _set_states(hass)
-    hass.states.async_set(
-        "climate.office",
-        "cool",
-        {
-            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
-            "fan_modes": ["low", "high"],
-            "hvac_modes": ["off", "cool", "heat"],
-        },
-    )
+    _set_office_climate(hass)
     first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
     second = _legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
     )
     second.add_to_hass(hass)
-    key = f"{DOMAIN}.{second.entry_id}.aids"
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": key,
-        "data": {"allocations": {"climate.office": 2}},
-    }
+    store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
 
     await ws_client.command(type="homekit/management/set", management="auto")
@@ -3837,43 +3987,53 @@ async def test_taking_over_saves_before_removing_bridges(
 
 async def test_rename_while_taking_over_is_kept(
     hass: HomeAssistant,
+    hass_storage: dict[str, Any],
     ws_client: AppleHomeClient,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test an entity renamed while Home Assistant takes over keeps its place."""
+    """Test an entity renamed while Home Assistant takes over keeps its place.
+
+    It is renamed while the bridges it moves between load, so only the
+    move under its new ID is applied.
+    """
     entity_registry.async_get_or_create(
-        "switch", "demo", "fountain", suggested_object_id="fountain"
+        "climate", "demo", "office", suggested_object_id="office"
     )
     _set_states(hass)
+    _set_office_climate(hass)
     first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
     second = _legacy_bridge(
-        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["switch.fountain"]}
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
     )
     second.add_to_hass(hass)
+    store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
-    keep = async_keep_climate_types
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _renaming_keep(manager: AppleHomeManager, moves: Any) -> None:
-        if entity_registry.async_get("switch.fountain"):
+    async def _renaming_storage(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
+        if entity_registry.async_get("climate.office"):
             entity_registry.async_update_entity(
-                "switch.fountain", new_entity_id="switch.garden_fountain"
+                "climate.office", new_entity_id="climate.study"
             )
-        await keep(manager, moves)
+        return await aid_storage(manager, entry_id)
 
-    with patch(
-        "homeassistant.components.homekit.takeover.async_keep_climate_types",
-        _renaming_keep,
-    ):
+    with patch.object(AppleHomeManager, "async_aid_storage", _renaming_storage):
         await ws_client.command(type="homekit/management/set", management="auto")
 
+    manager = hass.data[DATA_MANAGER]
     shared = {
         entity_id
-        for entities in hass.data[DATA_MANAGER].data.bridges.values()
+        for entities in manager.data.bridges.values()
         for entity_id in entities
     }
-    assert "switch.garden_fountain" in shared
-    assert "switch.fountain" not in shared
+    assert "climate.study" in shared
+    assert "climate.office" not in shared
+    target = await manager.async_aid_storage(first.entry_id)
+    assert target.get_accessory_type("climate.study") == "thermostat"
+    assert target.get_accessory_type("climate.office") is None
 
 
 async def test_buttons_reach_their_bridge_before_theirs_goes(
@@ -4503,29 +4663,16 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
 ) -> None:
     """Test a climate entity moving to a bridge that is starting stays a Thermostat."""
     _set_states(hass)
-    hass.states.async_set(
-        "climate.office",
-        "cool",
-        {
-            EntityStateAttribute.SUPPORTED_FEATURES: ClimateEntityFeature.FAN_MODE,
-            "fan_modes": ["low", "high"],
-            "hvac_modes": ["off", "cool", "heat"],
-        },
-    )
+    _set_office_climate(hass)
     first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
     first.add_to_hass(hass)
     second = _legacy_bridge(
         "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
     )
     second.add_to_hass(hass)
-    key = f"{DOMAIN}.{second.entry_id}.aids"
-    hass_storage[key] = {
-        "version": 1,
-        "minor_version": 1,
-        "key": key,
-        "data": {"allocations": {"climate.office": 2}},
-    }
+    store_aids(hass_storage, second, {"climate.office": 2})
     await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
     loading = asyncio.Event()
     release = asyncio.Event()
     iid_storage = AppleHomeManager.async_iid_storage
@@ -4538,16 +4685,20 @@ async def test_climate_type_kept_while_its_new_bridge_starts(
             await release.wait()
         return await iid_storage(manager, entry_id)
 
+    async def _keep() -> None:
+        # As merging the bridges does for the bridge it moves to
+        storages = {
+            entry.entry_id: await manager.async_aid_storage(entry.entry_id)
+            for entry in (first, second)
+        }
+        async_keep_climate_types(
+            storages, {"climate.office": (second.entry_id, first.entry_id)}
+        )
+
     with patch.object(AppleHomeManager, "async_iid_storage", _slow_storage):
         hass.async_create_task(hass.config_entries.async_reload(first.entry_id))
         await loading.wait()
-        # As merging the bridges does for the bridge it moves to
-        keep = hass.async_create_task(
-            async_keep_climate_types(
-                hass.data[DATA_MANAGER],
-                {"climate.office": (second.entry_id, first.entry_id)},
-            )
-        )
+        keep = hass.async_create_task(_keep())
         for _ in range(10):
             await asyncio.sleep(0)
         release.set()
@@ -5156,32 +5307,39 @@ async def test_rules_not_saved_when_the_main_bridge_changed(
 
 
 async def test_management_not_switched_when_the_plan_changes_while_taking_over(
-    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
 ) -> None:
-    """Test taking over stops when what changed while it waited alters its plan."""
+    """Test taking over stops when what changed while it waited alters its plan.
+
+    The bridge a climate entity would move to keeps its accessory types.
+    """
     _set_states(hass)
-    main = await _set_up_recommended(hass, ws_client)
-    second = (await ws_client.command(type="homekit/bridge/create", empty=True))[
-        "entry_id"
-    ]
-    await ws_client.command(
-        type="homekit/rules/update",
-        entry_id=second,
-        rules=Rules(domains=frozenset({"light"})).as_dict(),
+    _set_office_climate(hass)
+    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    first.add_to_hass(hass)
+    second = _legacy_bridge(
+        "Second", 21070, {CONF_INCLUDE_ENTITIES: ["climate.office"]}
     )
-    hass.states.async_set("light.garage", "off")
-    await async_reconcile(hass, freezer)
+    second.add_to_hass(hass)
+    store_aids(hass_storage, second, {"climate.office": 2})
+    await async_setup_homekit(hass)
+    manager = hass.data[DATA_MANAGER]
+    bridges = deepcopy(manager.data.bridges)
     preview = await ws_client.command(
         type="homekit/management/preview", management="auto"
     )
-    assert preview["moved"] == ["light.garage"]
+    assert preview["moved"] == ["climate.office"]
+    aid_storage = AppleHomeManager.async_aid_storage
 
-    async def _keep_climate_types(*args: Any) -> None:
+    async def _storage_while_a_light_is_added(
+        manager: AppleHomeManager, entry_id: str
+    ) -> AccessoryAidStorage:
+        storage = await aid_storage(manager, entry_id)
         hass.states.async_set("light.attic", "off")
+        return storage
 
-    with patch(
-        "homeassistant.components.homekit.takeover.async_keep_climate_types",
-        side_effect=_keep_climate_types,
+    with patch.object(
+        AppleHomeManager, "async_aid_storage", _storage_while_a_light_is_added
     ):
         assert (
             await ws_client.error(
@@ -5193,8 +5351,10 @@ async def test_management_not_switched_when_the_plan_changes_while_taking_over(
         )
 
     assert (await ws_client.overview())["management"] == MANAGEMENT_MANUAL
-    assert hass.config_entries.async_get_entry(second) is not None
-    assert hass.config_entries.async_get_entry(main) is not None
+    assert manager.data.bridges == bridges
+    target = await manager.async_aid_storage(first.entry_id)
+    assert target.get_accessory_type("climate.office") is None
+    assert hass.config_entries.async_get_entry(second.entry_id) is not None
 
 
 async def test_management_not_switched_when_a_doorbell_joined_a_bridge_to_merge(
