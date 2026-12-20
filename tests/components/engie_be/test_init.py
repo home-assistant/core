@@ -792,12 +792,12 @@ async def test_ean_child_device_names_include_energy_type(
         (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
     )
     assert gas_device is not None
-    assert gas_device.name == "Gas (EAN …0001)"
+    assert gas_device.name == "GAS (EAN …0001)"
     electricity_device = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
     )
     assert electricity_device is not None
-    assert electricity_device.name == "Electricity (EAN …0002)"
+    assert electricity_device.name == "ELECTRICITY (EAN …0002)"
 
 
 async def test_ean_child_device_name_without_division(
@@ -850,7 +850,7 @@ async def test_ean_child_devices_renamed_once_divisions_are_known(
         (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
     )
     assert device is not None
-    assert device.name == "Gas (EAN …0001)"
+    assert device.name == "GAS (EAN …0001)"
 
 
 async def test_service_point_without_suffix_gets_default_suffix(

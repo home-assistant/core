@@ -631,7 +631,7 @@ async def test_same_type_eans_get_separate_slot_sensors(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.name == (
-            f"Electricity (EAN …{bare_ean(ean)[-4:]}) Supplier offtake slot"
+            f"ELECTRICITY (EAN …{bare_ean(ean)[-4:]}) Supplier offtake slot"
         )
 
 
