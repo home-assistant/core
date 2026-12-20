@@ -6933,6 +6933,37 @@ async def test_take_over_keeps_a_merged_bridge_it_could_not_remove(
     assert hass.config_entries.async_get_entry(extra) is None
 
 
+@pytest.mark.usefixtures("bridge_size")
+async def test_take_over_keeps_the_reminder_of_a_merged_bridge_it_could_not_remove(
+    hass: HomeAssistant,
+    ws_client: AppleHomeClient,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a bridge merged away that stays, as it cannot be removed, is still to pair."""
+    entity_registry.async_get_or_create(
+        "light", "demo", "porch", suggested_object_id="porch"
+    )
+    _set_states(hass)
+    await _set_up_recommended(hass, ws_client)
+    await async_reconcile(hass, freezer)
+    extra = (await ws_client.overview())["bridges"][1]["entry_id"]
+    assert issue_registry.async_get_issue(DOMAIN, f"new_bridge_to_pair_{extra}")
+    await ws_client.command(type="homekit/management/set", management="manual")
+    entity_registry.async_remove("light.porch")
+    hass.states.async_remove("light.porch")
+    await async_reconcile(hass, freezer)
+
+    with patch.object(
+        AppleHomeManager, "async_remove_entry", side_effect=OSError("Disk full")
+    ):
+        await ws_client.command(type="homekit/management/set", management="auto")
+
+    assert hass.config_entries.async_get_entry(extra) is not None
+    assert issue_registry.async_get_issue(DOMAIN, f"new_bridge_to_pair_{extra}")
+
+
 async def test_take_over_renames_a_merged_bridge_it_could_not_remove(
     hass: HomeAssistant,
     ws_client: AppleHomeClient,
