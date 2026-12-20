@@ -530,6 +530,7 @@ async def test_quick_key_selects_unavailable_without_answer(
     [
         pytest.param(None, id="no_answer"),
         pytest.param(BleakConnectionError("connection lost"), id="read_error"),
+        pytest.param(TimeoutError(), id="no_notification"),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

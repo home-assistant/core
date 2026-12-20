@@ -90,7 +90,7 @@ class SwitchbotDataUpdateCoordinator(ActiveBluetoothDataUpdateCoordinator[None])
         device = cast(switchbot.SwitchbotLockUltra, self.device)
         try:
             settings = await device.get_quick_key()
-        except SwitchbotOperationError, BleakError:
+        except SwitchbotOperationError, BleakError, TimeoutError:
             _LOGGER.debug(
                 "Failed to read the Quick Key settings from %s",
                 self.ble_device.address,
