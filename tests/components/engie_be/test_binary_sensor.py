@@ -23,7 +23,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
+    DOMAIN,
     EPEX_SCAN_INTERVAL,
+    HAPPY_HOURS_SCAN_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
@@ -34,10 +36,16 @@ from homeassistant.util import dt as dt_util
 from .conftest import (
     EPEX_CURRENT_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+    HAPPY_HOURS_ACTIVE_UNIQUE_ID,
+    advance_time,
     build_epex_payload,
+    build_feature_flag,
+    build_happy_hour_event,
+    build_happy_hour_window,
     get_entity_id,
     get_state,
     setup_dynamic_entry,
+    setup_entry,
 )
 
 
@@ -297,3 +305,165 @@ async def test_binary_sensors_snapshot(
         await setup_dynamic_entry(hass, mock_config_entry, mock_engie_client)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    ("window_offsets", "expected_state"),
+    [
+        pytest.param([], STATE_OFF, id="no-windows"),
+        pytest.param([(-1, 1)], STATE_ON, id="inside-window"),
+        pytest.param([(2, 4)], STATE_OFF, id="outside-window"),
+        pytest.param([(-3, -1), (2, 4)], STATE_OFF, id="between-windows"),
+        pytest.param([(-3, -1), (-1, 1)], STATE_ON, id="second-window-active"),
+    ],
+)
+async def test_happy_hours_active_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    window_offsets: list[tuple[int, int]],
+    expected_state: str,
+) -> None:
+    """Test the Happy Hours binary sensor state for various window configurations."""
+    now = dt_util.now(BRUSSELS_TIME_ZONE)
+    windows = tuple(
+        build_happy_hour_window(
+            now + timedelta(hours=start), now + timedelta(hours=end)
+        )
+        for start, end in window_offsets
+    )
+    mock_engie_client.return_value.async_get_happy_hour_event.return_value = (
+        build_happy_hour_event(*windows)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(
+        hass, entity_registry, Platform.BINARY_SENSOR, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+    )
+    assert state.state == expected_state
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_flips_at_window_boundary(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the Happy Hours binary sensor flips at the exact window boundary."""
+    now = dt_util.now(BRUSSELS_TIME_ZONE)
+    window_start = now + timedelta(hours=1)
+    window_end = now + timedelta(hours=3)
+    mock_engie_client.return_value.async_get_happy_hour_event.return_value = (
+        build_happy_hour_event(build_happy_hour_window(window_start, window_end))
+    )
+    await setup_entry(hass, mock_config_entry)
+    entity_id = get_entity_id(
+        entity_registry, Platform.BINARY_SENSOR, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+    )
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+    freezer.move_to(window_start)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+
+    freezer.move_to(window_end)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_not_created_when_not_enrolled(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the Happy Hours binary sensor is not created when not enrolled."""
+    mock_engie_client.return_value.async_get_feature_flag.return_value = (
+        build_feature_flag(False)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_appears_on_enrolment(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the Happy Hours binary sensor appears when enrolment flips to True."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_feature_flag(False)
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is None
+    )
+
+    client.async_get_feature_flag.return_value = build_feature_flag(True)
+    await advance_time(hass, freezer, HAPPY_HOURS_SCAN_INTERVAL)
+
+    state = get_state(
+        hass, entity_registry, Platform.BINARY_SENSOR, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+    )
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_disappears_on_unenrolment(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the Happy Hours binary sensor disappears when enrolment flips to False."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_feature_flag(True)
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is not None
+    )
+
+    client.async_get_feature_flag.return_value = build_feature_flag(False)
+    freezer.tick(HAPPY_HOURS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is None
+    )

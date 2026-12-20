@@ -20,6 +20,9 @@ from aioengiebelgium import (
     EpexGranularity,
     EpexPayload,
     EpexSlot,
+    FeatureFlag,
+    HappyHourEvent,
+    HappyHourWindow,
     MonthlyPeaks,
     Peak,
     PricePeriod,
@@ -64,6 +67,9 @@ EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
 OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
 INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
+HAPPY_HOURS_ACTIVE_UNIQUE_ID = f"{BAN}_happy_hours_active"
+HAPPY_HOURS_NEXT_START_UNIQUE_ID = f"{BAN}_happy_hours_next_start"
+HAPPY_HOURS_NEXT_END_UNIQUE_ID = f"{BAN}_happy_hours_next_end"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -356,6 +362,21 @@ def build_monthly_peaks_for_request(ban: str, year: int, month: int) -> MonthlyP
     return build_monthly_peaks(year, month, peak=peak, daily_peaks=(peak,))
 
 
+def build_happy_hour_window(start: datetime, end: datetime) -> HappyHourWindow:
+    """Build a happy hour window."""
+    return HappyHourWindow(start=start, end=end)
+
+
+def build_happy_hour_event(*windows: HappyHourWindow) -> HappyHourEvent:
+    """Build a happy hour event response."""
+    return HappyHourEvent(windows=tuple(windows))
+
+
+def build_feature_flag(value: bool) -> FeatureFlag:
+    """Build a feature flag response."""
+    return FeatureFlag(value=value)
+
+
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
@@ -392,6 +413,8 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
+        client.async_get_feature_flag.return_value = build_feature_flag(True)
+        client.async_get_happy_hour_event.return_value = build_happy_hour_event()
         client.async_start_authentication.return_value = mock_auth_flow
         yield mock_client_class
 
@@ -431,11 +454,12 @@ def without_capacity_tariff(
 def price_sensors(
     entries: Iterable[er.RegistryEntry],
 ) -> list[er.RegistryEntry]:
-    """Return the given registry entries excluding the capacity tariff and slot sensors."""
+    """Return the given registry entries excluding the capacity tariff, slot and happy hours sensors."""
     return [
         entry
         for entry in entries
         if "_capacity_tariff_" not in entry.unique_id
+        and "_happy_hours_" not in entry.unique_id
         and not entry.unique_id.endswith(("_supplier_offtake", "_supplier_injection"))
     ]
 

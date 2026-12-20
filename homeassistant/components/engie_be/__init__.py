@@ -30,6 +30,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import CONF_REFRESH_TOKEN, CONTRACTS_RETRY_INTERVAL, DOMAIN, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
+    EngieBeHappyHourCoordinator,
     EngieBePeaksCoordinator,
     EngieBePricesCoordinator,
     EngieBeRelationsCoordinator,
@@ -47,6 +48,7 @@ class EngieBeHouseholdCoordinators:
 
     prices: EngieBePricesCoordinator
     peaks: EngieBePeaksCoordinator
+    happy_hours: EngieBeHappyHourCoordinator
     is_dynamic: bool | None
     tou: EngieBeTouCoordinator | None = None
 
@@ -55,7 +57,7 @@ class EngieBeHouseholdCoordinators:
         """Return the coordinators the household runs."""
         return tuple(
             coordinator
-            for coordinator in (self.prices, self.peaks, self.tou)
+            for coordinator in (self.prices, self.peaks, self.happy_hours, self.tou)
             if coordinator is not None
         )
 
@@ -128,6 +130,45 @@ class EngieBeRuntimeData:
             ]
 
         self._async_add_entities_for_new_bans(_tou_bans, add_entities)
+
+    @callback
+    def async_add_happy_hours_entities(
+        self,
+        entry: EngieBeConfigEntry,
+        add_entities: Callable[[list[str]], None],
+        remove_entities: Callable[[list[str]], None],
+    ) -> None:
+        """Add and remove Happy Hours entities as enrolment changes."""
+        known_bans: set[str] = set()
+        registered_coordinators: set[str] = set()
+
+        @callback
+        def _async_update_happy_hours_entities() -> None:
+            """Diff enrolled BANs against known BANs, adding and removing entities."""
+            registered_coordinators.intersection_update(self.households)
+            for ban, household in self.households.items():
+                if ban not in registered_coordinators:
+                    registered_coordinators.add(ban)
+                    entry.async_on_unload(
+                        household.happy_hours.async_add_listener(
+                            _async_update_happy_hours_entities
+                        )
+                    )
+            enrolled = {
+                ban
+                for ban, household in self.households.items()
+                if household.happy_hours.data is not None
+                and household.happy_hours.data.enrolled
+            }
+            if removed := known_bans - enrolled:
+                known_bans.difference_update(removed)
+                remove_entities(sorted(removed))
+            if new := enrolled - known_bans:
+                known_bans.update(new)
+                add_entities(sorted(new))
+
+        self.households_changed_listeners.append(_async_update_happy_hours_entities)
+        _async_update_happy_hours_entities()
 
     @callback
     def _async_add_entities_for_new_bans(
@@ -212,6 +253,7 @@ async def _async_create_households(
         household = EngieBeHouseholdCoordinators(
             prices=EngieBePricesCoordinator(hass, entry, client, ban, agreement),
             peaks=EngieBePeaksCoordinator(hass, entry, client, ban),
+            happy_hours=EngieBeHappyHourCoordinator(hass, entry, client, ban),
             is_dynamic=is_dynamic,
             tou=_new_tou_coordinator(hass, entry, client, ban, is_dynamic),
         )

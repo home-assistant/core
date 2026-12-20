@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, NamedTuple, override
 from aioengiebelgium import (
     EpexGranularity,
     EpexSlot,
+    HappyHourWindow,
     Peak,
     TouDirectionSchedule,
     TouSchedule,
@@ -24,16 +25,25 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    Platform,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, DOMAIN, LOGGER
 from .coordinator import (
     EngieBeEpexCoordinator,
+    EngieBeHappyHourCoordinator,
+    EngieBeHappyHoursData,
     EngieBePeaksCoordinator,
     EngieBePeaksData,
     EngieBePricesCoordinator,
@@ -327,6 +337,34 @@ async def async_setup_entry(
         _async_add_new_tou_sensors()
 
     runtime_data.async_add_tou_entities(_async_add_tou_sensors)
+
+    @callback
+    def _async_add_happy_hours_sensors(bans: list[str]) -> None:
+        """Add Happy Hours timestamp sensors for the given households."""
+        async_add_entities(
+            EngieBeHappyHoursTimestampSensor(
+                runtime_data.households[ban].happy_hours,
+                device_info=runtime_data.households[ban].prices.device_info,
+                description=description,
+            )
+            for ban in bans
+            for description in _HAPPY_HOURS_SENSORS
+        )
+
+    @callback
+    def _async_remove_happy_hours_sensors(bans: list[str]) -> None:
+        """Remove Happy Hours timestamp sensors for the given households."""
+        entity_registry = er.async_get(hass)
+        for ban in bans:
+            for description in _HAPPY_HOURS_SENSORS:
+                if entity_id := entity_registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{ban}_{description.key}"
+                ):
+                    entity_registry.async_remove(entity_id)
+
+    runtime_data.async_add_happy_hours_entities(
+        entry, _async_add_happy_hours_sensors, _async_remove_happy_hours_sensors
+    )
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):
@@ -671,4 +709,71 @@ class EngieBePeaksSensor(CoordinatorEntity[EngieBePeaksCoordinator], SensorEntit
     @override
     def native_value(self) -> float | datetime | None:
         """Return the sensor value derived from the peaks data."""
+        return self.entity_description.value_fn(self.coordinator.data)
+
+
+@dataclass(frozen=True, kw_only=True)
+class EngieBeHappyHoursSensorEntityDescription(SensorEntityDescription):
+    """Describes a Happy Hours timestamp sensor entity."""
+
+    value_fn: Callable[[EngieBeHappyHoursData], datetime | None]
+
+
+def _happy_hours_window_bound(
+    get_bound: Callable[[HappyHourWindow], datetime],
+) -> Callable[[EngieBeHappyHoursData], datetime | None]:
+    """Return a value function reading one bound of the relevant happy hour window."""
+
+    def _value(data: EngieBeHappyHoursData) -> datetime | None:
+        window = data.relevant_window(dt_util.now(BRUSSELS_TIME_ZONE))
+        return get_bound(window) if window is not None else None
+
+    return _value
+
+
+_HAPPY_HOURS_SENSORS: tuple[EngieBeHappyHoursSensorEntityDescription, ...] = (
+    EngieBeHappyHoursSensorEntityDescription(
+        key="happy_hours_next_start",
+        translation_key="happy_hours_next_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_happy_hours_window_bound(lambda w: w.start),
+    ),
+    EngieBeHappyHoursSensorEntityDescription(
+        key="happy_hours_next_end",
+        translation_key="happy_hours_next_end",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_happy_hours_window_bound(lambda w: w.end),
+    ),
+)
+
+
+class EngieBeHappyHoursTimestampSensor(
+    CoordinatorEntity[EngieBeHappyHourCoordinator], SensorEntity
+):
+    """Happy Hours next start/end timestamp sensor on a business-agreement device."""
+
+    _attr_attribution = ATTRIBUTION
+    _attr_has_entity_name = True
+
+    entity_description: EngieBeHappyHoursSensorEntityDescription
+
+    def __init__(
+        self,
+        coordinator: EngieBeHappyHourCoordinator,
+        *,
+        device_info: DeviceInfo,
+        description: EngieBeHappyHoursSensorEntityDescription,
+    ) -> None:
+        """Initialize the Happy Hours timestamp sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_device_info = device_info
+        self._attr_unique_id = f"{coordinator.ban}_{description.key}"
+
+    @property
+    @override
+    def native_value(self) -> datetime | None:
+        """Return the timestamp derived from the Happy Hours data."""
         return self.entity_description.value_fn(self.coordinator.data)

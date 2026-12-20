@@ -15,6 +15,9 @@ from aioengiebelgium import (
     EngieBeError,
     EpexGranularity,
     EpexSlot,
+    FeatureFlagKey,
+    HappyHourEvent,
+    HappyHourWindow,
     MonthlyPeaks,
     Peak,
     PriceSlot,
@@ -37,6 +40,7 @@ from .const import (
     BRUSSELS_TIME_ZONE,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
+    HAPPY_HOURS_SCAN_INTERVAL,
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
@@ -412,6 +416,42 @@ class EngieBeTouData:
     meters: dict[str, TouGridMeterSchedule]
 
 
+@dataclass(frozen=True)
+class EngieBeHappyHoursData:
+    """Happy Hours enrolment state and windows for one business agreement."""
+
+    enrolled: bool
+    event: HappyHourEvent | None
+
+    @property
+    def windows(self) -> tuple[HappyHourWindow, ...]:
+        """Return the scheduled windows, empty when not enrolled."""
+        return self.event.windows if self.event is not None else ()
+
+    def relevant_window(self, now: datetime) -> HappyHourWindow | None:
+        """Return the current window during active HH, or the next upcoming one."""
+        if self.event is None:
+            return None
+        if (current := self.event.current_window(now)) is not None:
+            return current
+        upcoming = sorted(
+            (w for w in self.windows if w.end > now), key=lambda w: w.start
+        )
+        return upcoming[0] if upcoming else None
+
+    def is_active(self, now: datetime) -> bool:
+        """Return True when now falls inside any window."""
+        if self.event is None:
+            return False
+        return self.event.is_active(now)
+
+    def next_boundary(self, now: datetime) -> datetime | None:
+        """Return the next window boundary where state flips, or None."""
+        if self.event is None:
+            return None
+        return self.event.next_window_boundary(now)
+
+
 class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
     """Coordinator that fetches the time-of-use schedules of one business agreement."""
 
@@ -495,6 +535,96 @@ class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
     @override
     async def async_shutdown(self) -> None:
         """Cancel the slot boundary listener and shut down."""
+        self._stopped = True
+        self._async_cancel_boundary()
+        await super().async_shutdown()
+
+
+class EngieBeHappyHourCoordinator(DataUpdateCoordinator[EngieBeHappyHoursData]):
+    """Coordinator that fetches Happy Hours enrolment and windows for one business agreement."""
+
+    config_entry: EngieBeConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the Happy Hours coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_happy_hours_{mask_identifier(ban)}",
+            update_interval=HAPPY_HOURS_SCAN_INTERVAL,
+        )
+        self.client = client
+        self.ban = ban
+        self._cancel_boundary: Callable[[], None] | None = None
+        self._stopped = False
+        self._previous_enrolled: bool = False
+
+    @override
+    async def _async_update_data(self) -> EngieBeHappyHoursData:
+        """Fetch enrolment flag and happy hour windows."""
+        enrolled = await self._async_fetch_enrolled()
+        event: HappyHourEvent | None = None
+        if enrolled:
+            with _raise_update_errors():
+                event = await self.client.async_get_happy_hour_event(self.ban)
+        data = EngieBeHappyHoursData(enrolled=enrolled, event=event)
+        self._async_arm_next_boundary(data)
+        return data
+
+    async def _async_fetch_enrolled(self) -> bool:
+        """Fetch the happy-hours-service-enabled feature flag.
+
+        Auth errors escalate. Non-auth errors keep the previous state.
+        """
+        try:
+            flag = await self.client.async_get_feature_flag(
+                self.ban, FeatureFlagKey.HAPPY_HOURS_SERVICE_ENABLED
+            )
+        except EngieBeAuthenticationError as err:
+            raise invalid_auth_error() from err
+        except EngieBeError:
+            return self._previous_enrolled
+        self._previous_enrolled = flag.value
+        return flag.value
+
+    @callback
+    def _async_arm_next_boundary(self, data: EngieBeHappyHoursData) -> None:
+        """Point a listener at the next window boundary."""
+        self._async_cancel_boundary()
+        if self._stopped or not data.enrolled:
+            return
+        now = dt_util.now(BRUSSELS_TIME_ZONE)
+        if (boundary := data.next_boundary(now)) is None:
+            return
+        self._cancel_boundary = async_track_point_in_time(
+            self.hass, self._async_slot_boundary, boundary
+        )
+
+    @callback
+    def _async_cancel_boundary(self) -> None:
+        """Cancel the pending boundary listener."""
+        if self._cancel_boundary is not None:
+            self._cancel_boundary()
+            self._cancel_boundary = None
+
+    @callback
+    def _async_slot_boundary(self, _now: datetime) -> None:
+        """Wake entities at a window boundary and arm the next one."""
+        self._cancel_boundary = None
+        if self.data is not None:
+            self._async_arm_next_boundary(self.data)
+        self.async_update_listeners()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the boundary listener and shut down."""
         self._stopped = True
         self._async_cancel_boundary()
         await super().async_shutdown()

@@ -26,6 +26,7 @@ from homeassistant.components.engie_be.const import (
     CONTRACTS_RETRY_INTERVAL,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
+    HAPPY_HOURS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
     TOU_SCAN_INTERVAL,
@@ -50,6 +51,7 @@ from .conftest import (
     advance_time,
     build_contracts,
     build_epex_payload,
+    build_feature_flag,
     build_prices,
     build_relations,
     build_tou_schedules,
@@ -1858,3 +1860,102 @@ async def test_contracts_retry_resolving_fixed_and_dynamic(
         unique_id.endswith("_supplier_offtake") for unique_id in ban_2_unique_ids
     )
     client.async_get_tou_schedules.assert_called_once_with(BAN)
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_coordinator_created_for_every_household(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+) -> None:
+    """Test the Happy Hours coordinator is created for every household."""
+    mock_engie_client.return_value.async_get_customer_account_relations.return_value = (
+        build_relations(BAN, BAN_2)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    for ban in (BAN, BAN_2):
+        household = mock_config_entry.runtime_data.households[ban]
+        assert household.happy_hours is not None
+        assert household.happy_hours.data is not None
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_coordinator_shutdown_on_household_removal(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the Happy Hours coordinator is shut down when its household is removed."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    household = mock_config_entry.runtime_data.households[BAN_2]
+    coordinator = household.happy_hours
+
+    await _change_agreements(hass, freezer, client, build_relations(BAN))
+
+    assert BAN_2 not in mock_config_entry.runtime_data.households
+    assert coordinator._stopped is True
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_flag_fetch_failure_keeps_previous_state(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a non-auth flag fetch failure keeps the previous enrolment state."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_feature_flag(True)
+    await setup_entry(hass, mock_config_entry)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, f"{BAN}_happy_hours_active"
+        )
+        is not None
+    )
+
+    client.async_get_feature_flag.side_effect = EngieBeCommunicationError("boom")
+    freezer.tick(HAPPY_HOURS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, f"{BAN}_happy_hours_active"
+        )
+        is not None
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_flag_auth_error_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an auth error on the flag fetch during refresh starts reauth."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    assert not hass.config_entries.flow.async_progress()
+
+    client.async_get_feature_flag.side_effect = EngieBeAuthenticationError("boom")
+    freezer.tick(HAPPY_HOURS_SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id

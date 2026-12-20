@@ -67,6 +67,9 @@
     "binary_sensor": {
       "epex_tomorrow_available": {
         "name": "EPEX tomorrow prices available"
+      },
+      "happy_hours_active": {
+        "name": "Happy Hours active"
       }
     },
     "sensor": {
@@ -372,6 +375,12 @@
       },
       "gas_price_offtake_with_ean": {
         "name": "Gas offtake price ({ean_suffix})"
+      },
+      "happy_hours_next_end": {
+        "name": "Happy Hours next end"
+      },
+      "happy_hours_next_start": {
+        "name": "Happy Hours next start"
       },
       "supplier_injection_slot": {
         "name": "Supplier injection slot",
