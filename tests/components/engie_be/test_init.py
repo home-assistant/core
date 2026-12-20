@@ -621,6 +621,52 @@ async def test_ean_child_device_removed_when_service_point_disappears(
     )
 
 
+async def test_ean_formats_consistent_across_endpoints(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test child device identifiers match the EANs used in sensor unique_ids.
+
+    Guards against the service points, prices, and ToU endpoints returning
+    different EAN formats (e.g. bare vs suffixed) for the same meter, which
+    would split sensors across duplicate child devices.
+    """
+    await setup_entry(hass, mock_config_entry)
+
+    child_identifiers = {
+        identifier
+        for device in dr.async_child_entries_for_config_entry(
+            device_registry, mock_config_entry.entry_id
+        )
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN
+    }
+    assert child_identifiers, "Expected at least one EAN child device"
+
+    for entity in er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry.entry_id
+    ):
+        if entity.domain != Platform.SENSOR or entity.unique_id is None:
+            continue
+        if entity.device_id is None:
+            continue
+        device = device_registry.async_get(entity.device_id)
+        assert device is not None
+        if not isinstance(device, dr.ChildDeviceEntry):
+            continue
+        device_eans = {
+            identifier for domain, identifier in device.identifiers if domain == DOMAIN
+        }
+        assert device_eans & child_identifiers, (
+            f"Sensor {entity.entity_id} (unique_id={entity.unique_id}) is on a "
+            f"child device with EANs {device_eans} not matching any known "
+            f"child device identifier from {child_identifiers}"
+        )
+
+
 async def test_existing_entities_move_to_ean_child_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
