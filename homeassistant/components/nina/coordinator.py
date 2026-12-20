@@ -6,7 +6,7 @@ from datetime import datetime
 import re
 from typing import override
 
-from pynina import ApiError, Nina, RegionUpdate, Warning
+from pynina import Nina, RegionUpdate, Warning
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -72,6 +72,8 @@ class NINADataUpdateCoordinator(
         for region in regions:
             self._nina.add_region(region)
 
+        self._logged_warning_errors: set[tuple[str, str]] = set()
+
         super().__init__(
             hass,
             LOGGER,
@@ -84,13 +86,8 @@ class NINADataUpdateCoordinator(
     async def _async_update_data(self) -> dict[str, list[NinaWarningData]]:
         """Update data."""
         async with asyncio.timeout(10):
-            try:
-                updates = await self._nina.update()
-            except ApiError as err:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="update_failed",
-                ) from err
+            updates = await self._nina.update()
+            current_warning_errors: set[tuple[str, str]] = set()
             for region_id, region_update in updates.items():
                 if region_update.error is not None:
                     raise UpdateFailed(
@@ -98,12 +95,20 @@ class NINADataUpdateCoordinator(
                         translation_key="update_failed",
                     ) from region_update.error
                 for warning_id, error in region_update.warning_errors.items():
-                    LOGGER.warning(
+                    error_key = (region_id, warning_id)
+                    current_warning_errors.add(error_key)
+                    log = (
+                        LOGGER.debug
+                        if error_key in self._logged_warning_errors
+                        else LOGGER.warning
+                    )
+                    log(
                         "Could not fetch full warning %s for region %s: %s",
                         warning_id,
                         region_id,
                         error,
                     )
+            self._logged_warning_errors = current_warning_errors
             return self._parse_data(updates)
 
     @staticmethod

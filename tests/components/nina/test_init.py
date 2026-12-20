@@ -1,11 +1,13 @@
 """Test the Nina init file."""
 
 from copy import deepcopy
+import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
 from pynina import ApiError, RegionUpdate, Warning
-from pytest_homeassistant.common import MockConfigEntry
+import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.nina.const import (
     CONF_AREA_FILTER,
@@ -16,10 +18,12 @@ from homeassistant.components.nina.const import (
     CONF_REGIONS,
     CONST_REGION_A_TO_D,
     DOMAIN,
+    SCAN_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.util.dt import utcnow
 
 from . import setup_platform
 
@@ -188,3 +192,37 @@ async def test_warning_errors_do_not_fail_update(
     state = hass.states.get("binary_sensor.aach_warning_1")
     assert state is not None
     assert state.state == STATE_ON
+
+
+async def test_warning_errors_logged_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nina_class: AsyncMock,
+    nina_warnings: list[Warning],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test persistent warning detail errors only log a warning once."""
+    caplog.set_level(logging.DEBUG, logger="homeassistant.components.nina")
+    mock_nina_class.update.return_value = {
+        "095760000000": RegionUpdate(
+            warnings=deepcopy(nina_warnings),
+            warning_errors={"missing-warning": ApiError("detail failed")},
+        )
+    }
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "homeassistant.components.nina"
+        and "missing-warning" in record.getMessage()
+    ]
+    assert [record.levelno for record in records] == [
+        logging.WARNING,
+        logging.DEBUG,
+    ]
