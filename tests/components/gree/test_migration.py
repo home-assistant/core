@@ -13,8 +13,10 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     async_test_home_assistant,
 )
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.bootstrap import async_load_base_functionality
+from homeassistant.components.config import DOMAIN as CONFIG_DOMAIN
 from homeassistant.components.gree.const import CONF_IDENTIFIER, DOMAIN
 from homeassistant.components.gree.discovery import (
     device_info_to_data,
@@ -30,6 +32,7 @@ from homeassistant.const import CONF_DEVICE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from .common import async_setup_gree, build_device_mock
 
@@ -529,6 +532,59 @@ async def test_source_removed_during_first_refresh(
     assert entry.state is ConfigEntryState.LOADED
     assert hass.config_entries.async_get_entry(source.entry_id) is None
     assert hass.states.get("climate.fake_device_1") is not None
+
+
+async def test_remove_legacy_device_during_enrollment(
+    hass: HomeAssistant,
+    device: MagicMock,
+    discovery: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Allow deleting legacy records, but not an explicitly enrolled device."""
+    assert await async_setup_component(hass, CONFIG_DOMAIN, {})
+    client = await hass_ws_client(hass)
+    discovery.mock_devices.clear()
+    source = _add_legacy_entry(hass)
+    candidate = device()
+    identifier = candidate.device_info.mac
+    old_device = device_registry.async_get_or_create(
+        config_entry_id=source.entry_id, identifiers={(DOMAIN, identifier)}
+    )
+    old_entity = entity_registry.async_get_or_create(
+        Platform.CLIMATE,
+        DOMAIN,
+        identifier,
+        config_entry=source,
+        device_id=old_device.id,
+    )
+    assert await hass.config_entries.async_setup(source.entry_id)
+
+    async def remove_legacy_device() -> None:
+        await client.send_json_auto_id(
+            {"type": "config/device_registry/remove", "device_id": old_device.id}
+        )
+        assert (await client.receive_json())["success"]
+        assert device_registry.async_get(old_device.id) is None
+        assert entity_registry.async_get(old_entity.entity_id) is None
+
+    candidate.update_state.side_effect = remove_legacy_device
+    entry = await async_setup_gree(hass, candidate)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert source.state is ConfigEntryState.LOADED
+    enrolled = device_registry.async_get_device_by_identifier(
+        (DOMAIN, identifier), entry.entry_id
+    )
+    assert enrolled is not None
+
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": enrolled.id}
+    )
+    assert not (await client.receive_json())["success"]
+    assert device_registry.async_get(enrolled.id) == enrolled
+    assert hass.states.async_all(Platform.CLIMATE)
 
 
 @pytest.mark.parametrize("failure_method", ["bind", "update_state"])

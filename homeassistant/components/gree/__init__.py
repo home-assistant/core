@@ -99,6 +99,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: GreeConfigEntry) -> Non
         await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: GreeConfigEntry, device_entry: dr.AnyDeviceEntry
+) -> bool:
+    """Allow removal of legacy devices still owned by the discovery entry."""
+    if config_entry.unique_id != DOMAIN:
+        return False
+    current_device = dr.async_get(hass).async_get(
+        device_entry.id, include_composite_devices=False
+    )
+    return (
+        current_device is not None
+        and current_device.config_entry_id == config_entry.entry_id
+    )
+
+
 @callback
 def _async_prepare_legacy_records(
     hass: HomeAssistant, entry: GreeConfigEntry
@@ -144,7 +159,7 @@ def _async_transfer_legacy_records(
     device_registry = dr.async_get(hass)
     current_device = device_registry.async_get(device.id, include_child_devices=False)
     if current_device is None:
-        raise ConfigEntryError("Legacy Gree device no longer exists")
+        return
     device = current_device
     entity_registry = er.async_get(hass)
     entities = [
