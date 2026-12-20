@@ -2680,7 +2680,7 @@ async def test_removal_during_tou_refresh_arms_no_boundary(
         release_tou.set()
         await hass.async_block_till_done(wait_background_tasks=True)
 
-    assert mock_track.call_count == armed_before_release + 1
+    assert mock_track.call_count == armed_before_release
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
