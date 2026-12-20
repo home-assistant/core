@@ -40,13 +40,21 @@ ENTITY_ID_1 = f"{CLIMATE_DOMAIN}.fake_device_1"
 ENTITY_ID_2 = f"{CLIMATE_DOMAIN}.fake_device_2"
 
 
+@pytest.mark.parametrize(
+    "scan_error",
+    [
+        pytest.param(None, id="no_error"),
+        pytest.param(OSError, id="socket_error"),
+        pytest.param(TimeoutError, id="timeout"),
+    ],
+)
 async def test_saved_endpoint_scans_before_binding(
-    hass: HomeAssistant, device: Mock
+    hass: HomeAssistant, device: Mock, scan_error: type[Exception] | None
 ) -> None:
-    """A saved device binds once after opening the firmware discovery window."""
+    """Bind to a saved device even if probing fails."""
     calls = Mock()
     calls.attach_mock(device().bind, "bind")
-    scanner = Mock(async_scan=AsyncMock(return_value={}))
+    scanner = Mock(async_scan=AsyncMock(return_value={}, side_effect=scan_error))
     calls.attach_mock(scanner.async_scan, "scan")
     with patch(
         "homeassistant.components.gree.coordinator.async_get_discovery",

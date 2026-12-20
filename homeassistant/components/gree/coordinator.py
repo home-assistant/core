@@ -1,6 +1,7 @@
 """Manage a Gree device connection for each config entry."""
 
 import asyncio
+from contextlib import suppress
 import copy
 from datetime import datetime, timedelta
 import logging
@@ -40,7 +41,7 @@ type GreeConfigEntry = ConfigEntry[DeviceDataUpdateCoordinator]
 
 
 async def async_bind_device(hass: HomeAssistant, device: AirConditionerDevice) -> None:
-    """Open the firmware discovery window and cancel binding on shutdown."""
+    """Probe for firmware that needs discovery, then bind unless shutting down."""
     task = asyncio.current_task()
 
     @callback
@@ -50,7 +51,8 @@ async def async_bind_device(hass: HomeAssistant, device: AirConditionerDevice) -
 
     unsub_stop = hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _async_stop)
     try:
-        await async_get_discovery(hass).async_scan(wait_for=0)
+        with suppress(OSError):
+            await async_get_discovery(hass).async_scan(wait_for=0)
         if hass.state in (CoreState.stopping, CoreState.final_write, CoreState.stopped):
             raise asyncio.CancelledError
         await device.bind()
