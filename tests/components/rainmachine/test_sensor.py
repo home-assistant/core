@@ -88,13 +88,19 @@ async def test_zone_metadata_updates(
         await hass.async_block_till_done()
 
     zones = controller.zones.all.return_value.copy()
-    zones[1] = {**zones[1], "soil": 1, "state": 2}
+    zones[1] = {
+        **zones[1],
+        "soil": 1,
+        "state": 2,
+        "waterSense": {**zones[1]["waterSense"], "fieldCapacity": 0.12345},
+    }
     controller.zones.all.return_value = zones
     freezer.tick(timedelta(seconds=16))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.12345_landscaping_soil_type").state == "clay_loam"
+    assert hass.states.get("sensor.12345_landscaping_field_capacity").state == "0.12345"
     status = hass.states.get("sensor.12345_landscaping_status")
     assert status is not None
     assert status.state == "queued"

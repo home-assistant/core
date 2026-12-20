@@ -179,6 +179,9 @@
     'name': None,
     'object_id_base': 'Flower Box field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -203,56 +206,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.17',
-  })
-# ---
-# name: test_sensors[sensor.12345_flower_box_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_flower_box_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Flower Box ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Flower Box ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_2_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_flower_box_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Flower Box ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_flower_box_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '2',
   })
 # ---
 # name: test_sensors[sensor.12345_flower_box_number_of_cycles-entry]
@@ -330,7 +283,7 @@
     'object_id_base': 'Flower Box precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -885,7 +838,7 @@
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': '92.9',
+    'state': '92.9000015258789',
   })
 # ---
 # name: test_sensors[sensor.12345_landscaping_current_cycle-entry]
@@ -962,6 +915,9 @@
     'name': None,
     'object_id_base': 'Landscaping field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -986,56 +942,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.17',
-  })
-# ---
-# name: test_sensors[sensor.12345_landscaping_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_landscaping_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Landscaping ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Landscaping ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_1_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_landscaping_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Landscaping ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_landscaping_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '1',
   })
 # ---
 # name: test_sensors[sensor.12345_landscaping_number_of_cycles-entry]
@@ -1113,7 +1019,7 @@
     'object_id_base': 'Landscaping precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -1848,6 +1754,9 @@
     'name': None,
     'object_id_base': 'TEST field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -1872,56 +1781,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_test_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_test_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'TEST ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'TEST ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_3_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_test_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 TEST ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_test_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '3',
   })
 # ---
 # name: test_sensors[sensor.12345_test_number_of_cycles-entry]
@@ -1999,7 +1858,7 @@
     'object_id_base': 'TEST precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -2631,6 +2490,9 @@
     'name': None,
     'object_id_base': 'Zone 10 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -2655,56 +2517,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_10_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_10_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 10 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 10 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_10_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_10_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 10 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_10_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '10',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_10_number_of_cycles-entry]
@@ -2782,7 +2594,7 @@
     'object_id_base': 'Zone 10 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -3414,6 +3226,9 @@
     'name': None,
     'object_id_base': 'Zone 11 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -3438,56 +3253,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_11_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_11_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 11 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 11 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_11_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_11_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 11 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_11_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '11',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_11_number_of_cycles-entry]
@@ -3565,7 +3330,7 @@
     'object_id_base': 'Zone 11 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -4197,6 +3962,9 @@
     'name': None,
     'object_id_base': 'Zone 12 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -4221,56 +3989,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_12_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_12_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 12 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 12 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_12_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_12_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 12 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_12_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '12',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_12_number_of_cycles-entry]
@@ -4348,7 +4066,7 @@
     'object_id_base': 'Zone 12 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -4980,6 +4698,9 @@
     'name': None,
     'object_id_base': 'Zone 4 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -5004,56 +4725,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_4_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_4_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 4 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 4 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_4_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_4_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 4 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_4_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '4',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_4_number_of_cycles-entry]
@@ -5131,7 +4802,7 @@
     'object_id_base': 'Zone 4 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -5763,6 +5434,9 @@
     'name': None,
     'object_id_base': 'Zone 5 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -5787,56 +5461,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_5_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_5_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 5 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 5 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_5_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_5_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 5 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_5_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '5',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_5_number_of_cycles-entry]
@@ -5914,7 +5538,7 @@
     'object_id_base': 'Zone 5 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -6546,6 +6170,9 @@
     'name': None,
     'object_id_base': 'Zone 6 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -6570,56 +6197,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_6_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_6_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 6 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 6 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_6_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_6_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 6 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_6_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '6',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_6_number_of_cycles-entry]
@@ -6697,7 +6274,7 @@
     'object_id_base': 'Zone 6 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -7329,6 +6906,9 @@
     'name': None,
     'object_id_base': 'Zone 7 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -7353,56 +6933,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_7_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_7_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 7 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 7 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_7_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_7_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 7 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_7_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '7',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_7_number_of_cycles-entry]
@@ -7480,7 +7010,7 @@
     'object_id_base': 'Zone 7 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -8112,6 +7642,9 @@
     'name': None,
     'object_id_base': 'Zone 8 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -8136,56 +7669,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_8_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_8_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 8 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 8 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_8_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_8_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 8 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_8_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '8',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_8_number_of_cycles-entry]
@@ -8263,7 +7746,7 @@
     'object_id_base': 'Zone 8 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,
@@ -8895,6 +8378,9 @@
     'name': None,
     'object_id_base': 'Zone 9 field capacity',
     'options': dict({
+      'sensor': dict({
+        'suggested_display_precision': 2,
+      }),
     }),
     'original_device_class': None,
     'original_icon': None,
@@ -8919,56 +8405,6 @@
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '0.3',
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_9_id-entry]
-  EntityRegistryEntrySnapshot({
-    'aliases': list([
-      None,
-    ]),
-    'area_id': None,
-    'capabilities': None,
-    'config_entry_id': <ANY>,
-    'config_subentry_id': None,
-    'device_class': None,
-    'device_id': <DeviceEntry identifiers=[('rainmachine', 'aa:bb:cc:dd:ee:ff')]>,
-    'disabled_by': <RegistryEntryDisabler.INTEGRATION: 'integration'>,
-    'domain': 'sensor',
-    'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-    'entity_id': 'sensor.12345_zone_9_id',
-    'has_entity_name': True,
-    'hidden_by': None,
-    'icon': None,
-    'id': <ANY>,
-    'labels': set({
-    }),
-    'name': None,
-    'object_id_base': 'Zone 9 ID',
-    'options': dict({
-    }),
-    'original_device_class': None,
-    'original_icon': None,
-    'original_name': 'Zone 9 ID',
-    'platform': 'rainmachine',
-    'previous_unique_id': None,
-    'suggested_object_id': None,
-    'supported_features': 0,
-    'translation_key': 'zone_id',
-    'unique_id': 'aa:bb:cc:dd:ee:ff_zone_9_id',
-    'unit_of_measurement': None,
-  })
-# ---
-# name: test_sensors[sensor.12345_zone_9_id-state]
-  StateSnapshot({
-    'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '12345 Zone 9 ID',
-    }),
-    'context': <ANY>,
-    'entity_id': 'sensor.12345_zone_9_id',
-    'last_changed': <ANY>,
-    'last_reported': <ANY>,
-    'last_updated': <ANY>,
-    'state': '9',
   })
 # ---
 # name: test_sensors[sensor.12345_zone_9_number_of_cycles-entry]
@@ -9046,7 +8482,7 @@
     'object_id_base': 'Zone 9 precipitation rate',
     'options': dict({
       'sensor': dict({
-        'suggested_display_precision': 0,
+        'suggested_display_precision': 2,
       }),
     }),
     'original_device_class': <SensorDeviceClass.PRECIPITATION_INTENSITY: 'precipitation_intensity'>,

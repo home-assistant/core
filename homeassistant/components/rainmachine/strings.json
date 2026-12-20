@@ -84,9 +84,6 @@
       "zone_field_capacity": {
         "name": "{zone_name} field capacity"
       },
-      "zone_id": {
-        "name": "{zone_name} ID"
-      },
       "zone_number_of_cycles": {
         "name": "{zone_name} number of cycles"
       },
