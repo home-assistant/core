@@ -62,8 +62,9 @@ async def __get_prices(call: ServiceCall) -> ServiceResponse:
 
     if start >= end:
         end = start + dt.timedelta(days=1)
-    # Local datetimes subtract as wall time, which is off by the hour of a time change.
-    if dt_util.as_utc(end) - dt_util.as_utc(start) > MAX_PRICE_RANGE:
+    # Local datetimes subtract as wall time, which differs from the elapsed time
+    # by an hour across a time change. Accept the range when either one fits.
+    if min(end - start, dt_util.as_utc(end) - dt_util.as_utc(start)) > MAX_PRICE_RANGE:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="price_range_too_long",
