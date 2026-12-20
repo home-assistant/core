@@ -270,7 +270,7 @@ def mock_controller_connect_http_sens_detect():
     async def _get_sensors_side_effect(method):
         return {
             "_get_temperatures": list(MOCK_TEMPERATURES_HTTP),
-            "_get_cpu_usage": list(MOCK_CPU_USAGE),
+            "_get_cpu_usage_fresh": list(MOCK_CPU_USAGE),
             "_get_load_avg": list(MOCK_SYSINFO),
         }.get(method.__name__, [])
 

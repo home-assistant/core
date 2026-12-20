@@ -5,7 +5,7 @@ from datetime import timedelta
 from asusrouter import AsusRouterError
 from asusrouter.modules.clock import ARClockSource
 from asusrouter.modules.sysinfo import ARSysInfoSource
-from asusrouter.modules.system_status import ARSystemStatusSource
+from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
 from asusrouter.modules.temperature import ARTemperatureSource
 from asusrouter.modules.traffic import ARTrafficSource
 from freezegun.api import FrozenDateTimeFactory
@@ -45,7 +45,7 @@ from .common import (
     ROUTER_MAC_ADDR,
     new_device,
 )
-from .conftest import make_async_fetch_data_side_effect
+from .conftest import MOCK_DATA_SYSTEM_STATUS, make_async_fetch_data_side_effect
 
 SENSORS_DEFAULT = [*SENSORS_BYTES, *SENSORS_LOAD_AVG, *SENSORS_RATES]
 
@@ -401,6 +401,37 @@ async def test_cpu_sensors_http(
     assert hass.states.get(f"{sensor_prefix}_cpu6_usage").state == "0.6"
     assert hass.states.get(f"{sensor_prefix}_cpu7_usage").state == "0.7"
     assert hass.states.get(f"{sensor_prefix}_cpu8_usage").state == "0.8"
+    assert hass.states.get(f"{sensor_prefix}_cpu_total_usage").state == "0.9"
+
+
+async def test_cpu_sensors_http_first_sample(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    connect_http,
+) -> None:
+    """Test creating AsusWRT cpu sensors when the first sample has no usage."""
+    fetch = connect_http.return_value.async_fetch_data
+    default = fetch.side_effect
+    ram = MOCK_DATA_SYSTEM_STATUS[ROUTER_MAC_ADDR][ARSystemType.RAM]
+    status_calls = 0
+
+    def _side_effect(source, *args, **kwargs):
+        nonlocal status_calls
+        if isinstance(source, ARSystemStatusSource):
+            status_calls += 1
+            if status_calls == 1:
+                return {source: {ROUTER_MAC_ADDR: {ARSystemType.RAM: ram}}}
+        return default(source, *args, **kwargs)
+
+    fetch.side_effect = _side_effect
+    config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_CPU)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     assert hass.states.get(f"{sensor_prefix}_cpu_total_usage").state == "0.9"
 
 

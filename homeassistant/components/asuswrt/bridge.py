@@ -16,7 +16,7 @@ from asusrouter.modules.clock import ARClockSourceUniversal
 from asusrouter.modules.common.metrics import ARMetricType
 from asusrouter.modules.source import ARDataSource
 from asusrouter.modules.sysinfo import ARSysInfoSourceUniversal, ARSysInfoType
-from asusrouter.modules.system_status import ARSystemStatusSourceUniversal, ARSystemType
+from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
 from asusrouter.modules.temperature import ARTemperatureSourceUniversal
 from asusrouter.modules.traffic import ARTrafficSource, ARTrafficType
 from asusrouter.tools.identifiers import MacAddress
@@ -371,6 +371,7 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         # Get API configuration
         config = self._get_api_config()
         self._api = self._get_api(conf, session, config)
+        self._system_status_source = ARSystemStatusSource()
 
     @staticmethod
     def _get_api(
@@ -436,10 +437,10 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         """Disconnect to the device."""
         await self._api.async_disconnect()
 
-    async def _get_data(self, source: ARDataSource) -> Any:
+    async def _get_data(self, source: ARDataSource, force: bool = False) -> Any:
         """Get data from the device."""
         try:
-            data = await self._api.async_fetch_data(source)
+            data = await self._api.async_fetch_data(source, force=force)
         except AsusRouterError as ex:
             raise UpdateFailed(ex) from ex
         return (data or {}).get(source) or {}
@@ -459,9 +460,10 @@ class AsusWrtHttpBridge(AsusWrtBridge):
     @override
     async def async_get_connected_devices(self) -> dict[str, WrtDevice]:
         """Get list of connected devices."""
-        clients: dict[MacAddress, ARClient] = await self._get_data(
+        data = await self._api.async_fetch_data(ARClientsSourceUniversal)
+        clients: dict[MacAddress, ARClient] = (data or {}).get(
             ARClientsSourceUniversal
-        )
+        ) or {}
         return {
             format_mac(str(mac)): WrtDevice(
                 str(client.connection.ip),
@@ -483,7 +485,7 @@ class AsusWrtHttpBridge(AsusWrtBridge):
                 KEY_METHOD: self._get_bytes,
             },
             SENSORS_TYPE_CPU: {
-                KEY_SENSORS: await self._get_sensors(self._get_cpu_usage),
+                KEY_SENSORS: await self._get_sensors(self._get_cpu_usage_fresh),
                 KEY_METHOD: self._get_cpu_usage,
             },
             SENSORS_TYPE_LOAD_AVG: {
@@ -513,9 +515,9 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         data = await self._get_data(ARTrafficSource(link=ARTrafficType.WAN))
         return data.get(ARTrafficType.WAN) or {}
 
-    async def _get_system_status(self) -> dict[ARSystemType, Any]:
+    async def _get_system_status(self, force: bool = False) -> dict[ARSystemType, Any]:
         """Fetch the CPU and RAM status of the router."""
-        data = await self._get_data(ARSystemStatusSourceUniversal)
+        data = await self._get_data(self._system_status_source, force=force)
         return data.get(self._api.description.mac) or {}
 
     async def _get_bytes(self) -> dict[str, Any]:
@@ -539,14 +541,20 @@ class AsusWrtHttpBridge(AsusWrtBridge):
         """Fetch temperatures information from the router."""
         return rename(await self._get_data(ARTemperatureSourceUniversal), TEMPERATURES)
 
-    async def _get_cpu_usage(self) -> dict[str, Any]:
+    async def _get_cpu_usage(self, force: bool = False) -> dict[str, Any]:
         """Fetch cpu information from the router."""
-        status = await self._get_system_status()
+        status = await self._get_system_status(force=force)
         usage = {
             system_type: values.get(ARMetricType.USAGE)
             for system_type, values in status.items()
         }
         return rename(usage, CPU)
+
+    async def _get_cpu_usage_fresh(self) -> dict[str, Any]:
+        """Fetch cpu information from two fresh samples."""
+        # Legacy CPU usage is a delta, so the first sample has none
+        await self._get_system_status(force=True)
+        return await self._get_cpu_usage(force=True)
 
     async def _get_memory_usage(self) -> dict[str, Any]:
         """Fetch memory information from the router."""
