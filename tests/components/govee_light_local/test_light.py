@@ -41,6 +41,7 @@ from .conftest import (
     answer_scans,
     create_device,
     create_entry,
+    scan_reply,
     setup_light,
 )
 
@@ -1111,11 +1112,65 @@ async def test_lost_endpoints_reload_only_served_entries(
     unrelated_entry.add_to_hass(hass)
 
     mock_govee_api.protocols = []
+    mock_govee_api.send_update_message.reset_mock()
     with patch.object(
         hass.config_entries, "async_schedule_reload"
     ) as mock_schedule_reload:
         freezer.tick(SCAN_INTERVAL)
         async_fire_time_changed(hass, dt_util.utcnow())
         await hass.async_block_till_done()
+        # The dead coordinator no longer polls, so it does not reload them again.
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
 
     mock_schedule_reload.assert_called_once_with(entry.entry_id)
+    mock_govee_api.send_update_message.assert_not_called()
+
+
+async def test_lost_endpoints_reload_entry_set_up_late(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an entry that finishes setting up on a dead coordinator reloads too."""
+
+    entry, _ = await setup_light(hass, mock_govee_api)
+    late_device = create_device(
+        mock_govee_api, ip="192.168.1.101", fingerprint="late", sku="H615B"
+    )
+    late_entry = create_entry(hass, late_device)
+    scan_sent = asyncio.Event()
+    mock_govee_api.send_discovery_message.side_effect = scan_sent.set
+
+    with (
+        # Longer than a poll, so the lamp is still awaited when the poll fails.
+        patch(
+            "homeassistant.components.govee_light_local.coordinator.DISCOVERY_TIMEOUT",
+            SCAN_INTERVAL.total_seconds() * 2,
+        ),
+        patch.object(
+            hass.config_entries, "async_schedule_reload"
+        ) as mock_schedule_reload,
+    ):
+        setup_task = hass.async_create_task(
+            hass.config_entries.async_setup(late_entry.entry_id)
+        )
+        await scan_sent.wait()
+
+        mock_govee_api.protocols = []
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        # async_block_till_done would wait for the setup still awaiting its lamp.
+        for _ in range(20):
+            await asyncio.sleep(0)
+        mock_schedule_reload.assert_called_once_with(entry.entry_id)
+
+        scan_reply(mock_govee_api, late_device)
+        assert await setup_task
+
+    assert late_entry.state is ConfigEntryState.LOADED
+    assert mock_schedule_reload.call_args_list == [
+        call(entry.entry_id),
+        call(late_entry.entry_id),
+    ]

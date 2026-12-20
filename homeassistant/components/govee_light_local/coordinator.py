@@ -181,6 +181,8 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         self._waiters: dict[str, asyncio.Future[GoveeDevice]] = {}
         self._entries: dict[str, GoveeLocalConfigEntry] = {}
         self.ref_count = 0
+        # Set once it lost every endpoint and its entries were sent to reload.
+        self._detached = False
 
     async def async_start(self) -> None:
         """Start the Govee coordinator."""
@@ -355,6 +357,9 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         """Take the polling preference of a set up entry into account."""
         self._entries[entry.entry_id] = entry
         self._async_update_polling()
+        if self._detached:
+            # It finished setting up after the other entries were sent to reload.
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
         @callback
         def remove_entry() -> None:
@@ -375,6 +380,8 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
     @callback
     def _async_update_polling(self) -> None:
         """Poll only while a set up lamp's entry has polling enabled."""
+        if self._detached:
+            return
         polling = not all(
             entry.pref_disable_polling for entry in self._entries.values()
         )
@@ -388,13 +395,17 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
     async def _async_update_data(self) -> list[GoveeDevice]:
         # A controller that lost every endpoint stays inoperative until restarted.
         if not self._controller.protocols:
-            # Detached, so the reloading entries start a new coordinator
-            # instead of sharing this one again.
-            data = self.hass.data[GOVEE_LOCAL_DATA]
-            if data.coordinator is self:
-                data.coordinator = None
-            for entry_id in list(self._entries):
-                self.hass.config_entries.async_schedule_reload(entry_id)
+            # Its entries are already reloading after the first failure.
+            if not self._detached:
+                self._detached = True
+                self.update_interval = None
+                # Detached, so the reloading entries start a new coordinator
+                # instead of sharing this one again.
+                data = self.hass.data[GOVEE_LOCAL_DATA]
+                if data.coordinator is self:
+                    data.coordinator = None
+                for entry_id in list(self._entries):
+                    self.hass.config_entries.async_schedule_reload(entry_id)
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="no_live_endpoints"
             )
