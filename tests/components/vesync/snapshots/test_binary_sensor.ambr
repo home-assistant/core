@@ -179,17 +179,18 @@
   list([
   ])
 # ---
-# name: test_sensor_state[Air Purifier Vital 200S][binary_sensor.air_purifier_vital_200s_dark_room]
+# name: test_sensor_state[Air Purifier Vital 200S][binary_sensor.air_purifier_vital_200s_ambient_light]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Air Purifier Vital 200S Dark room',
+      <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'light',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Air Purifier Vital 200S Ambient light',
     }),
     'context': <ANY>,
-    'entity_id': 'binary_sensor.air_purifier_vital_200s_dark_room',
+    'entity_id': 'binary_sensor.air_purifier_vital_200s_ambient_light',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
-    'state': 'off',
+    'state': 'unknown',
   })
 # ---
 # name: test_sensor_state[Air Purifier Vital 200S][devices]
@@ -239,7 +240,7 @@
       'disabled_by': None,
       'domain': 'binary_sensor',
       'entity_category': <EntityCategory.DIAGNOSTIC: 'diagnostic'>,
-      'entity_id': 'binary_sensor.air_purifier_vital_200s_dark_room',
+      'entity_id': 'binary_sensor.air_purifier_vital_200s_ambient_light',
       'has_entity_name': True,
       'hidden_by': None,
       'icon': None,
@@ -247,17 +248,17 @@
       'labels': set({
       }),
       'name': None,
-      'object_id_base': 'Dark room',
+      'object_id_base': 'Ambient light',
       'options': dict({
       }),
-      'original_device_class': None,
+      'original_device_class': <BinarySensorDeviceClass.LIGHT: 'light'>,
       'original_icon': None,
-      'original_name': 'Dark room',
+      'original_name': 'Ambient light',
       'platform': 'vesync',
       'previous_unique_id': None,
       'suggested_object_id': None,
       'supported_features': 0,
-      'translation_key': 'dark_room',
+      'translation_key': 'ambient_light',
       'unique_id': 'vital200s-purifier-light_detection_status',
       'unit_of_measurement': None,
     }),

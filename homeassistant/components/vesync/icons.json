@@ -1,12 +1,6 @@
 {
   "entity": {
     "binary_sensor": {
-      "dark_room": {
-        "default": "mdi:weather-night",
-        "state": {
-          "off": "mdi:weather-sunny"
-        }
-      },
       "drying": {
         "default": "mdi:weather-windy"
       },

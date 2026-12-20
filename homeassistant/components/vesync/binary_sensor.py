@@ -33,8 +33,21 @@ PARALLEL_UPDATES = 0
 class VeSyncBinarySensorEntityDescription(BinarySensorEntityDescription):
     """A class that describes custom binary sensor entities."""
 
-    is_on: Callable[[VeSyncBaseDevice[Any]], bool]
+    is_on: Callable[[VeSyncBaseDevice[Any]], bool | None]
     exists_fn: Callable[[VeSyncBaseDevice[Any]], bool] = lambda _: True
+
+
+def _light_detected(device: VeSyncBaseDevice[Any]) -> bool | None:
+    """Return whether the room is lit, or None without a current reading."""
+    # The device keeps its last reading while light detection is off
+    if device.state.light_detection_switch != DeviceStatus.ON:
+        return None
+    # The reading is on in a dark room
+    if device.state.light_detection_status == DeviceStatus.ON:
+        return False
+    if device.state.light_detection_status == DeviceStatus.OFF:
+        return True
+    return None
 
 
 SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
@@ -62,12 +75,9 @@ SENSOR_DESCRIPTIONS: tuple[VeSyncBinarySensorEntityDescription, ...] = (
     ),
     VeSyncBinarySensorEntityDescription(
         key="light_detection_status",
-        translation_key="dark_room",
-        # The device keeps its last reading while light detection is off
-        is_on=lambda device: (
-            device.state.light_detection_switch == DeviceStatus.ON
-            and device.state.light_detection_status == DeviceStatus.ON
-        ),
+        translation_key="ambient_light",
+        device_class=BinarySensorDeviceClass.LIGHT,
+        is_on=_light_detected,
         exists_fn=lambda device: (
             is_purifier(device) and device.supports_light_detection
         ),
@@ -145,6 +155,6 @@ class VeSyncBinarySensor(BinarySensorEntity, VeSyncBaseEntity[VeSyncBaseDevice[A
 
     @property
     @override
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return true if the binary sensor is on."""
         return self.entity_description.is_on(self.device)
