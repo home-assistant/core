@@ -13,7 +13,9 @@ from asusrouter.config import ARConfigKey
 from asusrouter.config.connection import ARConnectionConfigKey
 from asusrouter.modules.clients import ARClient, ARClientsSourceUniversal
 from asusrouter.modules.clock import ARClockSourceUniversal
+from asusrouter.modules.common.command import ARService
 from asusrouter.modules.common.metrics import ARMetricType
+from asusrouter.modules.service import ARServiceAction
 from asusrouter.modules.source import ARDataSource
 from asusrouter.modules.sysinfo import ARSysInfoSourceUniversal, ARSysInfoType
 from asusrouter.modules.system_status import ARSystemStatusSource, ARSystemType
@@ -214,6 +216,15 @@ class AsusWrtBridge(ABC):
     @abstractmethod
     async def async_get_available_sensors(self) -> dict[str, dict[str, Any]]:
         """Return a dictionary of available sensors for this bridge."""
+
+    @property
+    def supports_reboot(self) -> bool:
+        """Return if the bridge can reboot the router."""
+        return False
+
+    async def async_reboot(self) -> None:
+        """Reboot the router."""
+        raise NotImplementedError
 
 
 class AsusWrtLegacyBridge(AsusWrtBridge):
@@ -509,6 +520,18 @@ class AsusWrtHttpBridge(AsusWrtBridge):
                 KEY_METHOD: self._get_temperatures,
             },
         }
+
+    @property
+    @override
+    def supports_reboot(self) -> bool:
+        """Return if the bridge can reboot the router."""
+        return True
+
+    @override
+    async def async_reboot(self) -> None:
+        """Reboot the router."""
+        if not await self._api.async_run_action(ARServiceAction(ARService.REBOOT)):
+            raise AsusRouterError("Router did not accept the reboot command")
 
     async def _get_wan(self) -> dict[ARMetricType, Any]:
         """Fetch the WAN traffic of the router."""

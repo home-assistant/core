@@ -446,6 +446,11 @@ class AsusWrtRouter:
         return f"{DOMAIN}-device-removed-{self._entry.entry_id}"
 
     @property
+    def api(self) -> AsusWrtBridge:
+        """Return the bridge to the router."""
+        return self._api
+
+    @property
     def host(self) -> str:
         """Return router hostname."""
         return self._api.host
