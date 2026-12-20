@@ -72,15 +72,18 @@ def invalid_ca_certificates(
 
 
 @pytest.mark.parametrize(
-    ("tls_options", "verify_ssl"),
+    ("tls_options", "verify_mode"),
     [
-        pytest.param({}, True, id="default"),
-        pytest.param({CONF_VERIFY_SSL: True}, True, id="verified"),
-        pytest.param({CONF_VERIFY_SSL: False}, False, id="unverified"),
+        pytest.param({}, ssl.CERT_REQUIRED, id="default"),
+        pytest.param({CONF_VERIFY_SSL: True}, ssl.CERT_REQUIRED, id="verified"),
+        pytest.param({CONF_VERIFY_SSL: False}, ssl.CERT_NONE, id="unverified"),
     ],
 )
 async def test_user(
-    hass: HomeAssistant, tls_options: dict[str, bool], verify_ssl: bool
+    hass: HomeAssistant,
+    certificate_der: bytes,
+    tls_options: dict[str, bool],
+    verify_mode: ssl.VerifyMode,
 ) -> None:
     """Test user config."""
     result = await hass.config_entries.flow.async_init(
@@ -89,9 +92,10 @@ async def test_user(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    with patch(
-        "homeassistant.components.cert_expiry.config_flow.get_cert_expiry_timestamp"
-    ):
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ) as create_connection:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={CONF_HOST: HOST, CONF_PORT: PORT, **tls_options},
@@ -100,32 +104,45 @@ async def test_user(
     assert result["title"] == HOST
     assert result["data"][CONF_HOST] == HOST
     assert result["data"][CONF_PORT] == PORT
-    assert result["data"][CONF_VERIFY_SSL] is verify_ssl
+    assert result["data"][CONF_VERIFY_SSL] is (verify_mode == ssl.CERT_REQUIRED)
     assert result["data"][CONF_CA_CERTIFICATES] == ""
     assert result["result"].unique_id == f"{HOST}:{PORT}"
+    create_connection.assert_awaited_once()
+    context = create_connection.await_args.kwargs["ssl"]
+    assert context.verify_mode == verify_mode
+    assert context.check_hostname is (verify_mode == ssl.CERT_REQUIRED)
 
 
 @pytest.mark.parametrize(
-    ("bundle_kind", "whitespace"),
+    "bundle_kind",
     [
-        pytest.param("single", "", id="single-certificate"),
-        pytest.param("multiple", " \n\t ", id="multiple-certificates-with-whitespace"),
+        pytest.param("single", id="single-certificate"),
+        pytest.param("multiple", id="multiple-certificates-with-whitespace"),
+        pytest.param("legacy", id="legacy-and-standard-certificates"),
     ],
 )
 @pytest.mark.usefixtures("verify_pem_parsing_off_loop")
 async def test_user_with_ca_certificates(
     hass: HomeAssistant,
     certificate_der: bytes,
-    certificate_pem: str,
     ca_certificate: x509.Certificate,
+    unrelated_ca_certificate: x509.Certificate,
     bundle_kind: str,
-    whitespace: str,
 ) -> None:
-    """Persist normalized CA certificates after validating them."""
-    bundle = {
-        "single": certificate_pem,
-        "multiple": certificate_pem
-        + ca_certificate.public_bytes(Encoding.PEM).decode("ascii"),
+    """Use the submitted CA certificates for the probe and store standard PEM."""
+    ca_pem = ca_certificate.public_bytes(Encoding.PEM).decode("ascii")
+    second_ca_pem = unrelated_ca_certificate.public_bytes(Encoding.PEM).decode("ascii")
+    legacy_pem = ca_pem.replace(" CERTIFICATE-----", " X509 CERTIFICATE-----")
+    ca_der = ca_certificate.public_bytes(Encoding.DER)
+    both_roots = {ca_der, unrelated_ca_certificate.public_bytes(Encoding.DER)}
+    submitted_bundle, expected_bundle, expected_roots = {
+        "single": (ca_pem, ca_pem, {ca_der}),
+        "multiple": (
+            f" \n{ca_pem}{second_ca_pem}\n\t ",
+            ca_pem + second_ca_pem,
+            both_roots,
+        ),
+        "legacy": (legacy_pem + second_ca_pem, ca_pem + second_ca_pem, both_roots),
     }[bundle_kind]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -133,19 +150,23 @@ async def test_user_with_ca_certificates(
     transport = mock_tls_transport(certificate_der)
     with patch.object(
         hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
-    ):
+    ) as create_connection:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={
                 CONF_HOST: HOST,
                 CONF_PORT: PORT,
-                CONF_CA_CERTIFICATES: f"{whitespace}{bundle}{whitespace}",
+                CONF_CA_CERTIFICATES: submitted_bundle,
             },
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_CA_CERTIFICATES] == bundle
+    assert result["data"][CONF_CA_CERTIFICATES] == expected_bundle
     assert result["result"].unique_id == f"{HOST}:{PORT}"
+    create_connection.assert_awaited_once()
+    context = create_connection.await_args.kwargs["ssl"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert expected_roots <= set(context.get_ca_certs(binary_form=True))
 
 
 @pytest.mark.parametrize(

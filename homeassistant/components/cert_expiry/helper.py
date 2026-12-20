@@ -45,6 +45,9 @@ def normalize_ca_certificates(ca_certificates: str) -> str:
         certificate.public_bytes(Encoding.PEM).decode("ascii")
         for certificate in certificates
     )
+    ca_certificates = ca_certificates.replace(
+        "-----BEGIN X509 CERTIFICATE-----", "-----BEGIN CERTIFICATE-----"
+    ).replace("-----END X509 CERTIFICATE-----", "-----END CERTIFICATE-----")
     if "".join(ca_certificates.split()) != "".join(normalized.split()):
         raise InvalidCACertificate("The PEM bundle must contain only certificates")
     return normalized
