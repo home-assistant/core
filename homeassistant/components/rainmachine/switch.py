@@ -21,7 +21,6 @@ from .const import (
     CONF_DURATION,
     CONF_USE_APP_RUN_TIMES,
     DATA_PROGRAMS,
-    DATA_PROVISION_SETTINGS,
     DATA_RESTRICTIONS_UNIVERSAL,
     DATA_ZONES,
     SLOPE_TYPE_MAP,
@@ -492,11 +491,10 @@ class RainMachineZone(RainMachineActivitySwitch):
                 )
 
         if self._entry.options[CONF_USE_APP_RUN_TIMES]:
-            provision_data = self._data.coordinators[DATA_PROVISION_SETTINGS].data
-            if zone_durations := provision_data.get("system", {}).get("zoneDuration"):
-                attrs[ATTR_ZONE_RUN_TIME] = zone_durations[
-                    list(self.coordinator.data).index(self.entity_description.uid)
-                ]
+            if (
+                duration := self._data.zone_duration(self.entity_description.uid)
+            ) is not None:
+                attrs[ATTR_ZONE_RUN_TIME] = duration
 
         self._attr_extra_state_attributes.update(attrs)
 

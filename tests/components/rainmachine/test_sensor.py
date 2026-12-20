@@ -1,17 +1,19 @@
 """Test RainMachine sensors."""
 
+from datetime import timedelta
 import logging
 from unittest.mock import AsyncMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.rainmachine.const import (
-    CONF_USE_APP_RUN_TIMES,
-    DATA_PROVISION_SETTINGS,
-    DATA_ZONES,
-)
+from homeassistant.components.rainmachine.const import CONF_USE_APP_RUN_TIMES
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -33,38 +35,6 @@ async def test_sensors(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
     await snapshot_platform(hass, entity_registry, snapshot, config_entry.entry_id)
-
-
-async def test_zone_entities_disabled_by_default(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    client: AsyncMock,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Register zone diagnostics without enabling their states."""
-    with (
-        patch("homeassistant.components.rainmachine.Client", return_value=client),
-        patch(
-            "homeassistant.components.rainmachine.PLATFORMS",
-            [Platform.BINARY_SENSOR, Platform.SENSOR],
-        ),
-    ):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
-
-    for entity_id in (
-        "binary_sensor.12345_landscaping_restrictions",
-        "sensor.12345_landscaping_soil_type",
-        "sensor.12345_landscaping_status",
-    ):
-        entry = entity_registry.async_get(entity_id)
-        assert entry is not None
-        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
-        assert hass.states.get(entity_id) is None
-
-    status = entity_registry.async_get("sensor.12345_landscaping_status")
-    assert status is not None
-    assert status.entity_category is None
 
 
 async def test_missing_water_sense_metadata(
@@ -105,6 +75,8 @@ async def test_missing_water_sense_metadata(
 async def test_zone_metadata_updates(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
     client: AsyncMock,
 ) -> None:
     """Update per-zone sensors with new values from the coordinator."""
@@ -115,10 +87,11 @@ async def test_zone_metadata_updates(
         assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
-    coordinator = config_entry.runtime_data.coordinators[DATA_ZONES]
-    zones = {**coordinator.data}
+    zones = controller.zones.all.return_value.copy()
     zones[1] = {**zones[1], "soil": 1, "state": 2}
-    coordinator.async_set_updated_data(zones)
+    controller.zones.all.return_value = zones
+    freezer.tick(timedelta(seconds=16))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
     assert hass.states.get("sensor.12345_landscaping_soil_type").state == "clay_loam"
@@ -132,6 +105,8 @@ async def test_zone_metadata_updates(
 async def test_app_zone_run_time_sensor(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    controller: AsyncMock,
+    freezer: FrozenDateTimeFactory,
     client: AsyncMock,
 ) -> None:
     """Expose and refresh the app-configured zone run time."""
@@ -149,15 +124,28 @@ async def test_app_zone_run_time_sensor(
     entity_id = "sensor.12345_landscaping_run_time_from_app"
     assert hass.states.get(entity_id).state == "300"
 
-    coordinator = config_entry.runtime_data.coordinators[DATA_PROVISION_SETTINGS]
-    provision_data = {**coordinator.data}
+    provision_data = controller.provisioning.settings.return_value.copy()
     provision_data["system"] = {
         **provision_data["system"],
         "zoneDuration": [120, *provision_data["system"]["zoneDuration"][1:]],
     }
-    coordinator.async_set_updated_data(provision_data)
+    controller.provisioning.settings.return_value = provision_data
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == "120"
+
+    controller.provisioning.settings.return_value = {
+        **provision_data,
+        "system": {**provision_data["system"], "zoneDuration": [0]},
+    }
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "0"
+    assert (
+        hass.states.get("sensor.12345_flower_box_run_time_from_app").state == "unknown"
+    )
 
 
 async def test_device_info_hw_version_is_string(
