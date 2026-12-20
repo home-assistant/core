@@ -3,7 +3,7 @@
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, create_autospec, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -15,6 +15,7 @@ from pyschlage.code import (
     TemporarySchedule,
 )
 from pyschlage.exceptions import Error as SchlageError
+from pyschlage.lock import Lock
 import pytest
 from pytest_homeassistant.common import (
     MockUser,
@@ -25,6 +26,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.schlage.const import DOMAIN, UPDATE_INTERVAL
+from homeassistant.components.schlage.coordinator import LockData
 from homeassistant.components.schlage.services import SchlageService
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
@@ -701,6 +703,112 @@ async def test_get_codes_service_empty_codes(
     await hass.async_block_till_done()
 
     assert response == {"lock.vault_door": {}}
+
+
+@pytest.fixture
+def existing_access_code() -> Mock:
+    """Return an access code stored on the lock."""
+    code = Mock()
+    code.name = "user1"
+    code.code = "1234"
+    code.access_code_id = "ac_001"
+    code.schedule = None
+    return code
+
+
+@pytest.fixture
+def replaced_lock(
+    mock_lock: Mock,
+    mock_lock_attrs: dict[str, Any],
+    mock_added_config_entry: MockSchlageConfigEntry,
+    existing_access_code: Mock,
+) -> Mock:
+    """Replace the coordinator's lock while access codes are being refreshed."""
+    coordinator = mock_added_config_entry.runtime_data
+    new_lock = create_autospec(Lock)
+    new_lock.configure_mock(**mock_lock_attrs)
+    new_lock.access_codes = None
+    mock_lock.access_codes = None
+
+    def _refresh_access_codes() -> None:
+        mock_lock.access_codes = {"1": existing_access_code}
+        coordinator.data = {
+            **coordinator.data,
+            mock_lock.device_id: LockData(lock=new_lock, logs=[]),
+        }
+
+    mock_lock.refresh_access_codes.side_effect = _refresh_access_codes
+    return new_lock
+
+
+@pytest.mark.usefixtures("replaced_lock")
+async def test_get_codes_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+) -> None:
+    """Test get_codes returns codes when the lock is replaced mid-refresh."""
+    response = await hass.services.async_call(
+        DOMAIN,
+        SchlageService.GET_CODES,
+        service_data={
+            "entity_id": "lock.vault_door",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    await hass.async_block_till_done()
+
+    assert response == {
+        "lock.vault_door": {
+            "1": {
+                "name": "user1",
+                "code": "1234",
+                "access_code_id": "ac_001",
+                "schedule": None,
+            },
+        }
+    }
+
+
+async def test_add_code_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    replaced_lock: Mock,
+) -> None:
+    """Test add_code uses the refreshed lock when it is replaced mid-refresh."""
+    await hass.services.async_call(
+        DOMAIN,
+        SchlageService.ADD_CODE,
+        service_data={
+            "entity_id": "lock.vault_door",
+            "name": "user2",
+            "code": "5678",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    mock_lock.add_access_code.assert_called_once()
+    replaced_lock.add_access_code.assert_not_called()
+
+
+@pytest.mark.usefixtures("replaced_lock")
+async def test_delete_code_service_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    existing_access_code: Mock,
+) -> None:
+    """Test delete_code finds codes when the lock is replaced mid-refresh."""
+    await hass.services.async_call(
+        DOMAIN,
+        SchlageService.DELETE_CODE,
+        service_data={
+            "entity_id": "lock.vault_door",
+            "name": "user1",
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    existing_access_code.delete.assert_called_once()
 
 
 async def test_delete_code_service_nonexistent_code_with_existing_codes(
