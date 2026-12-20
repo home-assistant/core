@@ -8,15 +8,21 @@ from PyTado.http import DeviceActivationStatus
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.climate import (
+    DOMAIN as CLIMATE_DOMAIN,
+    ClimateService,
+    ClimateServiceArgument,
+)
 from homeassistant.components.tado.config_flow import TadoException
 from homeassistant.components.tado.const import (
     CONF_FALLBACK,
     CONF_REFRESH_TOKEN,
+    CONST_OVERLAY_MANUAL,
     CONST_OVERLAY_TADO_DEFAULT,
     DOMAIN,
 )
 from homeassistant.config_entries import SOURCE_HOMEKIT, SOURCE_USER
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import (
@@ -180,6 +186,24 @@ async def test_no_homes(hass: HomeAssistant, mock_tado_api: MagicMock) -> None:
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_homes"
+
+
+async def test_tado_x_home_aborts(
+    hass: HomeAssistant, mock_tado_api: MagicMock
+) -> None:
+    """Test that a Tado X (LINE_X generation) home aborts the config flow."""
+    mock_tado_api.get_me.return_value["homes"][0]["generation"] = "LINE_X"
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
+    assert result["step_id"] == "finish_login"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "tado_x_unsupported"
 
 
 async def test_tado_creation(hass: HomeAssistant) -> None:
@@ -348,3 +372,33 @@ async def test_homekit_already_setup(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_options_flow_reloads_with_new_options(hass: HomeAssistant) -> None:
+    """Test the reloaded integration uses the options that were just saved."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_FALLBACK: CONST_OVERLAY_MANUAL}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+    # A temperature set from Home Assistant now keeps until it is cancelled.
+    with patch(
+        "homeassistant.components.tado.PyTado.interface.api.Tado.set_zone_overlay"
+    ) as mock_set_zone_overlay:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: "climate.baseboard_heater_baseboard_heater",
+                ClimateServiceArgument.TEMPERATURE: 22.0,
+            },
+            blocking=True,
+        )
+
+    mock_set_zone_overlay.assert_called_once()
+    assert mock_set_zone_overlay.call_args.args[1] == CONST_OVERLAY_MANUAL

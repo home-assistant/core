@@ -1,6 +1,6 @@
 """Demo notification entity."""
 
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.notify import (
     DOMAIN as NOTIFY_DOMAIN,
@@ -44,7 +44,9 @@ class DemoNotifyEntity(NotifyEntity):
         )
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message to a user."""
         event_notification = {"message": message}
         if title is not None:

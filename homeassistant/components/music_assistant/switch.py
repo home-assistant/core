@@ -15,7 +15,8 @@ from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import MusicAssistantConfigEntry
+from . import MusicAssistantConfigEntry, PlatformHandlers
+from .const import PLAYER_SETTINGS_SCHEMA_VERSION
 from .entity import MusicAssistantEntity, MusicAssistantPlayerOptionEntity
 from .helpers import catch_musicassistant_error
 
@@ -26,9 +27,8 @@ class MusicAssistantQueueSwitchDescription(SwitchEntityDescription):
 
     is_on_fn: Callable[[PlayerQueue], bool]
     set_fn: Callable[[MusicAssistantClient, str, bool], Awaitable[None]]
+    available_fn: Callable[[PlayerQueue], bool] = lambda _: True
 
-
-PLAYER_SETTINGS_SCHEMA_VERSION: Final = 101
 
 QUEUE_SWITCHES: Final = (
     MusicAssistantQueueSwitchDescription(
@@ -38,6 +38,7 @@ QUEUE_SWITCHES: Final = (
         set_fn=lambda mass, queue_id, enabled: mass.player_queues.crossfade(
             queue_id, enabled
         ),
+        available_fn=lambda queue: queue.crossfade_available,
     ),
     MusicAssistantQueueSwitchDescription(
         key="queue_autoplay",
@@ -82,30 +83,43 @@ async def async_setup_entry(
 ) -> None:
     """Set up Music Assistant Switch Entities (Player Options) from Config Entry."""
     mass = entry.runtime_data.mass
+    # player_id -> keys of the player options that got an entity
+    added_option_keys_by_player: dict[str, set[str]] = {}
 
     def add_player(player_id: str) -> None:
         """Handle add player."""
-        player = mass.players.get(player_id)
-        if player is None:
+        if mass.players.get(player_id) is None:
             return
-        entities: list[SwitchEntity] = []
         if TYPE_CHECKING:
             assert mass.server_info is not None
         # older servers lack the commands, so their players keep only the option switches;
         # the queue itself may still be missing, the server adds it after the player
         if mass.server_info.schema_version >= PLAYER_SETTINGS_SCHEMA_VERSION:
-            entities.extend(
+            async_add_entities(
                 MusicAssistantQueueSwitch(mass, player_id, description)
                 for description in QUEUE_SWITCHES
             )
+        add_player_options(player_id)
+
+    def add_player_options(player_id: str) -> None:
+        """Add entities for the player options that do not have one yet."""
+        player = mass.players.get(player_id)
+        if player is None:
+            return
+        entities: list[MusicAssistantPlayerConfigSwitch] = []
+        added_option_keys = added_option_keys_by_player.setdefault(player_id, set())
         for player_option in player.options:
             if (
                 not player_option.read_only
                 and player_option.type == PlayerOptionType.BOOLEAN
             ):
                 # we ignore entities with unknown translation keys.
-                if player_option.translation_key not in PLAYER_OPTIONS_SWITCH:
+                if (
+                    player_option.translation_key not in PLAYER_OPTIONS_SWITCH
+                    or player_option.key in added_option_keys
+                ):
                     continue
+                added_option_keys.add(player_option.key)
 
                 entities.append(
                     MusicAssistantPlayerConfigSwitch(
@@ -123,8 +137,18 @@ async def async_setup_entry(
                 )
         async_add_entities(entities)
 
-    # register callback to add players when they are discovered
-    entry.runtime_data.platform_handlers.setdefault(Platform.SWITCH, add_player)
+    def remove_player(player_id: str) -> None:
+        """Forget the option keys of a removed player."""
+        added_option_keys_by_player.pop(player_id, None)
+
+    entry.runtime_data.platform_handlers.setdefault(
+        Platform.SWITCH,
+        PlatformHandlers(
+            add_player=add_player,
+            remove_player=remove_player,
+            update_player_options=add_player_options,
+        ),
+    )
 
 
 class MusicAssistantPlayerConfigSwitch(MusicAssistantPlayerOptionEntity, SwitchEntity):
@@ -194,10 +218,11 @@ class MusicAssistantQueueSwitch(MusicAssistantEntity, SwitchEntity):
     @property
     @override
     def available(self) -> bool:
-        """Return if the player and its queue are available."""
+        """Return if the player, its queue and the queue setting are available."""
         return (
             super().available
-            and self.mass.player_queues.get(self.player_id) is not None
+            and (queue := self.mass.player_queues.get(self.player_id)) is not None
+            and self.entity_description.available_fn(queue)
         )
 
     @property

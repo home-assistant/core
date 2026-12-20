@@ -20,6 +20,7 @@ from homeassistant.components import esphome
 from homeassistant.components.esphome import DOMAIN
 from homeassistant.components.esphome.ffmpeg_proxy import (
     _MAX_STDERR_LINES,
+    DATA_FFMPEG_PROXY,
     async_create_proxy_url,
 )
 from homeassistant.core import HomeAssistant
@@ -89,6 +90,7 @@ async def test_proxy_view(
     # Should fail because we haven't allowed the URL yet
     req = await client.get(url)
     assert req.status == HTTPStatus.NOT_FOUND
+    assert device_id not in hass.data[DATA_FFMPEG_PROXY].conversions
 
     # Allow the URL
     with patch(
@@ -106,6 +108,11 @@ async def test_proxy_view(
     wrong_url = f"/api/esphome/ffmpeg_proxy/{device_id}/{convert_id}.flac"
     req = await client.get(wrong_url)
     assert req.status == HTTPStatus.BAD_REQUEST
+
+    # A filename that is not {id}.{format} should fail
+    for filename in (convert_id, f"{convert_id}.extra.mp3"):
+        req = await client.get(f"/api/esphome/ffmpeg_proxy/{device_id}/{filename}")
+        assert req.status == HTTPStatus.BAD_REQUEST
 
     # Correct URL
     req = await client.get(url)

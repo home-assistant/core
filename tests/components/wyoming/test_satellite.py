@@ -2,11 +2,13 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 import io
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import wave
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from wyoming.asr import Transcribe, Transcript
@@ -23,14 +25,22 @@ from wyoming.tts import Synthesize
 from wyoming.vad import VoiceStarted, VoiceStopped
 from wyoming.wake import Detect, Detection
 
-from homeassistant.components import assist_pipeline, assist_satellite, intent
+from homeassistant.components import assist_pipeline, assist_satellite
+from homeassistant.components.timer_list import (
+    DOMAIN as TIMER_LIST_DOMAIN,
+    TimerItem,
+    TimerListEvent,
+    TimerListEventType,
+    TimerStatus,
+)
 from homeassistant.components.wyoming import DOMAIN
 from homeassistant.components.wyoming.assist_satellite import WyomingAssistSatellite
 from homeassistant.components.wyoming.devices import SatelliteDevice
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er, intent as intent_helper
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from . import SATELLITE_INFO, WAKE_WORD_INFO, MockAsyncTcpClient
 
@@ -540,6 +550,109 @@ async def test_satellite_pipeline_error_no_restart(hass: HomeAssistant) -> None:
         )
         async with asyncio.timeout(1):
             await run_pipeline_called.wait()
+
+        # Stop the satellite
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_satellite_pipeline_error_after_wake_word_restarts(
+    hass: HomeAssistant,
+) -> None:
+    """Test that an error after a wake word still auto-restarts an "always on" satellite."""
+    assert await async_setup_component(hass, assist_pipeline.DOMAIN, {})
+
+    events = [
+        RunPipeline(
+            start_stage=PipelineStage.WAKE,
+            end_stage=PipelineStage.TTS,
+            restart_on_end=True,
+        ).event(),
+    ]
+
+    pipeline_event_callback: Callable[[assist_pipeline.PipelineEvent], None] | None = (
+        None
+    )
+    run_pipeline_called = asyncio.Event()
+
+    async def async_pipeline_from_audio_stream(
+        hass: HomeAssistant,
+        context,
+        event_callback,
+        stt_metadata,
+        stt_stream,
+        **kwargs,
+    ) -> None:
+        nonlocal pipeline_event_callback
+        pipeline_event_callback = event_callback
+        run_pipeline_called.set()
+
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient(events),
+        ) as mock_client,
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            async_pipeline_from_audio_stream,
+        ),
+        patch("homeassistant.components.wyoming.assist_satellite._PING_SEND_DELAY", 0),
+    ):
+        entry = await setup_config_entry(hass)
+
+        async with asyncio.timeout(1):
+            await mock_client.connect_event.wait()
+            await mock_client.run_satellite_event.wait()
+            await run_pipeline_called.wait()
+
+        assert pipeline_event_callback is not None
+        run_pipeline_called.clear()
+
+        # Wake word is detected, but the user doesn't say anything
+        pipeline_event_callback(
+            assist_pipeline.PipelineEvent(
+                assist_pipeline.PipelineEventType.WAKE_WORD_END,
+                {"wake_word_output": {"wake_word_id": "test_wake_word"}},
+            )
+        )
+        pipeline_event_callback(
+            assist_pipeline.PipelineEvent(
+                assist_pipeline.PipelineEventType.ERROR,
+                {"code": "stt-no-text-recognized", "message": "No text recognized"},
+            )
+        )
+        pipeline_event_callback(
+            assist_pipeline.PipelineEvent(assist_pipeline.PipelineEventType.RUN_END)
+        )
+
+        # Pipeline should automatically restart to listen for the wake word again
+        async with asyncio.timeout(1):
+            await run_pipeline_called.wait()
+
+        run_pipeline_called.clear()
+
+        # The wake word detection doesn't carry over into the restarted run, so an
+        # error before the next wake word must not restart it
+        pipeline_event_callback(
+            assist_pipeline.PipelineEvent(
+                assist_pipeline.PipelineEventType.ERROR,
+                {"code": "test-code", "message": "test-message"},
+            )
+        )
+        pipeline_event_callback(
+            assist_pipeline.PipelineEvent(assist_pipeline.PipelineEventType.RUN_END)
+        )
+
+        # A ping/pong round trip guarantees the loop has processed the run end
+        mock_client.inject_event(Ping("test-ping").event())
+        async with asyncio.timeout(1):
+            await mock_client.pong_event.wait()
+
+        assert not run_pipeline_called.is_set()
 
         # Stop the satellite
         await hass.config_entries.async_unload(entry.entry_id)
@@ -1110,19 +1223,16 @@ async def test_handle_timer_noop_when_client_disconnected(
 
         # Should not raise
         satellite._handle_timer(
-            intent.TimerEventType.STARTED,
-            intent.TimerInfo(
-                id="test-timer",
-                name="test",
-                seconds=30,
-                device_id=None,
-                start_hours=0,
-                start_minutes=0,
-                start_seconds=30,
-                created_at=0,
-                updated_at=0,
-                language="en",
-            ),
+            TimerListEvent(
+                event_type=TimerListEventType.CREATED,
+                item=TimerItem(
+                    timer_id="test-timer",
+                    name="test",
+                    status=TimerStatus.ACTIVE,
+                    created_duration=timedelta(seconds=30),
+                    created_at=dt_util.utcnow(),
+                ),
+            )
         )
 
 
@@ -1397,6 +1507,61 @@ async def test_audio_settings_changed(hass: HomeAssistant) -> None:
             await pipeline_stopped.wait()
 
         # Stop the satellite
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_audio_settings_passed_to_pipeline(hass: HomeAssistant) -> None:
+    """Test that the device's audio settings are passed to the pipeline."""
+    assert await async_setup_component(hass, assist_pipeline.DOMAIN, {})
+
+    pipeline_event = asyncio.Event()
+
+    def _async_pipeline_from_audio_stream(*args: Any, **kwargs: Any) -> None:
+        pipeline_event.set()
+
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient([], block_until_inject=True),
+        ) as mock_client,
+        patch(
+            "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+            wraps=_async_pipeline_from_audio_stream,
+        ) as mock_run_pipeline,
+    ):
+        entry = await setup_config_entry(hass)
+        device: SatelliteDevice = entry.runtime_data.device
+
+        async with asyncio.timeout(1):
+            await mock_client.connect_event.wait()
+            await mock_client.run_satellite_event.wait()
+
+        device.set_noise_suppression_level(2)
+        device.set_auto_gain(15)
+        device.set_volume_multiplier(2.0)
+
+        mock_client.inject_event(
+            RunPipeline(
+                start_stage=PipelineStage.WAKE, end_stage=PipelineStage.TTS
+            ).event()
+        )
+
+        async with asyncio.timeout(1):
+            await pipeline_event.wait()
+
+        assert mock_run_pipeline.call_args.kwargs[
+            "audio_settings"
+        ] == assist_pipeline.AudioSettings(
+            noise_suppression_level=2,
+            auto_gain_dbfs=15,
+            volume_multiplier=2.0,
+        )
+
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -1756,6 +1921,163 @@ async def test_timers(hass: HomeAssistant) -> None:
             timer_finished = mock_client.timer_finished
             assert timer_finished is not None
             assert timer_finished.id == timer_started.id
+
+
+@pytest.mark.parametrize(
+    ("duration", "elapsed", "expected_seconds"),
+    [
+        pytest.param(1, 0.6, 1, id="fractional_remaining"),
+        pytest.param(0.4, 0, 1, id="subsecond_duration"),
+        pytest.param(10.2, 0, 11, id="fractional_duration"),
+    ],
+)
+async def test_timer_rounding(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    duration: float,
+    elapsed: float,
+    expected_seconds: int,
+) -> None:
+    """Round durations and remaining time up in satellite events."""
+    assert await async_setup_component(hass, "intent", {})
+
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient([]),
+        ) as mock_client,
+    ):
+        entry = await setup_config_entry(hass)
+        device: SatelliteDevice = entry.runtime_data.device
+
+        async with asyncio.timeout(1):
+            await mock_client.connect_event.wait()
+            await mock_client.run_satellite_event.wait()
+
+        timer_list_entity_id = device.get_timer_list_entity_id(hass)
+        assert timer_list_entity_id is not None
+        await hass.services.async_call(
+            TIMER_LIST_DOMAIN,
+            "create_timer",
+            {"duration": {"seconds": duration}},
+            target={TargetKey.ENTITY_ID: timer_list_entity_id},
+            blocking=True,
+            return_response=True,
+        )
+        async with asyncio.timeout(1):
+            await mock_client.timer_started_event.wait()
+
+        assert mock_client.timer_started is not None
+        assert mock_client.timer_started.total_seconds == expected_seconds
+        assert mock_client.timer_started.start_hours is None
+        assert mock_client.timer_started.start_minutes is None
+        assert mock_client.timer_started.start_seconds == expected_seconds
+
+        freezer.tick(timedelta(seconds=elapsed))
+        await intent_helper.async_handle(
+            hass,
+            "test",
+            intent_helper.INTENT_PAUSE_TIMER,
+            {},
+            device_id=device.device_id,
+        )
+        async with asyncio.timeout(1):
+            await mock_client.timer_updated_event.wait()
+
+        assert mock_client.timer_updated is not None
+        assert mock_client.timer_updated.total_seconds == expected_seconds
+        assert not mock_client.timer_updated.is_active
+
+        mock_client.timer_updated_event.clear()
+        await intent_helper.async_handle(
+            hass,
+            "test",
+            intent_helper.INTENT_UNPAUSE_TIMER,
+            {},
+            device_id=device.device_id,
+        )
+        async with asyncio.timeout(1):
+            await mock_client.timer_updated_event.wait()
+
+        assert mock_client.timer_updated is not None
+        assert mock_client.timer_updated.total_seconds == expected_seconds
+        assert mock_client.timer_updated.is_active
+
+
+@pytest.mark.parametrize(
+    ("setup_services", "expect_cancelled"),
+    [
+        pytest.param([], True, id="active"),
+        pytest.param(["pause_timer"], True, id="paused"),
+        pytest.param(["cancel_timer"], False, id="cancelled"),
+        pytest.param(["finish_timer"], False, id="finished"),
+    ],
+)
+async def test_remove_timer(
+    hass: HomeAssistant, setup_services: list[str], expect_cancelled: bool
+) -> None:
+    """Test a timer removed before it ended is cancelled on the satellite."""
+    with (
+        patch(
+            "homeassistant.components.wyoming.data.load_wyoming_info",
+            return_value=SATELLITE_INFO,
+        ),
+        patch(
+            "homeassistant.components.wyoming.assist_satellite.AsyncTcpClient",
+            SatelliteAsyncTcpClient([]),
+        ) as mock_client,
+    ):
+        entry = await setup_config_entry(hass)
+        device: SatelliteDevice = entry.runtime_data.device
+        timer_list_entity_id = device.get_timer_list_entity_id(hass)
+        assert timer_list_entity_id is not None
+
+        async with asyncio.timeout(1):
+            await mock_client.connect_event.wait()
+            await mock_client.run_satellite_event.wait()
+
+        async def create_timer(minutes: int) -> str:
+            result = await hass.services.async_call(
+                TIMER_LIST_DOMAIN,
+                "create_timer",
+                {"duration": {"minutes": minutes}},
+                target={TargetKey.ENTITY_ID: timer_list_entity_id},
+                blocking=True,
+                return_response=True,
+            )
+            assert result is not None
+            return result[timer_list_entity_id]["timer_id"]
+
+        async def call(service: str, timer_id: str) -> None:
+            await hass.services.async_call(
+                TIMER_LIST_DOMAIN,
+                service,
+                {"timer_id": timer_id},
+                target={TargetKey.ENTITY_ID: timer_list_entity_id},
+                blocking=True,
+            )
+
+        timer_id = await create_timer(5)
+        for service in setup_services:
+            await call(service, timer_id)
+
+        async with asyncio.timeout(1):
+            await mock_client.timer_started_event.wait()
+        mock_client.timer_started_event.clear()
+        mock_client.timer_cancelled_event.clear()
+
+        await call("remove_timer", timer_id)
+
+        # A cancel event would be written before this timer's start event
+        await create_timer(1)
+        async with asyncio.timeout(1):
+            await mock_client.timer_started_event.wait()
+
+        assert mock_client.timer_cancelled_event.is_set() is expect_cancelled
 
 
 async def test_announce(
