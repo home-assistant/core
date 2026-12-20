@@ -3,7 +3,7 @@
 from errno import EADDRINUSE, EADDRNOTAVAIL, EMFILE, ENETDOWN, ENETUNREACH, ENOBUFS
 from functools import partial
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from govee_local_api.controller import LISTENING_PORT
 
@@ -17,14 +17,13 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 
-from .const import CONF_FINGERPRINT, DOMAIN
+from .const import CONF_FINGERPRINT, CONF_LEGACY_LAMPS, DOMAIN
 from .coordinator import (
     GoveeLocalApiCoordinator,
     GoveeLocalConfigEntry,
     GoveeLocalRuntimeData,
     NoListeningAddressesError,
     async_acquire_coordinator,
-    async_get_legacy_entry,
     async_release_coordinator,
 )
 
@@ -44,21 +43,40 @@ async def async_migrate_entry(
 ) -> None:
     """Migrate a config entry to version 2."""
     if entry.version == 1:
-        # Version 1 was a single entry for the integration. Turning it into the
-        # entry of one lamp needs that lamp to answer a scan, so that happens
-        # during setup; the version only keeps older releases from loading
-        # version 2 entries.
-        hass.config_entries.async_update_entry(entry, version=2)
+        # Version 1 was a single entry for every lamp. It becomes the entry of
+        # its first lamp, and keeps the others until they have their own entry.
+        lamps = {
+            identifier[1]: (
+                device_entry.model_id or device_entry.model or identifier[1]
+            )
+            for device_entry in dr.async_entries_for_config_entry(
+                dr.async_get(hass), entry.entry_id
+            )
+            for identifier in device_entry.identifiers
+            if identifier[0] == DOMAIN
+        }
+        if not lamps:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="no_devices_registered",
+            )
+        fingerprint, model = next(iter(lamps.items()))
+        del lamps[fingerprint]
+        data: dict[str, Any] = {CONF_IP_ADDRESS: None}
+        if lamps:
+            data[CONF_LEGACY_LAMPS] = lamps
+        hass.config_entries.async_update_entry(
+            entry, unique_id=fingerprint, title=model, data=data, version=2
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GoveeLocalConfigEntry) -> None:
     """Set up Govee light local from a config entry."""
 
+    _async_create_legacy_lamp_entries(hass, entry)
     coordinator = await _async_acquire_coordinator(hass)
     entry.async_on_unload(partial(async_release_coordinator, hass, coordinator))
 
-    if async_get_legacy_entry(hass) is entry:
-        await _async_convert_legacy_entry(hass, entry, coordinator)
     if TYPE_CHECKING:
         assert entry.unique_id is not None
 
@@ -75,10 +93,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoveeLocalConfigEntry) -
     entry.async_on_unload(partial(coordinator.remove_device, device))
     entry.async_on_unload(coordinator.async_add_entry(entry))
     if device.ip != entry.data[CONF_IP_ADDRESS]:
-        hass.config_entries.async_update_entry(entry, data={CONF_IP_ADDRESS: device.ip})
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_IP_ADDRESS: device.ip}
+        )
 
     entry.runtime_data = GoveeLocalRuntimeData(coordinator, device)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+@callback
+def _async_create_legacy_lamp_entries(
+    hass: HomeAssistant, entry: GoveeLocalConfigEntry
+) -> None:
+    """Add the lamps the entry for every lamp still has.
+
+    Repeated on every setup, so a restart before the flows ran loses none.
+    """
+    for fingerprint, model in entry.data.get(CONF_LEGACY_LAMPS, {}).items():
+        if hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, fingerprint):
+            continue
+        discovery_flow.async_create_flow(
+            hass,
+            DOMAIN,
+            context={"source": SOURCE_IMPORT},
+            data={
+                CONF_IP_ADDRESS: None,
+                CONF_FINGERPRINT: fingerprint,
+                CONF_MODEL: model,
+            },
+        )
 
 
 async def _async_acquire_coordinator(hass: HomeAssistant) -> GoveeLocalApiCoordinator:
@@ -111,59 +154,6 @@ async def _async_acquire_coordinator(hass: HomeAssistant) -> GoveeLocalApiCoordi
         ) from ex
 
 
-async def _async_convert_legacy_entry(
-    hass: HomeAssistant,
-    entry: GoveeLocalConfigEntry,
-    coordinator: GoveeLocalApiCoordinator,
-) -> None:
-    """Turn the entry for every lamp into the entry of one answering lamp.
-
-    The other lamps it had set up get their own entry, answering or not.
-    """
-    devices = await coordinator.async_scan()
-    registered = {
-        identifier[1]: device_entry
-        for device_entry in dr.async_entries_for_config_entry(
-            dr.async_get(hass), entry.entry_id
-        )
-        for identifier in device_entry.identifiers
-        if identifier[0] == DOMAIN
-    }
-    # Only an entry that never set up a lamp takes one it does not know.
-    candidates = [
-        device
-        for device in devices
-        if not registered or device.fingerprint in registered
-    ]
-    if not candidates:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN, translation_key="no_devices_found"
-        )
-    device = candidates[0]
-    hass.config_entries.async_update_entry(
-        entry,
-        unique_id=device.fingerprint,
-        title=device.sku,
-        data={CONF_IP_ADDRESS: device.ip},
-    )
-    answering = {device.fingerprint: device.ip for device in devices}
-    for fingerprint, device_entry in registered.items():
-        if fingerprint == entry.unique_id:
-            continue
-        discovery_flow.async_create_flow(
-            hass,
-            DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data={
-                CONF_IP_ADDRESS: answering.get(fingerprint),
-                CONF_FINGERPRINT: fingerprint,
-                CONF_MODEL: (
-                    device_entry.model_id or device_entry.model or fingerprint
-                ),
-            },
-        )
-
-
 @callback
 def _async_adopt_registry_entries(
     hass: HomeAssistant, entry: GoveeLocalConfigEntry
@@ -174,14 +164,14 @@ def _async_adopt_registry_entries(
     device_registry = dr.async_get(hass)
     entity_registry = er.async_get(hass)
     for other_entry in hass.config_entries.async_entries(DOMAIN):
-        if other_entry.entry_id == entry.entry_id or (
-            (
-                device_entry := device_registry.async_get_device_by_identifier(
-                    (DOMAIN, entry.unique_id), other_entry.entry_id
-                )
+        if other_entry.entry_id == entry.entry_id:
+            continue
+        _async_remove_legacy_lamp(hass, other_entry, entry.unique_id)
+        if (
+            device_entry := device_registry.async_get_device_by_identifier(
+                (DOMAIN, entry.unique_id), other_entry.entry_id
             )
-            is None
-        ):
+        ) is None:
             continue
         # Entities move first: moving the device removes the entities that
         # still belong to its previous config entry.
@@ -201,6 +191,20 @@ def _async_adopt_registry_entries(
         device_registry.async_update_device(
             device_entry.id, new_config_entry_id=entry.entry_id
         )
+
+
+@callback
+def _async_remove_legacy_lamp(
+    hass: HomeAssistant, entry: GoveeLocalConfigEntry, fingerprint: str
+) -> None:
+    """Drop a lamp that has its own entry from the lamps the entry still has."""
+    lamps = entry.data.get(CONF_LEGACY_LAMPS, {})
+    if fingerprint not in lamps:
+        return
+    data = {key: value for key, value in entry.data.items() if key != CONF_LEGACY_LAMPS}
+    if remaining := {key: model for key, model in lamps.items() if key != fingerprint}:
+        data[CONF_LEGACY_LAMPS] = remaining
+    hass.config_entries.async_update_entry(entry, data=data)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: GoveeLocalConfigEntry) -> None:

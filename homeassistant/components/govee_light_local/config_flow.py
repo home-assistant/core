@@ -9,13 +9,11 @@ import probatio
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, CONF_MODEL
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_FINGERPRINT, DOMAIN
+from .const import CONF_FINGERPRINT, CONF_LEGACY_LAMPS, DOMAIN
 from .coordinator import (
     NoListeningAddressesError,
     async_acquire_coordinator,
-    async_get_legacy_entry,
     async_release_coordinator,
 )
 
@@ -41,18 +39,13 @@ async def _async_scan(hass: HomeAssistant) -> list[GoveeDevice]:
     finally:
         await async_release_coordinator(hass, coordinator)
 
-    # The entry still to be split adds the lamps it had set up itself.
-    if (legacy_entry := async_get_legacy_entry(hass)) is None:
-        return devices
-    device_registry = dr.async_get(hass)
-    return [
-        device
-        for device in devices
-        if device_registry.async_get_device_by_identifier(
-            (DOMAIN, device.fingerprint), legacy_entry.entry_id
-        )
-        is None
-    ]
+    # Lamps of the entry for every lamp get their entry from it.
+    pending = {
+        fingerprint
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for fingerprint in entry.data.get(CONF_LEGACY_LAMPS, {})
+    }
+    return [device for device in devices if device.fingerprint not in pending]
 
 
 class GoveeConfigFlow(ConfigFlow, domain=DOMAIN):

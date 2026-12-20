@@ -83,24 +83,6 @@ async def async_get_listening_addresses(hass: HomeAssistant) -> list[str]:
     )
 
 
-def _is_legacy_entry(entry: GoveeLocalConfigEntry) -> bool:
-    """Return if the entry predates one entry per lamp."""
-    return entry.unique_id is None or entry.unique_id == DOMAIN
-
-
-@callback
-def async_get_legacy_entry(hass: HomeAssistant) -> GoveeLocalConfigEntry | None:
-    """Return the entry that is still to be split per lamp, unless it is disabled."""
-    return next(
-        (
-            entry
-            for entry in hass.config_entries.async_entries(DOMAIN)
-            if _is_legacy_entry(entry) and not entry.disabled_by
-        ),
-        None,
-    )
-
-
 def log_bound_addresses(controller: GoveeController) -> None:
     """Log the addresses and networks the controller is bound to."""
 
@@ -303,15 +285,13 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
                 self._controller.remove_device_from_discovery_queue(ip)
 
     async def async_scan(self) -> list[GoveeDevice]:
-        """Scan and return the answering lamps that had no config entry."""
-        # Compared with the entries from before the scan, so a lamp that gets
-        # its entry while the scan runs is still part of the result.
-        configured = {
-            entry.unique_id for entry in self.hass.config_entries.async_entries(DOMAIN)
-        }
+        """Scan and return the answering lamps that have no config entry."""
         started = dt_util.utcnow()
         self._controller.send_discovery_message()
         await asyncio.sleep(DISCOVERY_TIMEOUT)
+        configured = {
+            entry.unique_id for entry in self.hass.config_entries.async_entries(DOMAIN)
+        }
         # A lamp stays tracked after it stops answering, so check it was heard.
         return [
             device

@@ -170,8 +170,8 @@
     "device_not_responding": {
       "message": "The light did not respond"
     },
-    "no_devices_found": {
-      "message": "[%key:common::config_flow::abort::no_devices_found%]"
+    "no_devices_registered": {
+      "message": "Cannot migrate the configuration because no lights are registered. Remove it and add your lights again."
     },
     "no_listening_addresses": {
       "message": "No enabled network adapter has an IPv4 address to listen on"

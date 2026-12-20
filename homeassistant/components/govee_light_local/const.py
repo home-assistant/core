@@ -27,3 +27,5 @@ CLEANUP_TIMEOUT = 2
 CLEANUP_WAIT_TIMEOUT = 3
 
 CONF_FINGERPRINT = "fingerprint"
+# Lamps of the entry for every lamp that still need their own entry.
+CONF_LEGACY_LAMPS = "legacy_lamps"
