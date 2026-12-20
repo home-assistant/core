@@ -483,8 +483,8 @@ AGENTS.md @home-assistant/core
 /tests/components/dvla/ @jampez77
 /homeassistant/components/dwd_weather_warnings/ @runningman84 @stephan192
 /tests/components/dwd_weather_warnings/ @runningman84 @stephan192
-/homeassistant/components/dynalite/ @ziv1234
-/tests/components/dynalite/ @ziv1234
+/homeassistant/components/dynalite/ @ziv1234 @sdunster
+/tests/components/dynalite/ @ziv1234 @sdunster
 /homeassistant/components/dyson_infrared/ @elax46
 /tests/components/dyson_infrared/ @elax46
 /homeassistant/components/e3dc/ @AlCalzone

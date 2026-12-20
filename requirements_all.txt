@@ -38,6 +38,7 @@ PSNAWP==3.1.0
 # homeassistant.components.image_upload
 # homeassistant.components.matrix
 # homeassistant.components.proxy
+# homeassistant.components.qrcode
 # homeassistant.components.seven_segments
 # homeassistant.components.sighthound
 Pillow==13.0.0
@@ -195,7 +196,7 @@ aioairzone-cloud==0.7.5
 aioairzone==1.2.2
 
 # homeassistant.components.alexa_devices
-aioamazondevices==18.2.1
+aioamazondevices==18.3.1
 
 # homeassistant.components.ambient_network
 # homeassistant.components.ambient_station
@@ -771,7 +772,7 @@ bluetti-modbus==0.80.0
 bond-async==0.2.1
 
 # homeassistant.components.bosch_alarm
-bosch-alarm-mode2==0.4.12
+bosch-alarm-mode2==0.4.13
 
 # homeassistant.components.bosch_smart_camera
 bosch-shc-camera-client==0.8.3
@@ -939,7 +940,7 @@ dsmr-parser==1.12.0
 dwdwfsapi==1.2.1
 
 # homeassistant.components.dynalite
-dynalite-devices==0.1.47
+dynalite-devices==0.1.49
 
 # homeassistant.components.dynalite
 dynalite-panel==0.0.4
@@ -2112,7 +2113,7 @@ pyDuotecno==2026.12.4
 pyElectra==2.5.0
 
 # homeassistant.components.emby
-pyEmby==1.11
+pyEmby==1.12
 
 # homeassistant.components.hikvision
 pyHik==0.5.1
@@ -3013,6 +3014,9 @@ pyxeoma==1.4.2
 
 # homeassistant.components.yardian
 pyyardian==1.4.2
+
+# homeassistant.components.qrcode
+pyzbar==0.1.9
 
 # homeassistant.components.zerproc
 pyzerproc==0.4.8
