@@ -254,7 +254,6 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
 
     async def update_map(self) -> None:
         """Update the currently selected map."""
-        previous_home_update = self.last_home_update
         try:
             await self.properties_api.home.discover_home()
             await self.properties_api.home.refresh()
@@ -264,11 +263,12 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
                 translation_key="map_failure",
             ) from ex
         else:
-            if self.last_home_update == previous_home_update:
-                self.last_home_update = dt_util.utcnow()
+            self.last_home_update = dt_util.utcnow()
 
     def _schedule_map_update(self) -> None:
         """Schedule a single background map update task."""
+        if self._shutdown_requested:
+            return
         self._last_home_update_attempt = dt_util.utcnow()
         self.last_update_state = self.properties_api.status.state_name
         self._map_update_task = self.config_entry.async_create_background_task(

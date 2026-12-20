@@ -15,14 +15,20 @@ from roborock import MultiMapsList, RoborockException
 from roborock.data import CombinedMapInfo, RoborockStateCode
 from roborock.devices.traits.v1.map_content import MapContent
 
+from homeassistant.components.homeassistant import (
+    DOMAIN as HA_DOMAIN,
+    HomeAssistantService,
+)
 from homeassistant.components.roborock.const import (
     V1_LOCAL_IN_CLEANING_INTERVAL,
     V1_LOCAL_NOT_CLEANING_INTERVAL,
 )
 from homeassistant.components.roborock.coordinator import MIN_UNAVAILABLE_DURATION
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_UNAVAILABLE, Platform
+from homeassistant.const import STATE_UNAVAILABLE, CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import REQUEST_REFRESH_DEFAULT_COOLDOWN
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .conftest import FakeDevice, make_home_trait
@@ -818,13 +824,13 @@ async def test_background_map_update_deferred_when_polling_disabled(
     hass_client: ClientSessionGenerator,
     setup_entry: MockConfigEntry,
     fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test manual refreshes schedule a deferred follow-up when polling is disabled."""
+    await async_setup_component(hass, HA_DOMAIN, {})
     assert fake_vacuum.v1_properties is not None
     hass.config_entries.async_update_entry(setup_entry, pref_disable_polling=True)
-    coordinator = next(
-        coord for coord in setup_entry.runtime_data.v1 if coord.duid == fake_vacuum.duid
-    )
+    entity_id = "image.roborock_s7_maxv_upstairs"
 
     map_started = asyncio.Event()
     release_map = asyncio.Event()
@@ -854,18 +860,29 @@ async def test_background_map_update_deferred_when_polling_disabled(
 
     try:
         # First manual refresh starts map update without blocking on it.
-        await coordinator.async_refresh()
+        await hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        )
         await asyncio.wait_for(map_started.wait(), timeout=1.0)
         assert fake_vacuum.v1_properties.home.refresh.call_count == 1
 
-        # Second manual refresh sees a state change while the first task is running
-        # and returns immediately while marking a deferred follow-up pending.
+        # Second manual refresh after debounce cooldown sees a state change while
+        # the first task is running and returns immediately with a follow-up pending.
+        freezer.tick(timedelta(seconds=REQUEST_REFRESH_DEFAULT_COOLDOWN + 1))
         fake_vacuum.v1_properties.status.state = RoborockStateCode.charging
         fake_vacuum.v1_properties.status.state_name = (
             RoborockStateCode.charging.display_name
         )
         fake_vacuum.v1_properties.status.in_cleaning = 0
-        await coordinator.async_refresh()
+        await hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: entity_id},
+            blocking=True,
+        )
         assert fake_vacuum.v1_properties.home.refresh.call_count == 1
     finally:
         release_map.set()
@@ -875,6 +892,44 @@ async def test_background_map_update_deferred_when_polling_disabled(
     assert fake_vacuum.v1_properties.home.refresh.call_count == 2
 
     client = await hass_client()
-    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    resp = await client.get(f"/api/image_proxy/{entity_id}")
     assert resp.status == HTTPStatus.OK
     assert await resp.read() == b"\x89PNG-manual-2"
+
+
+async def test_background_map_update_not_scheduled_after_shutdown(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+) -> None:
+    """Test an in-flight refresh completing after shutdown does not start a map task."""
+    assert fake_vacuum.v1_properties is not None
+    coordinator = next(
+        coord for coord in setup_entry.runtime_data.v1 if coord.duid == fake_vacuum.duid
+    )
+    refresh_started = asyncio.Event()
+    release_refresh = asyncio.Event()
+
+    async def slow_status_refresh() -> None:
+        refresh_started.set()
+        await release_refresh.wait()
+
+    fake_vacuum.v1_properties.home.refresh.reset_mock()
+    fake_vacuum.v1_properties.status.refresh.side_effect = slow_status_refresh
+    fake_vacuum.v1_properties.status.state = RoborockStateCode.cleaning
+    fake_vacuum.v1_properties.status.state_name = (
+        RoborockStateCode.cleaning.display_name
+    )
+
+    refresh_task = hass.async_create_task(coordinator.async_refresh())
+    try:
+        await asyncio.wait_for(refresh_started.wait(), timeout=1.0)
+        assert await hass.config_entries.async_unload(setup_entry.entry_id)
+        assert setup_entry.state is ConfigEntryState.NOT_LOADED
+    finally:
+        release_refresh.set()
+        await refresh_task
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert fake_vacuum.v1_properties.home.refresh.call_count == 0
+    assert coordinator._map_update_task is None
