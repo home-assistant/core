@@ -13,15 +13,14 @@ from pytest_homeassistant.common import async_fire_time_changed, mock_component
 from pytest_homeassistant.components.common import assert_trigger_options_supported
 
 from homeassistant.components import automation, sun
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.components.sun.trigger import _next_polar_transition
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     ENTITY_MATCH_ALL,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.sun import (
@@ -105,8 +104,8 @@ async def test_sunset_trigger(
 
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_OFF,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 1
@@ -118,8 +117,8 @@ async def test_sunset_trigger(
     with freeze_time(now):
         await hass.services.async_call(
             automation.DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: ENTITY_MATCH_ALL},
+            AutomationService.TURN_ON,
+            {TargetKey.ENTITY_ID: ENTITY_MATCH_ALL},
             blocking=True,
         )
         assert len(service_calls) == 2

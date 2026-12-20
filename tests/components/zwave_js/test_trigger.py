@@ -14,6 +14,7 @@ from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.node import Node, NodeDataType
 
 from homeassistant.components import automation
+from homeassistant.components.automation import AutomationService
 from homeassistant.components.zwave_js import DOMAIN
 from homeassistant.components.zwave_js.helpers import (
     async_bypass_dynamic_config_validation,
@@ -29,7 +30,7 @@ from homeassistant.components.zwave_js.triggers.value_updated import (
     async_attach_trigger as async_attach_value_updated_trigger,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import MATCH_ALL, SERVICE_RELOAD
+from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, trigger
 from homeassistant.helpers.translation import async_get_translations
@@ -297,7 +298,9 @@ async def test_zwave_js_value_updated(
     clear_events()
 
     with patch("homeassistant.config.load_yaml_dict", return_value={}):
-        await hass.services.async_call(automation.DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
 
 
 async def test_zwave_js_value_updated_child_device(
@@ -1439,7 +1442,9 @@ async def test_zwave_js_event(
     clear_events()
 
     with patch("homeassistant.config.load_yaml_dict", return_value={}):
-        await hass.services.async_call(automation.DOMAIN, SERVICE_RELOAD, blocking=True)
+        await hass.services.async_call(
+            automation.DOMAIN, AutomationService.RELOAD, blocking=True
+        )
 
 
 async def test_zwave_js_event_bypass_dynamic_validation(

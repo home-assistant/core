@@ -3,9 +3,10 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import logging
-from typing import override
+from typing import TYPE_CHECKING, override
 
 from goodwe import Inverter, InverterError
+from goodwe.exceptions import RequestRejectedException
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -20,6 +21,7 @@ from homeassistant.const import (
     UnitOfPower,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -27,6 +29,9 @@ from .const import DOMAIN
 from .coordinator import GoodweConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+FAST_CHARGING_POWER = "fast_charging_power"
+FAST_CHARGING_SOC = "fast_charging_soc"
 
 # GoodWe documents Modbus register 45353 (BattChargeCurrMax) as an unsigned
 # 16-bit value with gain 10 and range [0, 1000], i.e. 0-100.0 A in 0.1 A steps.
@@ -117,6 +122,32 @@ NUMBERS = (
         filter=lambda inv: _has_setting(inv, "battery_charge_current"),
         converter=float,
     ),
+    # Target SoC of fast charging (immediate battery charge).
+    GoodweNumberEntityDescription(
+        key=FAST_CHARGING_SOC,
+        translation_key=FAST_CHARGING_SOC,
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=PERCENTAGE,
+        native_step=1,
+        native_min_value=0,
+        native_max_value=100,
+        getter=lambda inv: inv.read_setting(FAST_CHARGING_SOC),
+        setter=lambda inv, val: inv.write_setting(FAST_CHARGING_SOC, val),
+        filter=lambda inv: _has_setting(inv, FAST_CHARGING_SOC),
+    ),
+    # Fast charging power as % of the inverter rated power.
+    GoodweNumberEntityDescription(
+        key=FAST_CHARGING_POWER,
+        translation_key=FAST_CHARGING_POWER,
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=PERCENTAGE,
+        native_step=1,
+        native_min_value=0,
+        native_max_value=100,
+        getter=lambda inv: inv.read_setting(FAST_CHARGING_POWER),
+        setter=lambda inv, val: inv.write_setting(FAST_CHARGING_POWER, val),
+        filter=lambda inv: _has_setting(inv, FAST_CHARGING_POWER),
+    ),
 )
 
 
@@ -174,6 +205,8 @@ class InverterNumberEntity(NumberEntity):
         # Larger inverters can export more than the default maximum; inverter
         # families that don't report their rated power leave it at 0
         if description.native_unit_of_measurement == UnitOfPower.WATT:
+            if TYPE_CHECKING:
+                assert description.native_max_value is not None
             self._attr_native_max_value = max(
                 description.native_max_value, inverter.rated_power
             )
@@ -187,6 +220,19 @@ class InverterNumberEntity(NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Set new value."""
         native_value = self.entity_description.converter(value)
-        await self.entity_description.setter(self._inverter, native_value)
+        try:
+            await self.entity_description.setter(self._inverter, native_value)
+        except RequestRejectedException as err:
+            # The inverter validates some values against its current state,
+            # e.g. a fast charging SoC not above the current battery SoC.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="setting_rejected",
+                translation_placeholders={"value": f"{native_value:g}"},
+            ) from err
+        except InverterError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="write_failed"
+            ) from err
         self._attr_native_value = float(native_value)
         self.async_write_ha_state()

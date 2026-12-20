@@ -31,6 +31,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     FAN_MEDIUM,
+    ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
     HVACMode,
@@ -39,10 +40,6 @@ from homeassistant.components.gree_infrared.const import DOMAIN
 from homeassistant.components.infrared import InfraredCommand, InfraredReceivedSignal
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
@@ -186,15 +183,15 @@ async def test_switch_encodes_both_states(
 ) -> None:
     """Test each switch sends a whole frame carrying its own flag, on and off."""
     for service, expected_command, expected_state in (
-        (SERVICE_TURN_ON, on_command, STATE_ON),
-        (SERVICE_TURN_OFF, off_command, STATE_OFF),
+        (SwitchService.TURN_ON, on_command, STATE_ON),
+        (SwitchService.TURN_OFF, off_command, STATE_OFF),
     ):
         mock_infrared_emitter_entity.send_command_calls.clear()
 
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: entity_id},
+            {TargetKey.ENTITY_ID: entity_id},
             blocking=True,
         )
 
@@ -538,7 +535,9 @@ async def test_remote_frame_during_send_keeps_what_each_entity_shows(
     climate_state = hass.states.get(_CLIMATE_ENTITY_ID)
     assert climate_state is not None
     assert climate_state.state == HVACMode.COOL
-    assert climate_state.attributes[ATTR_TEMPERATURE] == 27
+    assert (
+        climate_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] == 27
+    )
     assert (state := hass.states.get(_TURBO_ENTITY_ID)) is not None
     assert state.state == STATE_ON
     assert (state := hass.states.get(_LIGHT_ENTITY_ID)) is not None

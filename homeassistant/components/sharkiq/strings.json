@@ -16,7 +16,7 @@
       "reauth_confirm": {
         "data": {
           "password": "[%key:common::config_flow::data::password%]",
-          "region": "Region",
+          "region": "[%key:component::sharkiq::config::step::user::data::region%]",
           "username": "[%key:common::config_flow::data::username%]"
         }
       },
