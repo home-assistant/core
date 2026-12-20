@@ -42,15 +42,15 @@ from .coordinator import (
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
-_DIVISION_DISPLAY_NAMES = {"ELECTRICITY": "Electricity", "GAS": "Gas"}
+_DIVISION_TRANSLATION_KEYS = {
+    "ELECTRICITY": "ean_electricity",
+    "GAS": "ean_gas",
+}
 
 
-def _ean_device_name(canonical: str, division: str | None) -> str:
-    """Return the display name of an EAN child device."""
-    short_ean = bare_ean(canonical)[-4:]
-    if (display_name := _DIVISION_DISPLAY_NAMES.get(division or "")) is not None:
-        return f"{display_name} (EAN …{short_ean})"
-    return f"EAN …{short_ean}"
+def _ean_device_translation_key(division: str | None) -> str:
+    """Return the device name translation key for a division."""
+    return _DIVISION_TRANSLATION_KEYS.get(division or "", "ean_unknown")
 
 
 @dataclass
@@ -102,11 +102,11 @@ class EngieBeHouseholdCoordinators:
     def ean_device_info(self, ean: str) -> dr.ChildDeviceInfo:
         """Return the child device info for an EAN."""
         canonical = self.canonical_ean(ean)
+        bare = bare_ean(canonical)
         return dr.ChildDeviceInfo(
             identifiers={(DOMAIN, canonical)},
-            name=_ean_device_name(
-                canonical, self.ean_divisions.get(bare_ean(canonical))
-            ),
+            translation_key=_ean_device_translation_key(self.ean_divisions.get(bare)),
+            translation_placeholders={"ean": mask_identifier(bare)},
             parent_device_id=self.ban_device_id,
         )
 

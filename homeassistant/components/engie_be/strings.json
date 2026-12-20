@@ -61,6 +61,15 @@
   "device": {
     "business_agreement": {
       "name": "Business agreement {ban}"
+    },
+    "ean_electricity": {
+      "name": "Electricity (EAN {ean})"
+    },
+    "ean_gas": {
+      "name": "Gas (EAN {ean})"
+    },
+    "ean_unknown": {
+      "name": "EAN {ean}"
     }
   },
   "entity": {
