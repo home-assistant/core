@@ -1236,7 +1236,6 @@ class AppleHomeManager:
         # Nothing is shared before Apple Home is set up
         if not order:
             return changed
-        new: dict[str, str] = {}
         apple_home_rules = self.rules_for(None)
         bridge_rules = {entry_id: self.rules_for(entry_id) for entry_id in order}
         capacity = {entry_id: self.capacity(entry_id) for entry_id in order}
@@ -1268,9 +1267,7 @@ class AppleHomeManager:
                 self.waiting.setdefault(key, set()).add(entity_id)
                 continue
             data.bridges[target].append(entity_id)
-            assigned.add(entity_id)
             changed.add(target)
-            new[entity_id] = target
 
         return changed
 
