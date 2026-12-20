@@ -1,7 +1,7 @@
 """The ENGIE Belgium integration."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -86,6 +86,25 @@ class EngieBeHouseholdCoordinators:
         )
 
 
+class _ListenerCollection[_T]:
+    """Manage a collection of listeners."""
+
+    def __init__(self) -> None:
+        self._listeners: list[Callable[[_T], None]] = []
+
+    @callback
+    def add(self, listener: Callable[[_T], None]) -> Callable[[], None]:
+        """Add a listener and return an unsubscribe callable."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    @callback
+    def notify(self, arg: _T) -> None:
+        """Notify all listeners with the given argument."""
+        for listener in self._listeners:
+            listener(arg)
+
+
 @dataclass
 class EngieBeRuntimeData:
     """Runtime data for the ENGIE Belgium integration."""
@@ -94,12 +113,14 @@ class EngieBeRuntimeData:
     relations: EngieBeRelationsCoordinator
     epex: EngieBeEpexCoordinator | None
     households: dict[str, EngieBeHouseholdCoordinators]
-    households_changed_listeners: list[Callable[[], None]] = field(default_factory=list)
-    ean_device_changed_listeners: list[Callable[[str], None]] = field(
-        default_factory=list
+    _households_changed: _ListenerCollection[None] = field(
+        default_factory=_ListenerCollection
     )
-    ean_device_removed_listeners: list[Callable[[str], None]] = field(
-        default_factory=list
+    _ean_device_changed: _ListenerCollection[str] = field(
+        default_factory=_ListenerCollection
+    )
+    _ean_device_removed: _ListenerCollection[str] = field(
+        default_factory=_ListenerCollection
     )
     household_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     cancel_tariff_retry: Callable[[], None] | None = None
@@ -112,44 +133,38 @@ class EngieBeRuntimeData:
     @callback
     def async_notify_households_changed(self) -> None:
         """Tell the platforms that households or their tariffs changed."""
-        for listener in self.households_changed_listeners:
-            listener()
+        self._households_changed.notify(None)
 
     @callback
     def async_add_households_changed_listener(
         self, listener: Callable[[], None]
     ) -> Callable[[], None]:
         """Add a listener for household changes and return an unsubscribe callable."""
-        self.households_changed_listeners.append(listener)
-        return lambda: self.households_changed_listeners.remove(listener)
+        return self._households_changed.add(lambda _: listener())
 
     @callback
     def async_notify_ean_device_changed(self, ean: str) -> None:
         """Tell the platforms that the child device of an EAN was created or recreated."""
-        for listener in self.ean_device_changed_listeners:
-            listener(ean)
+        self._ean_device_changed.notify(ean)
 
     @callback
     def async_add_ean_device_changed_listener(
         self, listener: Callable[[str], None]
     ) -> Callable[[], None]:
         """Add a listener for EAN device changes and return an unsubscribe callable."""
-        self.ean_device_changed_listeners.append(listener)
-        return lambda: self.ean_device_changed_listeners.remove(listener)
+        return self._ean_device_changed.add(listener)
 
     @callback
     def async_notify_ean_device_removed(self, ean: str) -> None:
         """Tell the platforms that the child device of an EAN was removed."""
-        for listener in self.ean_device_removed_listeners:
-            listener(ean)
+        self._ean_device_removed.notify(ean)
 
     @callback
     def async_add_ean_device_removed_listener(
         self, listener: Callable[[str], None]
     ) -> Callable[[], None]:
         """Add a listener for EAN device removals and return an unsubscribe callable."""
-        self.ean_device_removed_listeners.append(listener)
-        return lambda: self.ean_device_removed_listeners.remove(listener)
+        return self._ean_device_removed.add(listener)
 
     @callback
     def async_add_household_entities(
@@ -247,20 +262,34 @@ def _domain_identifiers(device_entry: dr.AnyDeviceEntry) -> set[str]:
     }
 
 
-async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
-    """Return whether one business agreement has a dynamic electricity tariff."""
+async def _async_fetch_or_none[_T](
+    ban: str,
+    description: str,
+    call: Callable[[], Awaitable[_T]],
+) -> _T | None:
+    """Fetch from the API, raising on auth errors and returning None on communication errors."""
     try:
-        contracts = await client.async_get_energy_contracts(ban)
+        return await call()
     except EngieBeAuthenticationError as err:
         raise invalid_auth_error() from err
     except EngieBeError as err:
         LOGGER.debug(
-            "Fetching energy contracts for %s failed: %s",
+            "Fetching %s for %s failed: %s",
+            description,
             mask_identifier(ban),
             err,
         )
         return None
-    return contracts.is_dynamic()
+
+
+async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
+    """Return whether one business agreement has a dynamic electricity tariff."""
+    contracts = await _async_fetch_or_none(
+        ban,
+        "energy contracts",
+        lambda: client.async_get_energy_contracts(ban),
+    )
+    return contracts.is_dynamic() if contracts is not None else None
 
 
 def _new_tou_coordinator(
@@ -356,17 +385,14 @@ async def _async_reconcile_ean_devices(
     household: EngieBeHouseholdCoordinators,
 ) -> _EanReconcileResult:
     """Sync the EAN child devices of a household with its current service points."""
-    try:
-        current_eans, canonical_eans = await _async_fetch_current_eans(client, ban)
-    except EngieBeAuthenticationError as err:
-        raise invalid_auth_error() from err
-    except EngieBeError as err:
-        LOGGER.debug(
-            "Fetching service points for %s failed: %s",
-            mask_identifier(ban),
-            err,
-        )
+    fetched = await _async_fetch_or_none(
+        ban,
+        "service points",
+        lambda: _async_fetch_current_eans(client, ban),
+    )
+    if fetched is None:
         return _EanReconcileResult(set(), set())
+    current_eans, canonical_eans = fetched
     household.canonical_eans = canonical_eans
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
@@ -374,13 +400,10 @@ async def _async_reconcile_ean_devices(
         existing = device_registry.async_get_child_device_by_identifier(
             (DOMAIN, ean), entry.entry_id
         )
-        if (
-            existing is not None
-            and existing.parent_device_id != household.ban_device_id
-        ):
-            device_registry.async_remove_device(existing.id)
-            existing = None
         if existing is None:
+            created_eans.add(ean)
+        elif existing.parent_device_id != household.ban_device_id:
+            device_registry.async_remove_device(existing.id)
             created_eans.add(ean)
         device_registry.async_get_or_create_child_from_info(
             config_entry_id=entry.entry_id,
