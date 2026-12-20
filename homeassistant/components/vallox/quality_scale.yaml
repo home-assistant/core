@@ -3,10 +3,8 @@ rules:
   action-setup:
     status: todo
     comment: >-
-      (1) Actions are registered in async_setup, but raise a plain ValueError
-      unless exactly one entry is loaded. Get the entry with
-      service.async_get_config_entry(hass, DOMAIN, None) to raise translated
-      ServiceValidationErrors instead.
+      (1) The set_profile and set_profile_fan_speed_* actions have no target,
+      and raise a plain ValueError unless exactly one entry is loaded.
       (2) Replace the leftover YAML CONFIG_SCHEMA with
       cv.config_entry_only_config_schema.
   appropriate-polling: done
@@ -24,7 +22,7 @@ rules:
       only accepts IP addresses. Accept hostnames or correct the description.
       (2) config_entry.data["name"] and the config.abort strings in strings.json
       are leftovers of the removed YAML import. Remove the name with a migration
-      that keeps custom names from the YAML era (e.g. PR 134841), and remove the
+      that keeps custom names from the YAML era, and remove the
       unused abort strings.
   dependency-transparency: done
   docs-actions:
@@ -72,8 +70,9 @@ rules:
       (1) The number, switch and date entities let ValloxApiException through,
       for example when the unit is unreachable, instead of raising
       HomeAssistantError.
-      (2) The custom actions raise a plain ValueError unless exactly one entry
-      is loaded, which is covered by action-setup.
+      (2) The set_profile and set_profile_fan_speed_* actions raise a plain
+      ValueError unless exactly one entry is loaded, which is covered by
+      action-setup.
   config-entry-unloading: done
   docs-configuration-parameters:
     status: exempt
@@ -99,10 +98,8 @@ rules:
   test-coverage:
     status: todo
     comment: >-
-      Missing for 100%:
-      (1) sensor.py lines 60 and 67 cannot be reached with data from a real
-      unit and need an integration cleanup.
-      (2) services.py line 55 goes away with action-setup.
+      Missing for 100%: the ValueError in _get_coordinator in services.py,
+      which goes away with action-setup.
 
   # Gold
   devices:
@@ -163,10 +160,7 @@ rules:
   entity-device-class:
     status: todo
     comment: >-
-      (1) The current profile and cell state sensors report hard-coded English
-      strings. They should use the enum device class with translated states.
-      Note: Will be a breaking change.
-      (2) The post-heater binary sensor has no device class; running fits.
+      The post-heater binary sensor has no device class; running fits.
   entity-disabled-by-default: done
   entity-translations: done
   exception-translations:

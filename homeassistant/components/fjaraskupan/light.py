@@ -2,7 +2,7 @@
 
 from typing import Any, override
 
-from homeassistant.components.light import ATTR_BRIGHTNESS, ColorMode, LightEntity
+from homeassistant.components.light import ColorMode, LightEntity, LightServiceArgument
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -48,8 +48,10 @@ class Light(CoordinatorEntity[FjaraskupanCoordinator], LightEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
         async with self.coordinator.async_connect_and_update() as device:
-            if ATTR_BRIGHTNESS in kwargs:
-                await device.send_dim(int(kwargs[ATTR_BRIGHTNESS] * (100.0 / 255.0)))
+            if LightServiceArgument.BRIGHTNESS in kwargs:
+                await device.send_dim(
+                    int(kwargs[LightServiceArgument.BRIGHTNESS] * (100.0 / 255.0))
+                )
             else:
                 await device.send_dim(100)
 

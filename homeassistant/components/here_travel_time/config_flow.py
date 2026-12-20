@@ -63,16 +63,23 @@ DEFAULT_OPTIONS = {
 }
 
 
-async def async_validate_api_key(api_key: str) -> None:
+async def async_validate_api_key(api_key: str) -> dict[str, str]:
     """Validate the user input allows us to connect."""
     known_working_origin = Place(latitude=38.9, longitude=-77.04833)
     known_working_destination = Place(latitude=39.0, longitude=-77.1)
 
-    await HERERoutingApi(api_key).route(
-        origin=known_working_origin,
-        destination=known_working_destination,
-        transport_mode=TransportMode.CAR,
-    )
+    try:
+        await HERERoutingApi(api_key).route(
+            origin=known_working_origin,
+            destination=known_working_destination,
+            transport_mode=TransportMode.CAR,
+        )
+    except HERERoutingUnauthorizedError:
+        return {"base": "invalid_auth"}
+    except HERERoutingError, HERETransitError:
+        _LOGGER.exception("Unexpected exception")
+        return {"base": "unknown"}
+    return {}
 
 
 def get_user_step_schema(data: Mapping[str, Any]) -> probatio.Schema:
@@ -119,19 +126,38 @@ class HERETravelTimeConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
         user_input = user_input or {}
         if user_input:
-            try:
-                await async_validate_api_key(user_input[CONF_API_KEY])
-            except HERERoutingUnauthorizedError:
-                errors["base"] = "invalid_auth"
-            except HERERoutingError, HERETransitError:
-                _LOGGER.exception("Unexpected exception")
-                errors["base"] = "unknown"
+            errors = await async_validate_api_key(user_input[CONF_API_KEY])
             if not errors:
                 self._config[CONF_API_KEY] = user_input[CONF_API_KEY]
                 self._config[CONF_MODE] = user_input[CONF_MODE]
                 return await self.async_step_origin_menu()
         return self.async_show_form(
             step_id="user", data_schema=get_user_step_schema(user_input), errors=errors
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauthentication when HERE rejects the API key."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validate and save a replacement API key."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = await async_validate_api_key(user_input[CONF_API_KEY])
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(),
+                    data_updates={CONF_API_KEY: user_input[CONF_API_KEY]},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema({probatio.Required(CONF_API_KEY): cv.string}),
+            errors=errors,
         )
 
     async def async_step_reconfigure(

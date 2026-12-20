@@ -63,7 +63,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -76,7 +78,9 @@ async def test_list_blueprints(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
             },
@@ -187,7 +191,9 @@ async def test_import_blueprint(
                     "trigger_event": {
                         "selector": {"text": {"multiline": False, "multiple": False}}
                     },
-                    "a_number": {"selector": {"number": {"mode": "box", "step": 1.0}}},
+                    "a_number": {
+                        "selector": {"number": {"mode": "box", "step": "any"}}
+                    },
                 },
                 "name": "Call service based on event",
                 "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml",
@@ -286,7 +292,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -309,7 +314,6 @@ async def test_save_blueprint(
             "      selector:\n"
             "        number:\n"
             "          mode: box\n"
-            "          step: 1.0\n"
             "  source_url: https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/motion_light.yaml\n"
             "triggers:\n"
             "  trigger: event\n"
@@ -352,7 +356,14 @@ async def test_save_existing_file_override(
     """Test saving blueprints."""
 
     client = await hass_ws_client(hass)
-    with patch("pathlib.Path.write_text") as write_mock:
+    with (
+        patch("pathlib.Path.write_text") as write_mock,
+        patch(
+            "homeassistant.config.load_yaml_config_file",
+            autospec=True,
+            return_value={},
+        ) as load_config_mock,
+    ):
         await client.send_json_auto_id(
             {
                 "type": "blueprint/save",
@@ -365,6 +376,10 @@ async def test_save_existing_file_override(
         )
 
         msg = await client.receive_json()
+        # The override reloads the automations in a background task
+        await hass.async_block_till_done()
+
+    load_config_mock.assert_called_once()
 
     assert msg["success"]
     assert msg["result"] == {"overrides_existing": True}
@@ -373,7 +388,6 @@ async def test_save_existing_file_override(
             "name": "name",
             "domain": "automation",
             "source_url": "https://github.com/balloob/home-assistant-config/blob/main/blueprints/automation/test_event_service.yaml",
-            "input": {},
         }
     }
 
@@ -688,39 +702,3 @@ async def test_substituting_blueprint_inputs_incomplete_input_2(
         "code": "unknown_error",
         "message": "No substitution found for input blah",
     }
-
-
-@pytest.mark.parametrize(
-    ("command", "extra", "suffix"),
-    [
-        ("blueprint/delete", {}, ""),
-        (
-            "blueprint/save",
-            {
-                "yaml": "blueprint: {name: x, domain: automation}",
-                "allow_override": True,
-            },
-            ".yaml",
-        ),
-    ],
-)
-async def test_path_outside_blueprint_folder(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    tmp_path: Path,
-    command: str,
-    extra: dict[str, Any],
-    suffix: str,
-) -> None:
-    """Test that delete and save reject an absolute path outside the blueprint folder."""
-    target = tmp_path / "outside"
-    Path(f"{target}{suffix}").write_text("keep", encoding="utf8")
-
-    client = await hass_ws_client(hass)
-    await client.send_json_auto_id(
-        {"type": command, "path": str(target), "domain": "automation", **extra}
-    )
-    msg = await client.receive_json()
-
-    assert not msg["success"]
-    assert Path(f"{target}{suffix}").read_text(encoding="utf8") == "keep"

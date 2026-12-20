@@ -12,15 +12,14 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.components.peblar.const import DOMAIN
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -64,10 +63,10 @@ async def test_number_set_value(
     # Test normal happy path number value change
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_VALUE: 10,
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: 10,
         },
         blocking=True,
     )
@@ -98,10 +97,10 @@ async def test_number_set_value_when_charging_is_suspended(
     # Test normal happy path number value change
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_VALUE: 10,
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: 10,
         },
         blocking=True,
     )
@@ -156,10 +155,10 @@ async def test_number_set_value_communication_error(
     ) as excinfo:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_VALUE: 10,
+                TargetKey.ENTITY_ID: entity_id,
+                NumberServiceArgument.VALUE: 10,
             },
             blocking=True,
         )
@@ -191,10 +190,10 @@ async def test_number_set_value_authentication_error(
     ) as excinfo:
         await hass.services.async_call(
             NUMBER_DOMAIN,
-            SERVICE_SET_VALUE,
+            NumberService.SET_VALUE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_VALUE: 10,
+                TargetKey.ENTITY_ID: entity_id,
+                NumberServiceArgument.VALUE: 10,
             },
             blocking=True,
         )
@@ -292,7 +291,7 @@ async def test_charge_limit_maximum(
     """
     state = hass.states.get("number.peblar_ev_charger_charge_limit")
     assert state
-    assert state.attributes[ATTR_MAX] == expected_max
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == expected_max
 
 
 @pytest.mark.parametrize(
@@ -312,8 +311,11 @@ async def test_charge_limit_can_be_raised_again(
 
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: "number.peblar_ev_charger_charge_limit", ATTR_VALUE: 16},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: "number.peblar_ev_charger_charge_limit",
+            NumberServiceArgument.VALUE: 16,
+        },
         blocking=True,
     )
 
@@ -352,8 +354,11 @@ async def test_custom_solar_settings(
     """
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, ATTR_VALUE: value},
+        NumberService.SET_VALUE,
+        {
+            TargetKey.ENTITY_ID: entity_id,
+            NumberServiceArgument.VALUE: value,
+        },
         blocking=True,
     )
 
@@ -379,7 +384,7 @@ async def test_custom_solar_settings_take_a_negative_threshold(
     """
     state = hass.states.get("number.peblar_ev_charger_custom_solar_start_threshold")
     assert state
-    assert float(state.attributes[ATTR_MIN]) < 0
+    assert float(state.attributes[NumberEntityCapabilityAttribute.MIN]) < 0
 
 
 @pytest.mark.parametrize("init_integration", [Platform.NUMBER], indirect=True)
