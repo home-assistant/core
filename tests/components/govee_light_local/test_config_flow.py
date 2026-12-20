@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.govee_light_local.const import (
@@ -15,9 +15,9 @@ from homeassistant.components.govee_light_local.const import (
     DOMAIN,
 )
 from homeassistant.components.network import Adapter
-from homeassistant.const import CONF_IP_ADDRESS, CONF_MODEL
+from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, CONF_MODEL
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResult, FlowResultType
 
 from .conftest import (
     DISABLED_NETWORK_ADAPTERS,
@@ -30,11 +30,16 @@ from .conftest import (
     setup_light,
 )
 
-DISCOVERY_INFO = {
+IMPORT_DATA = {
     CONF_IP_ADDRESS: "192.168.1.100",
     CONF_FINGERPRINT: "asdawdqwdqwd",
     CONF_MODEL: "H615A",
 }
+
+
+def _device_options(result: FlowResult) -> dict[str, str]:
+    """Return the lamps the user can pick from."""
+    return result["data_schema"].schema[CONF_DEVICE].container
 
 
 @pytest.mark.usefixtures("mock_network_adapters")
@@ -43,7 +48,7 @@ async def test_user_flow(
     mock_setup_entry: AsyncMock,
     mock_govee_api: AsyncMock,
 ) -> None:
-    """Test the lamps found on every enabled adapter are offered as discovered."""
+    """Test the user picks one of the lamps found on every enabled adapter."""
 
     answer_scans(
         mock_govee_api,
@@ -60,11 +65,13 @@ async def test_user_flow(
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": config_entries.SOURCE_USER}
         )
-        await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovery_started"
-
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert _device_options(result) == {
+        "asdawdqwdqwd": "H615A (192.168.1.100)",
+        "other": "H615B (192.168.1.101)",
+    }
     assert mock_controller.call_count == 1
     assert (
         mock_controller.call_args.kwargs["listening_addresses"]
@@ -73,18 +80,8 @@ async def test_user_flow(
     mock_govee_api.start.assert_awaited_once_with(require_all=False)
     mock_govee_api.cleanup.assert_called_once_with(timeout=CLEANUP_TIMEOUT)
 
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert {flow["context"]["unique_id"] for flow in flows} == {
-        "asdawdqwdqwd",
-        "other",
-    }
-    assert {flow["step_id"] for flow in flows} == {"discovery_confirm"}
-
     result = await hass.config_entries.flow.async_configure(
-        next(
-            flow["flow_id"] for flow in flows if flow["context"]["unique_id"] == "other"
-        ),
-        {},
+        result["flow_id"], {CONF_DEVICE: "other"}
     )
     await hass.async_block_till_done()
 
@@ -142,7 +139,7 @@ async def test_user_flow_no_devices(
 async def test_user_flow_with_devices_set_up(
     hass: HomeAssistant, mock_govee_api: AsyncMock
 ) -> None:
-    """Test set up lamps are not offered, and their controller does the scan."""
+    """Test set up lamps are not listed, and their controller does the scan."""
 
     await setup_light(hass, mock_govee_api)
 
@@ -161,54 +158,17 @@ async def test_user_flow_with_devices_set_up(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovery_started"
+    assert result["type"] is FlowResultType.FORM
+    assert _device_options(result) == {"other": "H615B (192.168.1.101)"}
     mock_govee_api.start.assert_awaited_once()
     mock_govee_api.cleanup.assert_not_called()
 
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["unique_id"] for flow in flows] == ["other"]
 
-
-async def test_user_flow_offers_dismissed_device_again(
-    hass: HomeAssistant, mock_govee_api: AsyncMock
-) -> None:
-    """Test a lamp whose discovery the user dismissed is offered again."""
-
-    await setup_light(hass, mock_govee_api)
-    answer_scans(
-        mock_govee_api,
-        create_device(
-            mock_govee_api, ip="192.168.1.101", fingerprint="other", sku="H615B"
-        ),
-    )
-    mock_govee_api.send_discovery_message()
-    await hass.async_block_till_done()
-    (flow,) = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    hass.config_entries.flow.async_abort(flow["flow_id"])
-
-    # Scan replies from a lamp that was seen before do not offer it again.
-    mock_govee_api.send_discovery_message()
-    await hass.async_block_till_done()
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovery_started"
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["unique_id"] for flow in flows] == ["other"]
-
-
-async def test_user_flow_offers_only_answering_lamps(
+async def test_user_flow_lists_only_answering_lamps(
     hass: HomeAssistant, mock_govee_api: AsyncMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    """Test a dismissed lamp that went silent is neither counted nor offered."""
+    """Test a lamp that was heard before but went silent is not listed."""
 
     await setup_light(hass, mock_govee_api)
     silent_device = create_device(
@@ -216,83 +176,41 @@ async def test_user_flow_offers_only_answering_lamps(
     )
     scan_reply(mock_govee_api, silent_device)
     await hass.async_block_till_done()
-    (flow,) = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    hass.config_entries.flow.async_abort(flow["flow_id"])
     assert silent_device in mock_govee_api.devices
+    # A scan reply by itself does not offer the lamp.
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
     freezer.tick(60)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
-    answer_scans(
-        mock_govee_api,
-        create_device(
-            mock_govee_api, ip="192.168.1.102", fingerprint="other", sku="H615C"
-        ),
-    )
+
+@pytest.mark.usefixtures("mock_setup_entry")
+async def test_user_flow_lamp_configured_before_selection(
+    hass: HomeAssistant, mock_govee_api: AsyncMock
+) -> None:
+    """Test picking a lamp that got its entry while the form was open aborts."""
+
+    device = create_device(mock_govee_api)
+    answer_scans(mock_govee_api, device)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.FORM
+
+    entry = create_entry(hass, device)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_DEVICE: "asdawdqwdqwd"}
+    )
 
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovery_started"
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["unique_id"] for flow in flows] == ["other"]
-
-
-async def test_user_flow_counts_lamps_set_up_during_the_scan(
-    hass: HomeAssistant, mock_govee_api: AsyncMock, freezer: FrozenDateTimeFactory
-) -> None:
-    """Test a lamp that is set up while the scan still runs counts as found."""
-
-    answer_scans(mock_govee_api, create_device(mock_govee_api))
-    scan_sent = asyncio.Event()
-    deliver_replies = mock_govee_api.send_discovery_message.side_effect
-
-    def send_discovery_message() -> None:
-        deliver_replies()
-        scan_sent.set()
-
-    mock_govee_api.send_discovery_message.side_effect = send_discovery_message
-
-    with (
-        patch(
-            "homeassistant.components.govee_light_local.coordinator.DISCOVERY_TIMEOUT",
-            5,
-        ),
-        patch(
-            "homeassistant.components.onboarding.async_is_onboarded",
-            return_value=False,
-        ),
-    ):
-        task = hass.async_create_background_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": config_entries.SOURCE_USER}
-            ),
-            "user flow",
-        )
-        await scan_sent.wait()
-        # During onboarding the lamp gets its entry without a prompt.
-        await hass.async_block_till_done()
-        assert hass.config_entries.async_entry_for_domain_unique_id(
-            DOMAIN, "asdawdqwdqwd"
-        )
-        assert not task.done()
-
-        freezer.tick(5)
-        async_fire_time_changed(hass)
-        result = await task
-        await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "discovery_started"
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
 
 
 async def test_user_flow_releases_port_when_cancelled(
@@ -327,84 +245,12 @@ async def test_user_flow_releases_port_when_cancelled(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_integration_discovery(hass: HomeAssistant) -> None:
-    """Test a discovered lamp is set up after the user confirms it."""
+async def test_import(hass: HomeAssistant) -> None:
+    """Test a lamp of the entry for every lamp gets its entry without a prompt."""
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
-        data=DISCOVERY_INFO,
+        DOMAIN, context={"source": config_entries.SOURCE_IMPORT}, data=IMPORT_DATA
     )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "discovery_confirm"
-    assert result["description_placeholders"] == {
-        "model": "H615A",
-        "ip": "192.168.1.100",
-    }
-
-    # The same lamp answering again does not start a second flow.
-    duplicate = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
-        data={**DISCOVERY_INFO, CONF_IP_ADDRESS: "192.168.1.150"},
-    )
-    assert duplicate["type"] is FlowResultType.ABORT
-    assert duplicate["reason"] == "already_in_progress"
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "H615A"
-    assert result["data"] == {CONF_IP_ADDRESS: "192.168.1.100"}
-    assert result["result"].unique_id == "asdawdqwdqwd"
-
-
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_integration_discovery_configured_before_confirmation(
-    hass: HomeAssistant, mock_govee_api: AsyncMock
-) -> None:
-    """Test confirming does not replace an entry the lamp got in the meantime."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
-        data={**DISCOVERY_INFO, CONF_IP_ADDRESS: "192.168.1.150"},
-    )
-    assert result["type"] is FlowResultType.FORM
-
-    entry = create_entry(hass, create_device(mock_govee_api))
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-    assert hass.config_entries.async_entries(DOMAIN) == [entry]
-    assert entry.data == {CONF_IP_ADDRESS: "192.168.1.150"}
-
-
-@pytest.mark.parametrize(
-    ("source", "onboarded"),
-    [
-        pytest.param(
-            config_entries.SOURCE_INTEGRATION_DISCOVERY, False, id="onboarding"
-        ),
-        pytest.param(config_entries.SOURCE_IMPORT, True, id="import"),
-    ],
-)
-@pytest.mark.usefixtures("mock_setup_entry")
-async def test_flow_without_confirmation(
-    hass: HomeAssistant, source: str, onboarded: bool
-) -> None:
-    """Test a lamp is set up without a prompt during onboarding or migration."""
-
-    with patch(
-        "homeassistant.components.onboarding.async_is_onboarded",
-        return_value=onboarded,
-    ):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": source}, data=DISCOVERY_INFO
-        )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "H615A"
@@ -413,41 +259,27 @@ async def test_flow_without_confirmation(
 
 
 @pytest.mark.parametrize(
-    ("source", "ip_address", "stored_ip_address"),
+    ("ip_address", "stored_ip_address"),
     [
-        pytest.param(
-            config_entries.SOURCE_INTEGRATION_DISCOVERY,
-            "192.168.1.150",
-            "192.168.1.150",
-            id="discovery",
-        ),
-        pytest.param(
-            config_entries.SOURCE_IMPORT, "192.168.1.150", "192.168.1.150", id="import"
-        ),
-        pytest.param(
-            config_entries.SOURCE_IMPORT,
-            None,
-            "192.168.1.100",
-            id="import_without_address",
-        ),
+        pytest.param("192.168.1.150", "192.168.1.150", id="new_address"),
+        pytest.param(None, "192.168.1.100", id="without_address"),
     ],
 )
 @pytest.mark.usefixtures("mock_setup_entry")
-async def test_flow_already_configured(
+async def test_import_already_configured(
     hass: HomeAssistant,
     mock_govee_api: AsyncMock,
-    source: str,
     ip_address: str | None,
     stored_ip_address: str,
 ) -> None:
-    """Test a configured lamp answering from a new address updates its entry."""
+    """Test importing a configured lamp only stores an address it answered from."""
 
     entry: MockConfigEntry = create_entry(hass, create_device(mock_govee_api))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
-        context={"source": source},
-        data={**DISCOVERY_INFO, CONF_IP_ADDRESS: ip_address},
+        context={"source": config_entries.SOURCE_IMPORT},
+        data={**IMPORT_DATA, CONF_IP_ADDRESS: ip_address},
     )
 
     assert result["type"] is FlowResultType.ABORT

@@ -9,17 +9,11 @@ from typing import override
 from govee_local_api import GoveeController, GoveeDevice
 
 from homeassistant.components import network
-from homeassistant.config_entries import (
-    SOURCE_IGNORE,
-    SOURCE_IMPORT,
-    SOURCE_INTEGRATION_DISCOVERY,
-    ConfigEntry,
-    ConfigEntryState,
-)
-from homeassistant.const import CONF_IP_ADDRESS, CONF_MODEL
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry, ConfigEntryState
+from homeassistant.const import CONF_IP_ADDRESS
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, discovery_flow
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -29,7 +23,6 @@ from .const import (
     CLEANUP_TIMEOUT,
     CLEANUP_WAIT_TIMEOUT,
     CONF_DISCOVERY_INTERVAL_DEFAULT,
-    CONF_FINGERPRINT,
     CONF_LISTENING_PORT_DEFAULT,
     CONF_MULTICAST_ADDRESS_DEFAULT,
     CONF_TARGET_PORT_DEFAULT,
@@ -253,24 +246,17 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             # Left untracked, so it counts as new once that entry is removed.
             self._controller.remove_device(device)
             return False
-        if entry is not None and entry.state is ConfigEntryState.LOADED:
-            if entry.data[CONF_IP_ADDRESS] != device.ip:
-                self.hass.config_entries.async_update_entry(
-                    entry, data={**entry.data, CONF_IP_ADDRESS: device.ip}
-                )
-        elif (
-            is_new
-            # For a retrying entry the flow aborts, stores the address and
-            # retries the entry now.
-            and (entry is None or entry.state is ConfigEntryState.SETUP_RETRY)
-            # The entry being split offers what its scan finds once it has
-            # become the entry of one of the lamps.
-            and (
-                (legacy_entry := async_get_legacy_entry(self.hass)) is None
-                or legacy_entry.state is not ConfigEntryState.SETUP_IN_PROGRESS
-            )
+        if entry is None or entry.state not in (
+            ConfigEntryState.LOADED,
+            ConfigEntryState.SETUP_RETRY,
         ):
-            self._async_create_flow(device)
+            return True
+        if entry.data[CONF_IP_ADDRESS] != device.ip:
+            self.hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_IP_ADDRESS: device.ip}
+            )
+        if is_new and entry.state is ConfigEntryState.SETUP_RETRY:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
         return True
 
     @callback
@@ -289,47 +275,6 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             ),
             None,
         )
-
-    @callback
-    def async_offer_devices(self, devices: list[GoveeDevice]) -> bool:
-        """Offer the lamps a scan found; return if any is offered or set up.
-
-        A scan reply by itself only offers a lamp the first time it is heard.
-        """
-        found = False
-        for device in devices:
-            if self.hass.config_entries.async_entry_for_domain_unique_id(
-                DOMAIN, device.fingerprint
-            ):
-                # It got its entry while the scan was still running.
-                found = True
-            elif self._async_create_flow(device):
-                found = True
-        return found
-
-    @callback
-    def _async_create_flow(self, device: GoveeDevice) -> bool:
-        """Offer a lamp to the user, or add it right away if it was set up before.
-
-        Return False if the lamp is left to the entry that had set it up.
-        """
-        owner = self._async_get_registry_owner(device.fingerprint)
-        if owner is not None and _is_legacy_entry(owner):
-            # It adds its lamps itself once it is split.
-            return False
-        discovery_flow.async_create_flow(
-            self.hass,
-            DOMAIN,
-            context={
-                "source": SOURCE_IMPORT if owner else SOURCE_INTEGRATION_DISCOVERY
-            },
-            data={
-                CONF_IP_ADDRESS: device.ip,
-                CONF_FINGERPRINT: device.fingerprint,
-                CONF_MODEL: device.sku,
-            },
-        )
-        return True
 
     async def async_wait_for_device(
         self, fingerprint: str, ip: str | None

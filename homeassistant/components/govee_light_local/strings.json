@@ -2,13 +2,16 @@
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "discovery_started": "Discovery has started. Your Govee lights will appear as discovered devices under Settings > Devices & services.",
       "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
     },
-    "flow_title": "{model} ({ip})",
     "step": {
-      "discovery_confirm": {
-        "description": "Do you want to set up {model} ({ip})?"
+      "user": {
+        "data": {
+          "device": "[%key:common::config_flow::data::device%]"
+        },
+        "data_description": {
+          "device": "The Govee light to set up. Only lights with LAN control enabled in the Govee app that are not set up yet are listed."
+        }
       }
     }
   },

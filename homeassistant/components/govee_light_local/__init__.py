@@ -136,7 +136,6 @@ async def _async_convert_legacy_entry(
         if not registered or device.fingerprint in registered
     ]
     if not candidates:
-        coordinator.async_offer_devices(devices)
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key="no_devices_found"
         )
@@ -147,24 +146,22 @@ async def _async_convert_legacy_entry(
         title=device.sku,
         data={CONF_IP_ADDRESS: device.ip},
     )
-    coordinator.async_offer_devices(devices)
-    # The lamps that did not answer get their entry too, so that they do not
-    # stay with the entry of another lamp.
-    answering = {device.fingerprint for device in devices}
+    answering = {device.fingerprint: device.ip for device in devices}
     for fingerprint, device_entry in registered.items():
-        if fingerprint not in answering:
-            discovery_flow.async_create_flow(
-                hass,
-                DOMAIN,
-                context={"source": SOURCE_IMPORT},
-                data={
-                    CONF_IP_ADDRESS: None,
-                    CONF_FINGERPRINT: fingerprint,
-                    CONF_MODEL: (
-                        device_entry.model_id or device_entry.model or fingerprint
-                    ),
-                },
-            )
+        if fingerprint == entry.unique_id:
+            continue
+        discovery_flow.async_create_flow(
+            hass,
+            DOMAIN,
+            context={"source": SOURCE_IMPORT},
+            data={
+                CONF_IP_ADDRESS: answering.get(fingerprint),
+                CONF_FINGERPRINT: fingerprint,
+                CONF_MODEL: (
+                    device_entry.model_id or device_entry.model or fingerprint
+                ),
+            },
+        )
 
 
 @callback

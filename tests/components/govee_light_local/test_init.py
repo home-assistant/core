@@ -18,8 +18,9 @@ from homeassistant.components.govee_light_local.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.components.light import DOMAIN as LIGHT_DOMAIN
-from homeassistant.const import CONF_IP_ADDRESS, STATE_OFF
+from homeassistant.const import CONF_DEVICE, CONF_IP_ADDRESS, STATE_OFF
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -55,9 +56,6 @@ def _register_legacy_light(
         device_id=device_entry.id,
         suggested_object_id=f"my_{device.sku}",
     )
-
-
-NEW_LAMP_FLOWS = [(config_entries.SOURCE_INTEGRATION_DISCOVERY, "new_lamp")]
 
 
 def _flows_in_progress(hass: HomeAssistant) -> list[tuple[str, str]]:
@@ -235,22 +233,20 @@ async def test_retrying_entry_recovers_when_lamp_answers(
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
-async def test_unknown_lamp_starts_discovery_flow(
+async def test_unknown_lamp_starts_no_flow(
     hass: HomeAssistant, mock_govee_api: AsyncMock
 ) -> None:
-    """Test a lamp without an entry is offered to the user once."""
+    """Test a lamp without an entry is left for the user to add."""
 
     await setup_light(hass, mock_govee_api)
     new_device = create_device(
         mock_govee_api, ip="192.168.1.101", fingerprint="new_lamp", sku="H615B"
     )
 
-    scan_reply(mock_govee_api, new_device)
-    # A second reply does not start a second flow.
-    scan_reply(mock_govee_api, new_device)
+    assert scan_reply(mock_govee_api, new_device)
     await hass.async_block_till_done()
 
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
+    assert not _flows_in_progress(hass)
 
 
 @pytest.mark.parametrize(
@@ -270,7 +266,7 @@ async def test_ignored_or_disabled_lamp_is_left_alone(
     source: str,
     disabled_by: config_entries.ConfigEntryDisabler | None,
 ) -> None:
-    """Test a lamp the user ignored or disabled is only offered once that ends."""
+    """Test a lamp the user ignored or disabled is only tracked once that ends."""
 
     await setup_light(hass, mock_govee_api)
     device = create_device(
@@ -293,11 +289,11 @@ async def test_ignored_or_disabled_lamp_is_left_alone(
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
     assert await hass.config_entries.async_remove(entry.entry_id)
-    scan_reply(mock_govee_api, device)
+    assert scan_reply(mock_govee_api, device)
     await hass.async_block_till_done()
 
-    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    assert [flow["context"]["unique_id"] for flow in flows] == ["unwanted"]
+    assert device in mock_govee_api.devices
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 @pytest.mark.parametrize(
@@ -425,8 +421,8 @@ async def test_legacy_entry_is_split_per_lamp(
     """Test the entry for every lamp becomes one entry per lamp.
 
     Every lamp it had set up gets its own entry and keeps its registry
-    entries, also a lamp that is offline. A lamp it never set up is offered
-    like any newly discovered one.
+    entries, also a lamp that is offline. A lamp it never set up is left for
+    the user to add.
     """
 
     legacy_entry = create_legacy_entry(hass)
@@ -495,7 +491,7 @@ async def test_legacy_entry_is_split_per_lamp(
 
     mock_govee_api.start.assert_awaited_once()
     assert len(hass.config_entries.async_entries(DOMAIN)) == 3
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
+    assert not _flows_in_progress(hass)
 
     for fingerprint, entry in (
         ("first", legacy_entry),
@@ -524,7 +520,7 @@ async def test_legacy_entry_is_split_per_lamp(
     assert offline_entry.state is config_entries.ConfigEntryState.LOADED
     assert offline_entry.data == {CONF_IP_ADDRESS: "192.168.1.102"}
     assert hass.states.get(entity_ids["offline"]).state == STATE_OFF
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
+    assert not _flows_in_progress(hass)
 
 
 async def test_legacy_entry_waits_for_a_lamp_it_had_set_up(
@@ -554,38 +550,7 @@ async def test_legacy_entry_waits_for_a_lamp_it_had_set_up(
     assert legacy_entry.unique_id == DOMAIN
     assert entity_registry.async_get(entity_entry.entity_id) is not None
     mock_govee_api.cleanup.assert_called_once_with(timeout=CLEANUP_TIMEOUT)
-    # The new lamp is offered like any newly discovered one.
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
-
-
-async def test_pending_legacy_entry_does_not_hold_back_other_lamps(
-    hass: HomeAssistant,
-    mock_govee_api: AsyncMock,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test a new lamp is offered while the legacy entry waits for its own lamps."""
-
-    await setup_light(hass, mock_govee_api)
-    legacy_entry = create_legacy_entry(hass)
-    _register_legacy_light(
-        device_registry,
-        entity_registry,
-        legacy_entry,
-        create_device(mock_govee_api, ip="192.168.1.102", fingerprint="offline"),
-    )
-    await hass.config_entries.async_setup(legacy_entry.entry_id)
-    assert legacy_entry.state is config_entries.ConfigEntryState.SETUP_RETRY
-
-    scan_reply(
-        mock_govee_api,
-        create_device(
-            mock_govee_api, ip="192.168.1.101", fingerprint="new_lamp", sku="H615B"
-        ),
-    )
-    await hass.async_block_till_done()
-
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
+    assert not _flows_in_progress(hass)
 
 
 async def test_user_scan_leaves_lamps_to_the_pending_legacy_entry(
@@ -594,7 +559,7 @@ async def test_user_scan_leaves_lamps_to_the_pending_legacy_entry(
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test a scan started by the user does not split the legacy entry's lamps."""
+    """Test the user flow lists only lamps the pending legacy entry did not set up."""
 
     legacy_entry = create_legacy_entry(hass)
     device = create_device(mock_govee_api)
@@ -608,12 +573,22 @@ async def test_user_scan_leaves_lamps_to_the_pending_legacy_entry(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    await hass.async_block_till_done()
 
-    # Nothing is on offer, so the flow does not claim a discovery started.
     assert result["reason"] == "no_devices_found"
+
+    answer_scans(
+        mock_govee_api,
+        create_device(
+            mock_govee_api, ip="192.168.1.101", fingerprint="new_lamp", sku="H615B"
+        ),
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert list(result["data_schema"].schema[CONF_DEVICE].container) == ["new_lamp"]
     assert hass.config_entries.async_entries(DOMAIN) == [legacy_entry]
-    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     entity_entry = entity_registry.async_get(entity_entry.entity_id)
     assert entity_entry is not None
     assert entity_entry.config_entry_id == legacy_entry.entry_id
@@ -648,17 +623,15 @@ async def test_disabled_legacy_entry_keeps_its_lamps(
 
     assert owned not in mock_govee_api.devices
     assert len(hass.config_entries.async_entries(DOMAIN)) == 2
-    assert _flows_in_progress(hass) == NEW_LAMP_FLOWS
+    assert not _flows_in_progress(hass)
 
-    # Once the disabled entry is gone, its lamp is offered like a new one.
+    # Once the disabled entry is gone, its lamp is tracked like a new one.
     assert await hass.config_entries.async_remove(legacy_entry.entry_id)
-    scan_reply(mock_govee_api, owned)
+    assert scan_reply(mock_govee_api, owned)
     await hass.async_block_till_done()
 
-    assert (
-        config_entries.SOURCE_INTEGRATION_DISCOVERY,
-        "owned",
-    ) in _flows_in_progress(hass)
+    assert owned in mock_govee_api.devices
+    assert not _flows_in_progress(hass)
 
 
 async def test_scan_waits_for_late_replies(
@@ -693,7 +666,6 @@ async def test_scan_waits_for_late_replies(
 
     assert legacy_entry.unique_id == "asdawdqwdqwd"
     assert hass.states.get("light.h615a").state == STATE_OFF
-    # The lamp the entry took is not offered as well.
     assert not _flows_in_progress(hass)
 
 
