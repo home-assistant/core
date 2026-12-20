@@ -45,9 +45,7 @@ async def async_setup_platform(
 ) -> None:
     """Import the YAML platform into a config entry."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_IMPORT},
-        data={CONF_HOST: config[CONF_HOST], CONF_NAME: config[CONF_NAME]},
+        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
     )
 
     translation_placeholders = {"domain": DOMAIN, "integration_title": DEFAULT_NAME}

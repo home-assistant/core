@@ -13,13 +13,14 @@ from .const import DEFAULT_NAME, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_HOST): str})
+STEP_USER_DATA_SCHEMA = probatio.Schema(
+    {probatio.Required(CONF_HOST): probatio.Hostname()}
+)
 
 
 class SonyProjectorConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Sony Projector."""
 
-    VERSION = 1
 
     async def _async_can_connect(self, host: str) -> bool:
         """Return whether the projector answers a power status request."""
