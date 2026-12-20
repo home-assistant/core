@@ -387,9 +387,12 @@ async def test_aqi_not_registered_for_other_purifiers(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    assert entity_registry.async_get_entity_id(
-        FAN_DOMAIN, "vesync", "otherpurifier0"
-    ) is not None
+    assert (
+        entity_registry.async_get_entity_id(
+            FAN_DOMAIN, "vesync", "otherpurifier0"
+        )
+        is not None
+    )
 
     assert (
         entity_registry.async_get_entity_id(
