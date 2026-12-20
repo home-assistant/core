@@ -1099,6 +1099,9 @@ async def test_service_point_fetched_once_per_meter(
             _single_period_prices(second_suffix_ean),
         )
     )
+    mock_engie_client.return_value.async_get_service_points.side_effect = lambda ban: (
+        build_service_points(ban, OFFTAKE_ONLY_EAN, second_suffix_ean)
+    )
     await setup_entry(hass, mock_config_entry)
 
     mock_engie_client.return_value.async_get_service_point.assert_called_once_with(

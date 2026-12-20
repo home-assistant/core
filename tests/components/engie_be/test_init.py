@@ -1026,6 +1026,93 @@ async def test_service_point_suffix_collision_keeps_both_devices(
     assert {child.id for child in children} == device_ids
 
 
+async def test_stale_suffixed_ean_data_not_mapped_to_surviving_suffix(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test stale data for a removed suffix is not mapped to the surviving suffix."""
+    client = mock_engie_client.return_value
+    bare = bare_ean(OFFTAKE_ONLY_EAN)
+    ean_id1 = f"{bare}_ID1"
+    ean_id2 = f"{bare}_ID2"
+    slot = PriceSlot(
+        time_of_use_slot_code="TOTAL_HOURS",
+        price_value=0.12,
+        price_value_excl_vat=0.11,
+    )
+    period = PricePeriod(
+        valid_from=date(2000, 1, 1),
+        valid_to=date(2099, 12, 31),
+        vat_tariff=6.0,
+        offtake=(slot,),
+    )
+    client.async_get_prices.return_value = PricesResponse(
+        items=(
+            EanPrices(ean=ean_id1, periods=(period,)),
+            EanPrices(ean=ean_id2, periods=(period,)),
+        )
+    )
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, ean_id1, ean_id2
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{BAN}_{ean_id1}_offtake_TOTAL_HOURS"
+    )
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{BAN}_{ean_id2}_offtake_TOTAL_HOURS"
+    )
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, ean_id2
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean_id1), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{BAN}_{ean_id1}_offtake_TOTAL_HOURS"
+        )
+        is None
+    )
+
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL)
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean_id1), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{BAN}_{ean_id1}_offtake_TOTAL_HOURS"
+        )
+        is None
+    )
+    ean_id2_entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, f"{BAN}_{ean_id2}_offtake_TOTAL_HOURS"
+    )
+    assert ean_id2_entity_id is not None
+    entity_entry = entity_registry.async_get(ean_id2_entity_id)
+    assert entity_entry is not None
+    ean_id2_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, ean_id2), mock_config_entry.entry_id
+    )
+    assert ean_id2_device is not None
+    assert entity_entry.device_id == ean_id2_device.id
+
+
 async def test_ambiguous_bare_ean_data_is_skipped(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,

@@ -125,9 +125,18 @@ class EngieBeHouseholdCoordinators:
         """Return whether the EAN is on the last fetched service-point list.
 
         True when no list has been fetched yet, so an unavailable endpoint
-        does not suppress sensors.
+        does not suppress sensors. A suffixed EAN must match a fetched form
+        exactly, so stale data for a removed suffix is rejected. A bare EAN
+        matches when its bare form is known.
         """
-        return self.canonical_eans is None or bare_ean(ean) in self.canonical_eans
+        if self.canonical_eans is None:
+            return True
+        forms = self.canonical_eans.get(bare_ean(ean))
+        if forms is None:
+            return False
+        if "_" in ean:
+            return ean in forms
+        return True
 
     def update_service_points(self, fetched: _CurrentServicePoints) -> None:
         """Update the service point state from a fresh fetch."""
