@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock, call
 
 from chip.clusters import Objects as clusters
+from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
 from matter_server.client.models.node import MatterNode
 from matter_server.common import custom_clusters
 from matter_server.common.errors import MatterError
@@ -920,7 +921,7 @@ async def test_aqara_led_strip_t2(
         node_id=matter_node.node_id,
         attribute_path=create_attribute_path_from_attribute(
             endpoint_id=1,
-            attribute=custom_clusters.AqaraLedStripCluster.Attributes.MusicSyncSensitivity,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.MusicSyncSensitivity,
         ),
         value=80,
     )
@@ -931,3 +932,333 @@ async def test_aqara_led_strip_t2(
     state = hass.states.get("number.aqara_led_strip_t2_music_sync_sensitivity")
     assert state
     assert state.state == "80"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_dimming_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test dimming range number entities and dynamic bounds on Aqara LED Strip T2."""
+    min_entity_id = "number.aqara_led_strip_t2_minimum_dimming_level"
+    max_entity_id = "number.aqara_led_strip_t2_maximum_dimming_level"
+
+    min_state = hass.states.get(min_entity_id)
+    assert min_state
+    assert min_state.state == "1"
+    assert min_state.attributes["min"] == 1
+    assert min_state.attributes["max"] == 99
+
+    max_state = hass.states.get(max_entity_id)
+    assert max_state
+    assert max_state.state == "100"
+    assert max_state.attributes["min"] == 2
+    assert max_state.attributes["max"] == 100
+
+    # Set minimum dimming level
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": min_entity_id, "value": 20},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.MinBrightness,
+        ),
+        value=20,
+    )
+    matter_client.write_attribute.reset_mock()
+
+    # Updating DimmingRangeMin dynamically updates the minimum bound of DimmingRangeMax
+    set_node_attribute(matter_node, 1, 291503119, 2, 20)
+    await trigger_subscription_callback(hass, matter_client)
+
+    min_state = hass.states.get(min_entity_id)
+    assert min_state
+    assert min_state.state == "20"
+
+    max_state = hass.states.get(max_entity_id)
+    assert max_state
+    assert max_state.attributes["min"] == 21
+    assert max_state.attributes["max"] == 100
+
+    # Set maximum dimming level
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": max_entity_id, "value": 80},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.MaxBrightness,
+        ),
+        value=80,
+    )
+
+    # Updating DimmingRangeMax dynamically updates the maximum bound of DimmingRangeMin
+    set_node_attribute(matter_node, 1, 291503119, 1, 80)
+    await trigger_subscription_callback(hass, matter_client)
+
+    max_state = hass.states.get(max_entity_id)
+    assert max_state
+    assert max_state.state == "80"
+
+    min_state = hass.states.get(min_entity_id)
+    assert min_state
+    assert min_state.attributes["min"] == 1
+    assert min_state.attributes["max"] == 79
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_led_strip_t2"])
+async def test_aqara_led_strip_t2_initial_brightness_and_curvature(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test initial brightness and transition curvature on Aqara LED Strip T2."""
+    initial_entity_id = "number.aqara_led_strip_t2_initial_brightness"
+    curvature_entity_id = "number.aqara_led_strip_t2_transition_curvature"
+
+    state = hass.states.get(initial_entity_id)
+    assert state
+    assert state.state == "0"
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": initial_entity_id, "value": 25},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.InitialBrightness,
+        ),
+        value=25,
+    )
+    matter_client.write_attribute.reset_mock()
+
+    set_node_attribute(matter_node, 1, 291503119, 3, 25)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(initial_entity_id)
+    assert state
+    assert state.state == "25"
+
+    state = hass.states.get(curvature_entity_id)
+    assert state
+    assert state.state == "1.0"
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": curvature_entity_id, "value": 2.35},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraLightingCluster.Attributes.LightingCurvePower,
+        ),
+        value=2.35,
+    )
+
+    set_node_attribute(matter_node, 1, 291503119, 4, 2.3499999046325684)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(curvature_entity_id)
+    assert state
+    assert state.state == "2.35"
+
+
+@pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
+async def test_aqara_presence_fp400(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test mounting height number entity on Aqara Spatial Multi-Sensor FP400."""
+    entity_id = "number.aqara_spatial_multi_sensor_fp400_mounting_height"
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2200"
+    assert state.attributes["min"] == 1500
+    assert state.attributes["max"] == 4000
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {
+            "entity_id": entity_id,
+            "value": 2500,
+        },
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=1,
+            attribute=custom_clusters.AqaraAmbientSensingConfigurationCluster.Attributes.InstallHeightSetting,
+        ),
+        value=2500,
+    )
+
+    set_node_attribute(matter_node, 1, 291503114, 4, 2500)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "2500"
+
+    set_node_attribute(matter_node, 1, 291503114, 5, 1800)
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        node_id=matter_node.node_id,
+        attribute_path="1/291503114/5",
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["min"] == 1800
+
+    set_node_attribute(matter_node, 1, 291503114, 6, 3500)
+    await trigger_subscription_callback(
+        hass,
+        matter_client,
+        node_id=matter_node.node_id,
+        attribute_path="1/291503114/6",
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.attributes["max"] == 3500
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+@pytest.mark.parametrize(
+    (
+        "entity_id",
+        "endpoint_id",
+        "attribute",
+        "initial_value",
+        "new_value",
+    ),
+    [
+        pytest.param(
+            "number.smsw6_led_brightness_min",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.MinBrightness,
+            "30",
+            20,
+            id="led_brightness_min",
+        ),
+        pytest.param(
+            "number.smsw6_led_brightness_idle",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.ProxIdleBrightness,
+            "0",
+            5,
+            id="led_brightness_idle",
+        ),
+        pytest.param(
+            "number.smsw6_all_buttons_led_off_white_tone",
+            0,
+            custom_clusters.ZimiSenoaCluster.Attributes.OffSoftTone,
+            "3",
+            43,
+            id="all_buttons_led_off_white_tone",
+        ),
+        pytest.param(
+            "number.smsw6_top_left_auto_off_time",
+            1,
+            custom_clusters.ZimiSwitchCluster.Attributes.AutoOffTimeSecond,
+            "30",
+            600,
+            id="auto_off_time",
+        ),
+    ],
+)
+async def test_zimi_numbers(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    endpoint_id: int,
+    attribute: type[ClusterAttributeDescriptor],
+    initial_value: str,
+    new_value: int,
+) -> None:
+    """Test number entities on the Zimi Smarter Switch."""
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == initial_value
+
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id, "value": new_value},
+        blocking=True,
+    )
+
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path=create_attribute_path_from_attribute(
+            endpoint_id=endpoint_id,
+            attribute=attribute,
+        ),
+        value=new_value,
+    )
+
+    set_node_attribute(
+        matter_node,
+        endpoint_id,
+        attribute.cluster_id,
+        attribute.attribute_id,
+        new_value,
+    )
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == str(new_value)
+
+
+@pytest.mark.parametrize("node_fixture", ["zimi_smarter_switch_6_gang"])
+async def test_zimi_led_brightness_range(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the Zimi LED brightness minimum can't exceed the maximum."""
+    state = hass.states.get("number.smsw6_led_brightness_min")
+    assert state
+    assert state.attributes["max"] == 100
+    state = hass.states.get("number.smsw6_led_brightness_max")
+    assert state
+    assert state.attributes["min"] == 30
+
+    set_node_attribute(matter_node, 0, 354614272, 19, 60)
+    await trigger_subscription_callback(hass, matter_client)
+
+    state = hass.states.get("number.smsw6_led_brightness_min")
+    assert state
+    assert state.attributes["max"] == 60

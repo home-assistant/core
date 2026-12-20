@@ -22,19 +22,22 @@ from homeassistant.components.sensor import (
     SensorEntityStateAttribute,
 )
 from homeassistant.components.template import DOMAIN
+from homeassistant.components.template.const import SENSOR_DEPRECATED_ATTRIBUTES
 from homeassistant.const import (
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     EVENT_COMPONENT_LOADED,
     EVENT_HOMEASSISTANT_START,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
 )
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity_component import async_update_entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.template import Template
@@ -51,6 +54,7 @@ from .conftest import (
     assert_state_and_attributes,
     async_get_flow_preview_state,
     async_trigger,
+    get_issues_with_prefix,
     make_test_trigger,
     setup_and_test_nested_unique_id,
     setup_and_test_unique_id,
@@ -850,7 +854,7 @@ async def test_this_variable_early_hass_running(
 
 @pytest.mark.parametrize(
     ("count", "config", "state_template"),
-    [(1, {}, "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}")],
+    [(1, {}, "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}")],
 )
 @pytest.mark.parametrize(
     "style",
@@ -877,36 +881,36 @@ async def test_self_referencing_sensor_loop(
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
             },
-            ((ATTR_ICON, "mdi:greater"),),
+            ((EntityStateAttribute.ICON, "mdi:greater"),),
             3,
         ),
         (
             {
                 "state": (
-                    "{{ ((states.sensor.test_template_sensor.state or 0) | int) + 1 }}"
+                    "{{ (states.sensor.test_template_sensor.state | int(0)) + 1 }}"
                 ),
                 "icon": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) > 3 %}mdi:greater"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) > 3 %}mdi:greater"
                     "{% else %}mdi:less{% endif %}"
                 ),
                 "picture": (
-                    "{% if ((states.sensor.test_template_sensor"
-                    ".state or 0) | int) >= 1 %}bigpic"
+                    "{% if (states.sensor.test_template_sensor"
+                    ".state | int(0)) >= 1 %}bigpic"
                     "{% else %}smallpic{% endif %}"
                 ),
             },
             (
-                (ATTR_ICON, "mdi:less"),
-                (ATTR_ENTITY_PICTURE, "bigpic"),
+                (EntityStateAttribute.ICON, "mdi:less"),
+                (EntityStateAttribute.ENTITY_PICTURE, "bigpic"),
             ),
             4,
         ),
@@ -926,8 +930,9 @@ async def test_self_referencing_sensor_loop(
                 ),
             },
             (
-                (ATTR_ENTITY_PICTURE, "3"),
-                (ATTR_FRIENDLY_NAME, "3"),
+                # Rendered once when the entity is created, before the loop starts
+                (EntityStateAttribute.ENTITY_PICTURE, "4"),
+                (EntityStateAttribute.FRIENDLY_NAME, "4"),
             ),
             1,
         ),
@@ -1034,11 +1039,11 @@ async def test_self_referencing_icon_with_no_loop(
 
     state = hass.states.get("sensor.heartworm_risk")
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
 
     await hass.async_block_till_done()
     assert state.state == "extreme"
-    assert state.attributes[ATTR_ICON] == "mdi:hazard-lights"
+    assert state.attributes[EntityStateAttribute.ICON] == "mdi:hazard-lights"
     assert "Template loop detected" not in caplog.text
 
 
@@ -1570,6 +1575,9 @@ async def test_entity_restore_bad_states(
         STATE_UNKNOWN,
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)
     await async_trigger(hass, TEST_ATTRIBUTE_ENTITY_ID, next_state)
@@ -1638,6 +1646,9 @@ async def test_restore_state(
         {**restored_attributes, **RESTORE_STATE_SAVED_ATTRIBUTES},
     )
     assert "plus_two" not in state.attributes
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     next_state = "2"
     await async_trigger(hass, TEST_STATE_SENSOR, next_state)
@@ -2039,3 +2050,97 @@ async def test_attributes_template_with_allowed_attributes(
 
     error = f"Unsupported attribute(s) found for {TEST_SENSOR.entity_id}: {attribute}"
     assert error not in caplog.text
+
+
+def get_deprecated_attributes_issues(
+    issue_registry: ir.IssueRegistry,
+) -> list[ir.IssueEntry]:
+    """Return the deprecated attributes issues."""
+    return get_issues_with_prefix(
+        issue_registry, SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "config", "options"),
+    [
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"device_class": "energy"}},
+            "- `attributes: device_class` → `device_class`",
+            id="device_class",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"state_class": "total"}},
+            "- `attributes: state_class` → `state_class`",
+            id="state_class",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": {"last_reset": "{{ now() }}"}},
+            "- `attributes: last_reset` → `last_reset`",
+            id="last_reset",
+        ),
+        pytest.param(
+            1,
+            {
+                "state": "{{ 1 }}",
+                "attributes": {"device_class": "energy", "options": "{{ ['a'] }}"},
+            },
+            "- `attributes: device_class` → `device_class`",
+            id="with_allowed_attribute",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_sensor")
+async def test_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry, options: str
+) -> None:
+    """Test a repair issue is created for attributes that have a dedicated option."""
+    issues = get_deprecated_attributes_issues(issue_registry)
+    assert len(issues) == 1
+    assert issues[0].breaks_in_ha_version == "2027.6.0"
+    assert issues[0].is_fixable is False
+    assert issues[0].severity == ir.IssueSeverity.WARNING
+    assert issues[0].learn_more_url == (
+        "https://www.home-assistant.io/integrations/template/#sensor"
+    )
+    assert issues[0].translation_key == SENSOR_DEPRECATED_ATTRIBUTES.translation_key
+    assert issues[0].translation_placeholders == {
+        "identifier": f"name: {TEST_SENSOR.object_id}",
+        "options": options,
+    }
+
+
+@pytest.mark.parametrize(
+    ("count", "config"),
+    [
+        pytest.param(
+            1,
+            {
+                "state": "{{ 1 }}",
+                "device_class": "energy",
+                "attributes": {"options": "{{ ['a'] }}", "other": "{{ 1 }}"},
+            },
+            id="dedicated_option",
+        ),
+        pytest.param(
+            1,
+            {"state": "{{ 1 }}", "attributes": "{{ {'device_class': 'energy'} }}"},
+            id="attributes_template",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "style", [ConfigurationStyle.MODERN, ConfigurationStyle.TRIGGER]
+)
+@pytest.mark.usefixtures("setup_sensor")
+async def test_no_deprecated_attributes_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test no repair issue is created for dedicated options or allowed attributes."""
+    assert get_deprecated_attributes_issues(issue_registry) == []
