@@ -100,16 +100,6 @@ def _recreate_ean_sensors(
     add_tou_sensors()
 
 
-@callback
-def _clear_removed_ean_sensors(
-    known_price_sensors: dict[str, set[_PriceSensorKey]],
-    known_tou_sensors: dict[str, set[_TouSensorKey]],
-    ean: str,
-) -> None:
-    """Clear the known sensors of an EAN whose child device was removed."""
-    _clear_ean_sensors(known_price_sensors, known_tou_sensors, ean)
-
-
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
     """Resolve the translation-key type dimension for an EAN."""
     energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
@@ -274,7 +264,7 @@ async def async_setup_entry(
         lambda: runtime_data.ean_device_changed_listeners.remove(ean_device_listener)
     )
     ean_removal_listener = partial(
-        _clear_removed_ean_sensors,
+        _clear_ean_sensors,
         known_price_sensors,
         known_tou_sensors,
     )

@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from aioengiebelgium import (
     BusinessAgreement,
@@ -286,13 +286,26 @@ async def _async_create_households(
             for coordinator in household.coordinators
         )
     )
-    await asyncio.gather(
+    reconcile_results = await asyncio.gather(
         *(
             _async_reconcile_ean_devices(hass, entry, client, ban, household)
             for ban, household in households.items()
-        )
+        ),
+        return_exceptions=True,
     )
+    for result in reconcile_results:
+        if isinstance(result, ConfigEntryAuthFailed):
+            entry.async_start_reauth(hass)
+        elif isinstance(result, BaseException):
+            raise result
     return households
+
+
+class _EanReconcileResult(NamedTuple):
+    """Result of reconciling EAN child devices with service points."""
+
+    created: set[str]
+    removed: set[str]
 
 
 async def _async_fetch_current_eans(
@@ -317,7 +330,7 @@ async def _async_reconcile_ean_devices(
     client: EngieBeClient,
     ban: str,
     household: EngieBeHouseholdCoordinators,
-) -> tuple[set[str], set[str]]:
+) -> _EanReconcileResult:
     """Sync the EAN child devices of a household with its current service points."""
     try:
         current_eans, canonical_eans = await _async_fetch_current_eans(client, ban)
@@ -329,7 +342,7 @@ async def _async_reconcile_ean_devices(
             mask_identifier(ban),
             err,
         )
-        return set(), set()
+        return _EanReconcileResult(set(), set())
     household.canonical_eans = canonical_eans
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
@@ -364,7 +377,7 @@ async def _async_reconcile_ean_devices(
             if domain == DOMAIN
         )
         device_registry.async_remove_device(child_entry.id)
-    return created_eans, removed_eans
+    return _EanReconcileResult(created_eans, removed_eans)
 
 
 @callback
@@ -481,10 +494,9 @@ async def _async_sync_households(
             elif isinstance(result, BaseException):
                 raise result
             else:
-                created_eans, removed_eans = result
-                for ean in created_eans:
+                for ean in result.created:
                     runtime_data.async_notify_ean_device_changed(ean)
-                for ean in removed_eans:
+                for ean in result.removed:
                     runtime_data.async_notify_ean_device_removed(ean)
         if new_agreements := {
             ban: agreement
