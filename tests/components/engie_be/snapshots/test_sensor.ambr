@@ -2179,7 +2179,7 @@
     'state': '1.339382',
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_current_hour-entry]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_current_hour_0003-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2193,7 +2193,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_current_hour',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_current_hour_0003',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2201,7 +2201,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Solar Surplus current hour',
+    'object_id_base': 'Solar Surplus current hour (0003)',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 3,
@@ -2209,33 +2209,33 @@
     }),
     'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
     'original_icon': None,
-    'original_name': 'Solar Surplus current hour',
+    'original_name': 'Solar Surplus current hour (0003)',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'solar_surplus_current',
+    'translation_key': 'solar_surplus_current_with_ean',
     'unique_id': '000000000001_541448820000000003_ID1_solar_surplus_current',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_current_hour-state]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_current_hour_0003-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus current hour',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus current hour (0003)',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_current_hour',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_current_hour_0003',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1.4',
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_forecast-entry]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_forecast_0003-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2243,11 +2243,10 @@
     'area_id': None,
     'capabilities': dict({
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'no_data',
-        'no_surplus',
-        'minimal_surplus',
-        'low_surplus',
         'high_surplus',
+        'low_surplus',
+        'minimal_surplus',
+        'no_surplus',
       ]),
     }),
     'config_entry_id': <ANY>,
@@ -2257,7 +2256,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_forecast',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_forecast_0003',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2265,44 +2264,43 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Solar Surplus forecast',
+    'object_id_base': 'Solar Surplus forecast (0003)',
     'options': dict({
     }),
     'original_device_class': <SensorDeviceClass.ENUM: 'enum'>,
     'original_icon': None,
-    'original_name': 'Solar Surplus forecast',
+    'original_name': 'Solar Surplus forecast (0003)',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'solar_surplus_forecast',
+    'translation_key': 'solar_surplus_forecast_with_ean',
     'unique_id': '000000000001_541448820000000003_ID1_solar_surplus_forecast',
     'unit_of_measurement': None,
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_forecast-state]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_forecast_0003-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus forecast',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus forecast (0003)',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
-        'no_data',
-        'no_surplus',
-        'minimal_surplus',
-        'low_surplus',
         'high_surplus',
+        'low_surplus',
+        'minimal_surplus',
+        'no_surplus',
       ]),
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_forecast',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_forecast_0003',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'low_surplus',
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_next_hour-entry]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_next_hour_0003-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2316,7 +2314,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_next_hour',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_next_hour_0003',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2324,7 +2322,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Solar Surplus next hour',
+    'object_id_base': 'Solar Surplus next hour (0003)',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 3,
@@ -2332,33 +2330,33 @@
     }),
     'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
     'original_icon': None,
-    'original_name': 'Solar Surplus next hour',
+    'original_name': 'Solar Surplus next hour (0003)',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'solar_surplus_next_hour',
+    'translation_key': 'solar_surplus_next_hour_with_ean',
     'unique_id': '000000000001_541448820000000003_ID1_solar_surplus_next_hour',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_next_hour-state]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_next_hour_0003-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus next hour',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus next hour (0003)',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_next_hour',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_next_hour_0003',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '1.5',
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_peak_today-entry]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_peak_today_0003-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2372,7 +2370,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_peak_today',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_peak_today_0003',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2380,7 +2378,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Solar Surplus peak today',
+    'object_id_base': 'Solar Surplus peak today (0003)',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 3,
@@ -2388,33 +2386,33 @@
     }),
     'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
     'original_icon': None,
-    'original_name': 'Solar Surplus peak today',
+    'original_name': 'Solar Surplus peak today (0003)',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'solar_surplus_today_peak',
+    'translation_key': 'solar_surplus_today_peak_with_ean',
     'unique_id': '000000000001_541448820000000003_ID1_solar_surplus_today_peak',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_peak_today-state]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_peak_today_0003-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus peak today',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus peak today (0003)',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_peak_today',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_peak_today_0003',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': '2.3',
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_total_today-entry]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_total_today_0003-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -2428,7 +2426,7 @@
     'disabled_by': None,
     'domain': 'sensor',
     'entity_category': None,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_total_today',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_total_today_0003',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -2436,7 +2434,7 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Solar Surplus total today',
+    'object_id_base': 'Solar Surplus total today (0003)',
     'options': dict({
       'sensor': dict({
         'suggested_display_precision': 2,
@@ -2444,26 +2442,26 @@
     }),
     'original_device_class': <SensorDeviceClass.ENERGY: 'energy'>,
     'original_icon': None,
-    'original_name': 'Solar Surplus total today',
+    'original_name': 'Solar Surplus total today (0003)',
     'platform': 'engie_be',
     'previous_unique_id': None,
     'suggested_object_id': None,
     'supported_features': 0,
-    'translation_key': 'solar_surplus_today_total',
+    'translation_key': 'solar_surplus_today_total_with_ean',
     'unique_id': '000000000001_541448820000000003_ID1_solar_surplus_today_total',
     'unit_of_measurement': <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
   })
 # ---
-# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_total_today-state]
+# name: test_solar_surplus_sensors_snapshot[sensor.main_street_1_1000_brussels_solar_surplus_total_today_0003-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'energy',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus total today',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Main street 1, 1000 Brussels Solar Surplus total today (0003)',
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfEnergy.KILO_WATT_HOUR: 'kWh'>,
     }),
     'context': <ANY>,
-    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_total_today',
+    'entity_id': 'sensor.main_street_1_1000_brussels_solar_surplus_total_today_0003',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,

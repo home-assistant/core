@@ -13,7 +13,7 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
-    FeatureFlag,
+    FeatureFlagKey,
     PricesResponse,
     TouSchedulesResponse,
 )
@@ -55,6 +55,7 @@ from .conftest import (
     advance_time,
     build_contracts,
     build_epex_payload,
+    build_metering_service_points,
     build_prices,
     build_relations,
     build_solar_day_slots,
@@ -67,6 +68,7 @@ from .conftest import (
     price_sensors,
     setup_dynamic_entry,
     setup_entry,
+    setup_feature_flag_mock,
     setup_solar_mocks,
     without_capacity_tariff,
 )
@@ -1881,6 +1883,21 @@ def _solar_unique_ids(ban: str, ean: str) -> set[str]:
     }
 
 
+async def _setup_solar_entry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> dict[FeatureFlagKey, bool]:
+    """Set up the entry with default solar mocks and assert the solar entities exist."""
+    flags = setup_solar_mocks(client)
+    await setup_entry(hass, mock_config_entry)
+    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+    return flags
+
+
 @pytest.mark.usefixtures("frozen_afternoon")
 async def test_solar_surplus_flag_on_creates_entities(
     hass: HomeAssistant,
@@ -1958,13 +1975,9 @@ async def test_solar_surplus_flagflip_removes_entities(
 ) -> None:
     """Test flipping the flag from on to off removes the solar entities."""
     client = mock_engie_client.return_value
-    setup_solar_mocks(client)
-    await setup_entry(hass, mock_config_entry)
-    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
-        entity_registry, mock_config_entry, BAN
-    )
+    flags = await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
 
-    client.async_get_feature_flag.return_value = FeatureFlag(value=False)
+    flags[FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD] = False
     await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
 
     assert not _solar_unique_ids(BAN, SOLAR_EAN) & _unique_ids(
@@ -1982,8 +1995,101 @@ async def test_solar_surplus_data_degrading_removes_entities(
 ) -> None:
     """Test an EAN whose forecast degrades to all no_data loses its entities."""
     client = mock_engie_client.return_value
-    setup_solar_mocks(client)
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
+
+    today = date(2026, 10, 3)
+    client.async_get_solar_surplus_forecasts.side_effect = (
+        build_solar_forecasts_for_ean(
+            {
+                SOLAR_EAN: build_solar_surplus_forecasts(
+                    build_solar_surplus_day(
+                        today, "no_data", build_solar_day_slots(today, level="no_data")
+                    )
+                )
+            }
+        )
+    )
+    await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
+
+    assert not _solar_unique_ids(BAN, SOLAR_EAN) & _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_dropped_ean_removes_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an EAN dropped from the service points loses its entities."""
+    client = mock_engie_client.return_value
+    today = date(2026, 10, 3)
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(today, "low_surplus", build_solar_day_slots(today))
+    )
+    setup_solar_mocks(
+        client,
+        forecasts_by_ean={SOLAR_EAN: forecasts, SOLAR_EAN_2: forecasts},
+        eans=(SOLAR_EAN, SOLAR_EAN_2),
+    )
     await setup_entry(hass, mock_config_entry)
+    assert _solar_unique_ids(BAN, SOLAR_EAN_2) <= _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+    client.async_get_service_points.return_value = build_metering_service_points(
+        SOLAR_EAN
+    )
+    await advance_time(hass, freezer, timedelta(days=1))
+
+    unique_ids = _unique_ids(entity_registry, mock_config_entry, BAN)
+    assert _solar_unique_ids(BAN, SOLAR_EAN) <= unique_ids
+    assert not _solar_unique_ids(BAN, SOLAR_EAN_2) & unique_ids
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_entities_removed_when_flag_off_while_stopped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test persisted solar entities are removed when the flag went off while HA was stopped."""
+    client = mock_engie_client.return_value
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    setup_solar_mocks(client, flag_on=False)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert not _solar_unique_ids(BAN, SOLAR_EAN) & _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_entities_kept_until_inactive_confirmed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed forecast fetch at setup keeps persisted entities until inactivity is confirmed."""
+    client = mock_engie_client.return_value
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    client.async_get_solar_surplus_forecasts.side_effect = EngieBeCommunicationError(
+        "boom"
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
     assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
         entity_registry, mock_config_entry, BAN
     )
@@ -2008,6 +2114,28 @@ async def test_solar_surplus_data_degrading_removes_entities(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_entities_kept_when_flag_off_unconfirmed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test persisted entities are kept when a service-point failure leaves the flag-off state unconfirmed."""
+    client = mock_engie_client.return_value
+    flags = await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    flags[FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD] = False
+    client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_solar_surplus_failed_fetch_keeps_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -2015,16 +2143,9 @@ async def test_solar_surplus_failed_fetch_keeps_entities(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a failed forecast fetch keeps the entities and their last-known state."""
+    """Test a failed forecast fetch keeps the entities but marks them unavailable."""
     client = mock_engie_client.return_value
-    setup_solar_mocks(client)
-    await setup_entry(hass, mock_config_entry)
-    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
-        entity_registry, mock_config_entry, BAN
-    )
-    state_before = get_state(
-        hass, entity_registry, Platform.SENSOR, SOLAR_TODAY_TOTAL_UNIQUE_ID
-    )
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
 
     client.async_get_solar_surplus_forecasts.side_effect = EngieBeCommunicationError(
         "boom"
@@ -2034,10 +2155,18 @@ async def test_solar_surplus_failed_fetch_keeps_entities(
     assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
         entity_registry, mock_config_entry, BAN
     )
-    state_after = get_state(
+    state = get_state(
         hass, entity_registry, Platform.SENSOR, SOLAR_TODAY_TOTAL_UNIQUE_ID
     )
-    assert state_after.state == state_before.state
+    assert state.state == STATE_UNAVAILABLE
+
+    setup_solar_mocks(client)
+    await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, SOLAR_TODAY_TOTAL_UNIQUE_ID
+    )
+    assert state.state == "27.6"
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -2064,6 +2193,32 @@ async def test_solar_surplus_new_household_gets_entities(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+async def test_solar_surplus_household_removal_removes_entities(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test removing a household removes its solar entities."""
+    client = mock_engie_client.return_value
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
+    await _change_agreements(hass, freezer, client, build_relations(BAN, BAN_2))
+    assert _solar_unique_ids(BAN_2, SOLAR_EAN) <= _unique_ids(
+        entity_registry, mock_config_entry, BAN_2
+    )
+
+    await _change_agreements(hass, freezer, client, build_relations(BAN))
+
+    assert not _solar_unique_ids(BAN_2, SOLAR_EAN) & _unique_ids(
+        entity_registry, mock_config_entry, BAN_2
+    )
+    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
+        entity_registry, mock_config_entry, BAN
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_solar_surplus_service_points_failure_no_cache(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -2072,7 +2227,7 @@ async def test_solar_surplus_service_points_failure_no_cache(
 ) -> None:
     """Test a service-point fetch failure with no cached EANs raises UpdateFailed."""
     client = mock_engie_client.return_value
-    client.async_get_feature_flag.return_value = FeatureFlag(value=True)
+    setup_feature_flag_mock(client, solar_surplus=True)
     client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
     await setup_entry(hass, mock_config_entry)
 
@@ -2092,11 +2247,7 @@ async def test_solar_surplus_service_points_failure_with_cache(
 ) -> None:
     """Test a service-point fetch failure with a cached EAN list continues with the cache."""
     client = mock_engie_client.return_value
-    setup_solar_mocks(client)
-    await setup_entry(hass, mock_config_entry)
-    assert _solar_unique_ids(BAN, SOLAR_EAN) <= _unique_ids(
-        entity_registry, mock_config_entry, BAN
-    )
+    await _setup_solar_entry(hass, mock_config_entry, client, entity_registry)
 
     client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
     await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
@@ -2168,10 +2319,10 @@ async def test_solar_surplus_flag_off_cancels_boundary(
 ) -> None:
     """Test flipping the flag off cancels the pending boundary timer."""
     client = mock_engie_client.return_value
-    setup_solar_mocks(client)
+    flags = setup_solar_mocks(client)
     await setup_entry(hass, mock_config_entry)
 
-    client.async_get_feature_flag.return_value = FeatureFlag(value=False)
+    flags[FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD] = False
     await advance_time(hass, freezer, SOLAR_SURPLUS_SCAN_INTERVAL)
 
     call_count = client.async_get_solar_surplus_forecasts.call_count

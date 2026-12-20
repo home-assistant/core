@@ -373,20 +373,26 @@
       "gas_price_offtake_with_ean": {
         "name": "Gas offtake price ({ean_suffix})"
       },
-      "solar_surplus_current": {
-        "name": "Solar Surplus current hour"
+      "solar_surplus_current_with_ean": {
+        "name": "Solar Surplus current hour ({ean_suffix})"
       },
-      "solar_surplus_forecast": {
-        "name": "Solar Surplus forecast"
+      "solar_surplus_forecast_with_ean": {
+        "name": "Solar Surplus forecast ({ean_suffix})",
+        "state": {
+          "high_surplus": "High surplus",
+          "low_surplus": "Low surplus",
+          "minimal_surplus": "Minimal surplus",
+          "no_surplus": "No surplus"
+        }
       },
-      "solar_surplus_next_hour": {
-        "name": "Solar Surplus next hour"
+      "solar_surplus_next_hour_with_ean": {
+        "name": "Solar Surplus next hour ({ean_suffix})"
       },
-      "solar_surplus_today_peak": {
-        "name": "Solar Surplus peak today"
+      "solar_surplus_today_peak_with_ean": {
+        "name": "Solar Surplus peak today ({ean_suffix})"
       },
-      "solar_surplus_today_total": {
-        "name": "Solar Surplus total today"
+      "solar_surplus_today_total_with_ean": {
+        "name": "Solar Surplus total today ({ean_suffix})"
       },
       "supplier_injection_slot": {
         "name": "Supplier injection slot",

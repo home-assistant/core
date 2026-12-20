@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from aioengiebelgium import (
     BusinessAgreement,
@@ -40,6 +40,13 @@ from .coordinator import (
 )
 
 _PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+
+class SolarSensorKey(NamedTuple):
+    """Identify one solar surplus sensor: its household and meter."""
+
+    ban: str
+    ean: str
 
 
 @dataclass
@@ -140,11 +147,11 @@ class EngieBeRuntimeData:
     def async_add_solar_surplus_entities(
         self,
         entry: EngieBeConfigEntry,
-        add_entities: Callable[[list[tuple[str, str]]], None],
-        remove_entities: Callable[[list[tuple[str, str]]], None],
+        add_entities: Callable[[list[SolarSensorKey]], None],
+        remove_entities: Callable[[list[SolarSensorKey]], None],
     ) -> None:
         """Add and remove solar surplus entities as flag and forecast data change."""
-        known: set[tuple[str, str]] = set()
+        known: set[SolarSensorKey] = set()
         registered: set[str] = set()
 
         @callback
@@ -158,13 +165,17 @@ class EngieBeRuntimeData:
                             _async_update_solar_entities
                         )
                     )
-            active = {
-                (ban, ean)
-                for ban, household in self.households.items()
-                if (data := household.solar_surplus.data) is not None
-                for ean in data.solar_eans()
-            }
-            if removed := known - active:
+            active: set[SolarSensorKey] = set()
+            inactive: set[SolarSensorKey] = set()
+            for ban, household in self.households.items():
+                if (data := household.solar_surplus.data_or_none) is None:
+                    continue
+                active.update(SolarSensorKey(ban, ean) for ean in data.solar_eans())
+                inactive.update(
+                    SolarSensorKey(ban, ean) for ean in data.confirmed_inactive_eans
+                )
+            gone = {key for key in known if key.ban not in self.households}
+            if removed := inactive | gone:
                 known.difference_update(removed)
                 remove_entities(sorted(removed))
             if new := active - known:

@@ -57,7 +57,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators
+    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators, SolarSensorKey
 
 PARALLEL_UPDATES = 0
 
@@ -71,7 +71,9 @@ _SLOT_CODE_SUFFIXES = {
 }
 _FALLBACK_SLOT_SUFFIX = "_slot"
 _TOU_SLOT_CODES = [code.value for code in TouSlotCode]
-_SOLAR_SURPLUS_LEVELS = frozenset(item.value for item in SolarSurplusLevel)
+_SOLAR_SURPLUS_LEVELS = frozenset(
+    item.value for item in SolarSurplusLevel if item is not SolarSurplusLevel.NO_DATA
+)
 _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
@@ -340,27 +342,29 @@ async def async_setup_entry(
     runtime_data.async_add_tou_entities(_async_add_tou_sensors)
 
     @callback
-    def _async_add_solar_sensors(pairs: list[tuple[str, str]]) -> None:
+    def _async_add_solar_sensors(keys: list[SolarSensorKey]) -> None:
         """Add the solar surplus sensors for the given household/EAN pairs."""
         async_add_entities(
             EngieBeSolarSurplusSensor(
-                runtime_data.households[ban].solar_surplus,
-                ean=ean,
-                device_info=runtime_data.households[ban].prices.device_info,
+                runtime_data.households[key.ban].solar_surplus,
+                ean=key.ean,
+                device_info=runtime_data.households[key.ban].prices.device_info,
                 description=description,
             )
-            for ban, ean in pairs
+            for key in keys
             for description in _SOLAR_SURPLUS_SENSORS
         )
 
     @callback
-    def _async_remove_solar_sensors(pairs: list[tuple[str, str]]) -> None:
+    def _async_remove_solar_sensors(keys: list[SolarSensorKey]) -> None:
         """Remove the solar surplus sensors for the given household/EAN pairs."""
         entity_registry = er.async_get(hass)
-        for ban, ean in pairs:
+        for key in keys:
             for description in _SOLAR_SURPLUS_SENSORS:
                 if entity_id := entity_registry.async_get_entity_id(
-                    Platform.SENSOR, DOMAIN, f"{ban}_{ean}_{description.key}"
+                    Platform.SENSOR,
+                    DOMAIN,
+                    _solar_unique_id(key.ban, key.ean, description.key),
                 ):
                     entity_registry.async_remove(entity_id)
 
@@ -736,23 +740,30 @@ def _solar_next_hour(forecasts: SolarSurplusForecasts) -> float | None:
     return None if slot is None else slot.value
 
 
-def _solar_today_total(forecasts: SolarSurplusForecasts) -> float | None:
-    """Return the sum of today's slot values."""
-    today = dt_util.now(BRUSSELS_TIME_ZONE).date()
-    slots = forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)
-    if not slots:
-        return None
-    return round(sum(slot.value or 0.0 for slot in slots), 3)
+def _solar_unique_id(ban: str, ean: str, key: str) -> str:
+    """Return the unique ID of one solar surplus sensor."""
+    return f"{ban}_{ean}_{key}"
 
 
-def _solar_today_peak(forecasts: SolarSurplusForecasts) -> float | None:
-    """Return the highest of today's slot values."""
+def _solar_today_values(forecasts: SolarSurplusForecasts) -> list[float]:
+    """Return today's non-missing slot values."""
     today = dt_util.now(BRUSSELS_TIME_ZONE).date()
-    values = [
+    return [
         slot.value
         for slot in forecasts.slots_for_local_date(today, BRUSSELS_TIME_ZONE)
         if slot.value is not None
     ]
+
+
+def _solar_today_total(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the sum of today's slot values."""
+    values = _solar_today_values(forecasts)
+    return round(sum(values), 3) if values else None
+
+
+def _solar_today_peak(forecasts: SolarSurplusForecasts) -> float | None:
+    """Return the highest of today's slot values."""
+    values = _solar_today_values(forecasts)
     return round(max(values), 3) if values else None
 
 
@@ -768,7 +779,7 @@ _SOLAR_SURPLUS_SENSORS: tuple[EngieBeSolarSurplusSensorEntityDescription, ...] =
         key="solar_surplus_forecast",
         translation_key="solar_surplus_forecast",
         device_class=SensorDeviceClass.ENUM,
-        options=[item.value for item in SolarSurplusLevel],
+        options=sorted(_SOLAR_SURPLUS_LEVELS),
         value_fn=_solar_level,
     ),
     EngieBeSolarSurplusSensorEntityDescription(
@@ -829,7 +840,17 @@ class EngieBeSolarSurplusSensor(
         self.entity_description = description
         self._ean = ean
         self._attr_device_info = device_info
-        self._attr_unique_id = f"{coordinator.ban}_{ean}_{description.key}"
+        self._attr_unique_id = _solar_unique_id(coordinator.ban, ean, description.key)
+        if TYPE_CHECKING:
+            assert description.translation_key is not None
+        self._attr_translation_key = f"{description.translation_key}_with_ean"
+        self._attr_translation_placeholders = {"ean_suffix": bare_ean(ean)[-4:]}
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return True only when this EAN's latest forecast fetch succeeded."""
+        return super().available and self._ean not in self.coordinator.data.failed_eans
 
     @property
     @override

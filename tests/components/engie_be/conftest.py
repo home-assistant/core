@@ -21,6 +21,7 @@ from aioengiebelgium import (
     EpexPayload,
     EpexSlot,
     FeatureFlag,
+    FeatureFlagKey,
     MeteringServicePoint,
     MeteringServicePointsResponse,
     MonthlyPeaks,
@@ -434,15 +435,31 @@ def build_solar_day_slots(
     )
 
 
+def setup_feature_flag_mock(
+    client: MagicMock, *, solar_surplus: bool = False, happy_hours: bool = False
+) -> dict[FeatureFlagKey, bool]:
+    """Dispatch feature flag lookups per key and return the mutable flag values."""
+    values = {
+        FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD: solar_surplus,
+        FeatureFlagKey.HAPPY_HOURS_SERVICE_ENABLED: happy_hours,
+    }
+
+    def _get_feature_flag(ban: str, key: FeatureFlagKey) -> FeatureFlag:
+        return FeatureFlag(value=values.get(key, False))
+
+    client.async_get_feature_flag.side_effect = _get_feature_flag
+    return values
+
+
 def setup_solar_mocks(
     client: MagicMock,
     *,
     flag_on: bool = True,
     forecasts_by_ean: dict[str, SolarSurplusForecasts | Exception] | None = None,
     eans: tuple[str, ...] = (SOLAR_EAN,),
-) -> None:
-    """Configure the client mocks for solar surplus."""
-    client.async_get_feature_flag.return_value = FeatureFlag(value=flag_on)
+) -> dict[FeatureFlagKey, bool]:
+    """Configure the client mocks for solar surplus and return the mutable flag values."""
+    flags = setup_feature_flag_mock(client, solar_surplus=flag_on)
     client.async_get_service_points.return_value = build_metering_service_points(*eans)
     if forecasts_by_ean is None:
         today = date(2026, 10, 3)
@@ -457,6 +474,7 @@ def setup_solar_mocks(
     client.async_get_solar_surplus_forecasts.side_effect = (
         build_solar_forecasts_for_ean(forecasts_by_ean)
     )
+    return flags
 
 
 @pytest.fixture
@@ -495,7 +513,7 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
-        client.async_get_feature_flag.return_value = FeatureFlag(value=False)
+        setup_feature_flag_mock(client)
         client.async_get_service_points.return_value = build_metering_service_points()
         client.async_get_solar_surplus_forecasts.return_value = (
             build_solar_surplus_forecasts()

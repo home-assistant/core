@@ -309,19 +309,19 @@
       "gas_price_offtake_with_ean": {
         "default": "mdi:meter-gas"
       },
-      "solar_surplus_current": {
+      "solar_surplus_current_with_ean": {
         "default": "mdi:solar-power"
       },
-      "solar_surplus_forecast": {
+      "solar_surplus_forecast_with_ean": {
         "default": "mdi:solar-panel"
       },
-      "solar_surplus_next_hour": {
+      "solar_surplus_next_hour_with_ean": {
         "default": "mdi:solar-power"
       },
-      "solar_surplus_today_peak": {
+      "solar_surplus_today_peak_with_ean": {
         "default": "mdi:weather-sunny"
       },
-      "solar_surplus_today_total": {
+      "solar_surplus_today_total_with_ean": {
         "default": "mdi:solar-panel"
       },
       "supplier_injection_slot": {

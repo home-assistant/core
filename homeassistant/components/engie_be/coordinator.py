@@ -520,6 +520,9 @@ class EngieBeSolarSurplusData:
 
     flag_on: bool
     forecasts: Mapping[str, SolarSurplusForecasts]
+    failed_eans: frozenset[str]
+    electricity_eans: tuple[str, ...]
+    confirmed_inactive_eans: tuple[str, ...]
 
     def solar_eans(self) -> list[str]:
         """Return the EANs that currently have real forecast data."""
@@ -556,6 +559,15 @@ class EngieBeSolarSurplusCoordinator(
         self._service_points_refreshed_at: datetime | None = None
         self._unavailable_eans: set[str] = set()
 
+    def _known_electricity_eans(
+        self, previous: EngieBeSolarSurplusData | None
+    ) -> set[str]:
+        """Return every EAN confirmed as an electricity meter up to this run."""
+        known = set(self._electricity_eans)
+        if previous is not None:
+            known.update(previous.electricity_eans)
+        return known
+
     @override
     async def _async_update_data(self) -> EngieBeSolarSurplusData:
         """Fetch the feature flag and the solar surplus forecasts of each electricity EAN."""
@@ -563,9 +575,6 @@ class EngieBeSolarSurplusCoordinator(
             flag = await self.client.async_get_feature_flag(
                 self.ban, FeatureFlagKey.SOLAR_SURPLUS_SHOWN_DASHBOARD
             )
-        if not flag.value:
-            self._async_cancel_boundary()
-            return EngieBeSolarSurplusData(flag_on=False, forecasts={})
 
         now = dt_util.utcnow()
         if (
@@ -578,7 +587,7 @@ class EngieBeSolarSurplusCoordinator(
             except EngieBeAuthenticationError as err:
                 raise invalid_auth_error() from err
             except EngieBeError as err:
-                if not self._electricity_eans:
+                if flag.value and not self._electricity_eans:
                     raise _cannot_connect() from err
                 LOGGER.debug(
                     "Fetching service points for %s failed: %s",
@@ -594,6 +603,17 @@ class EngieBeSolarSurplusCoordinator(
                 )
                 self._service_points_refreshed_at = now
 
+        previous: EngieBeSolarSurplusData | None = self.data_or_none
+        if not flag.value:
+            self._async_cancel_boundary()
+            return EngieBeSolarSurplusData(
+                flag_on=False,
+                forecasts={},
+                failed_eans=frozenset(),
+                electricity_eans=self._electricity_eans,
+                confirmed_inactive_eans=tuple(self._known_electricity_eans(previous)),
+            )
+
         results = await asyncio.gather(
             *(
                 self.client.async_get_solar_surplus_forecasts(self.ban, ean)
@@ -601,14 +621,16 @@ class EngieBeSolarSurplusCoordinator(
             ),
             return_exceptions=True,
         )
-        previous = self.data.forecasts if self.data is not None else {}
+        previous_forecasts = previous.forecasts if previous is not None else {}
         forecasts: dict[str, SolarSurplusForecasts] = {}
+        failed: set[str] = set()
         for ean, result in zip(self._electricity_eans, results, strict=True):
             if isinstance(result, EngieBeAuthenticationError):
                 raise invalid_auth_error() from result
             if isinstance(result, EngieBeError):
-                if ean in previous:
-                    forecasts[ean] = previous[ean]
+                if ean in previous_forecasts:
+                    forecasts[ean] = previous_forecasts[ean]
+                failed.add(ean)
                 if ean not in self._unavailable_eans:
                     self._unavailable_eans.add(ean)
                     LOGGER.debug(
@@ -622,7 +644,23 @@ class EngieBeSolarSurplusCoordinator(
             self._unavailable_eans.discard(ean)
             forecasts[ean] = result
 
-        data = EngieBeSolarSurplusData(flag_on=True, forecasts=forecasts)
+        confirmed_inactive = {
+            ean
+            for ean, forecast in forecasts.items()
+            if ean not in failed and not forecast.has_solar()
+        }
+        confirmed_inactive.update(
+            ean
+            for ean in self._known_electricity_eans(previous)
+            if ean not in self._electricity_eans
+        )
+        data = EngieBeSolarSurplusData(
+            flag_on=True,
+            forecasts=forecasts,
+            failed_eans=frozenset(failed),
+            electricity_eans=self._electricity_eans,
+            confirmed_inactive_eans=tuple(confirmed_inactive),
+        )
         self._async_arm_next_boundary(data)
         return data
 

@@ -83,6 +83,7 @@ from .conftest import (
     build_solar_day_slots,
     build_solar_surplus_day,
     build_solar_surplus_forecasts,
+    build_solar_surplus_slot,
     build_tou_direction_schedule,
     build_tou_schedules,
     get_entity_id,
@@ -1972,6 +1973,7 @@ async def test_solar_surplus_sensor_values(
     [
         pytest.param("low_surplus", "low_surplus", id="known-level"),
         pytest.param("HIGH_SURPLUS", "high_surplus", id="uppercase-level"),
+        pytest.param("no_data", STATE_UNKNOWN, id="no-data-level"),
         pytest.param("unknown_level", STATE_UNKNOWN, id="unknown-level"),
         pytest.param(None, STATE_UNKNOWN, id="no-level"),
     ],
@@ -1997,6 +1999,48 @@ async def test_solar_surplus_level_validation(
     await setup_entry(hass, mock_config_entry)
 
     state = get_state(hass, entity_registry, Platform.SENSOR, SOLAR_FORECAST_UNIQUE_ID)
+    assert state.state == expected
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param([None] * 24, STATE_UNKNOWN, id="all-missing"),
+        pytest.param([1.0] + [None] * 23, "1.0", id="partial"),
+    ],
+)
+async def test_solar_surplus_today_total_missing_values(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    values: list[float | None],
+    expected: str,
+) -> None:
+    """Test today total is unknown when all values are missing and sums the present values otherwise."""
+    today = date(2026, 10, 3)
+    slots = tuple(
+        build_solar_surplus_slot(
+            datetime(
+                today.year, today.month, today.day, hour, tzinfo=BRUSSELS_TIME_ZONE
+            ),
+            value,
+            "low_surplus",
+        )
+        for hour, value in enumerate(values)
+    )
+    forecasts = build_solar_surplus_forecasts(
+        build_solar_surplus_day(today, "low_surplus", slots)
+    )
+    setup_solar_mocks(
+        mock_engie_client.return_value, forecasts_by_ean={SOLAR_EAN: forecasts}
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    state = get_state(
+        hass, entity_registry, Platform.SENSOR, SOLAR_TODAY_TOTAL_UNIQUE_ID
+    )
     assert state.state == expected
 
 
