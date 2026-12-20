@@ -221,6 +221,38 @@ async def test_price_sensor_state_unit_and_attributes(
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+async def test_price_sensor_without_prices(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    tibber_mock: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The price sensor is unavailable until a day without prices gets prices."""
+    home = create_tibber_home(current_price=None)
+    attributes = home.current_attributes.return_value
+    home.current_attributes.return_value = {}
+    tibber_mock.get_homes.return_value = [home]
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, home.home_id)
+    assert entity_id is not None
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    home.current_price_data.return_value = (1.25, dt_util.utcnow(), 0.4)
+    home.current_attributes.return_value = attributes
+    await async_update_entity(hass, entity_id)
+    await hass.async_block_till_done()
+
+    assert (state := hass.states.get(entity_id)) is not None
+    assert float(state.state) == 1.25
+    assert state.attributes["max_price"] == 1.8
+    assert state.attributes["off_peak_2"] == 1.0
+
+
+@pytest.mark.usefixtures("recorder_mock", "setup_credentials")
 async def test_subsidized_and_production_price_sensors(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
