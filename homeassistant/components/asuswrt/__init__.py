@@ -31,6 +31,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AsusWrtConfigEntry) -> N
 
     entry.runtime_data = router
 
+    # Clients link to the router as their via device, so it must exist first
+    dr.async_get(hass).async_get_or_create_from_info(
+        config_entry_id=entry.entry_id, device_info=router.device_info
+    )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 

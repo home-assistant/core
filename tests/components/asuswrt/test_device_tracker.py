@@ -198,3 +198,37 @@ async def test_client_name_follows_the_router(
     )
     assert device is not None
     assert device.name == expected_name
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        pytest.param(CONFIG_DATA_HTTP, id="http"),
+        pytest.param(CONFIG_DATA_TELNET, id="legacy"),
+    ],
+)
+@pytest.mark.usefixtures("connect_http", "connect_legacy")
+async def test_client_via_router(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config: dict,
+) -> None:
+    """Test a client device links to the router as its via device."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN, data=config, unique_id=ROUTER_MAC_ADDR
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    router_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, ROUTER_MAC_ADDR), config_entry.entry_id
+    )
+    assert router_device is not None
+    client_device = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, dr.format_mac(MOCK_MACS[0])),
+        config_entry.entry_id,
+    )
+    assert client_device is not None
+    assert client_device.via_device_id == router_device.id
