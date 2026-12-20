@@ -18,14 +18,6 @@ DEFAULT_DEVICE = "/dev/ttyUSB0"
 SIGNAL_READING = "lacrosse_reading_{}_{}"
 
 
-def sensor_entity_key(
-    sensor_key: str,
-    sensor_type: str,
-) -> str:
-    """Return the entity key for a sensor type."""
-    return f"{sensor_key}_{sensor_type}"
-
-
 def sensor_device_key(entry_id: str, sensor_key: str) -> str:
     """Return a receiver-scoped identifier for a sensor device."""
     return f"{entry_id}_{sensor_key}"

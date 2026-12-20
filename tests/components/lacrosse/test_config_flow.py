@@ -15,8 +15,8 @@ from homeassistant.components.lacrosse.const import (
     CONF_LEGACY_ENTITY_KEYS,
     DOMAIN,
     sensor_device_key,
-    sensor_entity_key,
 )
+from homeassistant.components.lacrosse.sensor import sensor_entity_key
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (

@@ -61,7 +61,6 @@ from .const import (
     DOMAIN,
     SIGNAL_READING,
     sensor_device_key,
-    sensor_entity_key,
 )
 
 TYPES = ["battery", "humidity", "temperature"]
@@ -87,6 +86,14 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
         probatio.Optional(CONF_TOGGLE_MASK): cv.positive_int,
     }
 )
+
+
+def sensor_entity_key(
+    sensor_key: str,
+    sensor_type: str,
+) -> str:
+    """Return the entity key for a sensor type."""
+    return f"{sensor_key}_{sensor_type}"
 
 
 async def async_setup_entry(

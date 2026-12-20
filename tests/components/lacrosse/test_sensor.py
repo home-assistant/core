@@ -7,8 +7,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from serial import SerialException
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lacrosse.const import DOMAIN, sensor_entity_key
-from homeassistant.components.lacrosse.sensor import TYPES
+from homeassistant.components.lacrosse.const import DOMAIN
+from homeassistant.components.lacrosse.sensor import TYPES, sensor_entity_key
 from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
