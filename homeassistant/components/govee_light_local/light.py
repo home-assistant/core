@@ -217,7 +217,8 @@ class GoveeLight(CoordinatorEntity[GoveeLocalApiCoordinator], LightEntity):
     @callback
     def _update_callback(self, device: GoveeDevice) -> None:
         """Handle device state updates pushed by the library."""
-        self.async_write_ha_state()
+        if not self.coordinator.async_device_updated():
+            self.async_write_ha_state()
 
     def _save_last_color_state(self) -> None:
         color_mode = self.color_mode

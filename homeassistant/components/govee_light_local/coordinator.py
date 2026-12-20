@@ -364,6 +364,15 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         return remove_entry
 
     @callback
+    def async_device_updated(self) -> bool:
+        """Handle a lamp's status reply; return if every light was updated."""
+        if self.last_update_success:
+            return False
+        # A reply shows the lamps are reachable, also when nothing polls anymore.
+        self.async_set_updated_data(self.devices)
+        return True
+
+    @callback
     def _async_update_polling(self) -> None:
         """Poll only while a set up lamp's entry has polling enabled."""
         polling = not all(

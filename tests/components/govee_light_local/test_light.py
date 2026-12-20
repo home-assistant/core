@@ -773,6 +773,57 @@ async def test_light_unavailable_when_update_fails(
     assert state.state == STATE_OFF
 
 
+async def test_status_reply_recovers_failed_update(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a status reply makes the light available before the next poll."""
+    _, device = await setup_light(hass, mock_govee_api)
+
+    mock_govee_api.send_update_message.side_effect = OSError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("light.H615A").state == STATE_UNAVAILABLE
+
+    device.update(_status_response(is_on=True, brightness=50))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("light.H615A").state == STATE_ON
+
+
+async def test_lights_recover_without_polling(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a light recovers from the last failed poll once nothing polls."""
+    disabled_entry, device = await setup_light(hass, mock_govee_api)
+    hass.config_entries.async_update_entry(disabled_entry, pref_disable_polling=True)
+    polling_entry, _ = await setup_light(
+        hass, mock_govee_api, ip="192.168.1.101", fingerprint="polling", sku="H615B"
+    )
+
+    mock_govee_api.send_update_message.side_effect = OSError
+    assert await hass.config_entries.async_unload(polling_entry.entry_id)
+    # The refresh that was already scheduled fails, and none follows it.
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("light.H615A").state == STATE_UNAVAILABLE
+
+    mock_govee_api.send_update_message.reset_mock()
+    device.update(_status_response(is_on=True, brightness=50))
+    await hass.async_block_till_done()
+
+    assert hass.states.get("light.H615A").state == STATE_ON
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    mock_govee_api.send_update_message.assert_not_called()
+
+
 async def test_one_silent_device_does_not_affect_others(
     hass: HomeAssistant,
     mock_govee_api: AsyncMock,
