@@ -1,9 +1,10 @@
 """Test schlage lock."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import Mock, create_autospec, patch
+from unittest.mock import Mock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -15,7 +16,6 @@ from pyschlage.code import (
     TemporarySchedule,
 )
 from pyschlage.exceptions import Error as SchlageError
-from pyschlage.lock import Lock
 import pytest
 from pytest_homeassistant.common import (
     MockUser,
@@ -26,7 +26,6 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.lock import DOMAIN as LOCK_DOMAIN, LockService, LockState
 from homeassistant.components.schlage.const import DOMAIN, UPDATE_INTERVAL
-from homeassistant.components.schlage.coordinator import LockData
 from homeassistant.components.schlage.services import SchlageService
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import Context, HomeAssistant
@@ -718,26 +717,42 @@ def existing_access_code() -> Mock:
 
 @pytest.fixture
 def replaced_lock(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_schlage: Mock,
     mock_lock: Mock,
-    mock_lock_attrs: dict[str, Any],
+    mock_lock_factory: Callable[[], Mock],
     mock_added_config_entry: MockSchlageConfigEntry,
     existing_access_code: Mock,
 ) -> Mock:
     """Replace the coordinator's lock while access codes are being refreshed."""
     coordinator = mock_added_config_entry.runtime_data
-    new_lock = create_autospec(Lock)
-    new_lock.configure_mock(**mock_lock_attrs)
+    new_lock = mock_lock_factory()
     new_lock.access_codes = None
     mock_lock.access_codes = None
 
+    async def _async_scheduled_refresh() -> None:
+        refreshed = asyncio.Event()
+        unsub = coordinator.async_add_listener(refreshed.set)
+        mock_schlage.locks.return_value = [new_lock]
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        try:
+            await refreshed.wait()
+        finally:
+            unsub()
+        assert coordinator.data[mock_lock.device_id].lock is new_lock
+
     def _refresh_access_codes() -> None:
         mock_lock.access_codes = {"1": existing_access_code}
-        coordinator.data = {
-            **coordinator.data,
-            mock_lock.device_id: LockData(lock=new_lock, logs=[]),
-        }
+        future = asyncio.run_coroutine_threadsafe(_async_scheduled_refresh(), hass.loop)
+        try:
+            future.result(timeout=10)
+        finally:
+            future.cancel()
 
-    mock_lock.refresh_access_codes.side_effect = _refresh_access_codes
+    # A plain function, unlike a Mock, really runs in the executor in tests.
+    mock_lock.refresh_access_codes = _refresh_access_codes
     return new_lock
 
 
@@ -788,6 +803,40 @@ async def test_add_code_service_lock_replaced_during_refresh(
     await hass.async_block_till_done()
 
     mock_lock.add_access_code.assert_called_once()
+    replaced_lock.add_access_code.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("name", "code", "translation_key"),
+    [
+        pytest.param("user1", "5678", "schlage_name_exists", id="duplicate_name"),
+        pytest.param("user2", "1234", "schlage_code_exists", id="duplicate_code"),
+    ],
+)
+async def test_add_code_service_duplicate_lock_replaced_during_refresh(
+    hass: HomeAssistant,
+    mock_lock: Mock,
+    replaced_lock: Mock,
+    name: str,
+    code: str,
+    translation_key: str,
+) -> None:
+    """Test add_code rejects duplicates when the lock is replaced mid-refresh."""
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            SchlageService.ADD_CODE,
+            service_data={
+                "entity_id": "lock.vault_door",
+                "name": name,
+                "code": code,
+            },
+            blocking=True,
+        )
+    await hass.async_block_till_done()
+
+    assert exc_info.value.translation_key == translation_key
+    mock_lock.add_access_code.assert_not_called()
     replaced_lock.add_access_code.assert_not_called()
 
 
