@@ -234,6 +234,7 @@ def mock_controller_connect_http(mock_devices_http):
         instance.async_fetch_data.side_effect = lambda source, *args, **kwargs: {
             source: data[type(source)]
         }
+        instance.async_run_action.return_value = True
 
         yield service_mock
 
