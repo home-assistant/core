@@ -9,11 +9,12 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
-    load_json_object_fixture,
+    async_load_json_object_fixture,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pyvesync.const import AirQualityLevel
 from pyvesync.devices.vesyncpurifier import VeSyncAirBypass, VeSyncAirEleva
+from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
@@ -297,8 +298,8 @@ async def test_eleva_sensor_state(
     ],
 ) -> None:
     """Test Eleva sensors from API responses through Home Assistant setup."""
-    device = load_json_object_fixture(device_fixture, DOMAIN)
-    details = load_json_object_fixture(details_fixture, DOMAIN)
+    device = await async_load_json_object_fixture(hass, device_fixture, DOMAIN)
+    details = await async_load_json_object_fixture(hass, details_fixture, DOMAIN)
     aioclient_mock.post(
         "https://smartapi.vesync.com/cloud/v1/deviceManaged/devices",
         json={
