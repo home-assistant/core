@@ -70,8 +70,9 @@ async def test_cover_offline(
 
     mock_vehicle_data.side_effect = VehicleOffline
     await setup_platform(hass, normal_config_entry, [Platform.COVER])
-    state = hass.states.get("cover.test_windows")
-    assert state.state == STATE_UNKNOWN
+    for entity_id in ("cover.test_windows", "cover.test_frunk", "cover.test_trunk"):
+        state = hass.states.get(entity_id)
+        assert state.state == STATE_UNKNOWN
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
