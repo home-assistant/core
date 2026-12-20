@@ -254,16 +254,24 @@ async def test_smart_home_mode_read_fails(
     hass: HomeAssistant,
     mock_myuplink_client: MagicMock,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     setup_platform: None,
 ) -> None:
-    """Test that the select is unavailable while its mode can't be read."""
+    """Test that the select is unavailable while its mode can't be read.
+
+    The failure and the recovery are each logged once.
+    """
     mock_myuplink_client.async_get_smart_home_mode.side_effect = ClientError
     await _async_next_update(hass, freezer)
+    await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert caplog.text.count("Smart home mode unavailable for system") == 1
 
     mock_myuplink_client.async_get_smart_home_mode.side_effect = None
     await _async_next_update(hass, freezer)
+    await _async_next_update(hass, freezer)
     assert hass.states.get(SMART_HOME_MODE_ENTITY_ID).state == "normal"
+    assert caplog.text.count("Smart home mode available again for system") == 1
 
 
 async def test_smart_home_mode_set_error(

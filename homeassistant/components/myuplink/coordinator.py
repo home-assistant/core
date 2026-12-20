@@ -48,6 +48,8 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
             update_interval=timedelta(seconds=60),
         )
         self.api = api
+        # Systems whose smart home mode can't be read, to log only the changes.
+        self._smart_home_mode_failing: set[str] = set()
 
     @override
     async def _async_update_data(self) -> CoordinatorData:
@@ -81,11 +83,18 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
                 async with asyncio.timeout(SMART_HOME_MODE_TIMEOUT):
                     mode = await self.api.async_get_smart_home_mode(system.id)
             except (ClientError, TimeoutError) as err:
-                _LOGGER.debug(
-                    "Smart home mode unavailable for system %s: %r", system.id, err
-                )
+                if system.id not in self._smart_home_mode_failing:
+                    self._smart_home_mode_failing.add(system.id)
+                    _LOGGER.info(
+                        "Smart home mode unavailable for system %s: %r", system.id, err
+                    )
                 smart_home_modes[system.id] = None
             else:
+                if system.id in self._smart_home_mode_failing:
+                    self._smart_home_mode_failing.discard(system.id)
+                    _LOGGER.info(
+                        "Smart home mode available again for system %s", system.id
+                    )
                 smart_home_modes[system.id] = mode.get("smartHomeMode")
 
         return CoordinatorData(
