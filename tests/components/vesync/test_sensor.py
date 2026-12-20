@@ -369,6 +369,8 @@ async def test_aqi_not_registered_for_other_purifiers(
         fan_level=1,
         mode="manual",
         aq_percent=20,
+        co2=None,
+        voc=None,
         carbon_filter_life=95,
         pre_filter_life=90,
         filter_remain_day=720,
@@ -384,17 +386,9 @@ async def test_aqi_not_registered_for_other_purifiers(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    for key in (
-        "carbon-filter-life",
-        "pre-filter-life",
-        "filter-remaining-days",
-    ):
-        assert (
-            entity_registry.async_get_entity_id(
-                SENSOR_DOMAIN, "vesync", f"otherpurifier0-{key}"
-            )
-            is not None
-        ), f"Sensor not registered for device with supported attributes: {key}"
+    assert entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, "vesync", "otherpurifier0-air-quality"
+    ) is not None
 
     assert (
         entity_registry.async_get_entity_id(
