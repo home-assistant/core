@@ -44,6 +44,7 @@ from homeassistant.components.homekit.const import (
     STATUS_STOPPED,
     STATUS_WAIT,
     TYPE_OUTLET,
+    TYPE_VALVE,
     Unmatched,
 )
 from homeassistant.components.homekit.iidmanager import AccessoryIIDStorage
@@ -1447,6 +1448,38 @@ async def test_failed_bridge_update_is_tried_again(
     with patch.object(HomeKit, "async_sync_bridged_entities") as sync_again:
         await manager.async_reconcile()
     sync_again.assert_not_called()
+
+
+async def test_show_as_is_the_one_of_the_bridge_sharing_it(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ws_client: AppleHomeClient
+) -> None:
+    """Test Show as is what the bridge sharing an entity uses, with its own options."""
+    _set_states(hass)
+    first, second = (
+        MockConfigEntry(
+            domain=DOMAIN,
+            data={CONF_NAME: name, CONF_PORT: port},
+            options={CONF_RULES: Rules.empty().as_dict()},
+        )
+        for name, port in (("First", 21063), ("Second", 21064))
+    )
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    hass_storage[STORAGE_KEY] = stored_apple_home(
+        first.entry_id,
+        {first.entry_id: ["switch.fountain"], second.entry_id: ["switch.fountain"]},
+        management=MANAGEMENT_MANUAL,
+        entity_config={"switch.fountain": {CONF_TYPE: TYPE_OUTLET}},
+        entity_config_overrides={
+            first.entry_id: {"switch.fountain": {CONF_TYPE: TYPE_VALVE}}
+        },
+    )
+    await async_setup_homekit(hass)
+
+    info = (await ws_client.command(type="homekit/entities"))["switch.fountain"]
+
+    assert info["entry_id"] == first.entry_id
+    assert info["show_as"] == TYPE_VALVE
 
 
 async def test_store_survives_restart(
