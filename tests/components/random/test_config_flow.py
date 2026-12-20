@@ -3,7 +3,6 @@
 from typing import Any
 from unittest.mock import patch
 
-from probatio import Invalid
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -135,15 +134,51 @@ async def test_wrong_uom(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "sensor"
 
-    with pytest.raises(Invalid, match="is not a valid unit for device class"):
-        await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                "name": "My random entity",
-                "device_class": device_class,
-                "unit_of_measurement": unit_of_measurement,
-            },
-        )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My random entity",
+            "device_class": device_class,
+            "unit_of_measurement": unit_of_measurement,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "sensor"
+    assert result["errors"] == {"base": "unit_of_measurement_invalid"}
+
+
+async def test_options_wrong_uom(hass: HomeAssistant) -> None:
+    """Test entering a wrong unit of measurement in the options flow."""
+    random_config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My random",
+            "entity_type": "sensor",
+            "device_class": SensorDeviceClass.POWER,
+            "unit_of_measurement": UnitOfPower.WATT,
+            "minimum": 0,
+            "maximum": 20,
+        },
+        title="My random",
+    )
+    random_config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(random_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(random_config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "minimum": 0,
+            "maximum": 20,
+            "device_class": SensorDeviceClass.POWER,
+            "unit_of_measurement": UnitOfEnergy.WATT_HOUR,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "sensor"
+    assert result["errors"] == {"base": "unit_of_measurement_invalid"}
 
 
 @pytest.mark.parametrize(
