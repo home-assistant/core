@@ -68,7 +68,7 @@ API_PROMPT = (
     "group address and its DPT in the ETS project, and check with "
     "knx__list_group_address_usage that no entity is exposed to it already. "
     "Check the configuration with knx__validate_expose, then write it with "
-    "knx__set_expose, which holds all exposes of an entity: to add or change "
+    "knx__update_expose, which holds all exposes of an entity: to add or change "
     "one, start from knx__get_expose_config. knx__list_exposes lists them; "
     "exposes configured in YAML can not be read or changed."
 )
@@ -1520,11 +1520,12 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "knx__set_expose",
+            "knx__update_expose",
             "Create or replace the exposes of an entity",
             "Send the state or attributes of a Home Assistant entity to KNX "
-            "group addresses whenever they change. Replaces the whole expose "
-            "configuration of the entity: to add or change one group address, "
+            "group addresses whenever they change. Creates the expose "
+            "configuration of the entity if it has none; otherwise replaces "
+            "all of it: to add or change one group address, "
             "start from knx__get_expose_config and pass all options again. "
             "Returns the invalid options if the configuration is not valid.",
             probatio.Schema(dict(_EXPOSE_MARKERS)),

@@ -99,8 +99,8 @@ _EXPECTED_TOOLS = {
     "knx__list_spaces",
     "knx__list_group_addresses",
     "knx__query_telegrams",
-    "knx__set_expose",
     "knx__update_entity",
+    "knx__update_expose",
     "knx__validate_entity",
     "knx__validate_expose",
     *_BUS_TOOLS,
@@ -240,7 +240,9 @@ async def test_llm_api_requires_admin(
         pytest.param(
             "knx__validate_expose", True, False, True, False, id="validate_expose"
         ),
-        pytest.param("knx__set_expose", False, True, False, True, id="set_expose"),
+        pytest.param(
+            "knx__update_expose", False, True, False, True, id="update_expose"
+        ),
         pytest.param(
             "knx__delete_expose", False, True, False, False, id="delete_expose"
         ),
@@ -1992,7 +1994,7 @@ async def test_list_exposes(
 async def test_get_expose_config(
     hass: HomeAssistant, knx: KNXTestKit, hass_admin_user: MockUser
 ) -> None:
-    """The stored configuration is returned in the form knx__set_expose takes."""
+    """The stored configuration is returned in the form knx__update_expose takes."""
     await knx.setup_integration(config_store_fixture="config_store_expose.json")
 
     config = await _call_api(
@@ -2032,7 +2034,7 @@ async def test_expose_round_trip(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "knx__set_expose",
+        "knx__update_expose",
         {
             "entity_id": entity_id,
             "options": [{"ga": {"write": "1/2/3", "dpt": "9.001"}}],
@@ -2076,7 +2078,7 @@ async def test_expose_round_trip(
     hass.states.async_set(entity_id, "21.5", {"battery": 100})
     await hass.async_block_till_done()
     await knx.assert_no_telegram()
-    assert await _call_api(hass, hass_admin_user, "knx__set_expose", config) == {
+    assert await _call_api(hass, hass_admin_user, "knx__update_expose", config) == {
         "success": True,
         "entity_id": entity_id,
     }
@@ -2104,7 +2106,7 @@ async def test_expose_round_trip(
     assert result["exposes"] == []
 
 
-@pytest.mark.parametrize("tool_name", ["knx__validate_expose", "knx__set_expose"])
+@pytest.mark.parametrize("tool_name", ["knx__validate_expose", "knx__update_expose"])
 @pytest.mark.parametrize(
     ("option", "path"),
     [
@@ -2175,7 +2177,7 @@ async def test_validate_expose_does_not_store(
 
 def test_expose_requires_an_option() -> None:
     """An expose without options is what knx__delete_expose is for."""
-    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__set_expose")
+    tool = _tool(llm_api._build_tools(_mock_knx()), "knx__update_expose")
     with pytest.raises(probatio.Invalid):
         tool.parameters({"entity_id": "sensor.outdoor", "options": []})
 
@@ -2196,13 +2198,13 @@ def test_expose_requires_an_option() -> None:
             id="delete_yaml",
         ),
         pytest.param(
-            "knx__set_expose",
+            "knx__update_expose",
             {
                 "entity_id": "sensor.yaml_only",
                 "options": [{"ga": {"write": "1/0/1", "dpt": "9.001"}}],
             },
             "exposed to 1/0/1 in YAML",
-            id="set_yaml",
+            id="update_yaml",
         ),
         pytest.param(
             "knx__validate_expose",
@@ -2261,7 +2263,7 @@ async def test_expose_next_to_yaml_expose(
     result = await _call_api(
         hass,
         hass_admin_user,
-        "knx__set_expose",
+        "knx__update_expose",
         {
             "entity_id": "sensor.yaml_only",
             "options": [{"ga": {"write": "1/0/9", "dpt": "9.001"}}],
