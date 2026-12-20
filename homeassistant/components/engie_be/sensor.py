@@ -85,11 +85,12 @@ class _SensorTracker:
     @callback
     def clear_ean(self, ean: str) -> None:
         """Clear the known sensors of an EAN so they get recreated."""
+        bare = bare_ean(ean)
         self.known_price.difference_update(
-            {key for key in self.known_price if key.ean == ean}
+            {key for key in self.known_price if bare_ean(key.ean) == bare}
         )
         self.known_tou.difference_update(
-            {key for key in self.known_tou if key.ean == ean}
+            {key for key in self.known_tou if bare_ean(key.ean) == bare}
         )
 
     @callback

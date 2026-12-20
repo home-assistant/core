@@ -67,6 +67,7 @@ from .conftest import (
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
     advance_time,
+    build_bare_prices,
     build_bi_horaire_tou_schedule,
     build_contracts,
     build_epex_payload,
@@ -523,6 +524,48 @@ async def test_returning_ean_gets_sensors_again(
         entity_entry = entity_registry.async_get(entity_id)
         assert entity_entry is not None
         assert entity_entry.device_id == ean_device.id
+
+
+async def test_returning_ean_gets_sensors_again_with_bare_prices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test sensor tracking matches EANs across endpoint formats on removal and return."""
+    client = mock_engie_client.return_value
+    client.async_get_prices.side_effect = build_bare_prices
+    price_unique_id = f"{BAN}_{bare_ean(OFFTAKE_ONLY_EAN)}_offtake_TOTAL_HOURS"
+    await setup_entry(hass, mock_config_entry)
+    assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, price_unique_id)
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, OFFTAKE_INJECTION_EAN
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+        )
+        is None
+    )
+
+    client.async_get_service_points.side_effect = build_service_points
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    ean_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert ean_device is not None
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, price_unique_id
+    )
+    assert entity_id is not None
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id == ean_device.id
 
 
 async def test_peaks_and_epex_sensors_stay_on_ban_parent_device(

@@ -184,6 +184,23 @@ def build_prices(
     )
 
 
+def build_bare_prices(
+    ban: str = BAN,
+    *,
+    valid_from: date | None = date(2000, 1, 1),
+    valid_to: date | None = date(2099, 12, 31),
+) -> PricesResponse:
+    """Build a prices response with bare EANs to exercise EAN format normalization."""
+    response = build_prices(ban, valid_from=valid_from, valid_to=valid_to)
+    return PricesResponse(
+        items=tuple(
+            EanPrices(ean=bare_ean(item.ean), periods=item.periods)
+            for item in response.items
+        ),
+        skipped_entries=response.skipped_entries,
+    )
+
+
 def build_service_point(
     ean: str, *, gas_conversion_coefficient: float | None = GAS_CONVERSION_COEFFICIENT
 ) -> ServicePoint:
