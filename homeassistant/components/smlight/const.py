@@ -32,3 +32,4 @@ class BLEScannerMode(StrEnum):
 
 
 ZWAVE_TYPES = tuple(k for k, v in ZB_TYPES.items() if v.lower().startswith("zwave"))
+THREAD_TYPES = (2, 8)

@@ -107,11 +107,11 @@ async def test_zigbee2_router_button(
     )
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("button.mock_title_reconnect_zigbee_router")
+    state = hass.states.get("button.mock_title_radio_2_reconnect_router")
     assert state is not None
     assert state.state == STATE_UNKNOWN
 
-    entry = entity_registry.async_get("button.mock_title_reconnect_zigbee_router")
+    entry = entity_registry.async_get("button.mock_title_radio_2_reconnect_router")
     assert entry is not None
     assert entry.unique_id == "aa:bb:cc:dd:ee:ff-reconnect_zigbee_router_1"
 
@@ -248,7 +248,7 @@ async def test_router_button_with_3_radios(
     router_entities = [e for e in entities if "reconnect_zigbee_router" in e.unique_id]
     assert len(router_entities) == 1
 
-    entity = entity_registry.async_get("button.mock_title_reconnect_zigbee_router")
+    entity = entity_registry.async_get("button.mock_title_radio_2_reconnect_router")
     assert entity is not None
     assert entity.unique_id == "aa:bb:cc:dd:ee:ff-reconnect_zigbee_router_1"
 
@@ -261,13 +261,13 @@ async def test_zwave_radio_naming(
     """Test Z-Wave radio (index 2) button entity naming."""
     await setup_integration(hass, mock_config_entry)
 
-    restart_btn = hass.states.get("button.mock_title_z_wave_restart")
+    restart_btn = hass.states.get("button.mock_title_radio_3_restart")
     assert restart_btn is not None
-    assert restart_btn.name == "Mock Title Z-Wave restart"
+    assert restart_btn.name == "Mock Title Radio 3 restart"
 
-    flash_btn = hass.states.get("button.mock_title_z_wave_flash_mode")
+    flash_btn = hass.states.get("button.mock_title_radio_3_flash_mode")
     assert flash_btn is not None
-    assert flash_btn.name == "Mock Title Z-Wave flash mode"
+    assert flash_btn.name == "Mock Title Radio 3 flash mode"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -289,10 +289,35 @@ async def test_zwave_radio_naming_mr10(
     )
     await setup_integration(hass, mock_config_entry)
 
-    restart_btn = hass.states.get("button.mock_title_z_wave_restart")
+    restart_btn = hass.states.get("button.mock_title_radio_2_restart")
     assert restart_btn is not None
-    assert restart_btn.name == "Mock Title Z-Wave restart"
+    assert restart_btn.name == "Mock Title Radio 2 restart"
 
-    flash_btn = hass.states.get("button.mock_title_z_wave_flash_mode")
+    flash_btn = hass.states.get("button.mock_title_radio_2_flash_mode")
     assert flash_btn is not None
-    assert flash_btn.name == "Mock Title Z-Wave flash mode"
+    assert flash_btn.name == "Mock Title Radio 2 flash mode"
+
+
+@pytest.mark.parametrize("radio_type", [2, 5, 6, 7, 8])
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_single_non_zigbee_radio_buttons(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    radio_type: int,
+) -> None:
+    """Label controls for Thread and Z-Wave without changing their IDs."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF", radios=[Radio(chip_index=0, zb_type=radio_type)]
+    )
+    restart = entity_registry.async_get_or_create(
+        "button",
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff-zigbee_restart",
+        suggested_object_id="old_restart",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(restart.entity_id).name == "Mock Title Radio 1 restart"
+    assert hass.states.get("button.mock_title_radio_1_flash_mode") is not None

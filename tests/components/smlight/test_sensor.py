@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock
 
-from pysmlight import Info, Sensors
+from pysmlight import Info, Radio, Sensors
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
@@ -98,16 +98,85 @@ async def test_zigbee_type_sensors(
     """Test for zigbee type sensor with multiple radios."""
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.mock_title_zigbee_type")
+    state = hass.states.get("sensor.mock_title_radio_1_type")
     assert state
     assert state.state == "coordinator"
 
-    state = hass.states.get("sensor.mock_title_zigbee_type_2")
+    state = hass.states.get("sensor.mock_title_radio_2_type")
     assert state
     assert state.state == "router"
 
-    # Radio 3 is Z-Wave, so no Zigbee-type sensor should be created
-    assert hass.states.get("sensor.mock_title_zigbee_type_3") is None
+    state = hass.states.get("sensor.mock_title_radio_3_type")
+    assert state
+    assert state.state == "zwave_eu"
+
+
+@pytest.mark.parametrize(
+    ("radio_type", "expected_state"),
+    [(2, "thread"), (8, "thread_border_router")],
+)
+async def test_thread_radio_type(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    radio_type: int,
+    expected_state: str,
+) -> None:
+    """Report Thread radio modes without changing existing entity IDs."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        model="SLZB-MR3U",
+        radios=[Radio(chip_index=0, zb_type=radio_type)],
+    )
+    entry = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff_zigbee_type",
+        suggested_object_id="mock_title_zigbee_type",
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(entry.entity_id)
+    assert state is not None
+    assert state.state == expected_state
+    assert state.name == "Mock Title Thread type"
+
+
+async def test_mixed_zwave_and_thread_radio_types(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the Thread radio's index when a Z-Wave radio comes first."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        model="SLZB-MRW10U",
+        radios=[Radio(chip_index=0, zb_type=5), Radio(chip_index=1, zb_type=2)],
+    )
+
+    await setup_integration(hass, mock_config_entry)
+
+    zwave_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_zigbee_type"
+    )
+    assert zwave_id is not None
+    zwave = hass.states.get(zwave_id)
+    assert zwave is not None
+    assert zwave.state == "zwave_eu"
+    assert zwave.name == "Mock Title Radio 1 type"
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_zigbee_type_1"
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == "thread"
+    assert state.name == "Mock Title Radio 2 type"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -160,3 +229,40 @@ async def test_psram_usage_sensor_not_created(
         SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_psram_usage"
     )
     assert entity_id is None
+
+
+@pytest.mark.parametrize(
+    ("radio_type", "type_state"),
+    [
+        (0, "coordinator"),
+        (1, "router"),
+        (2, "thread"),
+        (4, "zigbee_hub"),
+        (5, "zwave_eu"),
+        (6, "zwave_us"),
+        (7, "zwave_anz"),
+        (8, "thread_border_router"),
+        (-1, STATE_UNKNOWN),
+        (99, STATE_UNKNOWN),
+    ],
+)
+async def test_single_radio_modes(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    radio_type: int,
+    type_state: str,
+) -> None:
+    """Expose known modes and preserve unknown values for a single radio."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        radios=[Radio(chip_index=0, zb_type=radio_type, zb_hw="TEST")],
+    )
+    await setup_integration(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_zigbee_type"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == type_state

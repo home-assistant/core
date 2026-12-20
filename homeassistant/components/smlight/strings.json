@@ -79,6 +79,15 @@
       "core_restart": {
         "name": "Core restart"
       },
+      "radio_flash_mode": {
+        "name": "Radio {radio} flash mode"
+      },
+      "radio_restart": {
+        "name": "Radio {radio} restart"
+      },
+      "radio_router_reconnect": {
+        "name": "Radio {radio} reconnect router"
+      },
       "reconnect_zigbee_router": {
         "name": "Reconnect Zigbee router"
       },
@@ -128,11 +137,56 @@
       "psram_usage": {
         "name": "PSRAM usage"
       },
+      "radio_socket_uptime": {
+        "name": "Radio {radio} socket uptime"
+      },
+      "radio_temperature": {
+        "name": "Radio {radio} chip temp"
+      },
+      "radio_type": {
+        "name": "Radio {radio} type",
+        "state": {
+          "coordinator": "Zigbee coordinator",
+          "router": "Zigbee router",
+          "thread": "Thread radio",
+          "thread_border_router": "Thread border gateway",
+          "zigbee_hub": "Zigbee hub",
+          "zwave_anz": "Z-Wave ANZ",
+          "zwave_eu": "Z-Wave EU",
+          "zwave_us": "Z-Wave US"
+        }
+      },
       "ram_usage": {
         "name": "RAM usage"
       },
       "socket_uptime": {
         "name": "Zigbee uptime"
+      },
+      "thread_type": {
+        "name": "Thread type",
+        "state": {
+          "coordinator": "Coordinator",
+          "router": "Router",
+          "thread": "Thread",
+          "thread_border_router": "Thread border router",
+          "zigbee_hub": "Zigbee hub",
+          "zwave_anz": "Z-Wave ANZ",
+          "zwave_eu": "Z-Wave EU",
+          "zwave_us": "Z-Wave US"
+        }
+      },
+      "z_wave_type": {
+        "name": "Z-Wave type",
+        "state": {
+          "coordinator": "Zigbee coordinator",
+          "router": "Zigbee router",
+          "thread": "Thread radio",
+          "thread_border_router": "Thread border gateway",
+          "zigbee_hub": "Zigbee hub",
+          "zwave_anz": "Z-Wave ANZ",
+          "zwave_eu": "Z-Wave EU",
+          "zwave_us": "Z-Wave US"
+        }
       },
       "zigbee_temperature": {
         "name": "Zigbee chip temp"
@@ -142,7 +196,12 @@
         "state": {
           "coordinator": "Coordinator",
           "router": "Router",
-          "thread": "Thread"
+          "thread": "Thread",
+          "thread_border_router": "Thread border router",
+          "zigbee_hub": "Zigbee hub",
+          "zwave_anz": "Z-Wave ANZ",
+          "zwave_eu": "Z-Wave EU",
+          "zwave_us": "Z-Wave US"
         }
       }
     },
@@ -163,6 +222,36 @@
     "update": {
       "core_update": {
         "name": "Core firmware"
+      },
+      "radio_firmware": {
+        "name": "Radio {radio} firmware"
+      },
+      "radio_thread_border_router_firmware": {
+        "name": "Radio {radio} Thread border router firmware"
+      },
+      "radio_thread_rcp_firmware": {
+        "name": "Radio {radio} Thread RCP firmware"
+      },
+      "radio_zigbee_coordinator_firmware": {
+        "name": "Radio {radio} Zigbee coordinator firmware"
+      },
+      "radio_zigbee_hub_firmware": {
+        "name": "Radio {radio} Zigbee hub firmware"
+      },
+      "radio_zigbee_router_firmware": {
+        "name": "Radio {radio} Zigbee router firmware"
+      },
+      "radio_zwave_anz_firmware": {
+        "name": "Radio {radio} Z-Wave ANZ firmware"
+      },
+      "radio_zwave_eu_firmware": {
+        "name": "Radio {radio} Z-Wave EU firmware"
+      },
+      "radio_zwave_us_firmware": {
+        "name": "Radio {radio} Z-Wave US firmware"
+      },
+      "thread_update": {
+        "name": "Thread firmware"
       },
       "z_wave_update": {
         "name": "Z-Wave firmware"

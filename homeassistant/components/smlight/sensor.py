@@ -20,7 +20,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.util.dt import utcnow
 
-from .const import UPTIME_DEVIATION, ZWAVE_TYPES
+from .const import THREAD_TYPES, UPTIME_DEVIATION, ZWAVE_TYPES
 from .coordinator import SmConfigEntry, SmDataUpdateCoordinator
 from .entity import SmEntity
 
@@ -58,12 +58,23 @@ INFO: list[SmInfoEntityDescription] = [
     ),
 ]
 
+RADIO_MODES: dict[int | None, str] = {
+    0: "coordinator",
+    1: "router",
+    2: "thread",
+    4: "zigbee_hub",
+    5: "zwave_eu",
+    6: "zwave_us",
+    7: "zwave_anz",
+    8: "thread_border_router",
+}
+
 RADIO_INFO = SmInfoEntityDescription(
     key="zigbee_type",
     translation_key="zigbee_type",
     device_class=SensorDeviceClass.ENUM,
-    options=["coordinator", "router", "thread"],
-    value_fn=lambda x, idx: x.radios[idx].zb_type,
+    options=list(RADIO_MODES.values()),
+    value_fn=lambda x, idx: RADIO_MODES.get(x.radios[idx].zb_type),
 )
 
 
@@ -159,8 +170,7 @@ async def async_setup_entry(
 
     entities.extend(
         SmInfoSensorEntity(coordinator, RADIO_INFO, idx)
-        for idx, radio in enumerate(coordinator.data.info.radios)
-        if radio.zb_type not in ZWAVE_TYPES
+        for idx, _ in enumerate(coordinator.data.info.radios)
     )
 
     if coordinator.data.sensors.zb_temp2 is not None:
@@ -189,6 +199,18 @@ class SmSensorEntity(SmEntity, SensorEntity):
 
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.unique_id}_{description.key}"
+        radios = coordinator.data.info.radios
+        if len(radios) > 1 or (
+            radios and radios[0].zb_type in (*THREAD_TYPES, *ZWAVE_TYPES)
+        ):
+            labels = {
+                "zigbee_temperature": ("radio_temperature", 0),
+                "zigbee_temperature_2": ("radio_temperature", 1),
+                "socket_uptime": ("radio_socket_uptime", 0),
+            }
+            if label := labels.get(description.key):
+                self._attr_translation_key, idx = label
+                self._attr_translation_placeholders = {"radio": str(idx + 1)}
 
     @property
     @override
@@ -217,6 +239,17 @@ class SmInfoSensorEntity(SmEntity, SensorEntity):
         self.idx = idx
         sensor = f"_{idx}" if idx else ""
         self._attr_unique_id = f"{coordinator.unique_id}_{description.key}{sensor}"
+        if len(coordinator.data.info.radios) > 1 and description.key == "zigbee_type":
+            self._attr_translation_key = "radio_type"
+            self._attr_translation_placeholders = {"radio": str(idx + 1)}
+        elif description.key == "zigbee_type" and (
+            coordinator.data.info.radios[idx].zb_type in ZWAVE_TYPES
+        ):
+            self._attr_translation_key = "z_wave_type"
+        elif description.key == "zigbee_type" and (
+            coordinator.data.info.radios[idx].zb_type in THREAD_TYPES
+        ):
+            self._attr_translation_key = "thread_type"
 
     @property
     @override
