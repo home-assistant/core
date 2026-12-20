@@ -14,6 +14,7 @@ from homeassistant.config_entries import SOURCE_IMPORT
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
@@ -94,22 +95,23 @@ class SonyProjector(SwitchEntity):
             _LOGGER.error("Projector connection refused")
             self._attr_available = False
 
+    def _set_power(self, on: bool) -> None:
+        """Send a power command to the projector."""
+        try:
+            self._sdcp.set_power(on)
+        # pySDCP raises bare Exception for timeouts and projector error replies.
+        except Exception as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="set_power_failed"
+            ) from err
+        self._attr_is_on = on
+
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the projector on."""
-        _LOGGER.debug("Powering on projector '%s'", self.name)
-        if self._sdcp.set_power(True):
-            _LOGGER.debug("Powered on successfully")
-            self._attr_is_on = True
-        else:
-            _LOGGER.error("Power on command was not successful")
+        self._set_power(True)
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the projector off."""
-        _LOGGER.debug("Powering off projector '%s'", self.name)
-        if self._sdcp.set_power(False):
-            _LOGGER.debug("Powered off successfully")
-            self._attr_is_on = False
-        else:
-            _LOGGER.error("Power off command was not successful")
+        self._set_power(False)

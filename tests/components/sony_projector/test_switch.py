@@ -8,17 +8,24 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.sony_projector.const import DOMAIN
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
+    ATTR_ENTITY_ID,
     CONF_HOST,
     CONF_NAME,
     CONF_PLATFORM,
     CONF_SCAN_INTERVAL,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    STATE_OFF,
     STATE_ON,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from .conftest import TEST_HOST
+
+ENTITY_ID = "switch.sony_projector"
 
 YAML_CONFIG = {
     SWITCH_DOMAIN: [
@@ -106,3 +113,65 @@ async def test_yaml_import_failure(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
     assert not hass.config_entries.async_entries(DOMAIN)
+
+
+@pytest.mark.parametrize(
+    ("service", "power", "expected_state"),
+    [
+        pytest.param(SERVICE_TURN_ON, True, STATE_ON, id="turn_on"),
+        pytest.param(SERVICE_TURN_OFF, False, STATE_OFF, id="turn_off"),
+    ],
+)
+async def test_power_command(
+    hass: HomeAssistant,
+    mock_projector: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    power: bool,
+    expected_state: str,
+) -> None:
+    """Test turning the projector on and off."""
+    mock_projector.get_power.return_value = not power
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_projector.get_power.return_value = power
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+
+    mock_projector.set_power.assert_called_once_with(power)
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == expected_state
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ConnectionRefusedError, id="refused"),
+        pytest.param(Exception("Timeout while trying to send command"), id="bare"),
+    ],
+)
+@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+async def test_power_command_failure(
+    hass: HomeAssistant,
+    mock_projector: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    error: Exception | type[Exception],
+) -> None:
+    """Test a failed power command raises a translated error."""
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_projector.set_power.side_effect = error
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: ENTITY_ID}, blocking=True
+        )
+
+    assert exc_info.value.translation_key == "set_power_failed"
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == STATE_ON
