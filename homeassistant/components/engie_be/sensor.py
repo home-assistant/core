@@ -64,41 +64,6 @@ _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
 
-class _PriceSensorKey(NamedTuple):
-    """Identify one price sensor within a household."""
-
-    ean: str
-    direction: str
-    slot_code: str
-    per_cubic_meter: bool
-    excl_vat: bool
-
-
-def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
-    """Resolve the translation-key type dimension for an EAN."""
-    energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
-    return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
-
-
-@callback
-def _ean_device_created(
-    known_price_sensors: dict[str, set[_PriceSensorKey]],
-    known_tou_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]],
-    add_price_sensors: Callable[[], None],
-    add_tou_sensors: Callable[[], None],
-    ean: str,
-) -> None:
-    """Recreate the sensors of an EAN whose child device was recreated."""
-    for price_sensors in known_price_sensors.values():
-        price_sensors.difference_update(
-            [key for key in price_sensors if key.ean == ean]
-        )
-    for tou_sensors in known_tou_sensors.values():
-        tou_sensors.difference_update([key for key in tou_sensors if key[0] == ean])
-    add_price_sensors()
-    add_tou_sensors()
-
-
 class EngieBeTouDirection(StrEnum):
     """Direction of a time-of-use schedule."""
 
@@ -114,6 +79,57 @@ class EngieBeTouDirection(StrEnum):
         )
 
 
+class _PriceSensorKey(NamedTuple):
+    """Identify one price sensor within a household."""
+
+    ean: str
+    direction: str
+    slot_code: str
+    per_cubic_meter: bool
+    excl_vat: bool
+
+
+class _TouSensorKey(NamedTuple):
+    """Identify one ToU slot sensor within a household."""
+
+    ean: str
+    direction: EngieBeTouDirection
+
+
+def _clear_ean_sensors(
+    known_price_sensors: dict[str, set[_PriceSensorKey]],
+    known_tou_sensors: dict[str, set[_TouSensorKey]],
+    ean: str,
+) -> None:
+    """Clear the known sensors of an EAN so they get recreated."""
+    for price_sensors in known_price_sensors.values():
+        price_sensors.difference_update(
+            [key for key in price_sensors if key.ean == ean]
+        )
+    for tou_sensors in known_tou_sensors.values():
+        tou_sensors.difference_update([key for key in tou_sensors if key.ean == ean])
+
+
+@callback
+def _recreate_ean_sensors(
+    known_price_sensors: dict[str, set[_PriceSensorKey]],
+    known_tou_sensors: dict[str, set[_TouSensorKey]],
+    add_price_sensors: Callable[[], None],
+    add_tou_sensors: Callable[[], None],
+    ean: str,
+) -> None:
+    """Recreate the sensors of an EAN whose child device was recreated."""
+    _clear_ean_sensors(known_price_sensors, known_tou_sensors, ean)
+    add_price_sensors()
+    add_tou_sensors()
+
+
+def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
+    """Resolve the translation-key type dimension for an EAN."""
+    energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
+    return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: EngieBeConfigEntry,
@@ -122,7 +138,7 @@ async def async_setup_entry(
     """Set up the sensor platform."""
     runtime_data = entry.runtime_data
     known_price_sensors: dict[str, set[_PriceSensorKey]] = {}
-    known_tou_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]] = {}
+    known_tou_sensors: dict[str, set[_TouSensorKey]] = {}
 
     @callback
     def _async_add_new_entities() -> None:
@@ -221,7 +237,7 @@ async def async_setup_entry(
                     slots = direction.schedule(supplier)
                     if slots is None or not slots.has_multiple_slot_codes():
                         continue
-                    key = (ean, direction)
+                    key = _TouSensorKey(ean, direction)
                     if key in household_sensors:
                         continue
                     household_sensors.add(key)
@@ -250,9 +266,9 @@ async def async_setup_entry(
         _async_add_new_tou_sensors()
 
     runtime_data.async_add_tou_entities(_async_add_tou_sensors)
-    runtime_data.ean_device_created_listeners.append(
+    runtime_data.ean_device_changed_listeners.append(
         partial(
-            _ean_device_created,
+            _recreate_ean_sensors,
             known_price_sensors,
             known_tou_sensors,
             _async_add_new_entities,

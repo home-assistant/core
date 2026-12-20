@@ -1,7 +1,7 @@
 """The ENGIE Belgium integration."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
@@ -83,7 +83,7 @@ class EngieBeRuntimeData:
     epex: EngieBeEpexCoordinator | None
     households: dict[str, EngieBeHouseholdCoordinators]
     households_changed_listeners: list[Callable[[], None]] = field(default_factory=list)
-    ean_device_created_listeners: list[Callable[[str], None]] = field(
+    ean_device_changed_listeners: list[Callable[[str], None]] = field(
         default_factory=list
     )
     household_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -101,9 +101,9 @@ class EngieBeRuntimeData:
             listener()
 
     @callback
-    def async_notify_ean_device_created(self, ean: str) -> None:
-        """Tell the platforms that the child device of an EAN was created."""
-        for listener in self.ean_device_created_listeners:
+    def async_notify_ean_device_changed(self, ean: str) -> None:
+        """Tell the platforms that the child device of an EAN was created or recreated."""
+        for listener in self.ean_device_changed_listeners:
             listener(ean)
 
     @callback
@@ -197,31 +197,20 @@ def _domain_identifiers(device_entry: dr.AnyDeviceEntry) -> set[str]:
     }
 
 
-async def _async_fetch_or_log[_T](
-    ban: str,
-    description: str,
-    fetch: Callable[[], Awaitable[_T]],
-    fallback: _T,
-) -> _T:
-    """Run a client fetch, raising on auth errors and logging other failures."""
+async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
+    """Return whether one business agreement has a dynamic electricity tariff."""
     try:
-        return await fetch()
+        contracts = await client.async_get_energy_contracts(ban)
     except EngieBeAuthenticationError as err:
         raise invalid_auth_error() from err
     except EngieBeError as err:
-        LOGGER.debug("%s for %s failed: %s", description, mask_identifier(ban), err)
-        return fallback
-
-
-async def _async_is_dynamic(client: EngieBeClient, ban: str) -> bool | None:
-    """Return whether one business agreement has a dynamic electricity tariff."""
-    contracts = await _async_fetch_or_log(
-        ban,
-        "Fetching energy contracts",
-        lambda: client.async_get_energy_contracts(ban),
-        None,
-    )
-    return None if contracts is None else contracts.is_dynamic()
+        LOGGER.debug(
+            "Fetching energy contracts for %s failed: %s",
+            mask_identifier(ban),
+            err,
+        )
+        return None
+    return contracts.is_dynamic()
 
 
 def _new_tou_coordinator(
@@ -294,12 +283,17 @@ async def _async_reconcile_ean_devices(
     household: EngieBeHouseholdCoordinators,
 ) -> set[str]:
     """Sync the EAN child devices of a household with its current service points."""
-    current_eans = await _async_fetch_or_log(
-        ban,
-        "Fetching service points",
-        lambda: _async_fetch_current_eans(client, ban),
-        set[str](),
-    )
+    try:
+        current_eans = await _async_fetch_current_eans(client, ban)
+    except EngieBeAuthenticationError as err:
+        raise invalid_auth_error() from err
+    except EngieBeError as err:
+        LOGGER.debug(
+            "Fetching service points for %s failed: %s",
+            mask_identifier(ban),
+            err,
+        )
+        return set()
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
     for ean in current_eans:
@@ -445,7 +439,7 @@ async def _async_sync_households(
                 raise result
             else:
                 for ean in result:
-                    runtime_data.async_notify_ean_device_created(ean)
+                    runtime_data.async_notify_ean_device_changed(ean)
         if new_agreements := {
             ban: agreement
             for ban, agreement in agreements.items()
@@ -602,9 +596,7 @@ async def _async_remove_ean_device(
     current_eans: set[str] = set()
     for ban in bans:
         try:
-            current_eans.update(
-                await _async_fetch_current_eans(runtime_data.client, ban)
-            )
+            fetched_eans = await _async_fetch_current_eans(runtime_data.client, ban)
         except EngieBeAuthenticationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -613,6 +605,8 @@ async def _async_remove_ean_device(
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
+        else:
+            current_eans.update(fetched_eans)
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
         if not eans.isdisjoint(current_eans):
