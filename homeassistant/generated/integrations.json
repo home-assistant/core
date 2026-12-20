@@ -11022,14 +11022,14 @@
     },
     "openhardwaremonitor": {
       "name": "Open Hardware Monitor",
-      "integration_type": "hub",
+      "integration_type": "device",
       "categories": [
         "computers_network.monitoring"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "openhome": {

@@ -3,9 +3,10 @@
   "name": "Open Hardware Monitor",
   "categories": ["computers_network.monitoring"],
   "codeowners": [],
+  "config_flow": true,
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/openhardwaremonitor",
+  "integration_type": "device",
   "iot_class": "local_polling",
-  "quality_scale": "legacy",
   "requirements": ["pyopenhwmon==0.4.0"]
 }

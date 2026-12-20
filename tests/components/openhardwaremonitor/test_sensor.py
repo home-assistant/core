@@ -9,10 +9,13 @@ from freezegun.api import FrozenDateTimeFactory
 from pyopenhwmon import OHMConnectionError, OHMNotFoundError
 from pyopenhwmon.parsing import parse_data
 import pytest
-from pytest_homeassistant.common import async_load_fixture
+from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_component
+from homeassistant.components.openhardwaremonitor.const import DOMAIN
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.helpers import entity_component, issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 CONFIG = {
@@ -24,19 +27,32 @@ CONFIG = {
 }
 
 
-async def test_setup(hass: HomeAssistant) -> None:
+async def _async_setup_entry(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    get_data: AsyncMock,
+) -> None:
+    """Set up a config entry with a mocked get_data."""
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
+        new=get_data,
+    ):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
     """Test for successfully setting up the platform."""
     fixture = await async_load_fixture(
         hass, "openhardwaremonitor.json", "openhardwaremonitor"
     )
     ohm_data = parse_data(json.loads(fixture))
 
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(return_value=ohm_data),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+    await _async_setup_entry(hass, mock_config_entry, AsyncMock(return_value=ohm_data))
 
     entities = hass.states.async_entity_ids("sensor")
     assert len(entities) == 38
@@ -62,7 +78,10 @@ async def test_setup(hass: HomeAssistant) -> None:
     assert state.attributes["level_2"] == "Clocks"
 
 
-async def test_setup_sensor_without_reading(hass: HomeAssistant) -> None:
+async def test_setup_sensor_without_reading(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
     """Test that a sensor with no reading ('-') is created with unknown state."""
     payload = {
         "Text": "root",
@@ -84,12 +103,7 @@ async def test_setup_sensor_without_reading(hass: HomeAssistant) -> None:
 
     ohm_data = parse_data(payload)
 
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(return_value=ohm_data),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+    await _async_setup_entry(hass, mock_config_entry, AsyncMock(return_value=ohm_data))
 
     state = hass.states.get("sensor.test_pc_no_reading")
 
@@ -99,7 +113,10 @@ async def test_setup_sensor_without_reading(hass: HomeAssistant) -> None:
     assert state.attributes["maximum_value"] is None
 
 
-async def test_setup_name_with_slash(hass: HomeAssistant) -> None:
+async def test_setup_name_with_slash(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
     """Test that node names containing a slash are handled correctly."""
     payload = {
         "Text": "root",
@@ -126,12 +143,7 @@ async def test_setup_name_with_slash(hass: HomeAssistant) -> None:
 
     ohm_data = parse_data(payload)
 
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(return_value=ohm_data),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+    await _async_setup_entry(hass, mock_config_entry, AsyncMock(return_value=ohm_data))
 
     state = hass.states.get("sensor.pc_server_temperatures_cpu_core_1")
 
@@ -149,34 +161,41 @@ async def test_setup_name_with_slash(hass: HomeAssistant) -> None:
     assert entity.name == "PC/Server Temperatures CPU Core 1"
 
 
-async def test_setup_platform_not_ready(hass: HomeAssistant) -> None:
-    """Test that the platform is not ready when the client errors during setup."""
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(side_effect=OHMConnectionError("Connection error")),
-    ):
-        assert await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+async def test_setup_entry_not_ready(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a transient error during setup leaves the entry not ready."""
+    await _async_setup_entry(
+        hass,
+        mock_config_entry,
+        AsyncMock(side_effect=OHMConnectionError("Connection error")),
+    )
 
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
     assert not hass.states.async_entity_ids("sensor")
 
 
-async def test_setup_non_transient_error_fails(hass: HomeAssistant) -> None:
-    """Test that a non-transient error during setup fails the platform."""
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(
-            side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")
-        ),
-    ):
-        assert await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+async def test_setup_entry_non_transient_error_fails(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test that a non-transient error during setup fails the entry."""
+    await _async_setup_entry(
+        hass,
+        mock_config_entry,
+        AsyncMock(side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")),
+    )
 
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert mock_config_entry.reason == "Error communicating with localhost:8085"
     assert not hass.states.async_entity_ids("sensor")
 
 
 async def test_keep_last_good_data_on_error(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test that the last good data is kept when a refresh fails."""
     fixture = await async_load_fixture(
@@ -185,11 +204,12 @@ async def test_keep_last_good_data_on_error(
     ohm_data = parse_data(json.loads(fixture))
 
     get_data = AsyncMock(return_value=ohm_data)
+    mock_config_entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
         new=get_data,
     ):
-        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         state = hass.states.get(
@@ -222,6 +242,7 @@ async def test_non_transient_error_during_update_fails(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test that a non-transient error during a periodic update fails the update."""
     entity_id = "sensor.test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
@@ -231,11 +252,12 @@ async def test_non_transient_error_during_update_fails(
     ohm_data = parse_data(json.loads(fixture))
 
     get_data = AsyncMock(return_value=ohm_data)
+    mock_config_entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
         new=get_data,
     ):
-        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         state = hass.states.get(entity_id)
@@ -269,7 +291,9 @@ async def test_non_transient_error_during_update_fails(
 
 
 async def test_sensor_removed_from_data(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_config_entry: MockConfigEntry,
 ) -> None:
     """Test that a sensor removed from the data is reset to unknown."""
     entity_id = "sensor.test_pc_cpu_core_2"
@@ -318,11 +342,12 @@ async def test_sensor_removed_from_data(
     get_data = AsyncMock(
         side_effect=[parse_data(initial_payload), parse_data(reduced_payload)]
     )
+    mock_config_entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
         new=get_data,
     ):
-        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
 
         state = hass.states.get(entity_id)
@@ -345,7 +370,10 @@ async def test_sensor_removed_from_data(
         assert state.state == "unknown"
 
 
-async def test_trailing_zero_dropped(hass: HomeAssistant) -> None:
+async def test_trailing_zero_dropped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
     """Test that trailing zeros are dropped from sensor values."""
     payload = {
         "Text": "root",
@@ -367,14 +395,112 @@ async def test_trailing_zero_dropped(hass: HomeAssistant) -> None:
 
     ohm_data = parse_data(payload)
 
-    with patch(
-        "homeassistant.components.openhardwaremonitor.sensor.OHMClient.get_data",
-        new=AsyncMock(return_value=ohm_data),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
+    await _async_setup_entry(hass, mock_config_entry, AsyncMock(return_value=ohm_data))
 
     state = hass.states.get("sensor.test_pc_trailing_zero")
 
     assert state is not None
     assert state.state == "45.5"
+
+
+async def test_yaml_deprecated(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that YAML setup imports the config and creates a deprecation issue."""
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(return_value=ohm_data),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+    # A config entry was created from the YAML
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data == {CONF_HOST: "localhost", CONF_PORT: 8085}
+    assert entries[0].title == "localhost"
+
+    # The sensor entities were created from the imported entry
+    assert len(hass.states.async_entity_ids("sensor")) == 38
+
+    # The deprecated_yaml issue was created
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None
+
+
+async def test_yaml_import_failure(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a non-retryable YAML import error creates an import issue."""
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(
+            side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")
+        ),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+    # No config entry was created
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+    # The import issue was created
+    issue = issue_registry.async_get_issue(
+        DOMAIN, "deprecated_yaml_import_issue_not_an_ohm_server"
+    )
+    assert issue is not None
+
+
+async def test_yaml_import_retryable(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that a retryable YAML import error still creates the entry."""
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(side_effect=OHMConnectionError("Connection error")),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
+
+    # A config entry was created (setup will retry)
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data == {CONF_HOST: "localhost", CONF_PORT: 8085}
+
+    # The deprecated_yaml issue was created (not an import issue)
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None
+
+
+async def test_yaml_already_configured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that YAML setup with an existing entry creates only the deprecation issue."""
+    mock_config_entry.add_to_hass(hass)
+    await async_setup_component(hass, "sensor", CONFIG)
+    await hass.async_block_till_done()
+
+    # No second entry was created
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].entry_id == mock_config_entry.entry_id
+
+    # The deprecated_yaml issue was created (not an import issue)
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None

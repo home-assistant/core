@@ -624,6 +624,7 @@ FLOWS = {
         "openevse",
         "openexchangerates",
         "opengarage",
+        "openhardwaremonitor",
         "openhome",
         "openrgb",
         "opensensemap",
