@@ -3,20 +3,11 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from enum import StrEnum
 from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import (
-    EpexGranularity,
-    EpexSlot,
-    Peak,
-    TouDirectionSchedule,
-    TouSchedule,
-    TouSlotCode,
-    bare_ean,
-)
+from aioengiebelgium import EpexGranularity, EpexSlot, Peak, TouSlotCode, bare_ean
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -31,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER
+from .const import ATTRIBUTION, BRUSSELS_TIME_ZONE, LOGGER, EngieBeTouDirection
 from .coordinator import (
     EngieBeEpexCoordinator,
     EngieBePeaksCoordinator,
@@ -64,26 +55,11 @@ _ENERGY_TYPE_KEYS = {"ELECTRICITY": "electricity", "GAS": "gas"}
 _FALLBACK_TYPE_KEY = "energy"
 
 
-class EngieBeTouDirection(StrEnum):
-    """Direction of a time-of-use schedule."""
-
-    OFFTAKE = "offtake"
-    INJECTION = "injection"
-
-    def schedule(self, schedule: TouSchedule) -> TouDirectionSchedule | None:
-        """Return the part of a time-of-use schedule for this direction."""
-        return (
-            schedule.offtake
-            if self is EngieBeTouDirection.OFFTAKE
-            else schedule.injection
-        )
-
-
 class _PriceSensorKey(NamedTuple):
     """Identify one price sensor within a household."""
 
     ean: str
-    direction: str
+    direction: EngieBeTouDirection
     slot_code: str
     per_cubic_meter: bool
     excl_vat: bool
@@ -122,6 +98,16 @@ def _recreate_ean_sensors(
     _clear_ean_sensors(known_price_sensors, known_tou_sensors, ean)
     add_price_sensors()
     add_tou_sensors()
+
+
+@callback
+def _clear_removed_ean_sensors(
+    known_price_sensors: dict[str, set[_PriceSensorKey]],
+    known_tou_sensors: dict[str, set[_TouSensorKey]],
+    ean: str,
+) -> None:
+    """Clear the known sensors of an EAN whose child device was removed."""
+    _clear_ean_sensors(known_price_sensors, known_tou_sensors, ean)
 
 
 def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> str:
@@ -202,7 +188,12 @@ async def async_setup_entry(
             for description in _CAPACITY_TARIFF_SENSORS
         )
 
-    runtime_data.async_add_household_entities(_async_add_household_sensors)
+    household_listener = runtime_data.async_add_household_entities(
+        _async_add_household_sensors
+    )
+    entry.async_on_unload(
+        lambda: runtime_data.households_changed_listeners.remove(household_listener)
+    )
 
     @callback
     def _async_add_epex_sensors(epex: EngieBeEpexCoordinator, bans: list[str]) -> None:
@@ -218,7 +209,10 @@ async def async_setup_entry(
             for description in _EPEX_SENSORS
         )
 
-    runtime_data.async_add_epex_entities(_async_add_epex_sensors)
+    epex_listener = runtime_data.async_add_epex_entities(_async_add_epex_sensors)
+    entry.async_on_unload(
+        lambda: runtime_data.households_changed_listeners.remove(epex_listener)
+    )
 
     @callback
     def _async_add_new_tou_sensors() -> None:
@@ -228,8 +222,7 @@ async def async_setup_entry(
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            if (household_sensors := known_tou_sensors.get(ban)) is None:
-                continue
+            household_sensors = known_tou_sensors[ban]
             for ean, meter in tou.data.meters.items():
                 if (supplier := meter.supplier) is None:
                     continue
@@ -265,15 +258,29 @@ async def async_setup_entry(
             )
         _async_add_new_tou_sensors()
 
-    runtime_data.async_add_tou_entities(_async_add_tou_sensors)
-    runtime_data.ean_device_changed_listeners.append(
-        partial(
-            _recreate_ean_sensors,
-            known_price_sensors,
-            known_tou_sensors,
-            _async_add_new_entities,
-            _async_add_new_tou_sensors,
-        )
+    tou_listener = runtime_data.async_add_tou_entities(_async_add_tou_sensors)
+    entry.async_on_unload(
+        lambda: runtime_data.households_changed_listeners.remove(tou_listener)
+    )
+    ean_device_listener = partial(
+        _recreate_ean_sensors,
+        known_price_sensors,
+        known_tou_sensors,
+        _async_add_new_entities,
+        _async_add_new_tou_sensors,
+    )
+    runtime_data.ean_device_changed_listeners.append(ean_device_listener)
+    entry.async_on_unload(
+        lambda: runtime_data.ean_device_changed_listeners.remove(ean_device_listener)
+    )
+    ean_removal_listener = partial(
+        _clear_removed_ean_sensors,
+        known_price_sensors,
+        known_tou_sensors,
+    )
+    runtime_data.ean_device_removed_listeners.append(ean_removal_listener)
+    entry.async_on_unload(
+        lambda: runtime_data.ean_device_removed_listeners.remove(ean_removal_listener)
     )
 
 
@@ -292,7 +299,7 @@ class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEnti
         *,
         device_info: ChildDeviceInfo,
         ean: str,
-        direction: str,
+        direction: EngieBeTouDirection,
         slot_code: str,
         excl_vat: bool,
         per_cubic_meter: bool,

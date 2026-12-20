@@ -42,7 +42,12 @@ async def async_setup_entry(
             for ban in bans
         )
 
-    runtime_data.async_add_epex_entities(_async_add_tomorrow_available_sensors)
+    epex_listener = runtime_data.async_add_epex_entities(
+        _async_add_tomorrow_available_sensors
+    )
+    entry.async_on_unload(
+        lambda: runtime_data.households_changed_listeners.remove(epex_listener)
+    )
 
 
 class EngieBeEpexTomorrowAvailableSensor(
