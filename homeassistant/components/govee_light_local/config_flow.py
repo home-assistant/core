@@ -93,12 +93,9 @@ class GoveeConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> ConfigFlowResult:
         """Add a lamp that the entry for every lamp had already set up."""
         await self.async_set_unique_id(import_data[CONF_FINGERPRINT])
+        self._abort_if_unique_id_configured()
         # The address is not known for a lamp that has not answered yet.
-        if (ip_address := import_data[CONF_IP_ADDRESS]) is not None:
-            self._abort_if_unique_id_configured(updates={CONF_IP_ADDRESS: ip_address})
-        else:
-            self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=import_data[CONF_MODEL],
-            data={CONF_IP_ADDRESS: ip_address},
+            data={CONF_IP_ADDRESS: None},
         )

@@ -116,11 +116,7 @@ def _async_create_legacy_lamp_entries(
             hass,
             DOMAIN,
             context={"source": SOURCE_IMPORT},
-            data={
-                CONF_IP_ADDRESS: None,
-                CONF_FINGERPRINT: fingerprint,
-                CONF_MODEL: model,
-            },
+            data={CONF_FINGERPRINT: fingerprint, CONF_MODEL: model},
         )
 
 

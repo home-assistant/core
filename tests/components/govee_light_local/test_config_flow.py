@@ -30,11 +30,7 @@ from .conftest import (
     setup_light,
 )
 
-IMPORT_DATA = {
-    CONF_IP_ADDRESS: "192.168.1.100",
-    CONF_FINGERPRINT: "asdawdqwdqwd",
-    CONF_MODEL: "H615A",
-}
+IMPORT_DATA = {CONF_FINGERPRINT: "asdawdqwdqwd", CONF_MODEL: "H615A"}
 
 
 def _device_options(result: FlowResult) -> dict[str, str]:
@@ -272,34 +268,22 @@ async def test_import(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "H615A"
-    assert result["data"] == {CONF_IP_ADDRESS: "192.168.1.100"}
+    assert result["data"] == {CONF_IP_ADDRESS: None}
     assert result["result"].unique_id == "asdawdqwdqwd"
 
 
-@pytest.mark.parametrize(
-    ("ip_address", "stored_ip_address"),
-    [
-        pytest.param("192.168.1.150", "192.168.1.150", id="new_address"),
-        pytest.param(None, "192.168.1.100", id="without_address"),
-    ],
-)
 @pytest.mark.usefixtures("mock_setup_entry")
 async def test_import_already_configured(
-    hass: HomeAssistant,
-    mock_govee_api: AsyncMock,
-    ip_address: str | None,
-    stored_ip_address: str,
+    hass: HomeAssistant, mock_govee_api: AsyncMock
 ) -> None:
-    """Test importing a configured lamp only stores an address it answered from."""
+    """Test importing a configured lamp keeps the address of its entry."""
 
     entry: MockConfigEntry = create_entry(hass, create_device(mock_govee_api))
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": config_entries.SOURCE_IMPORT},
-        data={**IMPORT_DATA, CONF_IP_ADDRESS: ip_address},
+        DOMAIN, context={"source": config_entries.SOURCE_IMPORT}, data=IMPORT_DATA
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert entry.data == {CONF_IP_ADDRESS: stored_ip_address}
+    assert entry.data == {CONF_IP_ADDRESS: "192.168.1.100"}
