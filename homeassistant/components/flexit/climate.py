@@ -96,7 +96,6 @@ async def async_setup_platform(
         issue_domain=DOMAIN,
         severity=ir.IssueSeverity.WARNING,
         translation_key="deprecated_yaml_no_import",
-        translation_placeholders={"domain": DOMAIN, "integration_title": "Flexit"},
     )
     modbus_slave = config.get(CONF_SLAVE)
     name = config.get(CONF_NAME)
