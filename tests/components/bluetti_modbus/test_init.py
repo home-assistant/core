@@ -213,6 +213,7 @@ async def test_setup_error_when_link_settings_are_in_use(
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert mock_config_entry.error_reason_translation_key == "link_settings_in_use"
+    assert mock_config_entry.error_reason_translation_placeholders is None
 
 
 async def test_setup_error_for_an_unrelated_error_is_not_link_settings_in_use(

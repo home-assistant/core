@@ -1,10 +1,7 @@
 {
   "entity_component": {
     "_": {
-      "default": "mdi:video",
-      "state": {
-        "off": "mdi:video-off"
-      }
+      "default": "mdi:video"
     }
   },
   "services": {

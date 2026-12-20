@@ -1,6 +1,6 @@
 {
   "application_credentials": {
-    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID."
+    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID. The API client needs `{redirect_url}` as its redirect URI."
   },
   "config": {
     "abort": {
@@ -16,7 +16,7 @@
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
       "reauth_confirm": {
-        "description": "The ViCare integration needs to re-authenticate your account.",
+        "description": "The ViCare integration needs to re-authenticate your account.\n\nThe API client in the [Viessmann Developer Portal]({viessmann_developer_portal}) must have `{redirect_url}` as a redirect URI. The redirect URI `vicare://oauth-callback/everest` from older guides does not work with Home Assistant.",
         "title": "[%key:common::config_flow::title::reauth%]"
       }
     }
@@ -896,7 +896,7 @@
   },
   "issues": {
     "update_redirect_uri": {
-      "description": "ViCare has been migrated to OAuth2 authentication. Your existing session will continue to work, but if re-authentication is ever needed, you must first add a redirect URI to your API client.\n\nGo to the [Viessmann Developer Portal]({viessmann_developer_portal}) and add the following redirect URI to your API client:\n\n`{redirect_url}`\n\nThis is not urgent, but we recommend doing it soon.",
+      "description": "ViCare has been migrated to OAuth2 authentication. The session carried over from the migration expires about 180 days after it. To replace it before then, add the following redirect URI to your API client in the [Viessmann Developer Portal]({viessmann_developer_portal}), then re-authenticate through **Reconfigure** on the integration:\n\n`{redirect_url}`\n\nThe redirect URI `vicare://oauth-callback/everest` from older guides does not work with Home Assistant.",
       "title": "Update your API client in the Viessmann Developer Portal"
     }
   },
