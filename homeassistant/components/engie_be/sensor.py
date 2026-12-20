@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
@@ -77,6 +78,25 @@ def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> st
     """Resolve the translation-key type dimension for an EAN."""
     energy_type = (ean_energy_types.get(bare_ean(ean)) or "").upper()
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
+
+
+@callback
+def _ean_device_created(
+    known_price_sensors: dict[str, set[_PriceSensorKey]],
+    known_tou_sensors: dict[str, set[tuple[str, EngieBeTouDirection]]],
+    add_price_sensors: Callable[[], None],
+    add_tou_sensors: Callable[[], None],
+    ean: str,
+) -> None:
+    """Recreate the sensors of an EAN whose child device was recreated."""
+    for price_sensors in known_price_sensors.values():
+        price_sensors.difference_update(
+            [key for key in price_sensors if key.ean == ean]
+        )
+    for tou_sensors in known_tou_sensors.values():
+        tou_sensors.difference_update([key for key in tou_sensors if key[0] == ean])
+    add_price_sensors()
+    add_tou_sensors()
 
 
 class EngieBeTouDirection(StrEnum):
@@ -159,7 +179,7 @@ async def async_setup_entry(
         async_add_entities(
             EngieBePeaksSensor(
                 runtime_data.households[ban].peaks,
-                device_info=runtime_data.households[ban].prices.device_info,
+                device_info=runtime_data.households[ban].ban_device_info,
                 description=description,
             )
             for ban in bans
@@ -175,7 +195,7 @@ async def async_setup_entry(
             EngieBeEpexPriceSensor(
                 epex,
                 ban=ban,
-                device_info=runtime_data.households[ban].prices.device_info,
+                device_info=runtime_data.households[ban].ban_device_info,
                 description=description,
             )
             for ban in bans
@@ -192,7 +212,8 @@ async def async_setup_entry(
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            household_sensors = known_tou_sensors[ban]
+            if (household_sensors := known_tou_sensors.get(ban)) is None:
+                continue
             for ean, meter in tou.data.meters.items():
                 if (supplier := meter.supplier) is None:
                     continue
@@ -229,6 +250,15 @@ async def async_setup_entry(
         _async_add_new_tou_sensors()
 
     runtime_data.async_add_tou_entities(_async_add_tou_sensors)
+    runtime_data.ean_device_created_listeners.append(
+        partial(
+            _ean_device_created,
+            known_price_sensors,
+            known_tou_sensors,
+            _async_add_new_entities,
+            _async_add_new_tou_sensors,
+        )
+    )
 
 
 class EngieBePriceSensor(CoordinatorEntity[EngieBePricesCoordinator], SensorEntity):

@@ -13,6 +13,7 @@ from aioengiebelgium import (
     EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
+    MeteringServicePointsResponse,
     PricesResponse,
     TouSchedulesResponse,
 )
@@ -40,10 +41,12 @@ from homeassistant.setup import async_setup_component
 from .conftest import (
     BAN,
     BAN_2,
+    BAN_2_OFFTAKE_INJECTION_EAN,
     BAN_2_OFFTAKE_ONLY_EAN,
     EPEX_CURRENT_HOUR_UNIQUE_ID,
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+    OFFTAKE_INJECTION_EAN,
     OFFTAKE_ONLY_EAN,
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
@@ -53,6 +56,7 @@ from .conftest import (
     build_epex_payload,
     build_prices,
     build_relations,
+    build_service_points,
     build_tou_schedules,
     contracts_failing_for,
     get_state,
@@ -417,6 +421,248 @@ async def test_stale_devices_removed_at_setup(
     } == expected_identifiers
 
 
+async def test_sync_auth_error_starts_reauth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an auth error on the service points fetch during a sync starts reauth."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+
+    client.async_get_service_points.side_effect = EngieBeAuthenticationError("boom")
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == mock_config_entry.entry_id
+
+
+async def test_sync_partial_auth_error_still_recreates_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a partial auth failure still notifies the successful households."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    make_mocks_ban_aware(client)
+    await setup_entry(hass, mock_config_entry)
+
+    def _without_ban_2_offtake_only(ban: str) -> MeteringServicePointsResponse:
+        if ban == BAN_2:
+            return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+        return build_service_points(ban)
+
+    client.async_get_service_points.side_effect = _without_ban_2_offtake_only
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, BAN_2_PRICE_UNIQUE_ID
+        )
+        is None
+    )
+
+    def _auth_error_for_ban(ban: str) -> MeteringServicePointsResponse:
+        if ban == BAN:
+            raise EngieBeAuthenticationError("boom")
+        return build_service_points(ban)
+
+    client.async_get_service_points.side_effect = _auth_error_for_ban
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    ean_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert ean_device is not None
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, BAN_2_PRICE_UNIQUE_ID
+    )
+    assert entity_id is not None
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry is not None
+    assert entity_entry.device_id == ean_device.id
+
+
+async def test_ean_moving_between_households_moves_child_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an EAN moving to another household moves its child device."""
+    client = mock_engie_client.return_value
+    client.async_get_customer_account_relations.return_value = build_relations(
+        BAN, BAN_2
+    )
+    make_mocks_ban_aware(client)
+    await setup_entry(hass, mock_config_entry)
+    ban_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    ban_2_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN_2), mock_config_entry.entry_id
+    )
+    assert ban_device is not None
+    assert ban_2_device is not None
+    moved = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert moved is not None
+    assert moved.parent_device_id == ban_2_device.id
+
+    def _moved_service_points(ban: str) -> MeteringServicePointsResponse:
+        if ban == BAN:
+            return build_service_points(
+                ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, BAN_2_OFFTAKE_ONLY_EAN
+            )
+        return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+
+    def _prices_after_move(ban: str) -> PricesResponse:
+        if ban == BAN_2:
+            return PricesResponse(
+                items=tuple(
+                    item
+                    for item in build_prices(BAN_2).items
+                    if item.ean != BAN_2_OFFTAKE_ONLY_EAN
+                )
+            )
+        return build_prices(ban)
+
+    client.async_get_service_points.side_effect = _moved_service_points
+    client.async_get_prices.side_effect = _prices_after_move
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    moved = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert moved is not None
+    assert moved.parent_device_id == ban_device.id
+
+
+async def test_orphaned_ean_child_device_removed_at_setup(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test setup removes a child device whose EAN is no longer in the service points."""
+    mock_config_entry.add_to_hass(hass)
+    ban_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, BAN)}
+    )
+    orphan = device_registry.async_get_or_create_child_from_info(
+        config_entry_id=mock_config_entry.entry_id,
+        device_info=dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, "541448820000009999_ID1")},
+            name="541448820000009999_ID1",
+            parent_device_id=ban_device.id,
+        ),
+    )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(orphan.id) is None
+    assert device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+
+
+async def test_ean_child_device_removed_when_service_point_disappears(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a child device and its entities are removed when its service point disappears."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    assert device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+    )
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, OFFTAKE_INJECTION_EAN
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        )
+        is None
+    )
+    assert device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
+    )
+
+
+async def test_existing_entities_move_to_ean_child_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test entities registered on the BAN device move to the EAN child devices."""
+    mock_config_entry.add_to_hass(hass)
+    ban_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id, identifiers={(DOMAIN, BAN)}
+    )
+    for unique_id in (OFFTAKE_TOTAL_HOURS_UNIQUE_ID, OFFTAKE_SLOT_UNIQUE_ID):
+        entity_registry.async_get_or_create(
+            Platform.SENSOR,
+            DOMAIN,
+            unique_id,
+            config_entry=mock_config_entry,
+            device_id=ban_device.id,
+            suggested_object_id=unique_id,
+        )
+
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for unique_id, ean in (
+        (OFFTAKE_TOTAL_HOURS_UNIQUE_ID, OFFTAKE_ONLY_EAN),
+        (OFFTAKE_SLOT_UNIQUE_ID, OFFTAKE_INJECTION_EAN),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id is not None
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry is not None
+        ean_device = device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean), mock_config_entry.entry_id
+        )
+        assert ean_device is not None
+        assert entity_entry.device_id == ean_device.id
+
+
 @pytest.mark.usefixtures("mock_engie_client")
 async def test_remove_device(
     hass: HomeAssistant,
@@ -446,6 +692,52 @@ async def test_remove_device(
     response = await client.remove_device(stale_device.id)
     assert response["success"]
     assert device_registry.async_get(stale_device.id) is None
+
+
+async def test_remove_ean_child_device(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a child device can only be removed once its EAN leaves the account."""
+    assert await async_setup_component(hass, "config", {})
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    ean_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert ean_device is not None
+
+    response = await ws_client.remove_device(ean_device.id)
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "This metering point is still part of your ENGIE account"
+        " and is added back automatically"
+    )
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, OFFTAKE_INJECTION_EAN
+    )
+    response = await ws_client.remove_device(ean_device.id)
+
+    assert response["success"]
+    assert device_registry.async_get(ean_device.id) is None
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        )
+        is None
+    )
+    assert device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
+    )
 
 
 async def test_remove_device_while_not_loaded(

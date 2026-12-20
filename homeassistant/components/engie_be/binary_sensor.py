@@ -37,7 +37,7 @@ async def async_setup_entry(
             EngieBeEpexTomorrowAvailableSensor(
                 epex,
                 ban=ban,
-                device_info=runtime_data.households[ban].prices.device_info,
+                device_info=runtime_data.households[ban].ban_device_info,
             )
             for ban in bans
         )

@@ -275,8 +275,14 @@
     "remove_device_active_agreement": {
       "message": "This household still has an active agreement at ENGIE. To remove it, delete the ENGIE Belgium integration."
     },
+    "remove_device_active_service_point": {
+      "message": "This metering point is still part of your ENGIE account and is added back automatically."
+    },
     "remove_device_not_loaded": {
       "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
+    },
+    "remove_device_unverifiable": {
+      "message": "This device could not be verified against your ENGIE account. Try again later."
     }
   },
   "selector": {
