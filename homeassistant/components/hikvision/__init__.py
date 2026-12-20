@@ -174,7 +174,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HikvisionConfigEntry) ->
         ),
         name=device_name,
         manufacturer="Hikvision",
-        model=camera.device_model or device_type,
+        model=camera.device_model or Undefined,
         serial_number=camera.serial_number or Undefined,
         sw_version=camera.firmware_version or Undefined,
     )
