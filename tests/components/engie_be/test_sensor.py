@@ -1908,11 +1908,11 @@ async def test_tou_slot_sensors_independent_of_prices(
 @pytest.mark.parametrize(
     ("window_offsets", "expected_start_offset", "expected_end_offset"),
     [
-        pytest.param([(2, 4)], (2,), (4,), id="upcoming-window"),
-        pytest.param([(-1, 1)], (-1,), (1,), id="active-window"),
-        pytest.param([(-3, -1), (2, 4)], (2,), (4,), id="elapsed-then-upcoming"),
-        pytest.param([(-3, -1), (-1, 1)], (-1,), (1,), id="elapsed-then-active"),
-        pytest.param([(-3, -1), (2, 4), (6, 8)], (2,), (4,), id="two-upcoming"),
+        pytest.param([(2, 4)], 2, 4, id="upcoming-window"),
+        pytest.param([(-1, 1)], -1, 1, id="active-window"),
+        pytest.param([(-3, -1), (2, 4)], 2, 4, id="elapsed-then-upcoming"),
+        pytest.param([(-3, -1), (-1, 1)], -1, 1, id="elapsed-then-active"),
+        pytest.param([(-3, -1), (2, 4), (6, 8)], 2, 4, id="two-upcoming"),
     ],
 )
 async def test_happy_hours_timestamp_sensors(
@@ -1921,8 +1921,8 @@ async def test_happy_hours_timestamp_sensors(
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
     window_offsets: list[tuple[int, int]],
-    expected_start_offset: tuple[int],
-    expected_end_offset: tuple[int],
+    expected_start_offset: int,
+    expected_end_offset: int,
 ) -> None:
     """Test the Happy Hours timestamp sensors show the relevant window's bounds."""
     now = dt_util.now(BRUSSELS_TIME_ZONE)
@@ -1937,8 +1937,8 @@ async def test_happy_hours_timestamp_sensors(
     )
     await setup_entry(hass, mock_config_entry)
 
-    expected_start = now + timedelta(hours=expected_start_offset[0])
-    expected_end = now + timedelta(hours=expected_end_offset[0])
+    expected_start = now + timedelta(hours=expected_start_offset)
+    expected_end = now + timedelta(hours=expected_end_offset)
 
     start_state = get_state(
         hass, entity_registry, Platform.SENSOR, HAPPY_HOURS_NEXT_START_UNIQUE_ID

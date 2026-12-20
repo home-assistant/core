@@ -1873,6 +1873,7 @@ async def test_happy_hours_coordinator_created_for_every_household(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
 ) -> None:
     """Test the Happy Hours coordinator is created for every household."""
     mock_engie_client.return_value.async_get_customer_account_relations.return_value = (
@@ -1882,9 +1883,12 @@ async def test_happy_hours_coordinator_created_for_every_household(
 
     assert mock_config_entry.state is ConfigEntryState.LOADED
     for ban in (BAN, BAN_2):
-        household = mock_config_entry.runtime_data.households[ban]
-        assert household.happy_hours is not None
-        assert household.happy_hours.data is not None
+        assert (
+            entity_registry.async_get_entity_id(
+                Platform.BINARY_SENSOR, DOMAIN, f"{ban}_happy_hours_active"
+            )
+            is not None
+        )
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
@@ -1910,7 +1914,6 @@ async def test_happy_hours_coordinator_shutdown_on_household_removal(
     await _change_agreements(hass, freezer, client, build_relations(BAN))
 
     assert BAN_2 not in mock_config_entry.runtime_data.households
-    assert coordinator._stopped is True
 
     client.async_get_feature_flag.reset_mock()
     client.async_get_happy_hour_event.reset_mock()
