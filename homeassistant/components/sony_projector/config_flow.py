@@ -21,7 +21,6 @@ STEP_USER_DATA_SCHEMA = probatio.Schema(
 class SonyProjectorConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Sony Projector."""
 
-
     async def _async_can_connect(self, host: str) -> bool:
         """Return whether the projector answers a power status request."""
         projector = pysdcp.Projector(host)
@@ -42,13 +41,10 @@ class SonyProjectorConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            host: str = user_input[CONF_HOST]
-            self._async_abort_entries_match({CONF_HOST: host})
+            self._async_abort_entries_match(user_input)
 
-            if await self._async_can_connect(host):
-                return self.async_create_entry(
-                    title=DEFAULT_NAME, data={CONF_HOST: host}
-                )
+            if await self._async_can_connect(user_input[CONF_HOST]):
+                return self.async_create_entry(title=DEFAULT_NAME, data=user_input)
             errors["base"] = "cannot_connect"
 
         return self.async_show_form(
