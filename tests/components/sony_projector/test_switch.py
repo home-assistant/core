@@ -64,18 +64,25 @@ async def test_yaml_import_failure(
     mock_projector: MagicMock,
     issue_registry: ir.IssueRegistry,
 ) -> None:
-    """Test a failed YAML import raises its own issue and creates no entry."""
+    """Test each failed YAML import raises its own issue and creates no entry."""
     mock_projector.get_power.side_effect = ConnectionRefusedError
+    hosts = [TEST_HOST, "192.0.2.11"]
+    config = {
+        SWITCH_DOMAIN: [
+            YAML_CONFIG[SWITCH_DOMAIN][0] | {CONF_HOST: host} for host in hosts
+        ]
+    }
 
-    assert await async_setup_component(hass, SWITCH_DOMAIN, YAML_CONFIG)
+    assert await async_setup_component(hass, SWITCH_DOMAIN, config)
     await hass.async_block_till_done()
 
-    assert (
-        issue := issue_registry.async_get_issue(
-            DOMAIN, "deprecated_yaml_import_issue_cannot_connect"
+    for host in hosts:
+        assert (
+            issue := issue_registry.async_get_issue(
+                DOMAIN, f"deprecated_yaml_import_issue_cannot_connect_{host}"
+            )
         )
-    )
-    assert issue.severity is ir.IssueSeverity.ERROR
+        assert issue.severity is ir.IssueSeverity.ERROR
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )

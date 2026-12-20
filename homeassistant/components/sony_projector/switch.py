@@ -57,12 +57,12 @@ async def async_setup_platform(
         ir.async_create_issue(
             hass,
             DOMAIN,
-            f"deprecated_yaml_import_issue_{result['reason']}",
+            f"deprecated_yaml_import_issue_cannot_connect_{config[CONF_HOST]}",
             breaks_in_ha_version=BREAKS_IN_HA_VERSION,
             is_fixable=False,
             issue_domain=DOMAIN,
             severity=ir.IssueSeverity.ERROR,
-            translation_key=f"deprecated_yaml_import_issue_{result['reason']}",
+            translation_key="deprecated_yaml_import_issue_cannot_connect",
             translation_placeholders=translation_placeholders,
         )
         return
