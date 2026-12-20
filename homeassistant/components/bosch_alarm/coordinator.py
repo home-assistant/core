@@ -38,13 +38,11 @@ class BoschAlarmFirmwareCoordinator(DataUpdateCoordinator[FirmwareCatalog]):
     async def _async_update_data(self) -> FirmwareCatalog:
         """Fetch the firmware catalog."""
         try:
-            catalog = await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
+            return await FirmwareCatalog.fetch(async_get_clientsession(self.hass))
         except FirmwareCatalogError as err:
             # The network may not be up yet, for example right after boot.
-            self.update_interval = FIRMWARE_RETRY_INTERVAL
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="firmware_check_failed",
+                retry_after=FIRMWARE_RETRY_INTERVAL.total_seconds(),
             ) from err
-        self.update_interval = FIRMWARE_SCAN_INTERVAL
-        return catalog
