@@ -978,6 +978,7 @@ class OAuth2FlowHandler(
         await self.async_set_unique_id(format_mac(discovery_info.macaddress))
         self._abort_if_unique_id_configured()
 
+        networks = await async_get_local_networks(self.hass)
         for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
             added_sites = {
                 subentry.unique_id: subentry
@@ -996,8 +997,8 @@ class OAuth2FlowHandler(
                 try:
                     host = await cloud_energy_site(
                         energy_data.api
-                    ).find_gateway_address()
-                except (ClientError, TeslaFleetError) as err:
+                    ).find_gateway_address(networks)
+                except (ClientError, TeslaFleetError, TimeoutError) as err:
                     LOGGER.debug(
                         "Gateway address lookup for site %s failed: %s",
                         energy_data.id,
@@ -1058,6 +1059,7 @@ class OAuth2FlowHandler(
                         CONF_SITE_ID: self._site_id,
                         CONF_HOST: host,
                         CONF_PASSWORD: password,
+                        CONF_LEGACY_GATEWAY: self._legacy_gateway,
                     }
                 ),
                 subentry_type=SUBENTRY_TYPE_ENERGY_SITE,

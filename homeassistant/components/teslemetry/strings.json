@@ -63,6 +63,18 @@
         "description": "Teslemetry found the Powerwall system for {name} on your local network. Set it up for local control so Home Assistant can talk to it directly over your local network.",
         "title": "Set up local control"
       },
+      "legacy_credentials": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "password": "[%key:common::config_flow::data::password%]"
+        },
+        "data_description": {
+          "host": "[%key:component::teslemetry::config::step::credentials::data_description::host%]",
+          "password": "Your Backup Gateway 1's full password."
+        },
+        "description": "[%key:component::teslemetry::config_subentries::energy_site::step::legacy_credentials::description%]",
+        "title": "[%key:component::teslemetry::config_subentries::energy_site::step::credentials::title%]"
+      },
       "pair": {
         "description": "[%key:component::teslemetry::config_subentries::energy_site::step::pair::description%]",
         "title": "[%key:component::teslemetry::config_subentries::energy_site::step::pair::title%]"

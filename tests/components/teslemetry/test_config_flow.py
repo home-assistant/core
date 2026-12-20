@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Generator
 from copy import deepcopy
+from ipaddress import IPv4Network
 import logging
 import time
 from typing import Any
@@ -3930,18 +3931,49 @@ async def _start_dhcp_flow(hass: HomeAssistant) -> ConfigFlowResult:
     )
 
 
+GATEWAY_1_SITE_INFO = _site_info_with_gateway("1118431-01-F--TG000000000000", [])
+LOCAL_NETWORK = IPv4Network("192.168.91.0/24")
+
+
+@pytest.mark.parametrize(
+    ("site_info", "step_id", "stored_password", "legacy_gateway"),
+    [
+        pytest.param(SITE_INFO, "credentials", "sword", False, id="gateway_2"),
+        pytest.param(
+            GATEWAY_1_SITE_INFO,
+            "legacy_credentials",
+            "long-wifi-password",
+            True,
+            id="gateway_1",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_rsa_key")
 async def test_dhcp_discovery_adds_energy_site(
-    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+    hass: HomeAssistant,
+    mock_gateway_discovery: AsyncMock,
+    mock_site_info: AsyncMock,
+    site_info: dict[str, Any],
+    step_id: str,
+    stored_password: str,
+    legacy_gateway: bool,
 ) -> None:
     """A loaded account's own discovered gateway is paired into a subentry."""
+    mock_site_info.side_effect = lambda: deepcopy(site_info)
     entry = await _setup_account_no_subentry(hass)
     mock_gateway_discovery.return_value = HOST
 
-    result = await _start_dhcp_flow(hass)
+    with patch(
+        "homeassistant.components.teslemetry.config_flow.async_get_local_networks",
+        return_value=[LOCAL_NETWORK],
+    ):
+        result = await _start_dhcp_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "dhcp_confirm"
+    # The cloud reports every gateway interface; the local networks pick the reachable one.
+    mock_gateway_discovery.assert_awaited_once_with([LOCAL_NETWORK])
 
+    client = _mock_powerwall_client()
     with (
         patch(
             "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
@@ -3951,17 +3983,18 @@ async def test_dhcp_discovery_adds_energy_site(
         ),
         patch(
             "homeassistant.components.teslemetry.helpers.PowerwallClient",
-            return_value=_mock_powerwall_client(),
-        ),
+            return_value=client,
+        ) as mock_client,
         patch.object(hass.config_entries, "async_schedule_reload") as mock_reload,
     ):
+        mock_client.legacy_gateway.return_value = client
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "credentials"
+        assert result["step_id"] == step_id
         assert _credentials_host_default(result) == HOST
 
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: PASSWORD}
+            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: "long-wifi-password"}
         )
         await hass.async_block_till_done()
 
@@ -3973,7 +4006,8 @@ async def test_dhcp_discovery_adds_energy_site(
     assert dict(subentry.data) == {
         CONF_SITE_ID: SITE_ID,
         CONF_HOST: HOST,
-        CONF_PASSWORD: PASSWORD,
+        CONF_PASSWORD: stored_password,
+        CONF_LEGACY_GATEWAY: legacy_gateway,
     }
     mock_reload.assert_called_once_with(entry.entry_id)
 
@@ -3985,6 +4019,7 @@ async def test_dhcp_discovery_adds_energy_site(
         pytest.param({"return_value": None}, id="no_address"),
         pytest.param({"side_effect": ClientError}, id="client_error"),
         pytest.param({"side_effect": TeslaFleetError}, id="fleet_error"),
+        pytest.param({"side_effect": TimeoutError}, id="timeout"),
     ],
 )
 async def test_dhcp_discovery_gateway_not_on_account(
