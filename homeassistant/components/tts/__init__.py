@@ -28,6 +28,7 @@ from homeassistant.components import ffmpeg, websocket_api
 from homeassistant.components.ffmpeg import PcmFormat
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_source import (
+    Unresolvable,
     generate_media_source_id as ms_generate_media_source_id,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -326,7 +327,7 @@ async def async_get_media_source_audio(
             parsed["stream"]  # type: ignore[typeddict-item]
         )
         if stream is None:
-            raise ValueError("Stream not found")
+            raise Unresolvable("Stream not found")
     else:
         stream = manager.async_create_result_stream(**parsed["options"])
         stream.async_set_message(parsed["message"])
