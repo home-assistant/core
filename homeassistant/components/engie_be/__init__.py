@@ -81,7 +81,7 @@ class EngieBeHouseholdCoordinators:
         canonical = self.canonical_ean(ean)
         return dr.ChildDeviceInfo(
             identifiers={(DOMAIN, canonical)},
-            name=canonical,
+            name=f"EAN {canonical}",
             parent_device_id=self.ban_device_id,
         )
 

@@ -583,7 +583,7 @@ async def test_same_type_eans_get_separate_slot_sensors(
         assert entity_entry.device_id == ean_device.id
         state = hass.states.get(entity_id)
         assert state is not None
-        assert state.name == f"{ean} Supplier offtake slot"
+        assert state.name == f"EAN {ean} Supplier offtake slot"
 
 
 async def test_period_gap_heals(
