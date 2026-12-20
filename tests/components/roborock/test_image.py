@@ -903,10 +903,8 @@ async def test_background_map_update_not_scheduled_after_shutdown(
     fake_vacuum: FakeDevice,
 ) -> None:
     """Test an in-flight refresh completing after shutdown does not start a map task."""
+    await async_setup_component(hass, HA_DOMAIN, {})
     assert fake_vacuum.v1_properties is not None
-    coordinator = next(
-        coord for coord in setup_entry.runtime_data.v1 if coord.duid == fake_vacuum.duid
-    )
     refresh_started = asyncio.Event()
     release_refresh = asyncio.Event()
 
@@ -921,7 +919,14 @@ async def test_background_map_update_not_scheduled_after_shutdown(
         RoborockStateCode.cleaning.display_name
     )
 
-    refresh_task = hass.async_create_task(coordinator.async_refresh())
+    refresh_task = hass.async_create_task(
+        hass.services.async_call(
+            HA_DOMAIN,
+            HomeAssistantService.UPDATE_ENTITY,
+            {CommonServiceArgument.ENTITY_ID: "image.roborock_s7_maxv_upstairs"},
+            blocking=True,
+        )
+    )
     try:
         await asyncio.wait_for(refresh_started.wait(), timeout=1.0)
         assert await hass.config_entries.async_unload(setup_entry.entry_id)
