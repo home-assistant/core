@@ -319,6 +319,16 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             if context == event_key
         ]
 
+    def call_new_event_found_listeners(self) -> None:
+        """Call the listeners that are listening for new events.
+
+        These listeners are called when we find new events that we haven't seen
+        already or it is the first time we see them when the appliance is connected.
+        """
+        for listener, context in list(self._listeners.values()):
+            if context == EventKey:
+                listener()
+
     async def attempt_refresh_and_call_listeners(self) -> None:
         """Attempt to refresh the appliance data.
 
@@ -361,6 +371,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
             event_message,
         )
 
+        potential_new_entity = False
         match event_message.type:
             case EventType.STATUS:
                 statuses = self.data.status
@@ -375,6 +386,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                             raw_key=status_key.value,
                             value=status_value,
                         )
+                        potential_new_entity = True
                     if (
                         status_key == StatusKey.BSH_COMMON_OPERATION_STATE
                         and status_value == BSH_OPERATION_STATE_PAUSE
@@ -409,6 +421,7 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                                 raw_key=setting_key.value,
                                 value=event.value,
                             )
+                            potential_new_entity = True
                     else:
                         event_value = event.value
                         if event_key in (
@@ -458,6 +471,9 @@ class HomeConnectApplianceCoordinator(DataUpdateCoordinator[HomeConnectAppliance
                     assert isinstance(context, tuple)
                     if EventKey.BSH_COMMON_APPLIANCE_DEPAIRED in context:
                         listener()
+
+        if potential_new_entity:
+            self.call_new_event_found_listeners()
 
         # Notify after storing the message to avoid writing intermediate states
         self._call_listeners_for_missing_event_keys(cleared_event_keys)

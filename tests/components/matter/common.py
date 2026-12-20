@@ -183,6 +183,45 @@ TAPO_STRIP_NUMBER_TAG_ATTRIBUTES = {
 }
 
 
+# The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
+EVSE_V2X_ATTRIBUTES = {
+    "1/153/0": 4,
+    "1/153/1": 2,
+    "1/153/4": None,
+    "1/153/8": 0,
+    "1/153/67": 1500000,
+    "1/153/65532": 25,
+    "1/153/65529": [1, 2, 3, 5, 6, 7, 4],
+    "1/153/65531": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        35,
+        36,
+        37,
+        38,
+        39,
+        64,
+        65,
+        66,
+        67,
+        65528,
+        65529,
+        65531,
+        65532,
+        65533,
+    ],
+}
+
+
 @cache
 def load_node_fixture(fixture: str) -> str:
     """Load a fixture."""

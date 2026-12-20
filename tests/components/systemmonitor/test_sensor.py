@@ -312,6 +312,79 @@ async def test_sensor_network_sensors(
     assert packets_out_sensor.state == "300"
     assert float(throughput_network_out_sensor.state) == pytest.approx(3.493, rel=0.1)
 
+    # An idle interface (counter unchanged) has a throughput of 0, not unknown
+    mock_psutil.net_io_counters.return_value = {
+        "eth0": snetio(300 * 1024**2, 300 * 1024**2, 150, 150, 0, 0, 0, 0),
+        "eth1": snetio(400 * 1024**2, 400 * 1024**2, 300, 300, 0, 0, 0, 0),
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    throughput_network_out_sensor = hass.states.get(
+        "sensor.system_monitor_network_throughput_out_eth1"
+    )
+    assert throughput_network_out_sensor is not None
+    assert float(throughput_network_out_sensor.state) == 0.0
+
+    # A counter that drops (e.g. interface reset) to exactly 0 gives unknown once
+    mock_psutil.net_io_counters.return_value = {
+        "eth0": snetio(301 * 1024**2, 301 * 1024**2, 150, 150, 0, 0, 0, 0),
+        "eth1": snetio(0, 0, 300, 300, 0, 0, 0, 0),
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    throughput_network_out_sensor = hass.states.get(
+        "sensor.system_monitor_network_throughput_out_eth1"
+    )
+    assert throughput_network_out_sensor is not None
+    assert throughput_network_out_sensor.state == STATE_UNKNOWN
+
+    # A counter that stays at exactly 0 is reported as 0, also when none of the
+    # coordinator data changed since the previous update
+    mock_psutil.net_io_counters.return_value = {
+        "eth0": snetio(301 * 1024**2, 301 * 1024**2, 150, 150, 0, 0, 0, 0),
+        "eth1": snetio(0, 0, 300, 300, 0, 0, 0, 0),
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    throughput_network_out_sensor = hass.states.get(
+        "sensor.system_monitor_network_throughput_out_eth1"
+    )
+    assert throughput_network_out_sensor is not None
+    assert float(throughput_network_out_sensor.state) == 0.0
+
+    # Growth from a counter of 0 is reported as a rate
+    mock_psutil.net_io_counters.return_value = {
+        "eth0": snetio(301 * 1024**2, 301 * 1024**2, 150, 150, 0, 0, 0, 0),
+        "eth1": snetio(60 * 1000**2, 60 * 1000**2, 300, 300, 0, 0, 0, 0),
+    }
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    throughput_network_out_sensor = hass.states.get(
+        "sensor.system_monitor_network_throughput_out_eth1"
+    )
+    assert throughput_network_out_sensor is not None
+    assert float(throughput_network_out_sensor.state) == pytest.approx(1.0)
+
+    # Counters that stop growing give 0 again, even though the coordinator data
+    # is identical to the previous update
+    freezer.tick(timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    throughput_network_out_sensor = hass.states.get(
+        "sensor.system_monitor_network_throughput_out_eth1"
+    )
+    assert throughput_network_out_sensor is not None
+    assert float(throughput_network_out_sensor.state) == 0.0
+
     mock_psutil.net_io_counters.return_value = {
         "eth0": snetio(100 * 1024**2, 100 * 1024**2, 50, 50, 0, 0, 0, 0),
     }
@@ -467,7 +540,6 @@ async def test_exception_handling_disk_sensor(
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.freeze_time("2024-02-24 15:00:00", tz_offset=0)
-@pytest.mark.parametrize("exception_class", [FileNotFoundError, PermissionError])
 async def test_exception_handling_battery_sensor(
     hass: HomeAssistant,
     mock_psutil: Mock,
@@ -475,11 +547,10 @@ async def test_exception_handling_battery_sensor(
     freezer: FrozenDateTimeFactory,
     mock_config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
-    exception_class: type[Exception],
 ) -> None:
-    """Test the battery failures."""
-    mock_psutil.sensors_battery.side_effect = exception_class(
-        "[Errno 2] No such file or directory: '/sys/class/power_supply'"
+    """Test the battery sensors recover after a permission error."""
+    mock_psutil.sensors_battery.side_effect = PermissionError(
+        "[Errno 13] Permission denied: '/sys/class/power_supply'"
     )
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -786,48 +857,24 @@ async def test_sensor_with_param_exception(
     assert hass.states.get(entity_id) is None
 
 
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("psutil_attr", "exception", "entity_id"),
+    "side_effect",
     [
-        (
-            "sensors_battery",
-            FileNotFoundError,
-            "sensor.system_monitor_battery",
-        ),
-        (
-            "sensors_battery",
-            AttributeError,
-            "sensor.system_monitor_battery",
-        ),
+        pytest.param(None, id="no_battery"),
+        pytest.param(FileNotFoundError, id="no_power_supply_class"),
+        pytest.param(AttributeError, id="not_supported"),
     ],
 )
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_sensor_without_param_exception(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_psutil: Mock,
-    psutil_attr: str,
-    exception: Exception,
-    entity_id: str,
-) -> None:
-    """Test the sensor."""
-    setattr(mock_psutil, psutil_attr, Mock(side_effect=exception))
-    mock_config_entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert (state := hass.states.get(entity_id))
-    assert state.state == STATE_UNAVAILABLE
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_battery_sensors_not_loaded_without_battery(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_psutil: Mock,
+    side_effect: type[Exception] | None,
 ) -> None:
     """Test the battery sensors are not created when the host has no battery."""
     mock_psutil.sensors_battery.return_value = None
+    mock_psutil.sensors_battery.side_effect = side_effect
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()

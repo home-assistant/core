@@ -135,6 +135,9 @@
       "evse_charging_status": {
         "name": "Charging status"
       },
+      "evse_discharging_status": {
+        "name": "Discharging status"
+      },
       "evse_plug": {
         "name": "Plug state"
       },
@@ -997,8 +1000,14 @@
       "evse_max_charge_current": {
         "name": "Max charge current"
       },
+      "evse_max_discharge_current": {
+        "name": "Max discharge current"
+      },
       "evse_min_charge_current": {
         "name": "Min charge current"
+      },
+      "evse_session_energy_discharged": {
+        "name": "Session energy discharged"
       },
       "evse_soc": {
         "name": "State of charge"
@@ -1230,6 +1239,9 @@
       "evse_charging_switch": {
         "name": "Enable charging"
       },
+      "evse_discharging_switch": {
+        "name": "Enable discharging"
+      },
       "led_indicator": {
         "name": "LED indicator"
       },
@@ -1316,6 +1328,9 @@
     },
     "evse_circuit_capacity_unknown": {
       "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
+    },
+    "evse_discharge_circuit_capacity_unknown": {
+      "message": "Can't enable discharging: the EVSE has no circuit capacity configured (it reports 0 A)."
     },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."

@@ -38,6 +38,7 @@ PSNAWP==3.1.0
 # homeassistant.components.image_upload
 # homeassistant.components.matrix
 # homeassistant.components.proxy
+# homeassistant.components.qrcode
 # homeassistant.components.seven_segments
 # homeassistant.components.sighthound
 Pillow==13.0.0
@@ -771,7 +772,7 @@ bluetti-modbus==0.80.0
 bond-async==0.2.1
 
 # homeassistant.components.bosch_alarm
-bosch-alarm-mode2==0.4.12
+bosch-alarm-mode2==0.4.13
 
 # homeassistant.components.bosch_smart_camera
 bosch-shc-camera-client==0.8.3
@@ -868,7 +869,7 @@ cookidoo-api==0.18.4
 cronsim==2.9
 
 # homeassistant.components.data_grand_lyon
-data-grand-lyon-ha==0.9.0
+data-grand-lyon-ha==0.9.3
 
 # homeassistant.components.datadog
 datadog==0.52.1
@@ -939,7 +940,7 @@ dsmr-parser==1.12.0
 dwdwfsapi==1.2.1
 
 # homeassistant.components.dynalite
-dynalite-devices==0.1.47
+dynalite-devices==0.1.49
 
 # homeassistant.components.dynalite
 dynalite-panel==0.0.4
@@ -1277,7 +1278,7 @@ greenplanet-energy-api==0.1.10
 gridnet==5.0.1
 
 # homeassistant.components.growatt_server
-growattServer==2.3.2
+growattServer==2.4.0
 
 # homeassistant.components.google_sheets
 gspread==6.2.1
@@ -1592,7 +1593,7 @@ librouteros==4.2.2
 libsoundtouch==0.8
 
 # homeassistant.components.lifx
-lifx-async==8.0.1
+lifx-async==8.1.5
 
 # homeassistant.components.steamvr_base_station
 lighthouse-ble==0.2.0
@@ -1769,7 +1770,7 @@ mvg==1.6.0
 my-pv==0.0.17
 
 # homeassistant.components.myuplink
-myuplink==0.8.0
+myuplink==0.9.0
 
 # homeassistant.components.nad
 nad-receiver==0.4.0
@@ -1890,7 +1891,7 @@ onedrive-personal-sdk==0.2.1
 onvif-zeep-async==4.3.0
 
 # homeassistant.components.onvif
-onvif_parsers==3.3.1
+onvif_parsers==3.5.0
 
 # homeassistant.components.opengarage
 open-garage==0.3.1
@@ -2112,7 +2113,7 @@ pyDuotecno==2026.12.4
 pyElectra==2.5.0
 
 # homeassistant.components.emby
-pyEmby==1.11
+pyEmby==1.12
 
 # homeassistant.components.hikvision
 pyHik==0.5.1
@@ -2578,6 +2579,9 @@ pyombi==0.1.10
 # homeassistant.components.omie
 pyomie==1.2.4
 
+# homeassistant.components.openhardwaremonitor
+pyopenhwmon==0.4.0
+
 # homeassistant.components.openuv
 pyopenuv==2023.02.0
 
@@ -3011,6 +3015,9 @@ pyxeoma==1.4.2
 # homeassistant.components.yardian
 pyyardian==1.4.2
 
+# homeassistant.components.qrcode
+pyzbar==0.1.9
+
 # homeassistant.components.zerproc
 pyzerproc==0.4.8
 
@@ -3063,7 +3070,7 @@ renault-api==0.6.4
 renson-endura-delta==1.7.2
 
 # homeassistant.components.reolink
-reolink-aio==0.23.4
+reolink-aio==0.24.0
 
 # homeassistant.components.radio_frequency
 rf-protocols==4.3.0
