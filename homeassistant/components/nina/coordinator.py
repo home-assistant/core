@@ -90,6 +90,7 @@ class NINADataUpdateCoordinator(
             current_warning_errors: set[tuple[str, str]] = set()
             for region_id, region_update in updates.items():
                 if region_update.error is not None:
+                    self._logged_warning_errors.update(current_warning_errors)
                     raise UpdateFailed(
                         translation_domain=DOMAIN,
                         translation_key="update_failed",
