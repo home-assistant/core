@@ -564,35 +564,21 @@ class EngieBeHappyHourCoordinator(DataUpdateCoordinator[EngieBeHappyHoursData]):
         self.ban = ban
         self._cancel_boundary: Callable[[], None] | None = None
         self._stopped = False
-        self._previous_enrolled: bool = False
 
     @override
     async def _async_update_data(self) -> EngieBeHappyHoursData:
         """Fetch enrolment flag and happy hour windows."""
-        enrolled = await self._async_fetch_enrolled()
-        event: HappyHourEvent | None = None
-        if enrolled:
-            with _raise_update_errors():
-                event = await self.client.async_get_happy_hour_event(self.ban)
-        data = EngieBeHappyHoursData(enrolled=enrolled, event=event)
-        self._async_arm_next_boundary(data)
-        return data
-
-    async def _async_fetch_enrolled(self) -> bool:
-        """Fetch the happy-hours-service-enabled feature flag.
-
-        Auth errors escalate. Non-auth errors keep the previous state.
-        """
-        try:
+        with _raise_update_errors():
             flag = await self.client.async_get_feature_flag(
                 self.ban, FeatureFlagKey.HAPPY_HOURS_SERVICE_ENABLED
             )
-        except EngieBeAuthenticationError as err:
-            raise invalid_auth_error() from err
-        except EngieBeError:
-            return self._previous_enrolled
-        self._previous_enrolled = flag.value
-        return flag.value
+        event: HappyHourEvent | None = None
+        if flag.value:
+            with _raise_update_errors():
+                event = await self.client.async_get_happy_hour_event(self.ban)
+        data = EngieBeHappyHoursData(enrolled=flag.value, event=event)
+        self._async_arm_next_boundary(data)
+        return data
 
     @callback
     def _async_arm_next_boundary(self, data: EngieBeHappyHoursData) -> None:

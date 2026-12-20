@@ -353,10 +353,14 @@ async def test_happy_hours_flips_at_window_boundary(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the Happy Hours binary sensor flips at the exact window boundary."""
+    """Test the Happy Hours binary sensor flips at the exact window boundary.
+
+    Both boundaries fall before the first hourly poll, so only the boundary
+    callbacks can flip the state.
+    """
     now = dt_util.now(BRUSSELS_TIME_ZONE)
-    window_start = now + timedelta(hours=1)
-    window_end = now + timedelta(hours=3)
+    window_start = now + timedelta(minutes=20)
+    window_end = now + timedelta(minutes=40)
     mock_engie_client.return_value.async_get_happy_hour_event.return_value = (
         build_happy_hour_event(build_happy_hour_window(window_start, window_end))
     )

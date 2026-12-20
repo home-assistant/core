@@ -144,7 +144,12 @@ class EngieBeRuntimeData:
 
         @callback
         def _async_update_happy_hours_entities() -> None:
-            """Diff enrolled BANs against known BANs, adding and removing entities."""
+            """Diff enrolled BANs against known BANs, adding and removing entities.
+
+            Removal is idempotent and not limited to known BANs, so it also
+            reaches entities persisted while HA was stopped. A failed fetch
+            leaves data None and is not treated as unenrolment.
+            """
             registered_coordinators.intersection_update(self.households)
             for ban, household in self.households.items():
                 if ban not in registered_coordinators:
@@ -160,7 +165,13 @@ class EngieBeRuntimeData:
                 if household.happy_hours.data is not None
                 and household.happy_hours.data.enrolled
             }
-            if removed := known_bans - enrolled:
+            unenrolled = {
+                ban
+                for ban, household in self.households.items()
+                if household.happy_hours.data is not None
+                and not household.happy_hours.data.enrolled
+            }
+            if removed := unenrolled | (known_bans - self.households.keys()):
                 known_bans.difference_update(removed)
                 remove_entities(sorted(removed))
             if new := enrolled - known_bans:

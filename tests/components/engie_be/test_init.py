@@ -37,6 +37,7 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 
 from .conftest import (
     BAN,
@@ -44,6 +45,9 @@ from .conftest import (
     EPEX_CURRENT_HOUR_UNIQUE_ID,
     EPEX_LOW_TODAY_HOUR_UNIQUE_ID,
     EPEX_TOMORROW_AVAILABLE_UNIQUE_ID,
+    HAPPY_HOURS_ACTIVE_UNIQUE_ID,
+    HAPPY_HOURS_NEXT_END_UNIQUE_ID,
+    HAPPY_HOURS_NEXT_START_UNIQUE_ID,
     OFFTAKE_ONLY_EAN,
     OFFTAKE_SLOT_UNIQUE_ID,
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
@@ -52,6 +56,8 @@ from .conftest import (
     build_contracts,
     build_epex_payload,
     build_feature_flag,
+    build_happy_hour_event,
+    build_happy_hour_window,
     build_prices,
     build_relations,
     build_tou_schedules,
@@ -1888,41 +1894,139 @@ async def test_happy_hours_coordinator_shutdown_on_household_removal(
     mock_engie_client: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the Happy Hours coordinator is shut down when its household is removed."""
+    """Test a removed household's Happy Hours coordinator stops fetching and firing boundaries."""
     client = mock_engie_client.return_value
     client.async_get_customer_account_relations.return_value = build_relations(
         BAN, BAN_2
     )
+    now = dt_util.now(BRUSSELS_TIME_ZONE)
+    client.async_get_happy_hour_event.return_value = build_happy_hour_event(
+        build_happy_hour_window(now + timedelta(minutes=30), now + timedelta(hours=2))
+    )
     await setup_entry(hass, mock_config_entry)
 
-    household = mock_config_entry.runtime_data.households[BAN_2]
-    coordinator = household.happy_hours
+    coordinator = mock_config_entry.runtime_data.households[BAN_2].happy_hours
 
     await _change_agreements(hass, freezer, client, build_relations(BAN))
 
     assert BAN_2 not in mock_config_entry.runtime_data.households
     assert coordinator._stopped is True
 
+    client.async_get_feature_flag.reset_mock()
+    client.async_get_happy_hour_event.reset_mock()
+    with patch.object(
+        coordinator, "async_update_listeners", wraps=coordinator.async_update_listeners
+    ) as mock_listeners:
+        await advance_time(hass, freezer, timedelta(hours=2))
+
+    assert client.async_get_feature_flag.call_args_list
+    assert all(
+        call.args[0] == BAN for call in client.async_get_feature_flag.call_args_list
+    )
+    assert all(
+        call.args[0] == BAN for call in client.async_get_happy_hour_event.call_args_list
+    )
+    mock_listeners.assert_not_called()
+
 
 @pytest.mark.usefixtures("frozen_afternoon")
-async def test_happy_hours_flag_fetch_failure_keeps_previous_state(
+async def test_happy_hours_entities_removed_after_unenrolment_while_stopped(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a non-auth flag fetch failure keeps the previous enrolment state."""
+    """Test persisted Happy Hours entities are removed when unenrolment happened while HA was stopped."""
     client = mock_engie_client.return_value
     client.async_get_feature_flag.return_value = build_feature_flag(True)
     await setup_entry(hass, mock_config_entry)
 
     assert (
         entity_registry.async_get_entity_id(
-            Platform.BINARY_SENSOR, DOMAIN, f"{BAN}_happy_hours_active"
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
         )
         is not None
     )
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    client.async_get_feature_flag.return_value = build_feature_flag(False)
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, HAPPY_HOURS_NEXT_START_UNIQUE_ID
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, HAPPY_HOURS_NEXT_END_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_entities_kept_until_unenrolment_confirmed(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a failed flag fetch at setup keeps persisted entities until unenrolment is confirmed."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_feature_flag(True)
+    await setup_entry(hass, mock_config_entry)
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    client.async_get_feature_flag.side_effect = EngieBeCommunicationError("boom")
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is not None
+    )
+
+    client.async_get_feature_flag.side_effect = None
+    client.async_get_feature_flag.return_value = build_feature_flag(False)
+    await advance_time(hass, freezer, HAPPY_HOURS_SCAN_INTERVAL)
+
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+        )
+        is None
+    )
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_happy_hours_flag_fetch_failure_marks_entities_unavailable(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a non-auth flag fetch failure keeps the entry loaded and marks the entities unavailable."""
+    client = mock_engie_client.return_value
+    client.async_get_feature_flag.return_value = build_feature_flag(True)
+    await setup_entry(hass, mock_config_entry)
+
+    entity_id = entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
+    )
+    assert entity_id is not None
 
     client.async_get_feature_flag.side_effect = EngieBeCommunicationError("boom")
     freezer.tick(HAPPY_HOURS_SCAN_INTERVAL)
@@ -1932,10 +2036,13 @@ async def test_happy_hours_flag_fetch_failure_keeps_previous_state(
     assert mock_config_entry.state is ConfigEntryState.LOADED
     assert (
         entity_registry.async_get_entity_id(
-            Platform.BINARY_SENSOR, DOMAIN, f"{BAN}_happy_hours_active"
+            Platform.BINARY_SENSOR, DOMAIN, HAPPY_HOURS_ACTIVE_UNIQUE_ID
         )
         is not None
     )
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
