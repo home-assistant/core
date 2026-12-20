@@ -61,10 +61,11 @@ class EngieBeHouseholdCoordinators:
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
     ban_device_id: str
-    canonical_eans: dict[str, str] = field(default_factory=dict)
+    canonical_eans: dict[str, set[str]] = field(default_factory=dict)
     ean_divisions: dict[str, str] = field(default_factory=dict)
     service_point_eans: set[str] | None = None
     tou: EngieBeTouCoordinator | None = None
+    ambiguous_eans_warned: set[str] = field(default_factory=set)
 
     @property
     def coordinators(self) -> tuple[DataUpdateCoordinator[Any], ...]:
@@ -80,14 +81,39 @@ class EngieBeHouseholdCoordinators:
         """Return the device info of the BAN parent device."""
         return self.prices.device_info
 
-    def canonical_ean(self, ean: str) -> str:
-        """Return the canonical EAN for device identification.
+    def canonical_ean(self, ean: str) -> str | None:
+        """Return the canonical EAN for device identification, or None when ambiguous.
 
-        Maps a bare or suffixed EAN to the authoritative form from the
-        service points endpoint, preventing duplicate child devices when
-        endpoints return different EAN formats for the same meter.
+        Maps a bare or suffixed EAN to the authoritative form from the service
+        points endpoint, preventing duplicate child devices when endpoints
+        return different EAN formats for the same meter. A bare EAN matching
+        multiple service points is ambiguous and returns None. Without a
+        fetched mapping, a bare EAN gets the default delivery-point suffix and
+        a suffixed EAN is returned unchanged.
         """
-        return self.canonical_eans.get(bare_ean(ean), ean)
+        forms = self.canonical_eans.get(bare_ean(ean))
+        if forms is None:
+            return ean if "_" in ean else ean_with_delivery_point_suffix(ean)
+        if ean in forms:
+            return ean
+        if len(forms) == 1:
+            return next(iter(forms))
+        return None
+
+    @callback
+    def warn_ambiguous_ean(self, ean: str) -> None:
+        """Log once that an EAN matches multiple service points."""
+        bare = bare_ean(ean)
+        if bare in self.ambiguous_eans_warned:
+            return
+        self.ambiguous_eans_warned.add(bare)
+        LOGGER.warning(
+            "Data for %s matches multiple service points (%s), skipping it",
+            mask_identifier(bare),
+            ", ".join(
+                mask_identifier(form) for form in sorted(self.canonical_eans[bare])
+            ),
+        )
 
     def has_service_point(self, ean: str) -> bool:
         """Return whether the EAN is on the last fetched service-point list.
@@ -99,12 +125,11 @@ class EngieBeHouseholdCoordinators:
             self.service_point_eans is None or bare_ean(ean) in self.service_point_eans
         )
 
-    def ean_device_info(self, ean: str) -> dr.ChildDeviceInfo:
-        """Return the child device info for an EAN."""
-        canonical = self.canonical_ean(ean)
-        bare = bare_ean(canonical)
+    def ean_device_info(self, canonical_ean: str) -> dr.ChildDeviceInfo:
+        """Return the child device info for a canonical EAN."""
+        bare = bare_ean(canonical_ean)
         return dr.ChildDeviceInfo(
-            identifiers={(DOMAIN, canonical)},
+            identifiers={(DOMAIN, canonical_ean)},
             translation_key=_ean_device_translation_key(self.ean_divisions.get(bare)),
             translation_placeholders={"ean": mask_identifier(bare)},
             parent_device_id=self.ban_device_id,
@@ -383,7 +408,7 @@ class _CurrentServicePoints(NamedTuple):
     """The service points currently on a business agreement."""
 
     eans: set[str]
-    canonical_eans: dict[str, str]
+    canonical_eans: dict[str, set[str]]
     divisions: dict[str, str]
 
 
@@ -399,34 +424,38 @@ async def _async_fetch_current_eans(
 ) -> _CurrentServicePoints:
     """Fetch the service points currently on a business agreement.
 
-    Returns the set of canonical EANs, a mapping from bare EAN to canonical
-    EAN for device identifier consistency across endpoints, and the division
-    per bare EAN for device naming. A service point without a suffixed EAN
-    gets the default delivery-point suffix, matching the form the other
-    endpoints return.
+    Returns the set of canonical EANs, a mapping from bare EAN to its
+    canonical forms for device identifier consistency across endpoints, and
+    the division per bare EAN for device naming. A service point without a
+    suffixed EAN gets the default delivery-point suffix, matching the form
+    the other endpoints return. Multiple service points can share a bare EAN
+    with different suffixes and all their forms are kept.
     """
     service_points = await client.async_get_service_points(ban)
-    canonical_eans: dict[str, str] = {}
+    canonical_eans: dict[str, set[str]] = {}
     divisions: dict[str, str] = {}
     for sp in service_points.items:
         canonical = sp.ean_with_suffix or sp.ean
         if "_" not in canonical:
             canonical = ean_with_delivery_point_suffix(canonical)
         bare = bare_ean(canonical)
-        previous = canonical_eans.get(bare)
-        if previous is not None and previous != canonical:
+        forms = canonical_eans.setdefault(bare, set())
+        if forms and canonical not in forms:
             LOGGER.warning(
-                "Service points of %s share bare EAN %s with different suffixes: %s and %s",
+                "Service points of %s share bare EAN %s with different suffixes: %s",
                 mask_identifier(ban),
                 mask_identifier(bare),
-                mask_identifier(previous),
-                mask_identifier(canonical),
+                ", ".join(
+                    mask_identifier(form) for form in sorted(forms | {canonical})
+                ),
             )
-        canonical_eans[bare] = canonical
+        forms.add(canonical)
         if sp.division is not None:
             divisions[bare] = sp.division
     return _CurrentServicePoints(
-        set(canonical_eans.values()), canonical_eans, divisions
+        {form for forms in canonical_eans.values() for form in forms},
+        canonical_eans,
+        divisions,
     )
 
 
@@ -752,10 +781,12 @@ async def _async_remove_ean_device(
             translation_domain=DOMAIN, translation_key="remove_device_unverifiable"
         )
     eans = _domain_identifiers(device_entry)
-    current_eans: set[str] = set()
+    fetched_per_ban: dict[str, _CurrentServicePoints] = {}
     for ban in bans:
         try:
-            fetched = await _async_fetch_current_eans(runtime_data.client, ban)
+            fetched_per_ban[ban] = await _async_fetch_current_eans(
+                runtime_data.client, ban
+            )
         except EngieBeAuthenticationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -764,15 +795,26 @@ async def _async_remove_ean_device(
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect"
             ) from err
-        else:
-            current_eans.update(fetched.eans)
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
-        if not eans.isdisjoint(current_eans):
+        current_bare_eans = {
+            bare_ean(ean)
+            for fetched in fetched_per_ban.values()
+            for ean in fetched.eans
+        }
+        if not {bare_ean(ean) for ean in eans}.isdisjoint(current_bare_eans):
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="remove_device_active_service_point",
             )
+        for ban, fetched in fetched_per_ban.items():
+            if (household := runtime_data.households.get(ban)) is None:
+                continue
+            household.canonical_eans = fetched.canonical_eans
+            household.service_point_eans = {bare_ean(ean) for ean in fetched.eans}
+            household.ean_divisions = fetched.divisions
+        for ean in eans:
+            runtime_data.async_notify_ean_device_removed(ean)
     return True
 
 

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 import dataclasses
 from datetime import UTC, date, datetime, timedelta
+import logging
 from unittest.mock import MagicMock, patch
 
 from aioengiebelgium import (
@@ -13,6 +14,7 @@ from aioengiebelgium import (
     EngieBeError,
     EpexGranularity,
     EpexPayload,
+    MeteringServicePointsResponse,
     PricePeriod,
     PriceSlot,
     PricesResponse,
@@ -566,6 +568,57 @@ async def test_returning_ean_gets_sensors_again_with_bare_prices(
     entity_entry = entity_registry.async_get(entity_id)
     assert entity_entry is not None
     assert entity_entry.device_id == ean_device.id
+
+
+async def test_returning_eans_in_one_sync_add_sensors_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test two EANs returning in one sync add their sensors without duplicates."""
+    client = mock_engie_client.return_value
+    price_unique_id = f"{BAN}_{OFFTAKE_INJECTION_EAN}_offtake_S_TOU1_OFFTAKE_PEAK"
+    await setup_entry(hass, mock_config_entry)
+
+    client.async_get_service_points.side_effect = lambda ban: (
+        MeteringServicePointsResponse(items=())
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+    assert not dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+
+    client.async_get_service_points.side_effect = build_service_points
+    with caplog.at_level(logging.ERROR):
+        await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    assert not [
+        record
+        for record in caplog.records
+        if "does not generate unique IDs" in record.message
+    ]
+    children = dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert {
+        identifier
+        for child in children
+        for domain, identifier in child.identifiers
+        if domain == DOMAIN
+    } == set(eans_for_ban(BAN))
+    for unique_id in (
+        OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+        price_unique_id,
+        OFFTAKE_SLOT_UNIQUE_ID,
+    ):
+        assert (
+            entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+            is not None
+        )
 
 
 async def test_peaks_and_epex_sensors_stay_on_ban_parent_device(

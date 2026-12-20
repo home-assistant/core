@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
     CustomerAccountRelations,
+    EanPrices,
     EnergyContractsResponse,
     EngieBeAuthenticationError,
     EngieBeCommunicationError,
@@ -15,6 +16,8 @@ from aioengiebelgium import (
     EpexPayload,
     MeteringServicePoint,
     MeteringServicePointsResponse,
+    PricePeriod,
+    PriceSlot,
     PricesResponse,
     TouSchedulesResponse,
     bare_ean,
@@ -703,6 +706,45 @@ async def test_service_points_fetch_failure_still_creates_sensors(
     )
 
 
+async def test_service_points_fetch_failure_with_bare_prices_creates_one_device_per_meter(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a failed fetch with bare prices still yields one tagged device per meter."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
+    client.async_get_prices.side_effect = build_bare_prices
+    await setup_entry(hass, mock_config_entry)
+
+    children = dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert {
+        identifier
+        for child in children
+        for domain, identifier in child.identifiers
+        if domain == DOMAIN
+    } == set(eans_for_ban(BAN))
+    for ean, unique_id in (
+        (OFFTAKE_ONLY_EAN, f"{BAN}_{bare_ean(OFFTAKE_ONLY_EAN)}_offtake_TOTAL_HOURS"),
+        (OFFTAKE_INJECTION_EAN, OFFTAKE_SLOT_UNIQUE_ID),
+    ):
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, unique_id
+        )
+        assert entity_id is not None
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry is not None
+        ean_device = device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean), mock_config_entry.entry_id
+        )
+        assert ean_device is not None
+        assert entity_entry.device_id == ean_device.id
+
+
 async def test_empty_service_point_list_creates_no_ean_sensors(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -915,6 +957,114 @@ async def test_service_point_suffix_collision_logs_warning(
     assert "share bare EAN" in caplog.text
 
 
+async def test_service_point_suffix_collision_keeps_both_devices(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test two service points sharing a bare EAN keep their own devices and sensors."""
+    client = mock_engie_client.return_value
+    bare = bare_ean(OFFTAKE_ONLY_EAN)
+    ean_id1 = f"{bare}_ID1"
+    ean_id2 = f"{bare}_ID2"
+    slot = PriceSlot(
+        time_of_use_slot_code="TOTAL_HOURS",
+        price_value=0.12,
+        price_value_excl_vat=0.11,
+    )
+    period = PricePeriod(
+        valid_from=date(2000, 1, 1),
+        valid_to=date(2099, 12, 31),
+        vat_tariff=6.0,
+        offtake=(slot,),
+    )
+    client.async_get_prices.return_value = PricesResponse(
+        items=(
+            EanPrices(ean=ean_id1, periods=(period,)),
+            EanPrices(ean=ean_id2, periods=(period,)),
+        )
+    )
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, ean_id1, ean_id2
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    children = dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert {
+        identifier
+        for child in children
+        for domain, identifier in child.identifiers
+        if domain == DOMAIN
+    } == {ean_id1, ean_id2}
+    device_ids = {child.id for child in children}
+    for ean in (ean_id1, ean_id2):
+        entity_id = entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{BAN}_{ean}_offtake_TOTAL_HOURS"
+        )
+        assert entity_id is not None
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry is not None
+        ean_device = device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, ean), mock_config_entry.entry_id
+        )
+        assert ean_device is not None
+        assert entity_entry.device_id == ean_device.id
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, ean_id2, ean_id1
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+
+    children = dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert {child.id for child in children} == device_ids
+
+
+async def test_ambiguous_bare_ean_data_is_skipped(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test bare data matching multiple service points is skipped with a warning."""
+    client = mock_engie_client.return_value
+    bare = bare_ean(OFFTAKE_ONLY_EAN)
+    slot = PriceSlot(
+        time_of_use_slot_code="TOTAL_HOURS",
+        price_value=0.12,
+        price_value_excl_vat=0.11,
+    )
+    period = PricePeriod(
+        valid_from=date(2000, 1, 1),
+        valid_to=date(2099, 12, 31),
+        vat_tariff=6.0,
+        offtake=(slot,),
+    )
+    client.async_get_prices.return_value = PricesResponse(
+        items=(EanPrices(ean=bare, periods=(period,)),)
+    )
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, f"{bare}_ID1", f"{bare}_ID2"
+    )
+    with caplog.at_level(logging.WARNING, logger="homeassistant.components.engie_be"):
+        await setup_entry(hass, mock_config_entry)
+
+    assert "matches multiple service points" in caplog.text
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, f"{BAN}_{bare}_offtake_TOTAL_HOURS"
+        )
+        is None
+    )
+
+
 async def test_existing_entities_move_to_ean_child_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -1031,6 +1181,119 @@ async def test_remove_ean_child_device(
     )
     assert device_registry.async_get_child_device_by_identifier(
         (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
+    )
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        pytest.param(bare_ean(OFFTAKE_ONLY_EAN), id="bare"),
+        pytest.param(f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2", id="other-suffix"),
+    ],
+)
+async def test_remove_ean_child_device_with_mismatched_identifier_refused(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    identifier: str,
+) -> None:
+    """Test the removal guard compares bare EANs across identifier formats."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    ban_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert ban_device is not None
+    legacy_device = device_registry.async_get_or_create_child_from_info(
+        config_entry_id=mock_config_entry.entry_id,
+        device_info=dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, identifier)},
+            name="Legacy",
+            parent_device_id=ban_device.id,
+        ),
+    )
+
+    response = await ws_client.remove_device(legacy_device.id)
+
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "This metering point is still part of your ENGIE account"
+        " and is added back automatically"
+    )
+
+
+async def test_removed_ean_child_device_not_recreated_by_new_data(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test new data for a removed EAN does not recreate its child device."""
+    assert await async_setup_component(hass, "config", {})
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    household = mock_config_entry.runtime_data.households[BAN]
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, OFFTAKE_INJECTION_EAN
+    )
+    ean_device = device_registry.async_get_child_device_by_identifier(
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+    )
+    assert ean_device is not None
+
+    response = await ws_client.remove_device(ean_device.id)
+
+    assert response["success"]
+    assert device_registry.async_get(ean_device.id) is None
+    assert household.service_point_eans == {bare_ean(OFFTAKE_INJECTION_EAN)}
+
+    extra_slot = PriceSlot(
+        time_of_use_slot_code="S_TOU1_OFFTAKE_NIGHT",
+        price_value=0.09,
+        price_value_excl_vat=0.084906,
+    )
+    client.async_get_prices.return_value = PricesResponse(
+        items=tuple(
+            EanPrices(
+                ean=item.ean,
+                periods=tuple(
+                    PricePeriod(
+                        valid_from=period.valid_from,
+                        valid_to=period.valid_to,
+                        vat_tariff=period.vat_tariff,
+                        offtake=(*period.offtake, extra_slot)
+                        if item.ean == OFFTAKE_ONLY_EAN
+                        else period.offtake,
+                        injection=period.injection,
+                    )
+                    for period in item.periods
+                ),
+            )
+            for item in build_prices().items
+        )
+    )
+    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR,
+            DOMAIN,
+            f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_S_TOU1_OFFTAKE_NIGHT",
+        )
+        is None
     )
 
 

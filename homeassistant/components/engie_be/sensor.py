@@ -36,7 +36,7 @@ from .coordinator import (
 )
 
 if TYPE_CHECKING:
-    from . import EngieBeConfigEntry
+    from . import EngieBeConfigEntry, EngieBeHouseholdCoordinators
 
 PARALLEL_UPDATES = 0
 
@@ -58,6 +58,7 @@ class _PriceSensorKey(NamedTuple):
     """Identify one price sensor within a household."""
 
     ban: str
+    device_ean: str
     ean: str
     direction: EngieBeTouDirection
     slot_code: str
@@ -69,6 +70,7 @@ class _TouSensorKey(NamedTuple):
     """Identify one ToU slot sensor within a household."""
 
     ban: str
+    device_ean: str
     ean: str
     direction: EngieBeTouDirection
 
@@ -79,26 +81,25 @@ class _SensorTracker:
 
     known_price: set[_PriceSensorKey] = field(default_factory=set)
     known_tou: set[_TouSensorKey] = field(default_factory=set)
-    add_price_sensors: Callable[[], None] = lambda: None
-    add_tou_sensors: Callable[[], None] = lambda: None
+    add_price_sensors: Callable[[str | None], None] = lambda _: None
+    add_tou_sensors: Callable[[str | None], None] = lambda _: None
 
     @callback
     def clear_ean(self, ean: str) -> None:
-        """Clear the known sensors of an EAN so they get recreated."""
-        bare = bare_ean(ean)
+        """Clear the known sensors of a device EAN so they get recreated."""
         self.known_price.difference_update(
-            {key for key in self.known_price if bare_ean(key.ean) == bare}
+            {key for key in self.known_price if key.device_ean == ean}
         )
         self.known_tou.difference_update(
-            {key for key in self.known_tou if bare_ean(key.ean) == bare}
+            {key for key in self.known_tou if key.device_ean == ean}
         )
 
     @callback
     def recreate_ean(self, ean: str) -> None:
         """Recreate the sensors of an EAN whose child device was recreated."""
         self.clear_ean(ean)
-        self.add_price_sensors()
-        self.add_tou_sensors()
+        self.add_price_sensors(ean)
+        self.add_tou_sensors(ean)
 
     @callback
     def clear_ban_price(self, ban: str) -> None:
@@ -121,6 +122,19 @@ def _energy_type_key(ean: str, ean_energy_types: Mapping[str, str | None]) -> st
     return _ENERGY_TYPE_KEYS.get(energy_type, _FALLBACK_TYPE_KEY)
 
 
+def _scan_ean(
+    household: EngieBeHouseholdCoordinators, raw_ean: str, only_ean: str | None
+) -> str | None:
+    """Return the device EAN for a scanned endpoint EAN, or None when skipped."""
+    canonical = household.canonical_ean(raw_ean)
+    if canonical is None:
+        household.warn_ambiguous_ean(raw_ean)
+        return None
+    if only_ean is not None and canonical != only_ean:
+        return None
+    return canonical
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: EngieBeConfigEntry,
@@ -131,30 +145,37 @@ async def async_setup_entry(
     tracker = _SensorTracker()
 
     @callback
-    def _async_add_new_entities() -> None:
+    def _async_add_new_entities(ean: str | None = None) -> None:
         """Add price sensors for any household/EAN/slot combination not yet known."""
         new_entities: list[EngieBePriceSensor] = []
         for ban, household in runtime_data.households.items():
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
-            for ean, direction, slot_code in (
-                (ean, direction, slot_code)
-                for ean, direction, slot_code in prices_data.slots
-                if household.has_service_point(ean)
+            for raw_ean, canonical, direction, slot_code in (
+                (raw_ean, canonical, direction, slot_code)
+                for raw_ean, direction, slot_code in prices_data.slots
+                if household.has_service_point(raw_ean)
+                if (canonical := _scan_ean(household, raw_ean, ean)) is not None
             ):
-                type_key = _energy_type_key(ean, household.prices.ean_energy_types)
+                type_key = _energy_type_key(raw_ean, household.prices.ean_energy_types)
                 per_cubic_meter_options = [False]
                 if (
                     type_key == "gas"
-                    and bare_ean(ean) in prices_data.gas_conversion_coefficients
+                    and bare_ean(raw_ean) in prices_data.gas_conversion_coefficients
                 ):
                     per_cubic_meter_options.append(True)
                 for per_cubic_meter, excl_vat in product(
                     per_cubic_meter_options, (False, True)
                 ):
                     key = _PriceSensorKey(
-                        ban, ean, direction, slot_code, per_cubic_meter, excl_vat
+                        ban,
+                        canonical,
+                        raw_ean,
+                        direction,
+                        slot_code,
+                        per_cubic_meter,
+                        excl_vat,
                     )
                     if key in tracker.known_price:
                         continue
@@ -162,8 +183,8 @@ async def async_setup_entry(
                     new_entities.append(
                         EngieBePriceSensor(
                             household.prices,
-                            device_info=household.ean_device_info(ean),
-                            ean=ean,
+                            device_info=household.ean_device_info(canonical),
+                            ean=raw_ean,
                             direction=direction,
                             slot_code=slot_code,
                             excl_vat=excl_vat,
@@ -175,34 +196,35 @@ async def async_setup_entry(
             async_add_entities(new_entities)
 
     @callback
-    def _async_add_new_tou_sensors() -> None:
+    def _async_add_new_tou_sensors(ean: str | None = None) -> None:
         """Add slot sensors for any household/EAN/direction combination not yet known."""
         new_entities: list[EngieBeTouSlotSensor] = []
         for ban, household in runtime_data.households.items():
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            meters = {
-                ean: meter
-                for ean, meter in tou.data.meters.items()
-                if household.has_service_point(ean)
-            }
-            for ean, meter in meters.items():
+            meters = [
+                (canonical, raw_ean, meter)
+                for raw_ean, meter in tou.data.meters.items()
+                if household.has_service_point(raw_ean)
+                if (canonical := _scan_ean(household, raw_ean, ean)) is not None
+            ]
+            for canonical, raw_ean, meter in meters:
                 if (supplier := meter.supplier) is None:
                     continue
                 for direction in EngieBeTouDirection:
                     slots = direction.schedule(supplier)
                     if slots is None or not slots.has_multiple_slot_codes():
                         continue
-                    key = _TouSensorKey(ban, ean, direction)
+                    key = _TouSensorKey(ban, canonical, raw_ean, direction)
                     if key in tracker.known_tou:
                         continue
                     tracker.known_tou.add(key)
                     new_entities.append(
                         EngieBeTouSlotSensor(
                             tou,
-                            device_info=household.ean_device_info(ean),
-                            meter_ean=ean,
+                            device_info=household.ean_device_info(canonical),
+                            meter_ean=raw_ean,
                             direction=direction,
                         )
                     )
