@@ -86,18 +86,27 @@ async def test_get_preferences_default(
 @pytest.mark.parametrize(
     "devices",
     [
-        [
-            {"stat_consumption": "sensor.a", "floor_id": "ground"},
-            {"stat_consumption": "sensor.b", "floor_id": "ground"},
-        ],
-        [
-            {
-                "stat_consumption": "sensor.a",
-                "floor_id": "ground",
-                "included_in_stat": "sensor.b",
-            }
-        ],
-        [{"stat_consumption": "sensor.a", "floor_id": ""}],
+        pytest.param(
+            [
+                {"stat_consumption": "sensor.a", "floor_id": "ground"},
+                {"stat_consumption": "sensor.b", "floor_id": "ground"},
+            ],
+            id="duplicate_floor",
+        ),
+        pytest.param(
+            [
+                {
+                    "stat_consumption": "sensor.a",
+                    "floor_id": "ground",
+                    "included_in_stat": "sensor.b",
+                }
+            ],
+            id="floor_with_included_in_stat",
+        ),
+        pytest.param(
+            [{"stat_consumption": "sensor.a", "floor_id": ""}],
+            id="empty_floor_id",
+        ),
     ],
 )
 async def test_invalid_floor_meter(

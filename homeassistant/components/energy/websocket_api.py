@@ -19,10 +19,8 @@ from homeassistant.helpers.integration_platform import (
 from homeassistant.helpers.singleton import singleton
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DEVICE_CONSUMPTION_SCHEMA, DOMAIN, ELECTRICITY_DEVICES_SCHEMA
 from .data import (
-    DEVICE_CONSUMPTION_SCHEMA,
-    ELECTRICITY_DEVICES_SCHEMA,
     ENERGY_SOURCE_SCHEMA,
     FIXED_COSTS_SCHEMA,
     EnergyManager,

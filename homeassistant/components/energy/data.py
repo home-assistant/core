@@ -1,7 +1,6 @@
 """Energy data."""
 
 import asyncio
-from collections import Counter
 from collections.abc import Awaitable, Callable
 import math
 from typing import Any, Literal, NotRequired, TypedDict, override
@@ -22,6 +21,7 @@ from .const import (
     BATTERY_DIRECTIONS,
     BATTERY_DISCHARGE_DIRECTIONS,
     DOMAIN,
+    generate_unique_value_validator,
 )
 from .helpers import power_transform_sensors
 
@@ -517,24 +517,6 @@ GRID_POWER_SOURCE_SCHEMA = probatio.All(
 )
 
 
-def _generate_unique_value_validator(key: str) -> Callable[[list[dict]], list[dict]]:
-    """Generate a validator that ensures a value is only used once."""
-
-    def validate_uniqueness(
-        val: list[dict],
-    ) -> list[dict]:
-        """Ensure that the user doesn't add duplicate values."""
-        counts = Counter(item.get(key) for item in val if item.get(key) is not None)
-
-        for value, count in counts.items():
-            if count > 1:
-                raise probatio.Invalid(f"Cannot specify {value} more than once")
-
-        return val
-
-    return validate_uniqueness
-
-
 def _grid_ensure_single_price_import(
     val: dict[str, Any],
 ) -> dict[str, Any]:
@@ -894,30 +876,6 @@ ENERGY_SOURCE_SCHEMA = probatio.All(
     _validate_battery_stat_uniqueness,
 )
 
-_DEVICE_CONSUMPTION_FIELDS = {
-    probatio.Required("stat_consumption"): str,
-    probatio.Optional("stat_rate"): str,
-    probatio.Optional("name"): str,
-}
-
-DEVICE_CONSUMPTION_SCHEMA = probatio.Schema(
-    {**_DEVICE_CONSUMPTION_FIELDS, probatio.Optional("included_in_stat"): str}
-)
-
-ELECTRICITY_DEVICE_SCHEMA = probatio.Schema(
-    {
-        **_DEVICE_CONSUMPTION_FIELDS,
-        probatio.Exclusive("included_in_stat", "meter_parent"): str,
-        probatio.Exclusive("floor_id", "meter_parent"): probatio.All(
-            str, probatio.Length(min=1)
-        ),
-    }
-)
-
-ELECTRICITY_DEVICES_SCHEMA = probatio.All(
-    [ELECTRICITY_DEVICE_SCHEMA], _generate_unique_value_validator("floor_id")
-)
-
 
 def _fixed_cost_entity_id(value: str) -> str:
     """Validate the amount of a fixed cost comes from an entity."""
@@ -961,7 +919,7 @@ FIXED_COST_SCHEMA = probatio.All(
 )
 
 FIXED_COSTS_SCHEMA = probatio.All(
-    [FIXED_COST_SCHEMA], _generate_unique_value_validator("id")
+    [FIXED_COST_SCHEMA], generate_unique_value_validator("id")
 )
 
 

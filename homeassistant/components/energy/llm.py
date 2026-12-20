@@ -19,11 +19,14 @@ from homeassistant.helpers.llm import (
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.json import JsonObjectType, json_loads_object
 
-from .const import BATTERY_DIRECTIONS, DOMAIN
-from .data import (
+from .const import (
+    BATTERY_DIRECTIONS,
     DEVICE_CONSUMPTION_SCHEMA,
+    DOMAIN,
     ELECTRICITY_DEVICE_SCHEMA,
     ELECTRICITY_DEVICES_SCHEMA,
+)
+from .data import (
     ENERGY_SOURCE_SCHEMA,
     FIXED_COSTS_SCHEMA,
     EnergyManager,
