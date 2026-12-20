@@ -1,10 +1,11 @@
 """Tests for the Cert Expiry config flow."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 import socket
 import ssl
 import threading
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
@@ -18,6 +19,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .const import HOST, PORT
+from .helpers import mock_tls_transport
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -42,15 +44,30 @@ async def verify_pem_parsing_off_loop() -> AsyncGenerator[None]:
     params=[
         pytest.param("invalid-base64", id="invalid-base64"),
         pytest.param("unsupported-version", id="unsupported-version"),
+        pytest.param("non-ascii", id="non-ascii"),
+        pytest.param("incomplete", id="incomplete"),
+        pytest.param("trailing-text", id="trailing-text"),
+        pytest.param("partial-certificate", id="partial-certificate"),
+        pytest.param("private-key", id="private-key"),
     ]
 )
 def invalid_ca_certificates(
-    request: pytest.FixtureRequest, unsupported_certificate_pem: str
+    request: pytest.FixtureRequest,
+    certificate_pem: str,
+    unsupported_certificate_pem: str,
 ) -> str:
     """Provide malformed CA bundles for each config flow."""
     return {
         "invalid-base64": "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----",
         "unsupported-version": unsupported_certificate_pem,
+        "non-ascii": "\u00e9",
+        "incomplete": "-----BEGIN CERTIFICATE-----\n",
+        "trailing-text": f"{certificate_pem}not a certificate",
+        "partial-certificate": f"{certificate_pem}-----BEGIN CERTIFICATE-----\n",
+        "private-key": (
+            f"{certificate_pem}-----BEGIN PRIVATE KEY-----\n"
+            "ZmFrZQ==\n-----END PRIVATE KEY-----\n"
+        ),
     }[request.param]
 
 
@@ -89,35 +106,46 @@ async def test_user(
 
 
 @pytest.mark.parametrize(
-    "whitespace",
-    [pytest.param("", id="pem"), pytest.param(" \n\t ", id="outer-whitespace")],
+    ("bundle_kind", "whitespace"),
+    [
+        pytest.param("single", "", id="single-certificate"),
+        pytest.param("multiple", " \n\t ", id="multiple-certificates-with-whitespace"),
+    ],
 )
 @pytest.mark.usefixtures("verify_pem_parsing_off_loop")
 async def test_user_with_ca_certificates(
-    hass: HomeAssistant, certificate_pem: str, whitespace: str
+    hass: HomeAssistant,
+    certificate_der: bytes,
+    certificate_pem: str,
+    ca_certificate: x509.Certificate,
+    bundle_kind: str,
+    whitespace: str,
 ) -> None:
     """Persist normalized CA certificates after validating them."""
+    bundle = {
+        "single": certificate_pem,
+        "multiple": certificate_pem
+        + ca_certificate.public_bytes(Encoding.PEM).decode("ascii"),
+    }[bundle_kind]
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    with patch(
-        "homeassistant.components.cert_expiry.config_flow.get_cert_expiry_timestamp"
-    ) as get_timestamp:
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={
                 CONF_HOST: HOST,
                 CONF_PORT: PORT,
-                CONF_CA_CERTIFICATES: whitespace + certificate_pem + whitespace,
+                CONF_CA_CERTIFICATES: f"{whitespace}{bundle}{whitespace}",
             },
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_CA_CERTIFICATES] == certificate_pem
+    assert result["data"][CONF_CA_CERTIFICATES] == bundle
     assert result["result"].unique_id == f"{HOST}:{PORT}"
-    get_timestamp.assert_awaited_once_with(
-        hass, HOST, PORT, verify_ssl=True, ssl_context=ANY
-    )
 
 
 @pytest.mark.parametrize(
@@ -127,6 +155,7 @@ async def test_user_with_ca_certificates(
 @pytest.mark.usefixtures("verify_pem_parsing_off_loop")
 async def test_invalid_ca_certificates_recovers(
     hass: HomeAssistant,
+    certificate_der: bytes,
     certificate_pem: str,
     invalid_ca_certificates: str,
     verify_ssl: bool,
@@ -135,9 +164,10 @@ async def test_invalid_ca_certificates_recovers(
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    with patch(
-        "homeassistant.components.cert_expiry.config_flow.get_cert_expiry_timestamp"
-    ) as get_timestamp:
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ) as create_connection:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={
@@ -149,7 +179,7 @@ async def test_invalid_ca_certificates_recovers(
         )
         assert result["type"] is FlowResultType.FORM
         assert result["errors"] == {CONF_CA_CERTIFICATES: "invalid_ca_certificates"}
-        get_timestamp.assert_not_awaited()
+        create_connection.assert_not_awaited()
 
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -168,22 +198,27 @@ async def test_invalid_ca_certificates_recovers(
     assert result["result"].unique_id == f"{HOST}:{PORT}"
 
 
-async def test_user_with_bad_cert(hass: HomeAssistant) -> None:
-    """Test user config with bad certificate."""
+async def test_user_closes_transport_on_certificate_error(hass: HomeAssistant) -> None:
+    """Close the connection even if the peer certificate can't be read."""
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-    with patch(
-        "homeassistant.components.cert_expiry.helper.async_get_cert",
-        side_effect=ssl.SSLError("some error"),
+    transport = mock_tls_transport(None)
+    transport.get_extra_info.return_value.getpeercert.side_effect = ssl.SSLError(
+        "certificate unavailable"
+    )
+
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input={CONF_HOST: HOST, CONF_PORT: PORT}
         )
 
+    transport.close.assert_called_once_with()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == HOST
     assert result["data"][CONF_HOST] == HOST
@@ -230,16 +265,6 @@ async def test_abort_on_socket_failed(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.cert_expiry.helper.async_get_cert",
-        side_effect=TimeoutError,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], user_input={CONF_HOST: HOST}
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_HOST: "connection_timeout"}
-
-    with patch(
-        "homeassistant.components.cert_expiry.helper.async_get_cert",
         side_effect=ConnectionRefusedError,
     ):
         result = await hass.config_entries.flow.async_configure(
@@ -260,6 +285,43 @@ async def test_abort_on_socket_failed(hass: HomeAssistant) -> None:
 
     with patch(
         "homeassistant.components.cert_expiry.config_flow.get_cert_expiry_timestamp"
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: HOST}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_connection_timeout_cancels_handshake(
+    hass: HomeAssistant, certificate_der: bytes
+) -> None:
+    """Cancel a stalled handshake and allow a retry after a timeout."""
+    cancelled = asyncio.Event()
+
+    async def stalled_connection(*_args: object, **_kwargs: object) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    with (
+        patch.object(hass.loop, "create_connection", side_effect=stalled_connection),
+        patch("homeassistant.components.cert_expiry.helper.TIMEOUT", 0),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: HOST}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_HOST: "connection_timeout"}
+    assert cancelled.is_set()
+
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
     ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input={CONF_HOST: HOST}
@@ -340,9 +402,13 @@ async def test_reconfigure_verification(
     "verify_ssl",
     [pytest.param(True, id="verified"), pytest.param(False, id="unverified")],
 )
+@pytest.mark.parametrize(
+    "invalid_ca_certificates", ["invalid-base64", "unsupported-version"], indirect=True
+)
 @pytest.mark.usefixtures("verify_pem_parsing_off_loop")
 async def test_reconfigure_invalid_ca_certificates_recovers(
     hass: HomeAssistant,
+    certificate_der: bytes,
     certificate_pem: str,
     ca_certificate: x509.Certificate,
     invalid_ca_certificates: str,
@@ -371,9 +437,10 @@ async def test_reconfigure_invalid_ca_certificates_recovers(
 
     new_host = "new.example.com"
     new_port = 8443
-    with patch(
-        "homeassistant.components.cert_expiry.config_flow.get_cert_expiry_timestamp"
-    ) as get_timestamp:
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ) as create_connection:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             user_input={
@@ -388,7 +455,7 @@ async def test_reconfigure_invalid_ca_certificates_recovers(
         assert result["errors"] == {CONF_CA_CERTIFICATES: "invalid_ca_certificates"}
         assert entry.data == initial_data
         assert entry.unique_id == f"{HOST}:{PORT}"
-        get_timestamp.assert_not_awaited()
+        create_connection.assert_not_awaited()
 
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -410,9 +477,7 @@ async def test_reconfigure_invalid_ca_certificates_recovers(
     }
     assert entry.unique_id == f"{new_host}:{new_port}"
     assert hass.config_entries.async_get_entry(entry_id) is entry
-    get_timestamp.assert_awaited_once_with(
-        hass, new_host, new_port, verify_ssl=verify_ssl, ssl_context=ANY
-    )
+    create_connection.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

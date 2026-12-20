@@ -58,7 +58,6 @@ class CertexpiryConfigFlow(ConfigFlow, domain=DOMAIN):
                 self.hass,
                 user_input[CONF_HOST],
                 user_input.get(CONF_PORT, DEFAULT_PORT),
-                verify_ssl=user_input[CONF_VERIFY_SSL],
                 ssl_context=ssl_context,
             )
         except ResolveFailed:

@@ -58,7 +58,6 @@ class CertExpiryDataUpdateCoordinator(DataUpdateCoordinator[datetime | None]):
                 self.hass,
                 self.host,
                 self.port,
-                verify_ssl=self._verify_ssl,
                 ssl_context=self._ssl_context,
             )
         except TemporaryFailure as err:

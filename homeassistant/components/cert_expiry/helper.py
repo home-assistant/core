@@ -85,14 +85,9 @@ async def async_get_cert(
     host: str,
     port: int,
     *,
-    verify_ssl: bool = True,
-    ssl_context: ssl.SSLContext | None = None,
+    ssl_context: ssl.SSLContext,
 ) -> bytes | None:
     """Get the certificate for the host and port combination."""
-    if ssl_context is None:
-        ssl_context = (
-            get_default_context() if verify_ssl else get_default_no_verify_context()
-        )
     async with asyncio.timeout(TIMEOUT):
         transport, _ = await hass.loop.create_connection(
             asyncio.Protocol,
@@ -114,14 +109,11 @@ async def get_cert_expiry_timestamp(
     hostname: str,
     port: int,
     *,
-    verify_ssl: bool = True,
-    ssl_context: ssl.SSLContext | None = None,
+    ssl_context: ssl.SSLContext,
 ) -> dt.datetime:
     """Return the certificate's expiration timestamp."""
     try:
-        cert = await async_get_cert(
-            hass, hostname, port, verify_ssl=verify_ssl, ssl_context=ssl_context
-        )
+        cert = await async_get_cert(hass, hostname, port, ssl_context=ssl_context)
     except socket.gaierror as err:
         raise ResolveFailed(f"Cannot resolve hostname: {hostname}") from err
     except TimeoutError as err:

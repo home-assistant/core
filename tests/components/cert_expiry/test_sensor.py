@@ -1,11 +1,13 @@
 """Tests for the Cert Expiry sensors."""
 
+import asyncio
 from datetime import timedelta
 import socket
 import ssl
 from unittest.mock import ANY, patch
 
 from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
 from freezegun import freeze_time
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -22,10 +24,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.util.dt import utcnow
-from homeassistant.util.ssl import SSL_ALPN_HTTP11, create_client_context
+from homeassistant.util.ssl import get_default_context
 
 from .const import HOST, PORT
-from .helpers import future_timestamp, static_datetime
+from .helpers import future_timestamp, mock_tls_transport, static_datetime
 
 
 @pytest.mark.freeze_time(static_datetime())
@@ -58,11 +60,11 @@ async def test_async_setup_entry(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize(
-    ("tls_options", "is_valid"),
+    ("tls_options", "verify_mode", "is_valid"),
     [
-        pytest.param({}, True, id="legacy-entry"),
-        pytest.param({CONF_VERIFY_SSL: True}, True, id="verified"),
-        pytest.param({CONF_VERIFY_SSL: False}, False, id="unverified"),
+        pytest.param({}, ssl.CERT_REQUIRED, True, id="legacy-entry"),
+        pytest.param({CONF_VERIFY_SSL: True}, ssl.CERT_REQUIRED, True, id="verified"),
+        pytest.param({CONF_VERIFY_SSL: False}, ssl.CERT_NONE, False, id="unverified"),
     ],
 )
 async def test_certificate_verification_status(
@@ -70,6 +72,7 @@ async def test_certificate_verification_status(
     certificate: x509.Certificate,
     certificate_der: bytes,
     tls_options: dict[str, bool],
+    verify_mode: ssl.VerifyMode,
     is_valid: bool,
 ) -> None:
     """Only claim validity when certificate verification was enabled."""
@@ -80,14 +83,30 @@ async def test_certificate_verification_status(
     )
     entry.add_to_hass(hass)
 
-    with patch(
-        "homeassistant.components.cert_expiry.helper.async_get_cert",
-        return_value=certificate_der,
-    ) as get_cert:
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ) as create_connection:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    get_cert.assert_awaited_with(hass, HOST, PORT, verify_ssl=is_valid, ssl_context=ANY)
+    create_connection.assert_awaited_with(
+        asyncio.Protocol,
+        HOST,
+        PORT,
+        ssl=ANY,
+        happy_eyeballs_delay=0.25,
+        server_hostname=HOST,
+    )
+    context = create_connection.await_args.kwargs["ssl"]
+    assert context.verify_mode == verify_mode
+    assert context.check_hostname is is_valid
+    transport.get_extra_info.assert_called_with("ssl_object")
+    transport.get_extra_info.return_value.getpeercert.assert_called_with(
+        binary_form=True
+    )
+    transport.close.assert_called_with()
+
     state = hass.states.get("sensor.example_com_cert_expiry")
     assert state is not None
     assert state.state == certificate.not_valid_after_utc.isoformat()
@@ -134,41 +153,58 @@ async def test_validation_error_changes(
 async def test_custom_ca_context_reused(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
-    certificate_pem: str,
+    ca_certificate: x509.Certificate,
+    ca_signed_certificate: x509.Certificate,
 ) -> None:
-    """Build an entry's custom context once and reuse it across scheduled polls."""
+    """Reuse an entry's custom TLS context across scheduled polls."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={
             CONF_HOST: HOST,
             CONF_PORT: PORT,
-            CONF_CA_CERTIFICATES: certificate_pem,
+            CONF_CA_CERTIFICATES: ca_certificate.public_bytes(Encoding.PEM).decode(
+                "ascii"
+            ),
         },
         unique_id=f"{HOST}:{PORT}",
     )
     entry.add_to_hass(hass)
-    with (
-        patch(
-            "homeassistant.components.cert_expiry.helper.create_client_context",
-            wraps=create_client_context,
-        ) as create_context,
-        patch(
-            "homeassistant.components.cert_expiry.coordinator.get_cert_expiry_timestamp",
-            return_value=future_timestamp(100),
-        ) as get_timestamp,
-    ):
+    shared_context = get_default_context()
+    original_roots = set(shared_context.get_ca_certs(binary_form=True))
+    transport = mock_tls_transport(ca_signed_certificate.public_bytes(Encoding.DER))
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
+    ) as create_connection:
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        context = get_timestamp.await_args.kwargs["ssl_context"]
+        context = create_connection.await_args.kwargs["ssl"]
+        assert all(
+            connection.kwargs["ssl"] is context
+            for connection in create_connection.await_args_list
+        )
+        create_connection.reset_mock()
 
         freezer.tick(timedelta(hours=12))
         async_fire_time_changed(hass, utcnow())
         await hass.async_block_till_done()
 
-    create_context.assert_called_once_with(alpn_protocols=SSL_ALPN_HTTP11)
-    get_timestamp.assert_awaited_with(
-        hass, HOST, PORT, verify_ssl=True, ssl_context=context
-    )
+    create_connection.assert_awaited_once()
+    assert create_connection.await_args.kwargs["ssl"] is context
+    assert context is not shared_context
+    assert context.check_hostname
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    custom_roots = set(context.get_ca_certs(binary_form=True))
+    assert original_roots <= custom_roots
+    assert ca_certificate.public_bytes(Encoding.DER) in custom_roots
+    assert set(shared_context.get_ca_certs(binary_form=True)) == original_roots
+    assert shared_context.check_hostname
+    assert shared_context.verify_mode == ssl.CERT_REQUIRED
+
+    state = hass.states.get("sensor.example_com_cert_expiry")
+    assert state is not None
+    assert state.state == ca_signed_certificate.not_valid_after_utc.isoformat()
+    assert state.attributes["is_valid"] is True
+    assert state.attributes["error"] is None
 
 
 async def test_async_setup_entry_bad_cert(hass: HomeAssistant) -> None:
@@ -435,8 +471,23 @@ async def test_error_attribute_is_none_when_cert_valid(hass: HomeAssistant) -> N
     assert state.attributes.get("is_valid") is True
 
 
-async def test_async_setup_entry_empty_cert(hass: HomeAssistant) -> None:
-    """Test setup when peer certificate is empty (e.g. verify_mode=CERT_NONE)."""
+@pytest.mark.parametrize(
+    ("certificate_der", "error"),
+    [
+        pytest.param(
+            None, f"No certificate expiration found for: {HOST}:{PORT}", id="missing"
+        ),
+        pytest.param(
+            b"invalid certificate",
+            f"Invalid certificate received from: {HOST}:{PORT}",
+            id="malformed",
+        ),
+    ],
+)
+async def test_async_setup_entry_invalid_peer_certificate(
+    hass: HomeAssistant, certificate_der: bytes | None, error: str
+) -> None:
+    """Report missing and malformed peer certificates as validation failures."""
     assert hass.state is CoreState.running
 
     entry = MockConfigEntry(
@@ -445,9 +496,9 @@ async def test_async_setup_entry_empty_cert(hass: HomeAssistant) -> None:
         unique_id=f"{HOST}:{PORT}",
     )
 
-    with patch(
-        "homeassistant.components.cert_expiry.helper.async_get_cert",
-        return_value=None,
+    transport = mock_tls_transport(certificate_der)
+    with patch.object(
+        hass.loop, "create_connection", return_value=(transport, asyncio.Protocol())
     ):
         entry.add_to_hass(hass)
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -455,9 +506,9 @@ async def test_async_setup_entry_empty_cert(hass: HomeAssistant) -> None:
 
     state = hass.states.get("sensor.example_com_cert_expiry")
     assert state is not None
-    assert state.state != STATE_UNAVAILABLE
-    assert state.attributes.get("error") is not None
-    assert not state.attributes.get("is_valid")
+    assert state.state == STATE_UNKNOWN
+    assert state.attributes["error"] == error
+    assert state.attributes["is_valid"] is False
 
 
 async def test_non_default_port(hass: HomeAssistant) -> None:
