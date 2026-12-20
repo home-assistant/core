@@ -15,6 +15,7 @@ from copy import deepcopy
 from enum import StrEnum
 import logging
 from typing import TYPE_CHECKING, Any
+from weakref import WeakValueDictionary
 
 import probatio
 
@@ -319,7 +320,9 @@ class AppleHomeManager:
         # Entities removed from the registry since the last reconcile
         self._removed_entities: set[str] = set()
         # One standalone accessory per entity, also for requests at once
-        self._accessory_locks: dict[str, asyncio.Lock] = {}
+        self._entity_locks: WeakValueDictionary[str, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
         # Bridges a deleted button or doorbell left since the last reconcile
         self._push_pending: set[str] = set()
         self._debouncer = Debouncer(
@@ -1737,13 +1740,9 @@ class AppleHomeManager:
 
         Raises EntryNotCreated when it is not created.
         """
-        lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
-
-        async def _create() -> HomeKitConfigEntry:
-            async with lock:
-                return await self._async_create_accessory_entry(entity_id)
-
-        return await self._async_run_to_the_end(_create())
+        return await self._async_change_entity(
+            entity_id, self._async_create_accessory_entry(entity_id)
+        )
 
     def is_new_camera(self, entity_id: str) -> bool:
         """Return if a camera is not shared and has no options, so it streams as is."""
@@ -2048,22 +2047,27 @@ class AppleHomeManager:
         Raises EntryNotCreated when there is no bridge to share it on, or
         when its own entry for pairing it on its own cannot be created.
         """
-        lock = self._accessory_locks.setdefault(entity_id, asyncio.Lock())
+        await self._async_change_entity(
+            entity_id, self._async_share_entity(entity_id, share)
+        )
 
-        async def _share() -> None:
-            # One at a time with pairing it on its own, which takes it off bridges
-            async with lock:
-                await self._async_share_entity(entity_id, share)
-
-        await self._async_run_to_the_end(_share())
-
-    async def _async_run_to_the_end[_T](self, target: Coroutine[Any, Any, _T]) -> _T:
-        """Run a change to its end, also when the page that asked for it closes.
+    async def _async_change_entity[_T](
+        self, entity_id: str, change: Coroutine[Any, Any, _T]
+    ) -> _T:
+        """Share or pair an entity, one change at a time, to its end.
 
         Pairing an entity on its own registers its entry before it records
-        the move off its bridge, so stopping in between would keep both.
+        the move off its bridge, so stopping in between, like when the page
+        that asked closes, would keep both.
         """
-        return await asyncio.shield(self.hass.async_create_task(target))
+
+        async def _change() -> _T:
+            # Kept only while a change holds or waits for it
+            lock = self._entity_locks.setdefault(entity_id, asyncio.Lock())
+            async with lock:
+                return await change
+
+        return await asyncio.shield(self.hass.async_create_task(_change()))
 
     async def _async_share_entity(self, entity_id: str, share: bool) -> None:
         state = self.hass.states.get(entity_id)
