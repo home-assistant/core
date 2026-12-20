@@ -16,6 +16,7 @@ from pyvesync.const import AirQualityLevel, ProductTypes
 from pyvesync.devices.vesyncpurifier import VeSyncAirBypass, VeSyncAirEleva
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.fan import DOMAIN as FAN_DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.components.vesync.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.const import STATE_UNKNOWN, EntityCategory
@@ -387,7 +388,7 @@ async def test_aqi_not_registered_for_other_purifiers(
     await hass.async_block_till_done()
 
     assert entity_registry.async_get_entity_id(
-        SENSOR_DOMAIN, "vesync", "otherpurifier0-air-quality"
+        FAN_DOMAIN, "vesync", "otherpurifier0"
     ) is not None
 
     assert (
