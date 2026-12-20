@@ -642,6 +642,7 @@ async def test_reconfigure_password_to_ssh_key(hass: HomeAssistant) -> None:
         domain=DOMAIN,
         data={**CONFIG_DATA, CONF_PROTOCOL: PROTOCOL_SSH, CONF_MODE: MODE_AP},
         unique_id=ROUTER_MAC_ADDR,
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 
@@ -690,7 +691,7 @@ async def test_reconfigure_invalid_input(
 ) -> None:
     """Test reconfigure shows input errors and can recover."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR, minor_version=2
     )
     entry.add_to_hass(hass)
 
@@ -730,7 +731,7 @@ async def test_reconfigure_connection_errors(
 ) -> None:
     """Test reconfigure shows connection errors and can recover."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR
+        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id=ROUTER_MAC_ADDR, minor_version=2
     )
     entry.add_to_hass(hass)
     connect_http.return_value.connected = False
@@ -761,7 +762,10 @@ async def test_reconfigure_connection_errors(
 async def test_reconfigure_unique_id_mismatch(hass: HomeAssistant) -> None:
     """Test reconfiguring to a different router aborts."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=CONFIG_DATA_HTTP, unique_id="11:22:33:44:55:66"
+        domain=DOMAIN,
+        data=CONFIG_DATA_HTTP,
+        unique_id="11:22:33:44:55:66",
+        minor_version=2,
     )
     entry.add_to_hass(hass)
 

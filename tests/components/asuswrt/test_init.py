@@ -48,6 +48,51 @@ async def test_disconnect_on_stop(hass: HomeAssistant, connect_legacy) -> None:
     assert config_entry.state is ConfigEntryState.LOADED
 
 
+@pytest.mark.usefixtures("connect_legacy")
+async def test_migrate_entry(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test migrating the entity unique IDs of a version 1.1 config entry."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG_DATA_TELNET,
+        unique_id=ROUTER_MAC_ADDR,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+
+    sensor_entry = entity_registry.async_get_or_create(
+        sensor.DOMAIN,
+        DOMAIN,
+        f"{DOMAIN} {ROUTER_MAC_ADDR} Upload",
+        config_entry=config_entry,
+    )
+    tracker_entry = entity_registry.async_get_or_create(
+        device_tracker.DOMAIN, DOMAIN, MOCK_MACS[0], config_entry=config_entry
+    )
+    entity_registry.async_get_or_create(
+        device_tracker.DOMAIN,
+        DOMAIN,
+        dr.format_mac(MOCK_MACS[1]),
+        config_entry=config_entry,
+    )
+    duplicate_tracker_entry = entity_registry.async_get_or_create(
+        device_tracker.DOMAIN, DOMAIN, MOCK_MACS[1], config_entry=config_entry
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert config_entry.minor_version == 2
+    migrated_sensor = entity_registry.async_get(sensor_entry.entity_id)
+    assert migrated_sensor is not None
+    assert migrated_sensor.unique_id == slugify(f"{ROUTER_MAC_ADDR}_sensor_tx_bytes")
+    migrated_tracker = entity_registry.async_get(tracker_entry.entity_id)
+    assert migrated_tracker is not None
+    assert migrated_tracker.unique_id == dr.format_mac(MOCK_MACS[0])
+    assert entity_registry.async_get(duplicate_tracker_entry.entity_id) is None
+
+
 @pytest.mark.usefixtures("connect_http", "connect_http_sens_detect")
 async def test_device_registry(
     hass: HomeAssistant,
