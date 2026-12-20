@@ -630,7 +630,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==1.21.4
+asusrouter==2.0.0
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms

@@ -3,7 +3,11 @@
 from datetime import timedelta
 
 from asusrouter import AsusRouterError
-from asusrouter.modules.data import AsusData
+from asusrouter.modules.clock import ARClockSource
+from asusrouter.modules.sysinfo import ARSysInfoSource
+from asusrouter.modules.system_status import ARSystemStatusSource
+from asusrouter.modules.temperature import ARTemperatureSource
+from asusrouter.modules.traffic import ARTrafficSource
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -41,7 +45,7 @@ from .common import (
     ROUTER_MAC_ADDR,
     new_device,
 )
-from .conftest import make_async_get_data_side_effect
+from .conftest import make_async_fetch_data_side_effect
 
 SENSORS_DEFAULT = [*SENSORS_BYTES, *SENSORS_LOAD_AVG, *SENSORS_RATES]
 
@@ -263,8 +267,8 @@ async def test_loadavg_sensors_unaivalable_http(
     config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_LOAD_AVG)
     config_entry.add_to_hass(hass)
 
-    connect_http.return_value.async_get_data.side_effect = (
-        make_async_get_data_side_effect([AsusData.SYSINFO])
+    connect_http.return_value.async_fetch_data.side_effect = (
+        make_async_fetch_data_side_effect([ARSysInfoSource])
     )
 
     # initial devices setup
@@ -284,7 +288,7 @@ async def test_temperature_sensors_http_fail(
     hass: HomeAssistant, connect_http_sens_fail
 ) -> None:
     """Test fail creating AsusWRT temperature sensors."""
-    _ = connect_http_sens_fail([AsusData.TEMPERATURE])
+    _ = connect_http_sens_fail([ARTemperatureSource])
     config_entry, sensor_prefix = _setup_entry(
         hass, CONFIG_DATA_HTTP, SENSORS_TEMPERATURES
     )
@@ -351,7 +355,7 @@ async def test_cpu_sensors_http_fail(
     hass: HomeAssistant, connect_http_sens_fail
 ) -> None:
     """Test fail creating AsusWRT cpu sensors."""
-    _ = connect_http_sens_fail([AsusData.CPU])
+    _ = connect_http_sens_fail([ARSystemStatusSource])
     config_entry, sensor_prefix = _setup_entry(hass, CONFIG_DATA_HTTP, SENSORS_CPU)
     config_entry.add_to_hass(hass)
 
@@ -532,14 +536,13 @@ async def test_sensors_polling_fails_http(
     connect_http_sens_detect,
 ) -> None:
     """Test AsusWRT sensors are unavailable when polling fails."""
-    # Fail all relevant AsusData types for HTTP sensors
+    # Fail all relevant sources for HTTP sensors
     fail_types = [
-        AsusData.NETWORK,
-        AsusData.CPU,
-        AsusData.SYSINFO,
-        AsusData.RAM,
-        AsusData.TEMPERATURE,
-        AsusData.BOOTTIME,
+        ARTrafficSource,
+        ARSystemStatusSource,
+        ARSysInfoSource,
+        ARTemperatureSource,
+        ARClockSource,
     ]
     _ = connect_http_sens_fail(fail_types)
     await _test_sensors_polling_fails(hass, freezer, CONFIG_DATA_HTTP, SENSORS_ALL_HTTP)
