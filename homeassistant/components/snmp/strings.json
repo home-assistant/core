@@ -23,21 +23,21 @@
       },
       "reconfigure": {
         "data": {
-          "host": "Host",
-          "port": "Port",
-          "version": "SNMP version"
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
+          "version": "[%key:component::snmp::config::step::user::data::version%]"
         },
         "data_description": {
-          "host": "Please make sure this device has a static IP or DHCP reservation.",
-          "port": "The SNMP port of the device, 161 by default.",
-          "version": "The SNMP version of the device. SNMPv1 and v2c authenticate with a community string, SNMPv3 with a user name."
+          "host": "[%key:component::snmp::config::step::user::data_description::host%]",
+          "port": "[%key:component::snmp::config::step::user::data_description::port%]",
+          "version": "[%key:component::snmp::config::step::user::data_description::version%]"
         },
         "title": "Reconfigure the SNMP device"
       },
       "user": {
         "data": {
-          "host": "Host",
-          "port": "Port",
+          "host": "[%key:common::config_flow::data::host%]",
+          "port": "[%key:common::config_flow::data::port%]",
           "version": "SNMP version"
         },
         "data_description": {

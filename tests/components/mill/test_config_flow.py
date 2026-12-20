@@ -1,336 +1,219 @@
 """Tests for Mill config flow."""
 
 from ipaddress import ip_address
-from unittest.mock import patch
+from unittest.mock import MagicMock
 
 from aiohttp import ClientError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from homeassistant import config_entries
 from homeassistant.components.mill.const import CLOUD, CONNECTION_TYPE, DOMAIN, LOCAL
-from homeassistant.components.recorder import Recorder
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    SOURCE_ZEROCONF,
+    ConfigEntryDisabler,
+)
 from homeassistant.const import CONF_IP_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
+from . import LOCAL_IP_ADDRESS, LOCAL_MAC_ADDRESS, PASSWORD, USERNAME
+
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
 ZEROCONF_DISCOVERY = ZeroconfServiceInfo(
-    ip_address=ip_address("192.168.1.59"),
-    ip_addresses=[ip_address("192.168.1.59")],
-    hostname="mill_device_ACEBE6C6E528.local.",
-    name="mill_device_ACEBE6C6E528._mill._tcp.local.",
+    ip_address=ip_address(LOCAL_IP_ADDRESS),
+    ip_addresses=[ip_address(LOCAL_IP_ADDRESS)],
+    hostname="mill_device_AABBCCDDEEFF.local.",
+    name="mill_device_AABBCCDDEEFF._mill._tcp.local.",
     port=80,
     type="_mill._tcp.local.",
-    properties={"name": "Mill Device", "id": "mill_device_ACEBE6C6E528"},
+    properties={"name": "Mill Device", "id": "mill_device_AABBCCDDEEFF"},
 )
 
-LOCAL_STATUS = {
-    "name": "Mill HeaterGen4Panel",
-    "custom_name": "",
-    "version": "0x261023",
-    "operation_key": "",
-    "mac_address": "AC:EB:E6:C6:E5:28",
-    "status": "ok",
-}
 
-
-async def test_show_config_form(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Test show configuration form."""
+async def test_cloud_create_entry(
+    hass: HomeAssistant, mock_mill_client: MagicMock
+) -> None:
+    """Test creating a cloud entry."""
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
-
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
 
-
-async def test_create_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Test create entry from user input."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: CLOUD}
     )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
+    assert result["step_id"] == "cloud"
 
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: CLOUD,
-        },
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
     )
-    assert result2["type"] is FlowResultType.FORM
-
-    with patch("mill.Mill.connect", return_value=True):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {
-                CONF_USERNAME: "user",
-                CONF_PASSWORD: "pswd",
-            },
-        )
-        await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "user"
+    assert result["title"] == USERNAME
     assert result["data"] == {
-        CONF_USERNAME: "user",
-        CONF_PASSWORD: "pswd",
+        CONF_USERNAME: USERNAME,
+        CONF_PASSWORD: PASSWORD,
         CONNECTION_TYPE: CLOUD,
     }
-    assert result["result"].unique_id == "user"
+    assert result["result"].unique_id == USERNAME
 
 
-async def test_flow_entry_already_exists(
-    recorder_mock: Recorder, hass: HomeAssistant
+async def test_local_create_entry(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
 ) -> None:
-    """Test user input for config_entry that already exists."""
+    """Test creating a local entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: LOCAL}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "local"
 
-    test_data = {
-        CONF_USERNAME: "user",
-        CONF_PASSWORD: "pswd",
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == LOCAL_IP_ADDRESS
+    assert result["data"] == {
+        CONF_IP_ADDRESS: LOCAL_IP_ADDRESS,
+        CONNECTION_TYPE: LOCAL,
     }
+    assert result["result"].unique_id == LOCAL_MAC_ADDRESS
 
-    first_entry = MockConfigEntry(
-        domain="mill",
-        data=test_data,
-        unique_id=test_data[CONF_USERNAME],
-    )
-    first_entry.add_to_hass(hass)
 
+@pytest.mark.parametrize("connection_result", [False, None])
+async def test_cloud_cannot_connect(
+    hass: HomeAssistant,
+    mock_mill_client: MagicMock,
+    connection_result: bool | None,
+) -> None:
+    """Test the cloud flow recovers from a connection error."""
+    mock_mill_client.connect.return_value = connection_result
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: CLOUD,
-        },
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: CLOUD}
     )
-    assert result2["type"] is FlowResultType.FORM
-
-    with patch("mill.Mill.connect", return_value=True):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            test_data,
-        )
-        await hass.async_block_till_done()
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-async def test_connection_error(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Test connection error."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: CLOUD,
-        },
-    )
-    assert result2["type"] is FlowResultType.FORM
-
-    with patch("mill.Mill.connect", return_value=False):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {
-                CONF_USERNAME: "user",
-                CONF_PASSWORD: "pswd",
-            },
-        )
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "cannot_connect"}
 
-    with patch("mill.Mill.connect", return_value=True):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            {
-                CONF_USERNAME: "user",
-                CONF_PASSWORD: "pswd",
-            },
-        )
-        await hass.async_block_till_done()
+    mock_mill_client.connect.return_value = True
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_local_create_entry(recorder_mock: Recorder, hass: HomeAssistant) -> None:
-    """Test create entry from user input."""
+async def test_local_cannot_connect(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
+) -> None:
+    """Test the local flow recovers from a connection error."""
+    connection_result = mock_mill_local_client.connect.return_value
+    mock_mill_local_client.connect.return_value = None
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: LOCAL}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
+    )
+
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
+    assert result["errors"] == {"base": "cannot_connect"}
 
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: LOCAL,
-        },
+    mock_mill_local_client.connect.return_value = connection_result
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
     )
-    assert result2["type"] is FlowResultType.FORM
 
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
-    with patch(
-        "mill_local.Mill.connect",
-        return_value={
-            "name": "panel heater gen. 3",
-            "version": "0x210927",
-            "operation_key": "",
-            "mac_address": "AC:EB:E6:C6:E5:28",
-            "status": "ok",
-        },
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            test_data,
-        )
-
-    test_data[CONNECTION_TYPE] = LOCAL
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == test_data[CONF_IP_ADDRESS]
-    assert result["data"] == test_data
-    assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
+
+
+@pytest.mark.usefixtures("mock_mill_client")
+@pytest.mark.parametrize("connection_type", [CLOUD])
+async def test_cloud_already_configured(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a cloud account can only be added once."""
+    mock_config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: CLOUD}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_USERNAME: USERNAME, CONF_PASSWORD: PASSWORD}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
 @pytest.mark.parametrize(
-    ("entry_ip_address", "entry_unique_id", "entry_minor_version"),
+    ("entry_ip_address", "entry_unique_id", "entry_minor_version", "connect_calls"),
     [
-        pytest.param("192.168.1.10", "ac:eb:e6:c6:e5:28", 2, id="same_mac"),
-        pytest.param("192.168.1.59", "192.168.1.59", 1, id="unmigrated_same_ip"),
+        pytest.param("192.0.2.10", LOCAL_MAC_ADDRESS, 2, 1, id="same_mac"),
+        pytest.param(LOCAL_IP_ADDRESS, LOCAL_IP_ADDRESS, 1, 0, id="unmigrated_same_ip"),
     ],
 )
-async def test_local_flow_entry_already_exists(
-    recorder_mock: Recorder,
+async def test_local_already_configured(
     hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
     entry_ip_address: str,
     entry_unique_id: str,
     entry_minor_version: int,
+    connect_calls: int,
 ) -> None:
-    """Test user input for config_entry that already exists."""
-
-    first_entry = MockConfigEntry(
-        domain="mill",
-        data={CONF_IP_ADDRESS: entry_ip_address, CONNECTION_TYPE: LOCAL},
+    """Test a local heater can only be added once."""
+    # A disabled entry does not migrate, so it can keep the IP address as unique ID.
+    MockConfigEntry(
+        domain=DOMAIN,
         unique_id=entry_unique_id,
+        data={CONNECTION_TYPE: LOCAL, CONF_IP_ADDRESS: entry_ip_address},
         minor_version=entry_minor_version,
-        disabled_by=config_entries.ConfigEntryDisabler.USER,
-    )
-    first_entry.add_to_hass(hass)
+        disabled_by=ConfigEntryDisabler.USER,
+    ).add_to_hass(hass)
 
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
+        DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: LOCAL,
-        },
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONNECTION_TYPE: LOCAL}
     )
-    assert result2["type"] is FlowResultType.FORM
-
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
-    with patch(
-        "mill_local.Mill.connect",
-        return_value={
-            "name": "panel heater gen. 3",
-            "version": "0x210927",
-            "operation_key": "",
-            "mac_address": "AC:EB:E6:C6:E5:28",
-            "status": "ok",
-        },
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            test_data,
-        )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_IP_ADDRESS: LOCAL_IP_ADDRESS}
+    )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+    assert mock_mill_local_client.connect.call_count == connect_calls
 
 
-async def test_local_connection_error(
-    recorder_mock: Recorder, hass: HomeAssistant
+async def test_zeroconf_flow(
+    hass: HomeAssistant, mock_mill_local_client: MagicMock
 ) -> None:
-    """Test connection error."""
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] is None
-
-    result2 = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            CONNECTION_TYPE: LOCAL,
-        },
-    )
-    assert result2["type"] is FlowResultType.FORM
-
-    test_data = {
-        CONF_IP_ADDRESS: "192.168.1.59",
-    }
-
-    with patch(
-        "mill_local.Mill.connect",
-        return_value=None,
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            test_data,
-        )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
-
-    with patch(
-        "mill_local.Mill.connect",
-        return_value={
-            "name": "panel heater gen. 3",
-            "version": "0x210927",
-            "operation_key": "",
-            "mac_address": "AC:EB:E6:C6:E5:28",
-            "status": "ok",
-        },
-    ):
-        result = await hass.config_entries.flow.async_configure(
-            result2["flow_id"],
-            test_data,
-        )
-
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-
-
-async def test_zeroconf_flow(recorder_mock: Recorder, hass: HomeAssistant) -> None:
     """Test zeroconf discovery creates a local entry."""
-    with patch("mill_local.Mill.connect", return_value=LOCAL_STATUS):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_ZEROCONF},
-            data=ZEROCONF_DISCOVERY,
-        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "zeroconf_confirm"
@@ -338,55 +221,46 @@ async def test_zeroconf_flow(recorder_mock: Recorder, hass: HomeAssistant) -> No
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == "192.168.1.59"
+    assert result["title"] == LOCAL_IP_ADDRESS
     assert result["data"] == {
-        CONF_IP_ADDRESS: "192.168.1.59",
+        CONF_IP_ADDRESS: LOCAL_IP_ADDRESS,
         CONNECTION_TYPE: LOCAL,
     }
-    assert result["result"].unique_id == "ac:eb:e6:c6:e5:28"
+    assert result["result"].unique_id == LOCAL_MAC_ADDRESS
 
 
+@pytest.mark.usefixtures("mock_mill_local_client")
 async def test_zeroconf_updates_ip_address(
-    recorder_mock: Recorder, hass: HomeAssistant
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
     """Test zeroconf discovery updates the IP address of a known heater."""
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={CONF_IP_ADDRESS: "192.168.1.10", CONNECTION_TYPE: LOCAL},
-        unique_id="ac:eb:e6:c6:e5:28",
-        minor_version=2,
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        data={**mock_config_entry.data, CONF_IP_ADDRESS: "192.0.2.10"},
     )
-    entry.add_to_hass(hass)
 
-    with patch("mill_local.Mill.connect", return_value=LOCAL_STATUS):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_ZEROCONF},
-            data=ZEROCONF_DISCOVERY,
-        )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
-    assert entry.data[CONF_IP_ADDRESS] == "192.168.1.59"
+    assert mock_config_entry.data[CONF_IP_ADDRESS] == LOCAL_IP_ADDRESS
 
 
-@pytest.mark.parametrize(
-    "side_effect",
-    [
-        pytest.param(TimeoutError, id="timeout"),
-        pytest.param(ClientError, id="client_error"),
-    ],
-)
+@pytest.mark.parametrize("side_effect", [TimeoutError, ClientError])
 async def test_zeroconf_cannot_connect(
-    recorder_mock: Recorder, hass: HomeAssistant, side_effect: type[Exception]
+    hass: HomeAssistant,
+    mock_mill_local_client: MagicMock,
+    side_effect: type[Exception],
 ) -> None:
     """Test zeroconf discovery aborts when the heater is unreachable."""
-    with patch("mill_local.Mill.connect", side_effect=side_effect):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": config_entries.SOURCE_ZEROCONF},
-            data=ZEROCONF_DISCOVERY,
-        )
+    mock_mill_local_client.connect.side_effect = side_effect
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=ZEROCONF_DISCOVERY
+    )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
