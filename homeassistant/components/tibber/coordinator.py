@@ -437,7 +437,13 @@ class TibberFetchPriceCoordinator(TibberCoordinator[dict[str, tibber.TibberHome]
 
         def _needs_update(home: tibber.TibberHome) -> bool:
             """Return True if the home needs to be updated."""
-            days = {dt_util.as_local(interval.start).date() for interval in home.prices}
+            # A day with only production prices still lacks the consumption prices.
+            intervals = [
+                interval
+                for interval in home.prices
+                if interval.consumption_price is not None
+            ] or home.prices
+            days = {dt_util.as_local(interval.start).date() for interval in intervals}
             if today not in days:
                 return True
             if tomorrow in days:
