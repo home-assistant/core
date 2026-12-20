@@ -29,6 +29,12 @@ from aioengiebelgium import (
     ServicePoint,
     ServicePointInstallation,
     ServicePointMarketDetails,
+    TouDirectionSchedule,
+    TouGridMeterSchedule,
+    TouSchedule,
+    TouScheduleItem,
+    TouSchedulesResponse,
+    TouSlot,
     bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
@@ -56,6 +62,8 @@ EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN}_epex_tomorrow_available"
 OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
 EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
+OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
+INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -196,6 +204,96 @@ def build_contracts(*, dynamic: bool = False) -> EnergyContractsResponse:
     )
 
 
+def build_tou_direction_schedule(
+    weekday: tuple[TouSlot, ...],
+    weekend: tuple[TouSlot, ...] | None = None,
+) -> TouDirectionSchedule:
+    """Build a direction schedule with one slot list for weekdays and one for weekends."""
+    if weekend is None:
+        weekend = weekday
+    return TouDirectionSchedule(
+        monday=weekday,
+        tuesday=weekday,
+        wednesday=weekday,
+        thursday=weekday,
+        friday=weekday,
+        saturday=weekend,
+        sunday=weekend,
+    )
+
+
+def build_bi_horaire_tou_schedule(
+    *, peak_code: str = "peak", offpeak_code: str = "offpeak"
+) -> TouDirectionSchedule:
+    """Build a bi-horaire schedule: peak 07:00-22:00 on weekdays, off-peak otherwise."""
+    return build_tou_direction_schedule(
+        weekday=(
+            TouSlot(start_time="07:00", end_time="22:00", slot_code=peak_code),
+            TouSlot(start_time="22:00", end_time="07:00", slot_code=offpeak_code),
+        ),
+        weekend=(
+            TouSlot(start_time="00:00", end_time="00:00", slot_code=offpeak_code),
+        ),
+    )
+
+
+def build_single_rate_tou_schedule(
+    slot_code: str = "total_hours",
+) -> TouDirectionSchedule:
+    """Build a single-rate schedule covering every day with one slot code."""
+    return build_tou_direction_schedule(
+        weekday=(TouSlot(start_time="00:00", end_time="00:00", slot_code=slot_code),),
+    )
+
+
+def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesResponse:
+    """Build a ToU schedules response with the given supplier schedule on the electricity EAN."""
+    if supplier is None:
+        supplier = TouSchedule(
+            active_configuration_id="supplier-config-1",
+            offtake=build_bi_horaire_tou_schedule(),
+            injection=build_bi_horaire_tou_schedule(),
+        )
+    return TouSchedulesResponse(
+        items=(
+            TouScheduleItem(
+                ean_with_suffix=OFFTAKE_INJECTION_EAN,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number="meter-1",
+                        supplier=supplier,
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def build_offtake_tou_schedules(
+    *eans: str, offtake: TouDirectionSchedule | None = None
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response with the given supplier offtake schedule on each EAN, bi-horaire by default."""
+    if offtake is None:
+        offtake = build_bi_horaire_tou_schedule()
+    return TouSchedulesResponse(
+        items=tuple(
+            TouScheduleItem(
+                ean_with_suffix=ean,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number=f"meter-{ean}",
+                        supplier=TouSchedule(
+                            active_configuration_id="supplier-config-1",
+                            offtake=offtake,
+                        ),
+                    ),
+                ),
+            )
+            for ean in eans
+        )
+    )
+
+
 def _api_timestamp(moment: datetime) -> datetime:
     """Return a timestamp carrying the fixed Brussels offset the API would send."""
     wall = BRUSSELS_TIME_ZONE.fromutc(moment.replace(tzinfo=BRUSSELS_TIME_ZONE))
@@ -291,6 +389,7 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         client.async_get_prices.return_value = build_prices()
         client.async_get_service_point.side_effect = build_service_point
         client.async_get_energy_contracts.return_value = build_contracts()
+        client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
         client.async_start_authentication.return_value = mock_auth_flow
@@ -327,6 +426,18 @@ def without_capacity_tariff(
 ) -> list[er.RegistryEntry]:
     """Return the given registry entries excluding the capacity tariff peak sensors."""
     return [entry for entry in entries if "_capacity_tariff_" not in entry.unique_id]
+
+
+def price_sensors(
+    entries: Iterable[er.RegistryEntry],
+) -> list[er.RegistryEntry]:
+    """Return the given registry entries excluding the capacity tariff and slot sensors."""
+    return [
+        entry
+        for entry in entries
+        if "_capacity_tariff_" not in entry.unique_id
+        and not entry.unique_id.endswith(("_supplier_offtake", "_supplier_injection"))
+    ]
 
 
 async def setup_entry(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:

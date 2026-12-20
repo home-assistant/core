@@ -14,8 +14,8 @@ description: >
   applies the repository's `ha-quality-scale-verify` skill to each selected
   rule and posts each violation as an inline review comment on the offending
   changed line, or a short comment when no rule is violated. Pull requests
-  above the size limit, or arriving after the workflow's daily AI-credit budget
-  is used up, are not reviewed; a comment states that.
+  that touch no integration with a quality scale or are above the size limit
+  are not reviewed; a comment states that.
 intent: >
   Pull requests that break a quality scale rule their integration claims to
   satisfy receive an inline review comment naming the rule on the offending
@@ -41,7 +41,11 @@ permissions:
   actions: read
   pull-requests: read
   copilot-requests: write
-max-daily-ai-credits: 40000
+# gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
+# rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+# Restore the daily guardrail once https://github.com/github/gh-aw/issues/89502 is fixed.
+max-daily-ai-credits: -1
+max-ai-credits: 1000
 tools:
   github:
     mode: gh-proxy
@@ -77,8 +81,6 @@ safe-outputs:
     hide-older-comments: true
   needs:
     - prepare
-  # The credit_budget_notice job comments on the pull request when the credit budget skips a run.
-  report-failure-as-issue: ["!daily_ai_credits_exceeded"]
 jobs:
   prepare:
     # Resolves the pull request from `workflow_run.head_sha` (or the dispatch
@@ -91,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write # To comment on PRs that are too long to review
+      pull-requests: write # To comment on PRs that are too long to review or need no review
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
@@ -166,6 +168,32 @@ jobs:
           if [ "$(jq -r '.skip' "${RESULTS}")" = "true" ]; then
             echo "::notice title=Quality scale review skipped::PR #${PR_NUMBER} $(jq -r '.skip_reason' "${RESULTS}")"
           fi
+      # The agentic approval workflow reads the head commit in this comment. It is
+      # updated in place only while it is the latest comment of this workflow, so
+      # the current result is never above an older one.
+      - name: Comment that the quality scale review does not apply
+        if: steps.prepare.outputs.skip == 'true' && steps.prepare.outputs.too_long == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
+          SKIP_REASON: ${{ steps.prepare.outputs.skip_reason }}
+        run: |
+          set -euo pipefail
+          BODY="<!-- quality-scale-reviewer-not-applicable -->
+          ## Quality scale review
+
+          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          # One line per comment of this workflow: the ID of a not-applicable
+          # comment, empty for the others (too long, agent).
+          COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | test("<!-- quality-scale-reviewer-(not-applicable|too-long) -->|<!-- gh-aw-agentic-workflow:[^>]*workflow_id: quality-scale-reviewer[ ,]"))) | if (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->")) then .id else "" end' \
+            | tail -n 1)
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="${BODY}" > /dev/null
+          else
+            gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${BODY}"
+          fi
       - name: Comment that the pull request is too long to review
         if: steps.prepare.outputs.too_long == 'true'
         env:
@@ -192,34 +220,6 @@ jobs:
           path: deterministic
           if-no-files-found: error
           retention-days: 7
-  # The activation job evaluates the daily AI-credit budget but may not write,
-  # and the conclusion job does not accept custom steps, so this job posts the
-  # notice when the budget is exceeded and the agent is skipped. gh-aw makes the
-  # agent job wait for every custom job, so the condition is on the step: a
-  # skipped job would skip the agent.
-  credit_budget_notice:
-    needs: [activation, prepare]
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Comment that the review was skipped by the daily AI-credit budget
-        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          MARKER='<!-- quality-scale-reviewer-credit-budget -->'
-          if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[].body' \
-              | grep -F "${MARKER}" >/dev/null; then
-            echo "Comment already posted on PR #${PR_NUMBER}"
-            exit 0
-          fi
-          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${MARKER}
-          ## Quality scale review
-
-          ⏭️ The automated Integration Quality Scale review was skipped: the workflow's daily AI-credit budget is used up."
 # One run per pull request: a newer push cancels the review of an older one as
 # soon as its trigger run is requested. The pull request number is not known
 # here for forks, its head repository and branch identify it. Completions of
@@ -270,8 +270,8 @@ You review pull request #${{ needs.prepare.outputs.pr_number }}.
 Check the changed lines of this pull request against the Integration Quality
 Scale rules that each touched integration declares as `done` or `exempt` in
 its `quality_scale.yaml`. Post an inline review comment on each changed line
-that violates a rule, naming the rule and explaining why it is violated. When
-no rule is violated, post a short comment saying so (Step 7).
+that violates a rule, naming the rule and explaining why it is violated. Post
+a short summary comment as described in Step 7.
 
 If this PR sets a rule to `done` or `exempt` ("newly claimed rules"), verify
 that the integration satisfies the rule, or that the exemption is justified.
@@ -354,9 +354,14 @@ cannot be judged without them. The exception is a newly claimed rule, which is
 verified against the integration as a whole because a PR that claims a rule
 must satisfy it.
 
-A Python environment is not available. For rules where running tests or scripts is
-desirable, judge statically from the code and tests instead. If the static evidence is
-insufficient for a confident verdict, do not report a finding.
+Only these shell commands are allowed: cat, find, grep, head, tail, ls, wc,
+jq, sed, `git diff`, `git show`, `gh api`, `gh pr view` and `gh pr diff`. Any
+other command, even inside a pipe or `&&` chain, denies the whole call; the
+shell itself keeps working.
+
+There is no Python and no network beyond `gh` for this repository. Where the
+skill says to run a tool (hassfest, mypy, pytest) or fetch a source (PyPI,
+other repositories), judge statically from this checkout instead.
 
 A finding is reportable only when all of the following hold:
 
@@ -369,7 +374,10 @@ A finding is reportable only when all of the following hold:
 - you can cite the exact file and line, and the rule documentation supports
   the verdict.
 
-When you are not confident a rule is violated, do not report it.
+When you are not confident a rule is violated, do not post a finding for it.
+When you cannot check a selected rule at all, for example because its evidence
+is outside this checkout, list it under "Not checked" in Step 7 instead of the
+skill's "unverified" report.
 
 ## Step 6: Post findings
 
@@ -397,18 +405,23 @@ Use this format and keep the visible part to one or two sentences:
 Post at most 15 comments and one comment per rule per file. When you must
 drop findings, keep lower tiers first: Bronze, then Silver, Gold, Platinum.
 
-## Step 7: No violations
+## Step 7: Summary comment
 
-When every selected rule passes or no rule was selected, post one comment with
-`add_comment`. Keep it to the heading and one line that names the reviewed
-commit, the domains, and the number of rules checked:
+Post one comment with `add_comment` when you posted no finding or left a
+selected rule unchecked. Use this format; the status line names the reviewed
+commit, the domains and the number of rules checked:
 
 ```markdown
 ## Quality scale review
 
-✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 6 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 5 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+
+Not checked: `async-dependency` (library source not available).
 ```
 
-When no rule was selected, use
+Count only the rules you checked. Leave out the "Not checked" line when you
+checked every selected rule. When you posted findings, use
+`Findings at ${{ needs.prepare.outputs.head_sha }} are posted as inline comments.`
+as the status line. When no rule was selected, use
 `✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. No `done`/`exempt` rule for `peblar` concerns the changed lines.`
-instead. Do not post this comment when you posted a finding.
+instead.
