@@ -1,6 +1,7 @@
 """Tests init for the Govee Local API integration."""
 
 import asyncio
+from errno import ENETUNREACH
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -299,18 +300,57 @@ async def test_ignored_or_disabled_lamp_is_left_alone(
     assert [flow["context"]["unique_id"] for flow in flows] == ["unwanted"]
 
 
-async def test_cancelled_start_releases_port(
-    hass: HomeAssistant, mock_govee_api: AsyncMock
+@pytest.mark.parametrize(
+    ("failing_call", "error", "state"),
+    [
+        pytest.param(
+            "start",
+            asyncio.CancelledError,
+            config_entries.ConfigEntryState.SETUP_ERROR,
+            id="start_cancelled",
+        ),
+        pytest.param(
+            "send_update_message",
+            OSError(ENETUNREACH, "Network is unreachable"),
+            config_entries.ConfigEntryState.SETUP_RETRY,
+            id="status_request_fails",
+        ),
+    ],
+)
+async def test_failed_start_releases_port(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    failing_call: str,
+    error: BaseException,
+    state: config_entries.ConfigEntryState,
 ) -> None:
-    """Test the controller is cleaned up when its start is cancelled."""
+    """Test the controller is cleaned up when its start does not complete."""
 
     entry = create_entry(hass, create_device(mock_govee_api))
-    mock_govee_api.start.side_effect = asyncio.CancelledError
+    getattr(mock_govee_api, failing_call).side_effect = error
 
     await hass.config_entries.async_setup(entry.entry_id)
 
-    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    assert entry.state is state
     mock_govee_api.cleanup.assert_called_once_with(timeout=CLEANUP_TIMEOUT)
+
+
+async def test_failed_probe_is_retried(
+    hass: HomeAssistant, mock_govee_api: AsyncMock
+) -> None:
+    """Test a failed probe of the lamp's address retries the entry."""
+
+    entry = create_entry(hass, create_device(mock_govee_api))
+    mock_govee_api.send_discovery_message.side_effect = OSError(
+        ENETUNREACH, "Network is unreachable"
+    )
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is config_entries.ConfigEntryState.SETUP_RETRY
+    mock_govee_api.remove_device_from_discovery_queue.assert_called_once_with(
+        "192.168.1.100"
+    )
 
 
 @pytest.mark.parametrize(

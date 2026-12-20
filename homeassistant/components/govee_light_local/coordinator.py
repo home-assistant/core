@@ -90,7 +90,7 @@ async def async_get_listening_addresses(hass: HomeAssistant) -> list[str]:
     )
 
 
-def _is_legacy_entry(entry: ConfigEntry) -> bool:
+def _is_legacy_entry(entry: GoveeLocalConfigEntry) -> bool:
     """Return if the entry predates one entry per lamp."""
     return entry.unique_id is None or entry.unique_id == DOMAIN
 
@@ -214,10 +214,10 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             # Home Assistant enumerates adapters once at startup, so an address
             # can be stale by the time we bind it. Keep the adapters that do bind.
             await self._controller.start(require_all=False)
+            self._controller.send_update_message()
         except OSError, asyncio.CancelledError:
             await async_cleanup_controller(self._controller)
             raise
-        self._controller.send_update_message()
         log_bound_addresses(self._controller)
         self._unsub_rebind = async_track_time_interval(
             self.hass,
@@ -274,7 +274,9 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
         return True
 
     @callback
-    def _async_get_registry_owner(self, fingerprint: str) -> ConfigEntry | None:
+    def _async_get_registry_owner(
+        self, fingerprint: str
+    ) -> GoveeLocalConfigEntry | None:
         """Return the entry that has the lamp in the device registry, if any."""
         device_registry = dr.async_get(self.hass)
         return next(
@@ -339,14 +341,14 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             return device
 
         waiter = self._waiters[fingerprint] = self.hass.loop.create_future()
-        if ip is not None:
-            self._controller.add_device_to_discovery_queue(ip)
-        # Queueing alone waits for the next discovery interval.
-        self._controller.send_discovery_message()
         try:
+            if ip is not None:
+                self._controller.add_device_to_discovery_queue(ip)
+            # Queueing alone waits for the next discovery interval.
+            self._controller.send_discovery_message()
             async with asyncio.timeout(DISCOVERY_TIMEOUT):
                 return await waiter
-        except TimeoutError:
+        except OSError, TimeoutError:
             return None
         finally:
             del self._waiters[fingerprint]
@@ -457,8 +459,8 @@ class GoveeLocalApiCoordinator(DataUpdateCoordinator[list[GoveeDevice]]):
             data = self.hass.data[GOVEE_LOCAL_DATA]
             if data.coordinator is self:
                 data.coordinator = None
-            for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
-                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            for entry_id in list(self._entries):
+                self.hass.config_entries.async_schedule_reload(entry_id)
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="no_live_endpoints"
             )

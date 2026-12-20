@@ -13,11 +13,12 @@ from govee_local_api import GoveeLightCapabilities
 from govee_local_api.light_capabilities import COMMON_FEATURES, ON_OFF_CAPABILITIES
 from govee_local_api.message import DevStatusResponse
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.govee_light_local.const import (
     CLEANUP_TIMEOUT,
     DEVICE_TIMEOUT,
+    DOMAIN,
     REBIND_INTERVAL,
     SCAN_INTERVAL,
 )
@@ -1041,3 +1042,29 @@ async def test_reload_when_all_endpoints_lost(
     assert other_entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.coordinator is other_entry.runtime_data.coordinator
     assert entry.runtime_data.coordinator.last_update_success
+
+
+async def test_lost_endpoints_reload_only_served_entries(
+    hass: HomeAssistant,
+    mock_govee_api: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test only the entries of the coordinator that lost its endpoints reload."""
+
+    entry, _ = await setup_light(hass, mock_govee_api)
+    # Loaded, but not served by this coordinator, like one that finished
+    # setting up on a coordinator that replaced it.
+    unrelated_entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="unrelated", state=ConfigEntryState.LOADED
+    )
+    unrelated_entry.add_to_hass(hass)
+
+    mock_govee_api.protocols = []
+    with patch.object(
+        hass.config_entries, "async_schedule_reload"
+    ) as mock_schedule_reload:
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+
+    mock_schedule_reload.assert_called_once_with(entry.entry_id)
