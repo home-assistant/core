@@ -121,8 +121,8 @@ async def test_camera_device_info_preserves_serial_when_omitted(
     mock_hikcamera: MagicMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Test a partial device info response preserves the existing serial."""
-    mock_hikcamera.return_value.get_device_info.return_value.pop("serialNumber")
+    """Test a missing cached serial preserves the existing serial."""
+    mock_hikcamera.return_value.serial_number = ""
     mock_config_entry.add_to_hass(hass)
     device_registry.async_get_or_create(
         config_entry_id=mock_config_entry.entry_id,
@@ -138,6 +138,31 @@ async def test_camera_device_info_preserves_serial_when_omitted(
     )
     assert device_entry is not None
     assert device_entry.serial_number == TEST_DEVICE_SERIAL_NUMBER
+
+
+async def test_camera_device_info_without_optional_metadata(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_hikcamera: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test device info when optional cached metadata is missing."""
+    camera = mock_hikcamera.return_value
+    camera.device_model = ""
+    camera.firmware_version = ""
+    camera.serial_number = ""
+    camera.mac_address = ""
+
+    await setup_integration(hass, mock_config_entry)
+
+    device_entry = device_registry.async_get_device_by_identifier(
+        (DOMAIN, TEST_DEVICE_ID), mock_config_entry.entry_id
+    )
+    assert device_entry is not None
+    assert device_entry.model == "Camera"
+    assert device_entry.sw_version is None
+    assert device_entry.serial_number is None
+    assert not device_entry.connections
 
 
 async def test_camera_no_channels_creates_single_camera(

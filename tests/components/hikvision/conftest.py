@@ -119,12 +119,8 @@ def mock_hikcamera(mock_hik_get_channels: MagicMock) -> Generator[MagicMock]:
         camera.get_type = "Camera"
         camera.device_model = TEST_DEVICE_MODEL
         camera.firmware_version = TEST_DEVICE_FIRMWARE_VERSION
-        camera.get_device_info.return_value = {
-            "model": TEST_DEVICE_MODEL,
-            "serialNumber": TEST_DEVICE_SERIAL_NUMBER,
-            "macAddress": TEST_DEVICE_MAC_ADDRESS,
-            "firmwareVersion": TEST_DEVICE_FIRMWARE_VERSION,
-        }
+        camera.serial_number = TEST_DEVICE_SERIAL_NUMBER
+        camera.mac_address = TEST_DEVICE_MAC_ADDRESS
         camera.current_event_states = {
             "Motion": [(True, 1)],
             "Line Crossing": [(False, 1)],
