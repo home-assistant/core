@@ -105,8 +105,8 @@ async def test_host_formats(
 @pytest.mark.parametrize(
     ("ssl", "verify_ssl", "expected_scheme", "expected_verify_ssl"),
     [
-        # A plain HTTP entry can be redirected to a self-signed HTTPS endpoint.
-        pytest.param(False, True, "http", False, id="http"),
+        pytest.param(False, True, "http", True, id="http"),
+        pytest.param(False, False, "http", False, id="http_unverified"),
         pytest.param(True, False, "https", False, id="https"),
         pytest.param(True, True, "https", True, id="https_verified"),
     ],
@@ -140,7 +140,7 @@ async def test_ubus_client_defaults_without_ssl_options(
     mock_ubus_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test an entry without the SSL options uses HTTP."""
+    """Test an entry without the SSL options uses HTTP with verification."""
     data = {**MOCK_CONFIG}
     del data[CONF_SSL]
     del data[CONF_VERIFY_SSL]
@@ -150,7 +150,7 @@ async def test_ubus_client_defaults_without_ssl_options(
     await hass.async_block_till_done()
 
     assert mock_ubus_client.call_args.kwargs["scheme"] == "http"
-    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is False
+    assert mock_ubus_client.call_args.kwargs["verify_ssl"] is True
 
 
 @pytest.mark.parametrize(

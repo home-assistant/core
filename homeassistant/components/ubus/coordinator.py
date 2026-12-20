@@ -53,9 +53,7 @@ def async_create_client(hass: HomeAssistant, data: Mapping[str, Any]) -> UbusCli
         scheme="https" if use_ssl else "http",
         port=port,
         session=async_get_clientsession(hass),
-        # Plain HTTP entries may be redirected to HTTPS with a self-signed
-        # certificate, which the previous library did not verify either.
-        verify_ssl=use_ssl and data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
+        verify_ssl=data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL),
     )
 
 

@@ -3,8 +3,7 @@
 from collections.abc import Callable, Generator
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aioubus import HostapdClients, parse_dnsmasq_leases
-from aioubus.models import parse_odhcpd_leases
+from aioubus import HostapdClients, parse_dnsmasq_leases, parse_odhcpd_leases
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
