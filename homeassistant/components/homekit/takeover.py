@@ -6,7 +6,9 @@ doorbells move and bridges are renamed, and only then are merged bridges
 removed.
 """
 
+import asyncio
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +16,7 @@ from homeassistant.components.climate import DOMAIN as CLIMATE_DOMAIN
 from homeassistant.const import CONF_DEVICES, CONF_NAME
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 
+from .aidmanager import AccessoryAidStorage
 from .consolidation import Consolidation, plan_consolidation
 from .const import (
     BRIDGE_NAME,
@@ -40,22 +43,20 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class _TakeOver:
+    """What Home Assistant taking over the bridges does."""
+
+    # Apple Home's rules once it manages the bridges
+    rules: Rules
+    plan: Consolidation
+    preview: Preview
+
+
 @callback
 def async_preview_take_over(manager: AppleHomeManager) -> Preview:
     """Return what Home Assistant taking over the bridges would do."""
-    rules = manager.rules_for(None)
-    exceptions = _merge_exceptions(manager, rules)
-    preview = manager.async_preview(None, rules.with_always(exceptions))
-    plan = _plan_consolidation(manager, len(preview.added))
-    return Preview(
-        preview.added,
-        [],
-        plan.moved,
-        plan.removed_bridges,
-        exceptions,
-        sorted(plan.dropped),
-        sorted(plan.device_moves),
-    )
+    return _plan_take_over(manager).preview
 
 
 async def async_take_over(
@@ -69,27 +70,26 @@ async def async_take_over(
     """
     hass = manager.hass
     data = manager.data
-    # Awaited before the plan is applied, so what changes meanwhile, like
-    # a renamed entity, is in it; again until no new climate entity moves
-    copied: dict[str, tuple[str, str]] = {}
+    # Planned again after loading, so what changed meanwhile, like a renamed
+    # entity, is in the plan; nothing awaits between the last plan and
+    # applying it
+    storages: dict[str, AccessoryAidStorage] = {}
     while True:
-        rules, plan = _plan_take_over(manager)
-        if not (
-            moves := {
-                entity_id: move
-                for entity_id, move in plan.moves.items()
-                if copied.get(entity_id) != move
-            }
-        ):
+        take_over = _plan_take_over(manager)
+        rules, plan = take_over.rules, take_over.plan
+        if not (missing := list(_climate_bridges(plan.moves) - storages.keys())):
             break
-        await async_keep_climate_types(manager, moves)
-        copied.update(moves)
+        loaded = await asyncio.gather(
+            *(manager.async_aid_storage(entry_id) for entry_id in missing)
+        )
+        storages.update(zip(missing, loaded, strict=True))
     # What changed while it waited can make the plan differ from what the
     # user confirmed, like a bridge more to remove
     if preview_token is not None and preview_token != (
-        manager.management_preview_token(async_preview_take_over(manager))
+        manager.management_preview_token(take_over.preview)
     ):
         raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
+    async_keep_climate_types(storages, plan.moves)
     for entry_id in plan.removed_bridges:
         manager.async_drop_bridge(entry_id)
     for entry_id, entities in plan.entities.items():
@@ -135,25 +135,38 @@ async def async_take_over(
             await manager.async_save()
 
 
-async def async_keep_climate_types(
-    manager: AppleHomeManager, moves: Mapping[str, tuple[str, str]]
+def _climate_bridges(moves: Mapping[str, tuple[str, str]]) -> set[str]:
+    """Return the bridges climate entities move between."""
+    return {
+        entry_id
+        for entity_id, move in moves.items()
+        if split_entity_id(entity_id)[0] == CLIMATE_DOMAIN
+        for entry_id in move
+    }
+
+
+@callback
+def async_keep_climate_types(
+    storages: Mapping[str, AccessoryAidStorage],
+    moves: Mapping[str, tuple[str, str]],
 ) -> None:
     """Keep moved climate entities on the accessory they have.
 
     Each bridge stores which one a climate entity uses, and one from
     before the HeaterCooler is a Thermostat as its bridge has it already;
-    the bridge it goes to takes that over.
+    the bridge it goes to takes that over. The accessory IDs of the bridges
+    they move between must be loaded.
     """
     for entity_id, (source_id, target_id) in moves.items():
         if split_entity_id(entity_id)[0] != CLIMATE_DOMAIN:
             continue
-        source = await manager.async_aid_storage(source_id)
+        source = storages[source_id]
         accessory_type = source.get_accessory_type(entity_id)
         if accessory_type is None and source.entity_is_allocated(entity_id):
             accessory_type = TYPE_THERMOSTAT
         if accessory_type is None:
             continue
-        target = await manager.async_aid_storage(target_id)
+        target = storages[target_id]
         target.async_set_accessory_type(entity_id, accessory_type)
         target.async_schedule_save()
 
@@ -215,12 +228,26 @@ def _plan_consolidation(manager: AppleHomeManager, extra: int) -> Consolidation:
     )
 
 
-def _plan_take_over(manager: AppleHomeManager) -> tuple[Rules, Consolidation]:
-    """Return Apple Home's rules once it manages the bridges, and the plan."""
+@callback
+def _plan_take_over(manager: AppleHomeManager) -> _TakeOver:
+    """Plan Home Assistant taking over the bridges, as previewed and applied."""
     rules = manager.rules_for(None)
-    rules = rules.with_always(_merge_exceptions(manager, rules))
-    return rules, _plan_consolidation(
-        manager, len(manager.async_preview(None, rules).added)
+    exceptions = _merge_exceptions(manager, rules)
+    rules = rules.with_always(exceptions)
+    added = manager.async_preview(None, rules).added
+    plan = _plan_consolidation(manager, len(added))
+    return _TakeOver(
+        rules,
+        plan,
+        Preview(
+            added=added,
+            no_longer_matching=[],
+            moved=plan.moved,
+            removed_bridges=plan.removed_bridges,
+            exceptions=exceptions,
+            removed_duplicates=sorted(plan.dropped),
+            moved_devices=sorted(plan.device_moves),
+        ),
     )
 
 
