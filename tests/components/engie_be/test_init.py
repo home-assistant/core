@@ -1252,7 +1252,8 @@ async def test_removed_ean_child_device_not_recreated_by_new_data(
 
     assert response["success"]
     assert device_registry.async_get(ean_device.id) is None
-    assert household.service_point_eans == {bare_ean(OFFTAKE_INJECTION_EAN)}
+    assert household.canonical_eans is not None
+    assert set(household.canonical_eans.keys()) == {bare_ean(OFFTAKE_INJECTION_EAN)}
 
     extra_slot = PriceSlot(
         time_of_use_slot_code="S_TOU1_OFFTAKE_NIGHT",

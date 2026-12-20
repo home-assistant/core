@@ -53,6 +53,11 @@ def _ean_device_translation_key(division: str | None) -> str:
     return _DIVISION_TRANSLATION_KEYS.get(division or "", "ean_unknown")
 
 
+def ensure_ean_suffix(ean: str) -> str:
+    """Return the EAN with a delivery-point suffix, adding the default when bare."""
+    return ean if "_" in ean else ean_with_delivery_point_suffix(ean)
+
+
 @dataclass
 class EngieBeHouseholdCoordinators:
     """Per-household coordinators and tariff state."""
@@ -61,9 +66,8 @@ class EngieBeHouseholdCoordinators:
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
     ban_device_id: str
-    canonical_eans: dict[str, set[str]] = field(default_factory=dict)
+    canonical_eans: dict[str, set[str]] | None = None
     ean_divisions: dict[str, str] = field(default_factory=dict)
-    service_point_eans: set[str] | None = None
     tou: EngieBeTouCoordinator | None = None
     ambiguous_eans_warned: set[str] = field(default_factory=set)
 
@@ -91,9 +95,11 @@ class EngieBeHouseholdCoordinators:
         fetched mapping, a bare EAN gets the default delivery-point suffix and
         a suffixed EAN is returned unchanged.
         """
+        if self.canonical_eans is None:
+            return ensure_ean_suffix(ean)
         forms = self.canonical_eans.get(bare_ean(ean))
         if forms is None:
-            return ean if "_" in ean else ean_with_delivery_point_suffix(ean)
+            return ensure_ean_suffix(ean)
         if ean in forms:
             return ean
         if len(forms) == 1:
@@ -107,6 +113,8 @@ class EngieBeHouseholdCoordinators:
         if bare in self.ambiguous_eans_warned:
             return
         self.ambiguous_eans_warned.add(bare)
+        if self.canonical_eans is None:
+            return
         LOGGER.warning(
             "Data for %s matches multiple service points (%s), skipping it",
             mask_identifier(bare),
@@ -121,9 +129,12 @@ class EngieBeHouseholdCoordinators:
         Returns True when no list has been fetched successfully yet, so an
         unavailable service-points endpoint does not suppress sensors.
         """
-        return (
-            self.service_point_eans is None or bare_ean(ean) in self.service_point_eans
-        )
+        return self.canonical_eans is None or bare_ean(ean) in self.canonical_eans
+
+    def update_service_points(self, fetched: _CurrentServicePoints) -> None:
+        """Update the service point state from a fresh fetch."""
+        self.canonical_eans = fetched.canonical_eans
+        self.ean_divisions = fetched.divisions
 
     def ean_device_info(self, canonical_ean: str) -> dr.ChildDeviceInfo:
         """Return the child device info for a canonical EAN."""
@@ -435,9 +446,7 @@ async def _async_fetch_current_eans(
     canonical_eans: dict[str, set[str]] = {}
     divisions: dict[str, str] = {}
     for sp in service_points.items:
-        canonical = sp.ean_with_suffix or sp.ean
-        if "_" not in canonical:
-            canonical = ean_with_delivery_point_suffix(canonical)
+        canonical = ensure_ean_suffix(sp.ean_with_suffix or sp.ean)
         bare = bare_ean(canonical)
         forms = canonical_eans.setdefault(bare, set())
         if forms and canonical not in forms:
@@ -474,9 +483,7 @@ async def _async_reconcile_ean_devices(
     )
     if fetched is None:
         return _EanReconcileResult(set(), set())
-    household.canonical_eans = fetched.canonical_eans
-    household.service_point_eans = {bare_ean(ean) for ean in fetched.eans}
-    household.ean_divisions = fetched.divisions
+    household.update_service_points(fetched)
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
     for ean in fetched.eans:
@@ -810,9 +817,7 @@ async def _async_remove_ean_device(
         for ban, fetched in fetched_per_ban.items():
             if (household := runtime_data.households.get(ban)) is None:
                 continue
-            household.canonical_eans = fetched.canonical_eans
-            household.service_point_eans = {bare_ean(ean) for ean in fetched.eans}
-            household.ean_divisions = fetched.divisions
+            household.update_service_points(fetched)
         for ean in eans:
             runtime_data.async_notify_ean_device_removed(ean)
     return True

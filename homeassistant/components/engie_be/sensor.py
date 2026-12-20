@@ -1,12 +1,19 @@
 """Sensor platform for the ENGIE Belgium integration."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import product
 from typing import TYPE_CHECKING, NamedTuple, override
 
-from aioengiebelgium import EpexGranularity, EpexSlot, Peak, TouSlotCode, bare_ean
+from aioengiebelgium import (
+    EpexGranularity,
+    EpexSlot,
+    Peak,
+    TouGridMeterSchedule,
+    TouSlotCode,
+    bare_ean,
+)
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -29,6 +36,7 @@ from .coordinator import (
     EngieBePricesCoordinator,
     EngieBePricesData,
     EngieBeTouCoordinator,
+    EngieBeTouData,
     epex_slot_covering,
     epex_slots_cover_day,
     epex_slots_for_day,
@@ -81,8 +89,8 @@ class _SensorTracker:
 
     known_price: set[_PriceSensorKey] = field(default_factory=set)
     known_tou: set[_TouSensorKey] = field(default_factory=set)
-    add_price_sensors: Callable[[str | None], None] = lambda _: None
-    add_tou_sensors: Callable[[str | None], None] = lambda _: None
+    add_price_sensors: Callable[[str | None], None] = field(init=False)
+    add_tou_sensors: Callable[[str | None], None] = field(init=False)
 
     @callback
     def clear_ean(self, ean: str) -> None:
@@ -135,6 +143,36 @@ def _scan_ean(
     return canonical
 
 
+def _iter_scanned_slots(
+    household: EngieBeHouseholdCoordinators,
+    prices_data: EngieBePricesData,
+    only_ean: str | None,
+) -> Iterator[tuple[str, str, EngieBeTouDirection, str]]:
+    """Yield (raw_ean, canonical, direction, slot_code) for scannable price slots."""
+    for raw_ean, direction, slot_code in prices_data.slots:
+        if not household.has_service_point(raw_ean):
+            continue
+        canonical = _scan_ean(household, raw_ean, only_ean)
+        if canonical is None:
+            continue
+        yield raw_ean, canonical, direction, slot_code
+
+
+def _iter_scanned_meters(
+    household: EngieBeHouseholdCoordinators,
+    tou_data: EngieBeTouData,
+    only_ean: str | None,
+) -> Iterator[tuple[str, str, TouGridMeterSchedule]]:
+    """Yield (canonical, raw_ean, meter) for scannable ToU meters."""
+    for raw_ean, meter in tou_data.meters.items():
+        if not household.has_service_point(raw_ean):
+            continue
+        canonical = _scan_ean(household, raw_ean, only_ean)
+        if canonical is None:
+            continue
+        yield canonical, raw_ean, meter
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: EngieBeConfigEntry,
@@ -152,11 +190,8 @@ async def async_setup_entry(
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
-            for raw_ean, canonical, direction, slot_code in (
-                (raw_ean, canonical, direction, slot_code)
-                for raw_ean, direction, slot_code in prices_data.slots
-                if household.has_service_point(raw_ean)
-                if (canonical := _scan_ean(household, raw_ean, ean)) is not None
+            for raw_ean, canonical, direction, slot_code in _iter_scanned_slots(
+                household, prices_data, ean
             ):
                 type_key = _energy_type_key(raw_ean, household.prices.ean_energy_types)
                 per_cubic_meter_options = [False]
@@ -203,13 +238,9 @@ async def async_setup_entry(
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            meters = [
-                (canonical, raw_ean, meter)
-                for raw_ean, meter in tou.data.meters.items()
-                if household.has_service_point(raw_ean)
-                if (canonical := _scan_ean(household, raw_ean, ean)) is not None
-            ]
-            for canonical, raw_ean, meter in meters:
+            for canonical, raw_ean, meter in _iter_scanned_meters(
+                household, tou.data, ean
+            ):
                 if (supplier := meter.supplier) is None:
                     continue
                 for direction in EngieBeTouDirection:
