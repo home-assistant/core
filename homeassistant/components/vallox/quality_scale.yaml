@@ -177,9 +177,7 @@ rules:
       The reconfigure step does not check that the new host is the same unit.
       Needs the config entry unique ID from unique-config-entry for
       _abort_if_unique_id_mismatch.
-  repair-issues:
-    status: exempt
-    comment: This integration has no situations that need a repair issue.
+  repair-issues: done
   stale-devices:
     status: exempt
     comment: Each config entry has a single, fixed device.
