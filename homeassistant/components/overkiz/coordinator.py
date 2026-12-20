@@ -52,6 +52,7 @@ from .const import (
     LOGGER,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
+    UPDATE_INTERVAL_ALL_ASSUMED_STATE,
     UPDATE_INTERVAL_EXECUTION,
 )
 
@@ -122,6 +123,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
     @override
     async def _async_update_data(self) -> dict[str, Device]:
         """Fetch Overkiz data via event listener."""
+        # Snapshot before awaiting so executions started while the poll is in
+        # flight are never pruned when that earlier response returns.
+        pending_executions = (
+            set(self.executions)
+            if self.is_stateless
+            and self._default_update_interval >= UPDATE_INTERVAL_ALL_ASSUMED_STATE
+            else set()
+        )
         try:
             events = await self.client.fetch_events()
         except (
@@ -173,11 +182,23 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             return self.devices
 
         self.reload_requested = False
+        seen_executions: set[str] = set()
         for event in events:
             LOGGER.debug(event)
 
+            if pending_executions and isinstance(
+                event, (ExecutionRegisteredEvent, ExecutionStateChangedEvent)
+            ):
+                seen_executions.add(event.exec_id)
+
             if event_handler := EVENT_HANDLERS.get(event.name):
                 await event_handler(self, event)
+
+        # On stateless hubs (60 min poll), completed executions may expire from
+        # the cloud event buffer before the next poll; prune unseen ones so
+        # entities do not stay stuck in opening/closing indefinitely.
+        for exec_id in pending_executions - seen_executions:
+            self.executions.pop(exec_id, None)
 
         if self.reload_requested:
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
