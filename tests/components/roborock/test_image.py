@@ -1,5 +1,6 @@
 """Test Roborock Image platform."""
 
+import asyncio
 import copy
 from datetime import timedelta
 from http import HTTPStatus
@@ -14,9 +15,13 @@ from roborock import MultiMapsList, RoborockException
 from roborock.data import CombinedMapInfo, RoborockStateCode
 from roborock.devices.traits.v1.map_content import MapContent
 
-from homeassistant.components.roborock.const import V1_LOCAL_NOT_CLEANING_INTERVAL
+from homeassistant.components.roborock.const import (
+    V1_LOCAL_IN_CLEANING_INTERVAL,
+    V1_LOCAL_NOT_CLEANING_INTERVAL,
+)
+from homeassistant.components.roborock.coordinator import MIN_UNAVAILABLE_DURATION
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import Platform
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -472,3 +477,247 @@ async def test_q7_map_initial_fetch_exception(
     assert mock_roborock_entry.state is ConfigEntryState.LOADED
     assert hass.states.get("image.roborock_q7_map") is not None
     assert "Failed to refresh Q7 map: boom" in caplog.text
+
+
+@pytest.mark.parametrize("platforms", [[Platform.IMAGE, Platform.VACUUM]])
+@pytest.mark.usefixtures("setup_entry")
+async def test_map_update_does_not_block_state_updates(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test slow map updates run in the background without blocking entity updates."""
+    assert fake_vacuum.v1_properties is not None
+    initial_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert initial_image_state is not None
+
+    map_started = asyncio.Event()
+    release_map = asyncio.Event()
+
+    async def slow_first_refresh() -> None:
+        map_started.set()
+        await release_map.wait()
+        fake_vacuum.v1_properties.home.home_map_content = {
+            0: MapContent(
+                image_content=b"\x89PNG-updated-1",
+                map_data=copy.deepcopy(MAP_DATA),
+            )
+        }
+
+    async def second_refresh() -> None:
+        fake_vacuum.v1_properties.home.home_map_content = {
+            0: MapContent(
+                image_content=b"\x89PNG-updated-2",
+                map_data=copy.deepcopy(MAP_DATA),
+            )
+        }
+
+    refresh_handlers = iter([slow_first_refresh, second_refresh])
+
+    async def next_refresh() -> None:
+        await next(refresh_handlers)()
+
+    fake_vacuum.v1_properties.home.refresh.reset_mock()
+    fake_vacuum.v1_properties.home.refresh.side_effect = next_refresh
+    # Prevent the fixture's default refresh() from resetting status back to STATUS.
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    fake_vacuum.v1_properties.status.state = RoborockStateCode.cleaning
+    fake_vacuum.v1_properties.status.state_name = (
+        RoborockStateCode.cleaning.display_name
+    )
+    fake_vacuum.v1_properties.status.in_cleaning = 1
+
+    try:
+        # Poll completes immediately even though map refresh is still waiting.
+        freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.wait_for(map_started.wait(), timeout=1.0)
+        await asyncio.sleep(0)
+
+        vacuum_state = hass.states.get("vacuum.roborock_s7_maxv")
+        assert vacuum_state is not None
+        assert vacuum_state.state == "cleaning"
+        assert fake_vacuum.v1_properties.home.refresh.call_count == 1
+
+        # A state transition during an in-flight map update still updates status
+        # entities immediately, skips starting a concurrent map refresh, and leaves
+        # last_update_state unchanged so the next poll refreshes the map.
+        fake_vacuum.v1_properties.status.state = RoborockStateCode.returning_home
+        fake_vacuum.v1_properties.status.state_name = (
+            RoborockStateCode.returning_home.display_name
+        )
+        fake_vacuum.v1_properties.status.in_cleaning = 0
+        freezer.tick(V1_LOCAL_IN_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+        vacuum_state = hass.states.get("vacuum.roborock_s7_maxv")
+        assert vacuum_state is not None
+        assert vacuum_state.state == "returning"
+        assert fake_vacuum.v1_properties.home.refresh.call_count == 1
+    finally:
+        release_map.set()
+
+    # Completing the first refresh updates the image without immediately firing
+    # a back-to-back second refresh.
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert fake_vacuum.v1_properties.home.refresh.call_count == 1
+
+    first_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert first_image_state is not None
+    assert first_image_state.state != initial_image_state.state
+
+    client = await hass_client()
+    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-updated-1"
+
+    # The next timer tick catches the deferred state transition and refreshes the map.
+    freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert fake_vacuum.v1_properties.home.refresh.call_count == 2
+
+    second_image_state = hass.states.get("image.roborock_s7_maxv_upstairs")
+    assert second_image_state is not None
+    assert second_image_state.state != first_image_state.state
+
+    resp = await client.get("/api/image_proxy/image.roborock_s7_maxv_upstairs")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-updated-2"
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_background_map_update_does_not_override_unavailable_status(
+    hass: HomeAssistant,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test background map completion does not mark an unavailable coordinator available."""
+    assert fake_vacuum.v1_properties is not None
+    entity_id = "image.roborock_s7_maxv_upstairs"
+
+    map_started = asyncio.Event()
+    release_map = asyncio.Event()
+
+    async def slow_refresh() -> None:
+        map_started.set()
+        await release_map.wait()
+        fake_vacuum.v1_properties.home.home_map_content = {
+            0: MapContent(
+                image_content=b"\x89PNG-while-offline",
+                map_data=copy.deepcopy(MAP_DATA),
+            )
+        }
+
+    fake_vacuum.v1_properties.home.refresh.side_effect = slow_refresh
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    fake_vacuum.v1_properties.status.state = RoborockStateCode.cleaning
+    fake_vacuum.v1_properties.status.state_name = (
+        RoborockStateCode.cleaning.display_name
+    )
+    fake_vacuum.v1_properties.status.in_cleaning = 1
+
+    try:
+        freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.wait_for(map_started.wait(), timeout=1.0)
+
+        fake_vacuum.v1_properties.status.refresh.side_effect = RoborockException(
+            "offline"
+        )
+        freezer.tick(MIN_UNAVAILABLE_DURATION + V1_LOCAL_IN_CLEANING_INTERVAL)
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_UNAVAILABLE
+    finally:
+        release_map.set()
+
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    fake_vacuum.v1_properties.home.refresh.side_effect = None
+    freezer.tick(V1_LOCAL_IN_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state != STATE_UNAVAILABLE
+
+
+async def test_background_map_update_cancelled_on_unload(
+    hass: HomeAssistant,
+    setup_entry: MockConfigEntry,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading cancels an in-flight background map update task."""
+    assert fake_vacuum.v1_properties is not None
+    map_started = asyncio.Event()
+    map_cancelled = False
+
+    async def hanging_refresh() -> None:
+        nonlocal map_cancelled
+        map_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            map_cancelled = True
+            raise
+
+    fake_vacuum.v1_properties.home.refresh.side_effect = hanging_refresh
+    fake_vacuum.v1_properties.status.refresh.side_effect = None
+    fake_vacuum.v1_properties.status.state = RoborockStateCode.cleaning
+    fake_vacuum.v1_properties.status.state_name = (
+        RoborockStateCode.cleaning.display_name
+    )
+
+    freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await asyncio.wait_for(map_started.wait(), timeout=1.0)
+
+    assert await hass.config_entries.async_unload(setup_entry.entry_id)
+    assert setup_entry.state is ConfigEntryState.NOT_LOADED
+    assert map_cancelled
+
+
+@pytest.mark.usefixtures("setup_entry")
+async def test_external_home_update_refreshes_image_timestamp(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    fake_vacuum: FakeDevice,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test external home trait updates refresh last_home_update and notify image."""
+    assert fake_vacuum.v1_properties is not None
+    entity_id = "image.roborock_s7_maxv_upstairs"
+    initial_state = hass.states.get(entity_id)
+    assert initial_state is not None
+
+    freezer.tick(timedelta(seconds=5))
+    fake_vacuum.v1_properties.home.home_map_content = {
+        0: MapContent(
+            image_content=b"\x89PNG-external",
+            map_data=copy.deepcopy(MAP_DATA),
+        )
+    }
+    for call in fake_vacuum.v1_properties.home.add_update_listener.call_args_list:
+        call.args[0]()
+    await hass.async_block_till_done()
+
+    updated_state = hass.states.get(entity_id)
+    assert updated_state is not None
+    assert updated_state.state != initial_state.state
+
+    client = await hass_client()
+    resp = await client.get(f"/api/image_proxy/{entity_id}")
+    assert resp.status == HTTPStatus.OK
+    assert await resp.read() == b"\x89PNG-external"
