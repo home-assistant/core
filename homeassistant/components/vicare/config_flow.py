@@ -14,7 +14,7 @@ from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
-from .const import DOMAIN, VICARE_NAME
+from .const import DOMAIN, VICARE_NAME, VIESSMANN_DEVELOPER_PORTAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +80,13 @@ class ViCareFlowHandler(
     ) -> ConfigFlowResult:
         """Dialog that informs the user that reauth is required."""
         if user_input is None:
-            return self.async_show_form(step_id="reauth_confirm")
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                description_placeholders={
+                    "viessmann_developer_portal": VIESSMANN_DEVELOPER_PORTAL,
+                    "redirect_url": config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH,
+                },
+            )
 
         return await self.async_step_user()
 

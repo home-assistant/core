@@ -1,6 +1,6 @@
 {
   "application_credentials": {
-    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID."
+    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID. The API client needs `{redirect_url}` as its redirect URI."
   },
   "config": {
     "abort": {
@@ -16,7 +16,7 @@
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
       "reauth_confirm": {
-        "description": "The ViCare integration needs to re-authenticate your account.",
+        "description": "The ViCare integration needs to re-authenticate your account.\n\nThe API client in the [Viessmann Developer Portal]({viessmann_developer_portal}) must have `{redirect_url}` as a redirect URI. The redirect URI `vicare://oauth-callback/everest` from older guides does not work with Home Assistant.",
         "title": "[%key:common::config_flow::title::reauth%]"
       }
     }

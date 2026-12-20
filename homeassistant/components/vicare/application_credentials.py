@@ -12,6 +12,7 @@ from PyViCare.PyViCareAbstractOAuthManager import (
 from homeassistant.components.application_credentials import ClientCredential
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.config_entry_oauth2_flow import (
+    MY_AUTH_CALLBACK_PATH,
     LocalOAuth2ImplementationWithPkce,
 )
 
@@ -21,7 +22,8 @@ VICARE_SCOPES = [SCOPE_IOT, SCOPE_OFFLINE_ACCESS]
 async def async_get_description_placeholders(hass: HomeAssistant) -> dict[str, str]:
     """Return description placeholders for the credentials dialog."""
     return {
-        "more_info_url": "https://www.home-assistant.io/integrations/vicare/#prerequisites"
+        "more_info_url": "https://www.home-assistant.io/integrations/vicare/#prerequisites",
+        "redirect_url": MY_AUTH_CALLBACK_PATH,
     }
 
 
