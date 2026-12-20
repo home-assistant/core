@@ -103,7 +103,7 @@ from .rules import (
     legacy_filter_shares,
 )
 from .store import AppleHomeData, AppleHomeStore
-from .util import validate_entity_config
+from .util import state_needs_accessory_mode, validate_entity_config
 
 if TYPE_CHECKING:
     from . import HomeKit
@@ -197,6 +197,23 @@ def async_pin_legacy_accessory(hass: HomeAssistant, entry: HomeKitConfigEntry) -
     entry.runtime_data.saved_config = deepcopy({**entry.data, **options})
     hass.config_entries.async_update_entry(entry, options=options)
     hass.data[DATA_MANAGER].async_schedule_reconcile()
+
+
+@callback
+def _rules_take(
+    rules: Rules, entity_id: str, state: State | None, lookup: LocationLookup
+) -> bool:
+    """Return if rules take an entity, whatever HomeKit supports of it now.
+
+    What keeps an entity off must hold also while its state lacks what
+    HomeKit needs, like a speaker that lost its features while unavailable.
+    Without a state, only an exception naming it takes it.
+    """
+    if state is None:
+        return rules.names_always(entity_id)
+    return async_match_state(rules, state, lookup, by_state=False) and (
+        rules.names_always(entity_id) or not state_needs_accessory_mode(state)
+    )
 
 
 def _same_options(entity_id: str, first: Any, second: Any) -> bool:
@@ -1483,8 +1500,9 @@ class AppleHomeManager:
                 entity_id
                 for entity_id in entity_ids
                 if entity_id not in shared
-                and (state := self.hass.states.get(entity_id)) is not None
-                and async_match_state(rules, state, lookup)
+                and _rules_take(
+                    rules, entity_id, self.hass.states.get(entity_id), lookup
+                )
             ]
             if picked:
                 self._async_store_rules(target, rules.with_never(picked))
@@ -1524,24 +1542,24 @@ class AppleHomeManager:
         if share:
             self._async_check_converted([None])
             rules = self.rules_for(None).without_exception(entity_id)
-            if state is None or not async_match_state(rules, state, lookup):
+            if not _rules_take(rules, entity_id, state, lookup):
                 rules = rules.with_always([entity_id])
             self._async_store_rules(None, rules)
             return
         targets: list[str | None] = list(bridged_on)
         # Another bridge whose rules pick it would take it otherwise
-        if self.data.management == MANAGEMENT_MANUAL and state is not None:
+        if self.data.management == MANAGEMENT_MANUAL:
             targets.extend(
                 entry_id
                 for entry_id in self.data.bridges
                 if entry_id not in bridged_on
-                and async_match_state(self.bridge_rules(entry_id), state, lookup)
+                and _rules_take(self.bridge_rules(entry_id), entity_id, state, lookup)
             )
         targets = targets or [None]
         self._async_check_converted(targets)
         for target in targets:
             rules = self.rules_for(target).without_exception(entity_id)
-            if state is None or async_match_state(rules, state, lookup):
+            if state is None or _rules_take(rules, entity_id, state, lookup):
                 rules = rules.with_never([entity_id])
             self._async_store_rules(target, rules)
         self._async_unassign([entity_id])
