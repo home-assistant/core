@@ -18,8 +18,8 @@
           "username": "[%key:common::config_flow::data::username%]"
         },
         "data_description": {
-          "password": "Password for the Omada controller user.",
-          "username": "Username for the Omada controller user."
+          "password": "[%key:component::tplink_omada::config::step::user::data_description::password%]",
+          "username": "[%key:component::tplink_omada::config::step::user::data_description::username%]"
         },
         "description": "The provided credentials have stopped working. Please update them.",
         "title": "Update TP-Link Omada credentials"
@@ -176,8 +176,8 @@
       "description": "Sets the name of a client on the Omada network.",
       "fields": {
         "config_entry_id": {
-          "description": "The instance of the Omada integration to which the client is connected.",
-          "name": "Omada controller"
+          "description": "[%key:component::tplink_omada::services::reconnect_client::fields::config_entry_id::description%]",
+          "name": "[%key:component::tplink_omada::services::reconnect_client::fields::config_entry_id::name%]"
         },
         "device_id": {
           "description": "The device whose client name will be set.",

@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 from pyhap.characteristic import Characteristic
+from pyhap.connection import HAPConnectionHandle
 from pyhap.const import HAP_REPR_AID, HAP_REPR_CHARS, HAP_REPR_IID, HAP_REPR_VALUE
 import pytest
 from pytest_homeassistant.common import async_mock_service
@@ -1466,7 +1467,9 @@ async def test_thermostat_target_mode_correction_notifies_clients(
     assert [
         (
             notification.args[0][HAP_REPR_VALUE],
-            getattr(notification.args[1], "client_addr", None),
+            notification.args[1].client_addr
+            if isinstance(notification.args[1], HAPConnectionHandle)
+            else notification.args[1],
         )
         for notification in publish.call_args_list
     ] == expected_notifications

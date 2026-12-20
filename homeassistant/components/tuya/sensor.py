@@ -251,6 +251,21 @@ def _indexed_electricity_data(
     )
 
 
+def _indexed_energy_data(index: int) -> tuple[TuyaSensorEntityDescription, ...]:
+    """Build imported and exported energy sensors for a meter channel."""
+    return tuple(
+        TuyaSensorEntityDescription(
+            key=DPCode(f"{direction}_energy_{index}"),
+            translation_key=f"{direction}_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            channel_index=index,
+        )
+        for direction in ("forward", "reverse")
+    )
+
+
 def _has_multiple_meter_channels(device: TuyaDevice) -> bool:
     """Return if the device reports more than one meter channel."""
     return DPCode.CUR_POWER2 in device.status_range
@@ -1930,6 +1945,12 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
             state_class=SensorStateClass.TOTAL_INCREASING,
         ),
         TuyaSensorEntityDescription(
+            key=DPCode.ACTIVE_ENERGY_TOTAL,
+            translation_key="combined_active_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        ),
+        TuyaSensorEntityDescription(
             key=DPCode.POWER_TOTAL,
             translation_key="total_power",
             device_class=SensorDeviceClass.POWER,
@@ -1990,6 +2011,11 @@ SENSORS: dict[str, tuple[TuyaSensorEntityDescription, ...]] = {
                 (DPCode(f"phase_s{index}"), DPCode(f"phase_{index}")),
                 index,
             )
+        ),
+        *(
+            description
+            for index in range(1, 21)
+            for description in _indexed_energy_data(index)
         ),
     ),
     DeviceCategory.ZNJDQ: (
