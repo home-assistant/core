@@ -1,12 +1,12 @@
 """The Hikvision integration."""
 
-import logging
 from dataclasses import dataclass, field
+import logging
 from xml.etree.ElementTree import ParseError
 
-import requests
 from pyhik.constants import SENSOR_MAP
 from pyhik.hikvision import HikCamera, VideoChannel, get_video_channels
+import requests
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
