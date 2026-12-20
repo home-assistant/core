@@ -9,9 +9,7 @@ from elevenlabs.core import ApiError
 from elevenlabs.types import Voice
 from httpx2 import ConnectError
 
-# The client parses API responses with pydantic.TypeAdapter, which pydantic
-# imports lazily on first use, inside the event loop. Import it with the
-# integration instead.
+# The client's response parsing imports this lazily in the event loop.
 from pydantic import TypeAdapter  # noqa: F401
 
 from homeassistant.config_entries import ConfigEntry
