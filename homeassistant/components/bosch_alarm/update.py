@@ -39,15 +39,26 @@ async def async_setup_entry(
         async_add_entities([PanelFirmwareUpdate(panel, unique_id, coordinator)])
 
     known_modules: set[int] = set()
+    device_registry = dr.async_get(hass)
 
     @callback
-    def _async_add_new_modules() -> None:
+    def _async_sync_modules() -> None:
         # The panel reloads its module list before it reports a connection.
         entities: list[NetworkModuleFirmwareUpdate] = []
         for module in panel.network_modules:
-            if module.index in known_modules or not (
-                FirmwareCatalog.supports_network_module(module)
-            ):
+            if module.index in known_modules:
+                # A different module may have been fitted in the same slot.
+                if device := device_registry.async_get_device_by_identifier(
+                    (DOMAIN, network_module_unique_id(unique_id, module.index)),
+                    config_entry.entry_id,
+                ):
+                    device_registry.async_update_device(
+                        device.id,
+                        serial_number=str(module.serial_number),
+                        hw_version=module.hardware_version,
+                    )
+                continue
+            if not FirmwareCatalog.supports_network_module(module):
                 continue
             known_modules.add(module.index)
             entity = NetworkModuleFirmwareUpdate(
@@ -58,10 +69,10 @@ async def async_setup_entry(
             entities.append(entity)
         async_add_entities(entities)
 
-    _async_add_new_modules()
-    panel.connection_status_observer.attach(_async_add_new_modules)
+    _async_sync_modules()
+    panel.connection_status_observer.attach(_async_sync_modules)
     config_entry.async_on_unload(
-        lambda: panel.connection_status_observer.detach(_async_add_new_modules)
+        lambda: panel.connection_status_observer.detach(_async_sync_modules)
     )
 
 

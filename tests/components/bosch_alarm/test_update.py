@@ -37,7 +37,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from . import call_observable, setup_integration
@@ -178,18 +178,25 @@ async def test_catalog_not_loaded_yet(
 @pytest.mark.parametrize("model", ["solution_3000"])
 async def test_network_module_replaced(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     mock_panel: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a module replaced at the same index gets the firmware for its hardware."""
+    """Test a module replaced at the same index gets its own firmware and details."""
     await setup_integration(hass, mock_config_entry)
 
-    mock_panel.network_modules = [NetworkModule(1, 0x3BC45B194AFB, "v3.0.0", "v0.9.16")]
+    mock_panel.network_modules = [NetworkModule(1, 0x2D1A5B194C02, "v3.0.0", "v0.9.16")]
     await call_observable(hass, mock_panel.connection_status_observer)
 
     state = hass.states.get(MODULE_ENTITY_ID)
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v0.9.16"
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.0.0"
+    device = device_registry.async_get(
+        entity_registry.async_get(MODULE_ENTITY_ID).device_id
+    )
+    assert device.serial_number == str(0x2D1A5B194C02)
+    assert device.hw_version == "v3.0.0"
 
 
 @pytest.mark.parametrize("model", ["solution_3000"])
