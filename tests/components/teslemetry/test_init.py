@@ -5092,6 +5092,44 @@ async def test_paired_site_live_read_failure_falls_back_and_recovers(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_paired_site_battery_energy_survives_stream_timeout(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """Battery energy read from the gateway stays available when the stream times out."""
+    mock_powerwall_live_status.side_effect = lambda: deepcopy(_LOCAL_LIVE_STATUS)
+    await _setup_energy_site_entry(hass, _entry_with_powerwall(), [Platform.SENSOR])
+
+    await _tick(hass, freezer, ENERGY_LIVE_STREAM_TIMEOUT, wait_background_tasks=True)
+
+    assert hass.states.get("sensor.energy_site_solar_power").state == STATE_UNAVAILABLE
+    assert hass.states.get("sensor.energy_site_energy_left").state == "20.0"
+    assert hass.states.get("sensor.energy_site_total_pack_energy").state == "40.0"
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_paired_site_battery_energy_unknown_when_gateway_omits_it(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_powerwall_live_status: AsyncMock,
+) -> None:
+    """A successful gateway read without battery energy shows unknown, not unavailable."""
+    local_live_status = deepcopy(_LOCAL_LIVE_STATUS)
+    local_live_status["response"]["energy_left"] = None
+    del local_live_status["response"]["total_pack_energy"]
+    mock_powerwall_live_status.side_effect = lambda: deepcopy(local_live_status)
+    await _setup_energy_site_entry(hass, _entry_with_powerwall(), [Platform.SENSOR])
+
+    await _tick_local_live(hass, freezer, 1)
+
+    assert hass.states.get("sensor.energy_site_energy_left").state == STATE_UNKNOWN
+    assert (
+        hass.states.get("sensor.energy_site_total_pack_energy").state == STATE_UNKNOWN
+    )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_paired_site_live_read_failures_back_off_and_reset(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
