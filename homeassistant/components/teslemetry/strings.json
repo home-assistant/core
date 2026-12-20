@@ -21,9 +21,7 @@
     "start_time_description": "The time this schedule begins, e.g. 01:05 for 1:05 AM.",
     "vehicle": "Vehicle",
     "vehicle_to_remove_schedule": "Vehicle to remove schedule from.",
-    "vehicle_to_schedule": "Vehicle to schedule.",
-    "wake_up_failed": "Failed to wake up vehicle: {message}",
-    "wake_up_timeout": "Timed out trying to wake up vehicle"
+    "vehicle_to_schedule": "Vehicle to schedule."
   },
   "config": {
     "abort": {
@@ -1440,12 +1438,6 @@
     },
     "update_failed_missing_scopes": {
       "message": "Tesla authorization is missing the permissions to read vehicle data"
-    },
-    "wake_up_failed": {
-      "message": "Failed to wake up vehicle: {message}"
-    },
-    "wake_up_timeout": {
-      "message": "Timed out trying to wake up vehicle"
     }
   },
   "issues": {
