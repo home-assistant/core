@@ -12,7 +12,7 @@ from pytest_homeassistant.common import (
     async_load_json_object_fixture,
 )
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
-from pyvesync.const import AirQualityLevel
+from pyvesync.const import AirQualityLevel, ProductTypes
 from pyvesync.devices.vesyncpurifier import VeSyncAirBypass, VeSyncAirEleva
 from syrupy.assertion import SnapshotAssertion
 
@@ -360,6 +360,7 @@ async def test_aqi_not_registered_for_other_purifiers(
     fan.sub_device_no = 0
     fan.device_name = "Other Levoit Purifier"
     fan.device_type = "LAP-V102S-AAS"
+    fan.product_type = ProductTypes.PURIFIER
     fan.__class__ = VeSyncAirBypass
     fan.fan_levels = [1, 2, 3]
     fan.state = SimpleNamespace(
@@ -378,7 +379,7 @@ async def test_aqi_not_registered_for_other_purifiers(
         pm25=None,
     )
 
-    manager._dev_list["fans"].append(fan)
+    manager._dev_list["air_purifiers"].append(fan)
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
