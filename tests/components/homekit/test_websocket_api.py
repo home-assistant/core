@@ -5456,8 +5456,8 @@ async def test_one_bridge_failing_to_update_options_leaves_the_others(
 ) -> None:
     """Test options reach every bridge, also when one fails to take them."""
     _set_states(hass)
-    first = _legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
-    second = _legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
+    second = legacy_bridge("Second", 21070, {CONF_INCLUDE_ENTITIES: ["light.kitchen"]})
     first.add_to_hass(hass)
     second.add_to_hass(hass)
     await async_setup_homekit(hass)
