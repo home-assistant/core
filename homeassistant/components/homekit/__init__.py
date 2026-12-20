@@ -825,42 +825,45 @@ class HomeKit:
             current: set[str] = set()
             changed = False
             dev_reg = dr.async_get(self.hass)
-            # By the aid it runs under: the registry no longer knows a renamed
-            # or removed entity by its old id
-            for aid, acc in list(self.bridge.accessories.items()):
-                if not isinstance(acc, HomeAccessory):
-                    continue
-                if not acc.entity_id:
-                    # A deleted device with triggers frees its slot
-                    if (
-                        acc.device_id
-                        and dev_reg.async_get(acc.device_id) is None
-                        and (removed := self.async_remove_bridge_accessory(aid))
-                    ):
+            try:
+                # By the aid it runs under: the registry no longer knows a renamed
+                # or removed entity by its old id
+                for aid, acc in list(self.bridge.accessories.items()):
+                    if not isinstance(acc, HomeAccessory):
+                        continue
+                    if not acc.entity_id:
+                        # A deleted device with triggers frees its slot
+                        if (
+                            acc.device_id
+                            and dev_reg.async_get(acc.device_id) is None
+                            and (removed := self.async_remove_bridge_accessory(aid))
+                        ):
+                            self._async_shutdown_accessory(removed)
+                            changed = True
+                        continue
+                    if acc.entity_id in desired:
+                        current.add(acc.entity_id)
+                    elif removed := self.async_remove_bridge_accessory(aid):
                         self._async_shutdown_accessory(removed)
                         changed = True
-                    continue
-                if acc.entity_id in desired:
-                    current.add(acc.entity_id)
-                elif removed := self.async_remove_bridge_accessory(aid):
-                    self._async_shutdown_accessory(removed)
-                    changed = True
-            device_lookup: dict[str, DeviceLookup] = {}
-            for entity_id in entity_ids:
-                if entity_id in current or not (
-                    state := self.hass.states.get(entity_id)
-                ):
-                    continue
-                # What was filled in when it was last shared can be outdated
-                self._config[entity_id] = deepcopy(
-                    self._entity_config.get(entity_id, {})
-                )
-                await self._async_prepare_entity(state, device_lookup)
-                if acc := self.add_bridge_accessory(state):
-                    acc.run()
-                    changed = True
-            if changed:
-                self._async_update_accessories_hash()
+                device_lookup: dict[str, DeviceLookup] = {}
+                for entity_id in entity_ids:
+                    if entity_id in current or not (
+                        state := self.hass.states.get(entity_id)
+                    ):
+                        continue
+                    # What was filled in when it was last shared can be outdated
+                    self._config[entity_id] = deepcopy(
+                        self._entity_config.get(entity_id, {})
+                    )
+                    await self._async_prepare_entity(state, device_lookup)
+                    if acc := self.add_bridge_accessory(state):
+                        acc.run()
+                        changed = True
+            finally:
+                # Also after a failure part way, as a retry finds nothing to change
+                if changed:
+                    self._async_update_accessories_hash()
 
     async def async_update_entity_config(
         self, entity_config: dict[str, dict[str, Any]]
