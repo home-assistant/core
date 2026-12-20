@@ -66,7 +66,11 @@ class BoschAlarmFirmwareUpdate(BoschAlarmEntity, UpdateEntity):
     @override
     def available(self) -> bool:
         """Return True if the panel is connected and the catalog was fetched."""
-        return super().available and self._coordinator.last_update_success
+        return (
+            super().available
+            and self._coordinator.last_update_success
+            and self._coordinator.data is not None
+        )
 
     @property
     @override
@@ -147,20 +151,26 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
         )
 
     @property
-    @override
-    def _release(self) -> FirmwareRelease | None:
-        return self._coordinator.data.network_module_release(self._module)
-
-    @property
-    @override
-    def installed_version(self) -> str | None:
-        """Return the firmware version on the network module."""
+    def _current_module(self) -> NetworkModule | None:
         # The panel replaces its module list when it reloads after a reconnect.
         return next(
             (
-                module.firmware_version
+                module
                 for module in self.panel.network_modules
                 if module.index == self._module.index
             ),
             None,
         )
+
+    @property
+    @override
+    def _release(self) -> FirmwareRelease | None:
+        if (module := self._current_module) is None:
+            return None
+        return self._coordinator.data.network_module_release(module)
+
+    @property
+    @override
+    def installed_version(self) -> str | None:
+        """Return the firmware version on the network module."""
+        return module.firmware_version if (module := self._current_module) else None

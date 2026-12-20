@@ -15,6 +15,10 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.bosch_alarm.coordinator import (
+    FIRMWARE_COORDINATOR_KEY,
+    BoschAlarmFirmwareCoordinator,
+)
 from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -133,3 +137,40 @@ async def test_unknown_network_module(
 
     assert hass.states.get(PANEL_ENTITY_ID)
     assert hass.states.get(MODULE_ENTITY_ID) is None
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_catalog_not_loaded_yet(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the update entities wait for a catalog fetch another panel started."""
+    hass.data[FIRMWARE_COORDINATOR_KEY] = BoschAlarmFirmwareCoordinator(hass)
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_UNAVAILABLE
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
+
+    freezer.tick(timedelta(hours=24))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_network_module_replaced(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a module replaced at the same index gets the firmware for its hardware."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_panel.network_modules = [NetworkModule(1, 0x3BC45B194AFB, "v3.0.0", "v0.9.16")]
+    await call_observable(hass, mock_panel.connection_status_observer)
+
+    state = hass.states.get(MODULE_ENTITY_ID)
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "v0.9.16"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "v1.0.0"
