@@ -31,7 +31,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .common import build_device_mock
+from .common import async_setup_gree, build_device_mock
 
 _WAITING_IDENTIFIER = "112233445566"
 
@@ -501,6 +501,34 @@ async def test_manual_enrollment_preserves_disabled_device(
     assert migrated_entity.disabled_by is er.RegistryEntryDisabler.DEVICE
     assert hass.states.get(old_entity.entity_id) is None
     assert source.disabled_by is source_disabled_by
+
+
+async def test_source_removed_during_first_refresh(
+    hass: HomeAssistant,
+    device: MagicMock,
+    discovery: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Removing discovery during setup does not prevent the device from loading."""
+    discovery.mock_devices.clear()
+    source = _add_legacy_entry(hass)
+    candidate = device()
+    old_device = device_registry.async_get_or_create(
+        config_entry_id=source.entry_id,
+        identifiers={(DOMAIN, candidate.device_info.mac)},
+    )
+    assert await hass.config_entries.async_setup(source.entry_id)
+
+    async def remove_source() -> None:
+        await hass.config_entries.async_remove(source.entry_id)
+        assert device_registry.async_get(old_device.id) is None
+
+    candidate.update_state.side_effect = remove_source
+    entry = await async_setup_gree(hass, candidate)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert hass.config_entries.async_get_entry(source.entry_id) is None
+    assert hass.states.get("climate.fake_device_1") is not None
 
 
 @pytest.mark.parametrize("failure_method", ["bind", "update_state"])

@@ -139,6 +139,8 @@ def _async_transfer_legacy_records(
     device: dr.DeviceEntry,
 ) -> None:
     """Transfer legacy registry ownership after device initialization succeeds."""
+    if hass.config_entries.async_get_entry(source_entry_id) is None:
+        return
     device_registry = dr.async_get(hass)
     current_device = device_registry.async_get(device.id, include_child_devices=False)
     if current_device is None:
