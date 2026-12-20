@@ -38,6 +38,7 @@ class StoredSlot(TypedDict):
     name_from_registry: NotRequired[bool]
     channel: NotRequired[int]
     conflict: NotRequired[bool]
+    retired: NotRequired[bool]
 
 
 type OpenRGBConfigEntry = ConfigEntry[OpenRGBCoordinator]
@@ -119,31 +120,93 @@ def _slot_match_priority(
     return None
 
 
-def _ambiguous_items(
-    slot_matches: list[tuple[int, int, bool, int, int]],
-    match: tuple[int, int, bool, int, int],
+def _collect_slot_matches(
+    group_key: str,
+    slots: dict[int, StoredSlot],
+    items: list[tuple[str, Device]],
+    channels: list[int],
+    bound_slots: set[tuple[str, int]],
+) -> list[tuple[int, bool, int, int, int]]:
+    """Build ranked candidate matches between stored slots and live devices."""
+    slot_names = {slot["name"] for slot in slots.values() if not slot.get("retired")}
+    slot_matches: list[tuple[int, bool, int, int, int]] = []
+    for slot_index, slot in sorted(slots.items()):
+        if slot.get("conflict") or slot.get("retired"):
+            continue
+        matching_paths = (
+            {loc for loc, dev in items if _names_match(slot, dev.name)}
+            if slot.get("name_from_registry")
+            else set()
+        )
+        for item_idx, (raw_location, device) in enumerate(items):
+            if (
+                priority := _slot_match_priority(
+                    slot, raw_location, device, channels[item_idx]
+                )
+            ) is None or (
+                priority == 4
+                and (
+                    (group_key, slot_index) not in bound_slots
+                    or device.name in slot_names
+                )
+            ):
+                continue
+
+            # Prefer the saved channel when a composite controller moved
+            channel_mismatch = (
+                slot.get("channel", channels[item_idx]) != channels[item_idx]
+            )
+            # v2 kept the last controller among those sharing a legacy key
+            selection_order = (
+                -item_idx
+                if (raw_location == slot["location"] or len(matching_paths) == 1)
+                and _names_match(slot, device.name)
+                else item_idx
+            )
+            slot_matches.append(
+                (
+                    priority,
+                    channel_mismatch,
+                    slot_index,
+                    selection_order,
+                    item_idx,
+                )
+            )
+    return slot_matches
+
+
+def _ambiguous_match(
+    slot_matches: list[tuple[int, bool, int, int, int]],
+    match: tuple[int, bool, int, int, int],
     active_slots: set[int],
     claimed_items: set[int],
-) -> set[int]:
-    """Return items tied for more free slots than there are tied items.
+) -> tuple[set[int], set[int]]:
+    """Return tied slots and items when more free slots tie than live items.
 
     Such a cross-path match cannot establish which remembered device moved.
     """
-    priority, _, mismatch, _, item_idx = match
-    tied_slots = {
-        slot_index
-        for p, slot_index, m, _, i in slot_matches
-        if (p, m, i) == (priority, mismatch, item_idx)
-        and slot_index not in active_slots
-    }
-    tied_items = {
-        i
-        for p, slot_index, m, _, i in slot_matches
+    priority, mismatch, _, _, item_idx = match
+    edges = [
+        (slot_index, i)
+        for p, m, slot_index, _, i in slot_matches
         if (p, m) == (priority, mismatch)
-        and slot_index in tied_slots
+        and slot_index not in active_slots
         and i not in claimed_items
-    }
-    return tied_items if len(tied_slots) > len(tied_items) else set()
+    ]
+    tied_items = {item_idx}
+    tied_slots: set[int] = set()
+    while True:
+        next_slots = {s for s, i in edges if i in tied_items}
+        next_items = {i for s, i in edges if s in next_slots}
+        if next_slots == tied_slots and next_items == tied_items:
+            break
+        tied_slots = next_slots
+        tied_items = next_items
+    return (
+        (tied_slots, tied_items)
+        if len(tied_slots) > len(tied_items)
+        else (set(), set())
+    )
 
 
 def stable_location(location: str, index: int = 0) -> str:
@@ -280,6 +343,7 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                             slot_idx: slot
                             for slot_idx, slot in slots.items()
                             if slot_idx in persisted_slots.get(group_key, {})
+                            and not slot.get("retired")
                             and slot != persisted_slots[group_key][slot_idx]
                         }
                         for group_key, slots in self._location_slots.items()
@@ -310,6 +374,48 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         await self._slot_store.async_save(self._serialize_location_slots())
         self._slots_dirty = False
         self.hass.data.get(PENDING_SLOTS, {}).pop(self.entry_id, None)
+
+    def _slot_device_key(
+        self, group_key: str, slot_index: int, slot: StoredSlot
+    ) -> str:
+        """Return the device key a stored slot is published under."""
+        location = stable_location(slot["location"], index=slot_index)
+        group_prefix, _ = group_key.rsplit(UID_SEPARATOR, 1)
+        return UID_SEPARATOR.join((self.entry_id, group_prefix, location))
+
+    async def async_retire_slots(self, device_keys: set[str]) -> bool:
+        """Retire stored slots of removed devices that are not connected."""
+        async with self.client_lock:
+            if any(device_key in self.data for device_key in device_keys):
+                return False
+
+            previous_slots = {
+                group_key: slots.copy()
+                for group_key, slots in self._location_slots.items()
+            }
+            was_dirty = self._slots_dirty
+            retired = False
+            for group_key, slots in self._location_slots.items():
+                for slot_index, slot in list(slots.items()):
+                    if (
+                        not slot.get("retired")
+                        and self._slot_device_key(group_key, slot_index, slot)
+                        in device_keys
+                    ):
+                        slots[slot_index] = {**slot, "retired": True}
+                        retired = True
+            if not retired:
+                return True
+
+            try:
+                await self._async_save_slots()
+            except (OSError, WriteError) as err:
+                self._location_slots = previous_slots
+                self._slots_dirty = was_dirty
+                _LOGGER.warning("Failed to retire OpenRGB slot assignments: %s", err)
+                return False
+
+            return True
 
     def _client_update(self) -> bool:
         """Update the client, returning True if it had to reconnect."""
@@ -392,66 +498,40 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 if (
                     persist_changes
                     and not slot.get("conflict")
+                    and not slot.get("retired")
                     and _conflicting_migration_items(slot, items)
                 ):
                     slots[slot_index] = {**slot, "conflict": True}
                     self._slots_dirty = True
 
-            slot_names = {slot["name"] for slot in slots.values()}
-            slot_matches: list[tuple[int, int, bool, int, int]] = []
-            for slot_index, slot in sorted(slots.items()):
-                if slot.get("conflict"):
-                    continue
-                for item_idx, (raw_location, device) in enumerate(items):
-                    if (
-                        priority := _slot_match_priority(
-                            slot, raw_location, device, channels[item_idx]
-                        )
-                    ) is None or (
-                        priority == 4
-                        and (
-                            (group_key, slot_index) not in self._bound_slots
-                            or device.name in slot_names
-                        )
-                    ):
-                        continue
+            slot_matches = _collect_slot_matches(
+                group_key,
+                slots,
+                items,
+                channels,
+                self._bound_slots,
+            )
 
-                    # Prefer the saved channel when a composite controller moved
-                    channel_mismatch = (
-                        slot.get("channel", channels[item_idx]) != channels[item_idx]
-                    )
-                    # v2 kept the last controller among those sharing a legacy key
-                    selection_order = (
-                        -item_idx
-                        if slot.get("name_from_registry")
-                        and raw_location == slot["location"]
-                        and _names_match(slot, device.name)
-                        else item_idx
-                    )
-                    slot_matches.append(
-                        (
-                            priority,
-                            slot_index,
-                            channel_mismatch,
-                            selection_order,
-                            item_idx,
-                        )
-                    )
-
+            ambiguous_slots: set[int] = set()
             # Exact names across the group take precedence over migration suffixes.
             for match in sorted(slot_matches):
-                _, slot_index, _, _, item_idx = match
-                if slot_index in active_slots or item_idx in matched_items:
+                priority, _, slot_index, _, item_idx = match
+                if (
+                    slot_index in active_slots
+                    or item_idx in matched_items
+                    or (slot_index in ambiguous_slots and priority < 4)
+                ):
                     continue
-                if match[0] >= 1 and (
-                    ambiguous := _ambiguous_items(
+                if priority >= 1:
+                    tied_slots, ambiguous = _ambiguous_match(
                         slot_matches, match, active_slots, matched_items
                     )
-                ):
-                    # Publish them under fresh slots instead of guessing
-                    matched_items.update(ambiguous)
-                    unbound_items.update(ambiguous)
-                    continue
+                    if ambiguous:
+                        # Retire tied slots and publish under fresh ones instead of guessing
+                        ambiguous_slots.update(tied_slots)
+                        matched_items.update(ambiguous)
+                        unbound_items.update(ambiguous)
+                        continue
                 raw_location, device = items[item_idx]
                 slot = slots[slot_index]
                 matched_items.add(item_idx)
@@ -468,6 +548,11 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 bound_slots.add((group_key, slot_index))
                 device_map[self._get_device_key(device, index=slot_index)] = device
 
+            if persist_changes:
+                for slot_index in ambiguous_slots - active_slots:
+                    slots[slot_index] = {**slots[slot_index], "retired": True}
+                    self._slots_dirty = True
+
             # Assign remaining devices to the first free slot.
             for item_idx, (raw_location, device) in enumerate(items):
                 if item_idx in matched_items and item_idx not in unbound_items:
@@ -476,7 +561,11 @@ class OpenRGBCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                     continue
                 slot_index = 0
                 while slot_index in active_slots or (
-                    slot_index in slots and slots[slot_index]["name"] is not None
+                    slot_index in slots
+                    and (
+                        slots[slot_index].get("retired")
+                        or slots[slot_index]["name"] is not None
+                    )
                 ):
                     slot_index += 1
                 new_slot: StoredSlot = {"location": raw_location, "name": device.name}

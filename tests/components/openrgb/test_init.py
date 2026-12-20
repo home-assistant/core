@@ -1251,6 +1251,7 @@ async def test_device_key_moved_peer_of_disconnected_device_gets_new_slot(
     mock_openrgb_device: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
+    fail_slot_saves: Callable[[int], None],
 ) -> None:
     """Test an identical peer moving while the other is away does not guess a slot."""
     first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
@@ -1274,7 +1275,17 @@ async def test_device_key_moved_peer_of_disconnected_device_gets_new_slot(
     mock_openrgb_client.devices = [second]
     await _poll(hass, mock_config_entry, freezer)
 
+    # A failed write during an ambiguous move must not retire the persisted slots
+    fail_slot_saves(1)
     second.metadata.location = "HID: /dev/hidraw31"
+    await _poll(hass, mock_config_entry, freezer)
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_2")
+        )
+        is None
+    )
+
     await _poll(hass, mock_config_entry, freezer)
 
     for entity_id in entity_ids:
@@ -1286,6 +1297,159 @@ async def test_device_key_moved_peer_of_disconnected_device_gets_new_slot(
     )
     assert entity_moved is not None
     await _assert_light_targets(hass, freezer, entity_moved, second, first)
+
+    # Ambiguous old slots are retired, so later path changes keep hid_2
+    second.metadata.location = "HID: /dev/hidraw14"
+    await _assert_light_targets(hass, freezer, entity_moved, second, first)
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {
+        _key(mock_config_entry, "none", f"hid_{index}") for index in range(3)
+    }
+
+    # If the peer later returns at a new path, later reboots keep hid_2 and hid_3
+    first.id = 1
+    first.metadata.location = "HID: /dev/hidraw41"
+    mock_openrgb_client.devices = [second, first]
+    await _poll(hass, mock_config_entry, freezer)
+
+    entity_returned = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_3")
+    )
+    assert entity_returned is not None
+
+    second.metadata.location = "HID: /dev/hidraw50"
+    first.metadata.location = "HID: /dev/hidraw51"
+    await _poll(hass, mock_config_entry, freezer)
+
+    await _assert_light_targets(hass, freezer, entity_moved, second, first)
+    await _assert_light_targets(hass, freezer, entity_returned, first, second)
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {
+        _key(mock_config_entry, "none", f"hid_{index}") for index in range(4)
+    }
+
+
+async def test_remove_disconnected_device_retires_slot(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    fail_slot_saves: Callable[[int], None],
+) -> None:
+    """Test removing a disconnected device retires its slot without recycling its ID."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    key_0 = _key(mock_config_entry, "none", "hid_0")
+    key_1 = _key(mock_config_entry, "none", "hid_1")
+    entity_0 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_0)
+    entity_1 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_1)
+    assert entity_0 is not None
+    assert entity_1 is not None
+    entity_registry.async_update_entity(entity_0, new_entity_id="light.retired_panel")
+
+    second.id = 0
+    mock_openrgb_client.devices = [second]
+    await _poll(hass, mock_config_entry, freezer)
+
+    device_0 = device_registry.async_get_device_by_identifier(
+        (DOMAIN, key_0), mock_config_entry.entry_id
+    )
+    assert device_0 is not None
+
+    fail_slot_saves(1)
+    assert not await async_remove_config_entry_device(hass, mock_config_entry, device_0)
+    assert await async_remove_config_entry_device(hass, mock_config_entry, device_0)
+    device_registry.async_remove_device(device_0.id)
+
+    # The survivor keeps hid_1 when its path changes and across reloads
+    second.metadata.location = "HID: /dev/hidraw31"
+    await _poll(hass, mock_config_entry, freezer)
+    await _reload(hass, mock_config_entry, freezer)
+
+    second.metadata.location = "HID: /dev/hidraw40"
+    await _assert_light_targets(hass, freezer, entity_1, second, first)
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {key_1}
+
+    # Replacement hardware gets a fresh slot instead of resurrecting deleted hid_0
+    replacement = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    replacement.id = 1
+    mock_openrgb_client.devices = [second, replacement]
+    await _poll(hass, mock_config_entry, freezer)
+
+    key_2 = _key(mock_config_entry, "none", "hid_2")
+    assert _light_unique_ids(entity_registry, mock_config_entry) == {key_1, key_2}
+    entity_2 = entity_registry.async_get_entity_id(Platform.LIGHT, DOMAIN, key_2)
+    assert entity_2 is not None
+    assert entity_2 != "light.retired_panel"
+    await _assert_light_targets(hass, freezer, entity_2, replacement, second)
+
+
+async def test_composite_channel_compatibility_beats_lower_slot_index(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a moved composite channel matches its saved ordinal over a lower slot."""
+    first_x = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first_x.id = 0
+    first_x.name = "X"
+    first_left = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first_left.id = 1
+    first_left.name = "Left"
+    second_right = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second_right.id = 2
+    second_right.name = "Right"
+    second_x = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw15")
+    second_x.id = 3
+    second_x.name = "X"
+    mock_openrgb_client.devices = [first_x, first_left, second_right, second_x]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities = [
+        entity_registry.async_get_entity_id(
+            Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", f"hid_{index}")
+        )
+        for index in range(4)
+    ]
+    assert all(entity_id is not None for entity_id in entities)
+    entity_0, entity_1, entity_2, entity_3 = entities
+    assert entity_0 is not None
+    assert entity_1 is not None
+    assert entity_2 is not None
+    assert entity_3 is not None
+
+    second_right.id = 0
+    second_right.metadata.location = "HID: /dev/hidraw31"
+    second_x.id = 1
+    second_x.metadata.location = "HID: /dev/hidraw31"
+    mock_openrgb_client.devices = [second_right, second_x]
+    await _poll(hass, mock_config_entry, freezer)
+
+    state_0 = hass.states.get(entity_0)
+    state_1 = hass.states.get(entity_1)
+    assert state_0 and state_0.state == STATE_UNAVAILABLE
+    assert state_1 and state_1.state == STATE_UNAVAILABLE
+    await _assert_light_targets(
+        hass, freezer, entity_2, second_right, first_x, first_left, second_x
+    )
+    await _assert_light_targets(
+        hass, freezer, entity_3, second_x, first_x, first_left, second_right
+    )
 
 
 async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
@@ -1938,6 +2102,50 @@ async def test_migrated_duplicate_path_keeps_v2_selected_device(
     await _assert_light_targets(hass, freezer, entity_peer_2, peer_2, peer)
     state = hass.states.get(entity.entity_id)
     assert state and state.state == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("registry_name", ["Model", "Model 1"])
+async def test_migrated_duplicate_changed_path_keeps_v2_selected_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    registry_name: str,
+) -> None:
+    """Test a migrated composite controller keeps v2's last channel on a new path."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw31")
+    first.id = 0
+    first.name = "Model"
+    last = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw31")
+    last.id = 1
+    last.name = "Model"
+    mock_openrgb_client.devices = [first, last]
+
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(mock_config_entry, version=2)
+
+    legacy_key = _key(mock_config_entry, "none", "HID: /dev/hidraw14")
+    entity = entity_registry.async_get_or_create(
+        Platform.LIGHT, DOMAIN, legacy_key, config_entry=mock_config_entry
+    )
+    device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, legacy_key)},
+        name=registry_name,
+    )
+
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    await _assert_light_targets(hass, freezer, entity.entity_id, last, first)
+    entity_first = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_first is not None
+    await _assert_light_targets(hass, freezer, entity_first, first, last)
 
 
 async def test_serialized_device_keeps_key_when_name_changes(
