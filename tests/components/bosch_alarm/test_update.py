@@ -23,7 +23,10 @@ from homeassistant.components.homeassistant import (
     DOMAIN as HOMEASSISTANT_DOMAIN,
     HomeAssistantService,
 )
-from homeassistant.components.update import UpdateEntityStateAttribute
+from homeassistant.components.update import (
+    DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
+)
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     STATE_OFF,
@@ -267,3 +270,25 @@ async def test_network_module_removed(
 
     assert hass.states.get(MODULE_ENTITY_ID).state == STATE_UNAVAILABLE
     assert hass.states.get(PANEL_ENTITY_ID).state == STATE_ON
+
+
+@pytest.mark.parametrize("model", ["solution_3000"])
+@pytest.mark.parametrize("network_modules", [[]])
+async def test_network_module_added(
+    hass: HomeAssistant,
+    mock_panel: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a module the panel reports after a reconnect gets an update entity."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(MODULE_ENTITY_ID) is None
+
+    mock_panel.network_modules = [
+        NetworkModule(1, 0x3BC45B194AFB, "v2.0.0", "v3.13.218")
+    ]
+    await call_observable(hass, mock_panel.connection_status_observer)
+    assert hass.states.get(MODULE_ENTITY_ID).state == STATE_ON
+
+    # A later reconnect must not add the same module again.
+    await call_observable(hass, mock_panel.connection_status_observer)
+    assert len(hass.states.async_entity_ids(UPDATE_DOMAIN)) == 2

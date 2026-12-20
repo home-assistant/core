@@ -11,14 +11,14 @@ from bosch_alarm_mode2.firmware import (
 from bosch_alarm_mode2.panel import NetworkModule
 
 from homeassistant.components.update import UpdateDeviceClass, UpdateEntity
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import FIRMWARE_COORDINATOR_KEY, BoschAlarmFirmwareCoordinator
-from .entity import BoschAlarmEntity
+from .entity import BoschAlarmEntity, network_module_unique_id
 from .types import BoschAlarmConfigEntry
 
 PARALLEL_UPDATES = 0
@@ -34,17 +34,33 @@ async def async_setup_entry(
     unique_id = config_entry.unique_id or config_entry.entry_id
     coordinator = hass.data[FIRMWARE_COORDINATOR_KEY]
 
-    entities: list[UpdateEntity] = []
     if FirmwareCatalog.supports_panel(panel.model):
-        entities.append(PanelFirmwareUpdate(panel, unique_id, coordinator))
-    entities.extend(
-        NetworkModuleFirmwareUpdate(
-            hass, panel, unique_id, config_entry.entry_id, coordinator, module
+        async_add_entities([PanelFirmwareUpdate(panel, unique_id, coordinator)])
+
+    known_modules: set[int] = set()
+
+    @callback
+    def _async_add_new_modules() -> None:
+        # The panel reloads its module list before it reports a connection.
+        new_modules = [
+            module
+            for module in panel.network_modules
+            if module.index not in known_modules
+            and FirmwareCatalog.supports_network_module(module)
+        ]
+        known_modules.update(module.index for module in new_modules)
+        async_add_entities(
+            NetworkModuleFirmwareUpdate(
+                hass, panel, unique_id, config_entry.entry_id, coordinator, module
+            )
+            for module in new_modules
         )
-        for module in panel.network_modules
-        if FirmwareCatalog.supports_network_module(module)
+
+    _async_add_new_modules()
+    panel.connection_status_observer.attach(_async_add_new_modules)
+    config_entry.async_on_unload(
+        lambda: panel.connection_status_observer.detach(_async_add_new_modules)
     )
-    async_add_entities(entities)
 
 
 class BoschAlarmFirmwareUpdate(BoschAlarmEntity, UpdateEntity):
@@ -147,7 +163,7 @@ class NetworkModuleFirmwareUpdate(BoschAlarmFirmwareUpdate):
         """Set up a network module firmware update entity."""
         super().__init__(panel, unique_id, coordinator)
         self._module = module
-        module_unique_id = f"{unique_id}_network_module_{module.index}"
+        module_unique_id = network_module_unique_id(unique_id, module.index)
         self._attr_unique_id = f"{module_unique_id}_firmware"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, module_unique_id)},
