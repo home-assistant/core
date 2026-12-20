@@ -54,6 +54,7 @@ from .conftest import (
     OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
     BlockedContracts,
     advance_time,
+    build_bare_prices,
     build_contracts,
     build_epex_payload,
     build_prices,
@@ -726,31 +727,37 @@ async def test_empty_service_point_list_creates_no_ean_sensors(
     )
 
 
-async def test_ean_formats_consistent_across_endpoints(
+@pytest.mark.parametrize(
+    "prices_side_effect",
+    [
+        pytest.param(build_prices, id="suffixed_prices"),
+        pytest.param(build_bare_prices, id="bare_prices"),
+    ],
+)
+async def test_ean_child_devices_match_service_points(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    prices_side_effect: Callable[[str], PricesResponse],
 ) -> None:
-    """Test child device identifiers match the EANs used in sensor unique_ids.
-
-    Guards against the service points, prices, and ToU endpoints returning
-    different EAN formats (e.g. bare vs suffixed) for the same meter, which
-    would split sensors across duplicate child devices.
-    """
+    """Test one canonical child device per service point with its sensors attached."""
+    client = mock_engie_client.return_value
+    client.async_get_prices.side_effect = prices_side_effect
     await setup_entry(hass, mock_config_entry)
 
-    child_identifiers = {
+    children = dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert {
         identifier
-        for device in dr.async_child_entries_for_config_entry(
-            device_registry, mock_config_entry.entry_id
-        )
-        for domain, identifier in device.identifiers
+        for child in children
+        for domain, identifier in child.identifiers
         if domain == DOMAIN
-    }
-    assert child_identifiers, "Expected at least one EAN child device"
+    } == set(eans_for_ban(BAN))
 
+    mapped_sensors = 0
     for entity in er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     ):
@@ -765,11 +772,10 @@ async def test_ean_formats_consistent_across_endpoints(
         device_eans = {
             identifier for domain, identifier in device.identifiers if domain == DOMAIN
         }
-        assert device_eans & child_identifiers, (
-            f"Sensor {entity.entity_id} (unique_id={entity.unique_id}) is on a "
-            f"child device with EANs {device_eans} not matching any known "
-            f"child device identifier from {child_identifiers}"
-        )
+        assert len(device_eans) == 1
+        assert bare_ean(next(iter(device_eans))) in entity.unique_id
+        mapped_sensors += 1
+    assert mapped_sensors > 0
 
 
 async def test_service_point_without_suffix_gets_default_suffix(
