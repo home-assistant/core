@@ -35,6 +35,8 @@ ATTR_MANUFACTURER = "manufacturer"
 ATTR_MODEL = "model"
 ATTR_SW_VERSION = "sw_version"
 ATTR_KEY_NAME = "key_name"
+ATTR_BATTERY_CHARGING = "battery_charging"
+ATTR_BATTERY_LEVEL = "battery_level"
 # Current attribute used by homekit_controller
 ATTR_OBSTRUCTION_DETECTED = "obstruction-detected"
 
@@ -44,6 +46,7 @@ CONF_ADVERTISE_IP = "advertise_ip"
 CONF_AUDIO_CODEC = "audio_codec"
 CONF_AUDIO_MAP = "audio_map"
 CONF_AUDIO_PACKET_SIZE = "audio_packet_size"
+CONF_CAMERA_MODE = "camera_mode"
 CONF_ENTITY_CONFIG = "entity_config"
 CONF_FEATURE = "feature"
 CONF_FEATURE_LIST = "feature_list"
@@ -110,6 +113,12 @@ HOMEKIT_MODE_BRIDGE = "bridge"
 DEFAULT_HOMEKIT_MODE = HOMEKIT_MODE_BRIDGE
 HOMEKIT_MODES = [HOMEKIT_MODE_BRIDGE, HOMEKIT_MODE_ACCESSORY]
 
+# #### Camera Modes ####
+CAMERA_MODE_STANDARD = "standard"
+CAMERA_MODE_SECURE_VIDEO = "secure_video"
+DEFAULT_CAMERA_MODE = CAMERA_MODE_STANDARD
+CAMERA_MODES = [CAMERA_MODE_STANDARD, CAMERA_MODE_SECURE_VIDEO]
+
 # #### String Constants ####
 BRIDGE_MODEL = "Bridge"
 BRIDGE_NAME = "Home Assistant Bridge"
@@ -131,8 +140,15 @@ TYPE_AIR_PURIFIER = "air_purifier"
 TYPE_HEATER_COOLER = "heater_cooler"
 TYPE_THERMOSTAT = "thermostat"
 
+# #### Media Player Types ####
+TYPE_SET_TOP_BOX = "set_top_box"
+TYPE_STREAMING_STICK = "streaming_stick"
+TYPE_TELEVISION = "television"
+
 # #### Categories ####
 CATEGORY_RECEIVER = 34
+CATEGORY_SET_TOP_BOX = 35
+CATEGORY_STREAMING_STICK = 36
 
 # #### Services ####
 SERV_ACCESSORY_INFO = "AccessoryInformation"

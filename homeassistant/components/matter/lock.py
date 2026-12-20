@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, override
 
 from chip.clusters import Objects as clusters
+from chip.clusters.Objects import ClusterCommand
 from matter_server.common.errors import MatterError
 from matter_server.common.models import EventType, MatterNodeEvent
 
@@ -12,24 +13,14 @@ from homeassistant.components.lock import (
     LockEntity,
     LockEntityDescription,
     LockEntityFeature,
+    LockServiceArgument,
 )
-from homeassistant.const import ATTR_CODE, Platform
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    ATTR_CREDENTIAL_DATA,
-    ATTR_CREDENTIAL_INDEX,
-    ATTR_CREDENTIAL_RULE,
-    ATTR_CREDENTIAL_TYPE,
-    ATTR_USER_INDEX,
-    ATTR_USER_NAME,
-    ATTR_USER_STATUS,
-    ATTR_USER_TYPE,
-    LOCK_TIMED_REQUEST_TIMEOUT_MS,
-    LOGGER,
-)
+from .const import DOMAIN, LOCK_TIMED_REQUEST_TIMEOUT_MS, LOGGER, MatterServiceArgument
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry
 from .lock_helpers import (
@@ -165,12 +156,28 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        await self.send_device_command(
-            command=clusters.DoorLock.Commands.LockDoor(code_bytes),
-            timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+        try:
+            await self.send_device_command(
+                command=clusters.DoorLock.Commands.LockDoor(code_bytes),
+                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+            )
+        except HomeAssistantError as err:
+            self._reset_optimistic_state()
+            if self._is_door_open():
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="lock_failed_door_open",
+                ) from err
+            raise
+
+    def _is_door_open(self) -> bool:
+        """Return True if the door position sensor reports the door as open."""
+        door_state: int | None = self.get_matter_attribute_value(
+            clusters.DoorLock.Attributes.DoorState
         )
+        return bool(door_state == clusters.DoorLock.Enums.DoorStateEnum.kDoorOpen)
 
     @override
     async def async_unlock(self, **kwargs: Any) -> None:
@@ -184,21 +191,24 @@ class MatterLock(MatterEntity, LockEntity):
             self._optimistic_timer = self.hass.loop.call_later(
                 30, self._reset_optimistic_state
             )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        if self._attr_supported_features & LockEntityFeature.OPEN:
-            # if the lock reports it has separate unbolt support,
-            # the unlock command should unbolt only on the unlock command
-            # and unlatch on the HA 'open' command.
+        # if the lock reports it has separate unbolt support,
+        # the unlock command should unbolt only on the unlock command
+        # and unlatch on the HA 'open' command.
+        command: ClusterCommand = (
+            clusters.DoorLock.Commands.UnboltDoor(code_bytes)
+            if self._attr_supported_features & LockEntityFeature.OPEN
+            else clusters.DoorLock.Commands.UnlockDoor(code_bytes)
+        )
+        try:
             await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnboltDoor(code_bytes),
+                command=command,
                 timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
             )
-        else:
-            await self.send_device_command(
-                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @override
     async def async_open(self, **kwargs: Any) -> None:
@@ -211,12 +221,16 @@ class MatterLock(MatterEntity, LockEntity):
         self._optimistic_timer = self.hass.loop.call_later(
             30 if self._attr_is_locked else 5, self._reset_optimistic_state
         )
-        code: str | None = kwargs.get(ATTR_CODE)
+        code: str | None = kwargs.get(LockServiceArgument.CODE)
         code_bytes = code.encode() if code else None
-        await self.send_device_command(
-            command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
-            timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
-        )
+        try:
+            await self.send_device_command(
+                command=clusters.DoorLock.Commands.UnlockDoor(code_bytes),
+                timed_request_timeout_ms=LOCK_TIMED_REQUEST_TIMEOUT_MS,
+            )
+        except HomeAssistantError:
+            self._reset_optimistic_state()
+            raise
 
     @callback
     @override
@@ -290,10 +304,10 @@ class MatterLock(MatterEntity, LockEntity):
             await set_lock_user(
                 self.matter_client,
                 self._endpoint.node,
-                user_index=kwargs.get(ATTR_USER_INDEX),
-                user_name=kwargs.get(ATTR_USER_NAME),
-                user_type=kwargs.get(ATTR_USER_TYPE),
-                credential_rule=kwargs.get(ATTR_CREDENTIAL_RULE),
+                user_index=kwargs.get(MatterServiceArgument.USER_INDEX),
+                user_name=kwargs.get(MatterServiceArgument.USER_NAME),
+                user_type=kwargs.get(MatterServiceArgument.USER_TYPE),
+                credential_rule=kwargs.get(MatterServiceArgument.CREDENTIAL_RULE),
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -306,7 +320,7 @@ class MatterLock(MatterEntity, LockEntity):
             await clear_lock_user(
                 self.matter_client,
                 self._endpoint.node,
-                kwargs[ATTR_USER_INDEX],
+                kwargs[MatterServiceArgument.USER_INDEX],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -343,12 +357,12 @@ class MatterLock(MatterEntity, LockEntity):
             return await set_lock_credential(
                 self.matter_client,
                 self._endpoint.node,
-                credential_type=kwargs[ATTR_CREDENTIAL_TYPE],
-                credential_data=kwargs[ATTR_CREDENTIAL_DATA],
-                credential_index=kwargs.get(ATTR_CREDENTIAL_INDEX),
-                user_index=kwargs.get(ATTR_USER_INDEX),
-                user_status=kwargs.get(ATTR_USER_STATUS),
-                user_type=kwargs.get(ATTR_USER_TYPE),
+                credential_type=kwargs[MatterServiceArgument.CREDENTIAL_TYPE],
+                credential_data=kwargs[MatterServiceArgument.CREDENTIAL_DATA],
+                credential_index=kwargs.get(MatterServiceArgument.CREDENTIAL_INDEX),
+                user_index=kwargs.get(MatterServiceArgument.USER_INDEX),
+                user_status=kwargs.get(MatterServiceArgument.USER_STATUS),
+                user_type=kwargs.get(MatterServiceArgument.USER_TYPE),
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -361,8 +375,8 @@ class MatterLock(MatterEntity, LockEntity):
             await clear_lock_credential(
                 self.matter_client,
                 self._endpoint.node,
-                credential_type=kwargs[ATTR_CREDENTIAL_TYPE],
-                credential_index=kwargs[ATTR_CREDENTIAL_INDEX],
+                credential_type=kwargs[MatterServiceArgument.CREDENTIAL_TYPE],
+                credential_index=kwargs[MatterServiceArgument.CREDENTIAL_INDEX],
             )
         except MatterError as err:
             raise HomeAssistantError(
@@ -377,8 +391,8 @@ class MatterLock(MatterEntity, LockEntity):
             return await get_lock_credential_status(
                 self.matter_client,
                 self._endpoint.node,
-                credential_type=kwargs[ATTR_CREDENTIAL_TYPE],
-                credential_index=kwargs[ATTR_CREDENTIAL_INDEX],
+                credential_type=kwargs[MatterServiceArgument.CREDENTIAL_TYPE],
+                credential_index=kwargs[MatterServiceArgument.CREDENTIAL_INDEX],
             )
         except MatterError as err:
             raise HomeAssistantError(

@@ -39,7 +39,12 @@ from pytest_homeassistant.typing import MqttMockHAClientGenerator, MqttMockPahoC
 
 from homeassistant.components import text
 from homeassistant.components.mqtt.const import DOMAIN
-from homeassistant.const import ATTR_ASSUMED_STATE, ATTR_ENTITY_ID, STATE_UNKNOWN
+from homeassistant.components.text import (
+    TextEntityCapabilityAttribute,
+    TextService,
+    TextServiceArgument,
+)
+from homeassistant.const import STATE_UNKNOWN, EntityStateAttribute, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -55,8 +60,8 @@ async def async_set_value(
     """Set input_text to value."""
     await hass.services.async_call(
         text.DOMAIN,
-        text.SERVICE_SET_VALUE,
-        {ATTR_ENTITY_ID: entity_id, text.ATTR_VALUE: value},
+        TextService.SET_VALUE,
+        {TargetKey.ENTITY_ID: entity_id, TextServiceArgument.VALUE: value},
         blocking=True,
     )
 
@@ -84,8 +89,8 @@ async def test_controlling_state_via_topic(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[text.ATTR_MODE] == "password"
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes[TextEntityCapabilityAttribute.MODE] == "password"
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "some state")
 
@@ -129,7 +134,7 @@ async def test_forced_text_length(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert not state.attributes.get(ATTR_ASSUMED_STATE)
+    assert not state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     async_fire_mqtt_message(hass, "state-topic", "12345")
     state = hass.states.get("text.test")
@@ -188,7 +193,7 @@ async def test_controlling_validation_state_via_topic(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes[text.ATTR_MODE] == "text"
+    assert state.attributes[TextEntityCapabilityAttribute.MODE] == "text"
 
     async_fire_mqtt_message(hass, "state-topic", "yes")
     state = hass.states.get("text.test")
@@ -369,7 +374,7 @@ async def test_sending_mqtt_commands_and_optimistic(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     await async_set_value(hass, "text.test", "some other state")
     await hass.async_block_till_done()
@@ -415,7 +420,7 @@ async def test_set_text_validation(
 
     state = hass.states.get("text.test")
     assert state.state == STATE_UNKNOWN
-    assert state.attributes.get(ATTR_ASSUMED_STATE)
+    assert state.attributes.get(EntityStateAttribute.ASSUMED_STATE)
 
     # text too long
     with pytest.raises(ServiceValidationError):
@@ -732,9 +737,9 @@ async def test_entity_debug_info_message(
     ("service", "topic", "parameters", "payload", "template"),
     [
         (
-            text.SERVICE_SET_VALUE,
+            TextService.SET_VALUE,
             "command_topic",
-            {text.ATTR_VALUE: "some text"},
+            {TextServiceArgument.VALUE: "some text"},
             "some text",
             "command_template",
         ),

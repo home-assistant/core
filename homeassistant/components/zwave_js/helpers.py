@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 from dataclasses import astuple, dataclass
 import logging
 from typing import Any, cast, overload
@@ -35,10 +35,8 @@ from zwave_js_server.version import VersionInfo, get_server_version
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_AREA_ID,
-    ATTR_CONFIG_ENTRY_ID,
-    ATTR_DEVICE_ID,
-    ATTR_ENTITY_ID,
+    CONF_DEVICE_ID,
+    CONF_ENTITY_ID,
     __version__ as HA_VERSION,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -54,6 +52,7 @@ from .const import (
     ATTR_ENDPOINT,
     ATTR_PROPERTY,
     ATTR_PROPERTY_KEY,
+    CONF_CONFIG_ENTRY_ID,
     DOMAIN,
     LIB_LOGGER,
     LOGGER,
@@ -178,11 +177,7 @@ async def async_enable_server_logging_if_needed(
     # check if server log level is less verbose than library logging, and if so, set it
     # to debug to match library logging. We will store the old server log level in
     # hass.data so we can reset it later
-    if (
-        not driver
-        or not driver.client.connected
-        or driver.client.server_logging_enabled
-    ):
+    if not driver.client.connected or driver.client.server_logging_enabled:
         return
 
     LOGGER.info("Enabling zwave-js-server logging")
@@ -199,11 +194,7 @@ async def async_disable_server_logging_if_needed(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry, driver: Driver
 ) -> None:
     """Disable logging of zwave-js-server in the lib if still connected to server."""
-    if (
-        not driver
-        or not driver.client.connected
-        or not driver.client.server_logging_enabled
-    ):
+    if not driver.client.connected or not driver.client.server_logging_enabled:
         return
     LOGGER.info("Disabling zwave_js server logging")
     if (
@@ -368,21 +359,20 @@ def get_home_and_node_id_from_device_entry(
 
     Returns (home_id, node_id) or None if not found.
     """
-    device_id = next(
-        (
-            identifier[1]
-            for identifier in device_entry.identifiers
-            if identifier[0] == DOMAIN
-        ),
-        None,
-    )
-    if device_id is None or device_id.startswith("provision_"):
-        return None
-    id_ = device_id.split("-")
-    # A third segment, if present, identifies a child device (an endpoint index, or
-    # ``g`` plus a group id) and is intentionally ignored here so that child devices
-    # resolve to their node.
-    return (id_[0], int(id_[1]))
+    for domain, device_id in device_entry.identifiers:
+        if domain != DOMAIN or device_id.startswith("provision_"):
+            continue
+        id_ = device_id.split("-")
+        # A third segment identifies either a child device (an endpoint index, or
+        # ``g`` plus a group id) or the node's hardware
+        # (``{manufacturer_id}:{product_type}:{product_id}``). A child device
+        # resolves to its node. A hardware identifier is skipped: a device kept after
+        # a node replace only has that one, and its node ID now belongs to the new
+        # node.
+        if len(id_) > 2 and ":" in id_[2]:
+            continue
+        return (id_[0], int(id_[1]))
+    return None
 
 
 def get_endpoint_indices_from_child_device(
@@ -541,30 +531,40 @@ def async_get_nodes_from_area_id(
     area_id: str,
     ent_reg: er.EntityRegistry | None = None,
     dev_reg: dr.DeviceRegistry | None = None,
+    logger: logging.Logger = LOGGER,
 ) -> set[ZwaveNode]:
     """Get nodes for all Z-Wave JS devices and entities that are in an area."""
-    nodes: set[ZwaveNode] = set()
     if ent_reg is None:
         ent_reg = er.async_get(hass)
     if dev_reg is None:
         dev_reg = dr.async_get(hass)
-    # Add devices for all entities in an area that are Z-Wave JS entities
-    nodes.update(
-        {
-            async_get_node_from_device_id(hass, entity.device_id)
-            for entity in er.async_entries_for_area(ent_reg, area_id)
-            if entity.platform == DOMAIN and entity.device_id is not None
-        }
-    )
-    # Add devices in an area that are Z-Wave JS devices, including endpoint child devices
+    # Device IDs of all Z-Wave JS entities in an area
+    device_ids = {
+        entity.device_id
+        for entity in er.async_entries_for_area(ent_reg, area_id)
+        if entity.platform == DOMAIN and entity.device_id is not None
+    }
+    # Z-Wave JS devices in an area, including endpoint child devices
     # (async_get_node_from_device_id resolves a child device to its node).
-    nodes.update(
-        async_get_node_from_device_id(hass, device.id)
+    device_ids.update(
+        device.id
         for device in dr.async_entries_for_area(dev_reg, area_id)
         if (config_entry := hass.config_entries.async_get_entry(device.config_entry_id))
         is not None
         and config_entry.domain == DOMAIN
     )
+
+    nodes: set[ZwaveNode] = set()
+    for device_id in device_ids:
+        try:
+            nodes.add(async_get_node_from_device_id(hass, device_id))
+        except DriverNotReadyError:
+            raise
+        except ValueError as err:
+            # A device that doesn't resolve to a node, like a SmartStart
+            # placeholder, a device kept after a node replace or a device of a
+            # config entry that isn't loaded, is skipped.
+            logger.debug(err.args[0])
 
     return nodes
 
@@ -572,16 +572,18 @@ def async_get_nodes_from_area_id(
 @callback
 def async_get_nodes_from_targets(
     hass: HomeAssistant,
-    val: dict[str, Any],
+    *,
+    entity_ids: Iterable[str] = (),
+    device_ids: Iterable[str] = (),
+    area_ids: Iterable[str] = (),
     ent_reg: er.EntityRegistry | None = None,
     dev_reg: dr.DeviceRegistry | None = None,
     logger: logging.Logger = LOGGER,
-    *,
     raise_on_driver_not_ready: bool = False,
 ) -> set[ZwaveNode]:
-    """Get nodes for all targets.
+    """Get the nodes of the given entities, devices and areas.
 
-    Supports entity_id with group expansion, area_id, and device_id.
+    Entity IDs support group expansion.
 
     With raise_on_driver_not_ready, raises DriverNotReadyError when no node was
     found because a driver was not ready.
@@ -589,7 +591,7 @@ def async_get_nodes_from_targets(
     nodes: set[ZwaveNode] = set()
     driver_not_ready = False
     # Convert all entity IDs to nodes
-    for entity_id in expand_entity_ids(hass, val.get(ATTR_ENTITY_ID, [])):
+    for entity_id in expand_entity_ids(hass, entity_ids):
         try:
             nodes.add(async_get_node_from_entity_id(hass, entity_id, ent_reg))
         except DriverNotReadyError as err:
@@ -599,11 +601,13 @@ def async_get_nodes_from_targets(
             logger.warning(err.args[0])
 
     # Convert all area IDs to nodes
-    for area_id in val.get(ATTR_AREA_ID, []):
-        nodes.update(async_get_nodes_from_area_id(hass, area_id, ent_reg, dev_reg))
+    for area_id in area_ids:
+        nodes.update(
+            async_get_nodes_from_area_id(hass, area_id, ent_reg, dev_reg, logger)
+        )
 
     # Convert all device IDs to nodes
-    for device_id in val.get(ATTR_DEVICE_ID, []):
+    for device_id in device_ids:
         try:
             nodes.add(async_get_node_from_device_id(hass, device_id))
         except DriverNotReadyError as err:
@@ -880,11 +884,11 @@ def async_bypass_dynamic_config_validation(
     """Return whether a referenced zwave_js config entry is not loaded or ready."""
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
-    devices = config.get(ATTR_DEVICE_ID, [])
-    entities = config.get(ATTR_ENTITY_ID, [])
+    devices = config.get(CONF_DEVICE_ID, [])
+    entities = config.get(CONF_ENTITY_ID, [])
     for entry in hass.config_entries.async_entries(DOMAIN):
         if not (
-            entry.entry_id == config.get(ATTR_CONFIG_ENTRY_ID)
+            entry.entry_id == config.get(CONF_CONFIG_ENTRY_ID)
             or any(
                 device.id in devices
                 for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)

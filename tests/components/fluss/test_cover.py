@@ -14,18 +14,15 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.cover import (
-    DOMAIN as COVER_DOMAIN,
-    SERVICE_CLOSE_COVER,
-    SERVICE_OPEN_COVER,
-)
+from homeassistant.components.cover import DOMAIN as COVER_DOMAIN, CoverService
 from homeassistant.components.fluss.const import DOMAIN, UPDATE_INTERVAL
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     STATE_CLOSED,
     STATE_OPEN,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -106,7 +103,7 @@ async def test_cover_unavailable_on_status_error(
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A failed per-device status fetch fails the refresh and marks the cover unavailable."""
+    """A failed status fetch leaves the cover unavailable but the button usable."""
     mock_api_client.async_get_device_status.return_value = {
         "status": {"internetConnected": True, "openCloseStatus": "Closed"}
     }
@@ -119,14 +116,15 @@ async def test_cover_unavailable_on_status_error(
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert hass.states.get(ENTITY_ID_1).state == STATE_UNAVAILABLE
+    assert hass.states.get("button.device_1").state == STATE_UNKNOWN
     assert entity_registry.async_get(ENTITY_ID_1) is not None
 
 
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_OPEN_COVER, "async_open_device"),
-        (SERVICE_CLOSE_COVER, "async_close_device"),
+        (CoverService.OPEN, "async_open_device"),
+        (CoverService.CLOSE, "async_close_device"),
     ],
 )
 async def test_cover_commands(
@@ -145,7 +143,7 @@ async def test_cover_commands(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID_1},
+        {TargetKey.ENTITY_ID: ENTITY_ID_1},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -156,8 +154,8 @@ async def test_cover_commands(
 @pytest.mark.parametrize(
     ("service", "method", "post_status", "expected_state"),
     [
-        (SERVICE_OPEN_COVER, "async_open_device", "Open", STATE_OPEN),
-        (SERVICE_CLOSE_COVER, "async_close_device", "Closed", STATE_CLOSED),
+        (CoverService.OPEN, "async_open_device", "Open", STATE_OPEN),
+        (CoverService.CLOSE, "async_close_device", "Closed", STATE_CLOSED),
     ],
 )
 async def test_cover_press_triggers_debounced_refresh(
@@ -186,7 +184,7 @@ async def test_cover_press_triggers_debounced_refresh(
     await hass.services.async_call(
         COVER_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: ENTITY_ID_1},
+        {TargetKey.ENTITY_ID: ENTITY_ID_1},
         blocking=True,
     )
 
@@ -204,8 +202,8 @@ async def test_cover_press_triggers_debounced_refresh(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_OPEN_COVER, "async_open_device"),
-        (SERVICE_CLOSE_COVER, "async_close_device"),
+        (CoverService.OPEN, "async_open_device"),
+        (CoverService.CLOSE, "async_close_device"),
     ],
 )
 async def test_cover_command_error(
@@ -227,7 +225,7 @@ async def test_cover_command_error(
         await hass.services.async_call(
             COVER_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID_1},
+            {TargetKey.ENTITY_ID: ENTITY_ID_1},
             blocking=True,
         )
     assert excinfo.value.translation_domain == DOMAIN

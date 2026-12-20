@@ -19,15 +19,24 @@ from PyViCare.PyViCareUtils import (
     PyViCareRateLimitError,
 )
 import requests
+from yarl import URL
 
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_CACHE_DURATION, VICARE_TOKEN_FILENAME
 
 MAX_RATE_LIMIT_BACKOFF = 86400  # the quota window is a day
+
+VICARE_API_ERRORS = (
+    PyViCareDeviceCommunicationError,
+    PyViCareInternalServerError,
+    PyViCareInvalidDataError,
+    PyViCareRateLimitError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,12 +68,19 @@ def get_device_identifier(
     return f"{gateway_serial}_{device_config.getId()}"
 
 
-def get_device_serial(device: PyViCareDevice) -> str | None:
-    """Get device serial for device if supported."""
+def _read_optional(
+    getter: Callable[[PyViCareDevice], str],
+    device: PyViCareDevice,
+    data_point: str,
+) -> str | None:
+    """Read an optional string data point, or None when it cannot be read.
+
+    Every reason is logged at debug, so an absent value stays traceable.
+    """
     try:
-        return device.getSerial()
+        return getter(device)
     except PyViCareNotSupportedFeatureError:
-        _LOGGER.debug("Device does not offer a 'device.serial' data point")
+        _LOGGER.debug("Device does not offer a '%s' data point", data_point)
     except PyViCareRateLimitError as limit_exception:
         _LOGGER.debug("Vicare API rate limit exceeded: %s", limit_exception)
     except PyViCareInvalidDataError as invalid_data_exception:
@@ -78,6 +94,28 @@ def get_device_serial(device: PyViCareDevice) -> str | None:
     except ValueError:
         _LOGGER.debug("Unable to decode data from ViCare server")
     return None
+
+
+def get_device_serial(device: PyViCareDevice) -> str | None:
+    """Get device serial for device if supported."""
+    return _read_optional(lambda api: api.getSerial(), device, "device.serial")
+
+
+def get_device_name(device: PyViCareDevice) -> str | None:
+    """Get the name a device was given in the ViCare app, if supported.
+
+    For room devices this is the only thing that tells them apart, since every
+    radiator actuator in an installation reports the same model. At device
+    level only zigbee devices, room sensors and floor heating offer the data
+    point, so callers fall back to the model.
+    """
+    try:
+        name = _read_optional(lambda api: api.getName(), device, "device.name")
+    except AttributeError:
+        # Only some device classes offer the getter at all.
+        _LOGGER.debug("Device class does not offer 'device.name'")
+        return None
+    return name.strip() or None if name is not None else None
 
 
 def is_supported(
@@ -175,6 +213,17 @@ def get_inverters(device: PyViCareDevice) -> list[PyViCareHeatingDeviceComponent
     return []
 
 
+def get_photovoltaic_strings(device: PyViCareDevice) -> list[int]:
+    """Return the indexes of the enabled photovoltaic strings."""
+    try:
+        return device.getPhotovoltaicStrings()
+    except PyViCareNotSupportedFeatureError:
+        _LOGGER.debug("No photovoltaic strings found")
+    except AttributeError as error:
+        _LOGGER.debug("No photovoltaic strings found: %s", error)
+    return []
+
+
 def filter_state(state: str) -> str | None:
     """Return the state if not 'nothing' or 'unknown'."""
     return None if state in ("nothing", "unknown") else state
@@ -193,3 +242,11 @@ def retry_after_from(error: PyViCareRateLimitError, floor: timedelta) -> float:
     reset = error.limitResetDate.replace(tzinfo=UTC)
     delay = (reset - dt_util.utcnow()).total_seconds()
     return min(max(delay, floor.total_seconds()), MAX_RATE_LIMIT_BACKOFF)
+
+
+def get_redirect_url(hass: HomeAssistant) -> str:
+    """Return the redirect URI the OAuth flow sends to Viessmann."""
+    if "my" in hass.config.components:
+        return config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+    base = URL(hass.config.external_url or "https://your_domain")
+    return str(base.with_path(config_entry_oauth2_flow.AUTH_CALLBACK_PATH))

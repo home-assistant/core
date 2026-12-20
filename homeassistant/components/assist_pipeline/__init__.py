@@ -21,6 +21,7 @@ from .const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
     SAMPLES_PER_CHUNK,
+    SATELLITE_ABORT,
 )
 from .error import PipelineNotFound
 from .models import (
@@ -33,15 +34,19 @@ from .models import (
     WakeWordSettings,
 )
 from .pipeline import (
-    PipelineInput,
-    PipelineRun,
     async_create_default_pipeline,
     async_get_pipeline,
     async_get_pipelines,
     async_setup_pipeline_store,
     async_update_pipeline,
 )
-from .select import AssistPipelineSelect, VadSensitivitySelect, indexed_select_key
+from .run import PipelineInput, PipelineRun
+from .select import (
+    AssistPipelineSelect,
+    VadSensitivitySelect,
+    async_get_selected_pipeline_id,
+    indexed_select_key,
+)
 from .vad import VadSensitivity
 from .websocket_api import async_register_websocket_api
 
@@ -53,6 +58,7 @@ __all__ = (
     "SAMPLE_CHANNELS",
     "SAMPLE_RATE",
     "SAMPLE_WIDTH",
+    "SATELLITE_ABORT",
     "AssistPipelineSelect",
     "AudioSettings",
     "Pipeline",
@@ -66,6 +72,7 @@ __all__ = (
     "async_create_default_pipeline",
     "async_get_pipeline",
     "async_get_pipelines",
+    "async_get_selected_pipeline_id",
     "async_pipeline_from_audio_stream",
     "async_setup_pipeline_store",
     "async_update_pipeline",
@@ -105,6 +112,7 @@ async def async_pipeline_from_audio_stream(
     stt_metadata: stt.SpeechMetadata,
     stt_stream: AsyncIterable[bytes],
     wake_word_phrase: str | None = None,
+    wake_word_audio_ms: int | None = None,
     pipeline_id: str | None = None,
     conversation_id: str | None = None,
     tts_audio_output: str | dict[str, Any] | None = None,
@@ -131,6 +139,7 @@ async def async_pipeline_from_audio_stream(
             stt_metadata=stt_metadata,
             stt_stream=stt_stream,
             wake_word_phrase=wake_word_phrase,
+            wake_word_audio_ms=wake_word_audio_ms,
             conversation_extra_system_prompt=conversation_extra_system_prompt,
             run=PipelineRun(
                 hass,

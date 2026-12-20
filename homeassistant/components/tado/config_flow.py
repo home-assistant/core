@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     SOURCE_REAUTH,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -140,6 +140,8 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_homes")
 
         home = tado_me["homes"][0]
+        if home.get("generation", "").lower() == "line_x":
+            return self.async_abort(reason="tado_x_unsupported")
         unique_id = str(home["id"])
         name = home["name"]
 
@@ -198,7 +200,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
         return OptionsFlowHandler()
 
 
-class OptionsFlowHandler(OptionsFlow):
+class OptionsFlowHandler(OptionsFlowWithReload):
     """Handle an option flow for Tado."""
 
     async def async_step_init(
@@ -206,9 +208,7 @@ class OptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle options flow."""
         if user_input:
-            result = self.async_create_entry(data=user_input)
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
-            return result
+            return self.async_create_entry(data=user_input)
 
         data_schema = probatio.Schema(
             {
