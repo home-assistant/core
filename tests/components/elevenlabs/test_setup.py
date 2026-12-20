@@ -1,5 +1,7 @@
 """Tests for the ElevenLabs TTS entity."""
 
+import subprocess
+import sys
 from unittest.mock import MagicMock
 
 from elevenlabs.core import ApiError
@@ -10,6 +12,8 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.components.elevenlabs.const import CONF_VOICE
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
+
+IMPORT_TIMEOUT = 60
 
 
 async def test_setup(
@@ -122,3 +126,58 @@ async def test_options_update_reloads_once(
 
     assert mock_entry.state is ConfigEntryState.LOADED
     assert models_list.await_count == 1
+
+
+CHECK_MODEL_LIST_IMPORTS = """
+import asyncio
+import importlib
+
+imports = []
+import_module = importlib.import_module
+
+
+def record_import(name, package=None):
+    imports.append(name)
+    return import_module(name, package)
+
+
+# pydantic binds import_module when it is imported, so patch it first.
+importlib.import_module = record_import
+
+import homeassistant.components.elevenlabs
+from elevenlabs import AsyncElevenLabs
+import httpx2
+
+MODELS = [
+    {"model_id": "model1", "languages": [{"language_id": "en", "name": "English"}]}
+]
+transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json=MODELS))
+client = AsyncElevenLabs(
+    api_key="test", httpx_client=httpx2.AsyncClient(transport=transport)
+)
+imports.clear()
+asyncio.run(client.models.list())
+print(imports)
+"""
+
+
+def test_model_list_imports_nothing() -> None:
+    """Listing the models must not import anything in the event loop.
+
+    The client parses nested response fields, such as the model languages,
+    with pydantic.TypeAdapter, which pydantic imports on first use through
+    importlib.import_module. Setup lists the models inside the event loop, so
+    Home Assistant reports that import as a blocking call.
+
+    A clean interpreter is the only way to see this: anything the test suite
+    imported first would hide it.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", CHECK_MODEL_LIST_IMPORTS],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=IMPORT_TIMEOUT,
+    )
+
+    assert result.stdout.strip() == "[]"
