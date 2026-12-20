@@ -13,6 +13,21 @@
       "spelling_bees_played": {
         "default": "mdi:beehive-outline"
       },
+      "strands_completed": {
+        "default": "mdi:trophy-award"
+      },
+      "strands_found_theme_words": {
+        "default": "mdi:format-letter-matches"
+      },
+      "strands_no_hints": {
+        "default": "mdi:lightbulb-off-outline"
+      },
+      "strands_played": {
+        "default": "mdi:ray-start-vertex-end"
+      },
+      "strands_spangram_first": {
+        "default": "mdi:podium-gold"
+      },
       "streak": {
         "default": "mdi:calendar-range"
       },

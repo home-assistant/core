@@ -19,9 +19,11 @@ from PyViCare.PyViCareUtils import (
     PyViCareRateLimitError,
 )
 import requests
+from yarl import URL
 
 from homeassistant.const import CONF_CLIENT_ID, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_entry_oauth2_flow
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.util import dt as dt_util
 
@@ -240,3 +242,11 @@ def retry_after_from(error: PyViCareRateLimitError, floor: timedelta) -> float:
     reset = error.limitResetDate.replace(tzinfo=UTC)
     delay = (reset - dt_util.utcnow()).total_seconds()
     return min(max(delay, floor.total_seconds()), MAX_RATE_LIMIT_BACKOFF)
+
+
+def get_redirect_url(hass: HomeAssistant) -> str:
+    """Return the redirect URI the OAuth flow sends to Viessmann."""
+    if "my" in hass.config.components:
+        return config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
+    base = URL(hass.config.external_url or "https://your_domain")
+    return str(base.with_path(config_entry_oauth2_flow.AUTH_CALLBACK_PATH))
