@@ -462,6 +462,9 @@ async def test_legacy_entry_is_split_per_lamp(
 
     assert await hass.config_entries.async_setup(legacy_entry.entry_id)
     await hass.async_block_till_done()
+    # The offline lamp's probe times out by cancelling its setup, which
+    # async_block_till_done does not wait for.
+    await hass.async_block_till_done()
 
     # Every lamp keeps the polling preference of the entry it came from.
     assert all(
