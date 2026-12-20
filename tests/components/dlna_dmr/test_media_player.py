@@ -791,7 +791,7 @@ async def test_play_media_no_stop(
         mp.DOMAIN,
         mp.SERVICE_PLAY_MEDIA,
         {
-            ATTR_ENTITY_ID: mock_entity_id,
+            TargetKey.ENTITY_ID: mock_entity_id,
             mp.ATTR_MEDIA_CONTENT_TYPE: MediaType.IMAGE,
             mp.ATTR_MEDIA_CONTENT_ID: (
                 "http://198.51.100.20:8200/MediaItems/17621.jpg"
