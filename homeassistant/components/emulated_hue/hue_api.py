@@ -886,7 +886,7 @@ def state_to_json(config: Config, state: State) -> dict[str, Any]:
         retval["modelid"] = "HASS123"
         json_state.update({HUE_API_STATE_BRI: state_dict[STATE_BRIGHTNESS]})
     elif not config.lights_all_dimmable:
-        # On/Off light (ZigBee Device ID: 0x0000)
+        # On/Off light (Zigbee Device ID: 0x0000)
         # Supports groups, scenes and on/off control
         retval["type"] = "On/Off light"
         retval["productname"] = "On/Off light"

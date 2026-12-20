@@ -43,7 +43,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .const import LOGGER
-from .coordinator import WeatherFlowConfigEntry
+from .coordinator import WeatherFlowConfigEntry, WeatherFlowCoordinator
 from .entity import WeatherFlowEntity
 
 PARALLEL_UPDATES = 0
@@ -205,6 +205,7 @@ SENSORS: tuple[WeatherFlowSensorEntityDescription, ...] = (
         translation_key="precipitation_type",
         device_class=SensorDeviceClass.ENUM,
         options=["none", "rain", "hail", "rain_hail", "unknown"],
+        none_is_unknown=True,
         raw_data_conv_fn=precipitation_raw_conversion_fn,
     ),
     WeatherFlowSensorEntityDescription(
@@ -346,13 +347,17 @@ async def async_setup_entry(
 ) -> None:
     """Set up WeatherFlow sensors using config entry."""
 
+    coordinator = config_entry.runtime_data
+
     @callback
     def async_add_sensor(device: WeatherFlowSensorDevice) -> None:
         """Add WeatherFlow sensor."""
         LOGGER.debug("Adding sensors for %s", device)
 
         sensors: list[WeatherFlowSensorEntity] = [
-            WeatherFlowSensorEntity(device=device, description=description)
+            WeatherFlowSensorEntity(
+                coordinator=coordinator, device=device, description=description
+            )
             for description in SENSORS
             if hasattr(device, description.device_attr or description.key)
         ]
@@ -362,7 +367,7 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         async_dispatcher_connect(
             hass,
-            config_entry.runtime_data.signal_device_add,
+            coordinator.signal_device_add,
             async_add_sensor,
         )
     )
@@ -376,11 +381,12 @@ class WeatherFlowSensorEntity(WeatherFlowEntity, RestoreSensor):
 
     def __init__(
         self,
+        coordinator: WeatherFlowCoordinator,
         device: WeatherFlowSensorDevice,
         description: WeatherFlowSensorEntityDescription,
     ) -> None:
         """Initialize a WeatherFlow sensor entity."""
-        super().__init__(device, description)
+        super().__init__(coordinator, device, description)
         self._last_reset: datetime | None = None
 
     @property
