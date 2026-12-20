@@ -248,8 +248,8 @@ async def test_notify_sensor_no_advertisement(
     """Test setting up a notify sensor that has no advertisement."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        unique_id="62:00:A1:3C:AE:7B",
-        data={CONF_DEVICE_TYPE: "IAM-T1"},
+        unique_id="62:00:A1:35:9C:4B",
+        data={CONF_DEVICE_TYPE: "IHT-2PB"},
     )
     entry.add_to_hass(hass)
 
@@ -263,12 +263,27 @@ async def test_notify_sensor_no_advertisement(
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     assert (
-        "62:00:A1:3C:AE:7B is not advertising: mock reachability reason" in caplog.text
+        "62:00:A1:35:9C:4B is not advertising: mock reachability reason" in caplog.text
     )
 
 
-async def test_notify_sensor(hass: HomeAssistant) -> None:
-    """Test setting up a notify sensor."""
+async def test_iam_t1_setup_without_advertisement(hass: HomeAssistant) -> None:
+    """Test an IAM-T1 sets up without an advertisement, as it is polled."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="62:00:A1:3C:AE:7B",
+        data={CONF_DEVICE_TYPE: "IAM-T1"},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_iam_t1_sensor(hass: HomeAssistant) -> None:
+    """Test setting up an IAM-T1 sensor."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="62:00:A1:3C:AE:7B",
