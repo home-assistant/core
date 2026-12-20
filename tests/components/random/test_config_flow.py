@@ -10,7 +10,7 @@ from homeassistant import config_entries
 from homeassistant.components.random import async_setup_entry
 from homeassistant.components.random.const import DOMAIN
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import UnitOfEnergy, UnitOfPower
+from homeassistant.const import LIGHT_LUX, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -110,14 +110,17 @@ async def test_config_flow(
 
 
 @pytest.mark.parametrize(
-    ("device_class", "unit_of_measurement"),
+    ("device_class", "unit_of_measurement", "valid_unit"),
     [
-        (SensorDeviceClass.POWER, UnitOfEnergy.WATT_HOUR),
-        (SensorDeviceClass.ILLUMINANCE, UnitOfEnergy.WATT_HOUR),
+        (SensorDeviceClass.POWER, UnitOfEnergy.WATT_HOUR, UnitOfPower.WATT),
+        (SensorDeviceClass.ILLUMINANCE, UnitOfEnergy.WATT_HOUR, LIGHT_LUX),
     ],
 )
 async def test_wrong_uom(
-    hass: HomeAssistant, device_class: SensorDeviceClass, unit_of_measurement: str
+    hass: HomeAssistant,
+    device_class: SensorDeviceClass,
+    unit_of_measurement: str,
+    valid_unit: str,
 ) -> None:
     """Test entering a wrong unit of measurement."""
 
@@ -145,6 +148,17 @@ async def test_wrong_uom(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "sensor"
     assert result["errors"] == {"base": "unit_of_measurement_invalid"}
+
+    with patch("homeassistant.components.random.async_setup_entry", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "name": "My random entity",
+                "device_class": device_class,
+                "unit_of_measurement": valid_unit,
+            },
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_options_wrong_uom(hass: HomeAssistant) -> None:
@@ -179,6 +193,17 @@ async def test_options_wrong_uom(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "sensor"
     assert result["errors"] == {"base": "unit_of_measurement_invalid"}
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "minimum": 0,
+            "maximum": 20,
+            "device_class": SensorDeviceClass.POWER,
+            "unit_of_measurement": UnitOfPower.WATT,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.mark.parametrize(
