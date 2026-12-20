@@ -12,11 +12,8 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 from serial import SerialException
 
-from homeassistant.components.lacrosse.const import (
-    DOMAIN,
-    sensor_device_key,
-    sensor_entity_key,
-)
+from homeassistant.components.lacrosse.const import DOMAIN, sensor_device_key
+from homeassistant.components.lacrosse.sensor import sensor_entity_key
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
