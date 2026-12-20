@@ -15,6 +15,7 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from .const import DOMAIN, VICARE_NAME, VIESSMANN_DEVELOPER_PORTAL
+from .utils import get_redirect_url
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ class ViCareFlowHandler(
                 step_id="reauth_confirm",
                 description_placeholders={
                     "viessmann_developer_portal": VIESSMANN_DEVELOPER_PORTAL,
-                    "redirect_url": config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH,
+                    "redirect_url": get_redirect_url(self.hass),
                 },
             )
 

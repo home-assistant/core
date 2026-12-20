@@ -19,8 +19,11 @@ import requests
 from homeassistant.components.vicare.utils import (
     filter_state,
     get_device_name,
+    get_redirect_url,
     retry_after_from,
 )
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_entry_oauth2_flow
 
 # From a real rate limit response: 2026-09-09T00:00:04.144Z.
 QUOTA_RESET_MS = 1788912004144
@@ -137,3 +140,14 @@ async def test_get_device_name_not_implemented() -> None:
     `Device` base class the heat pumps and boilers derive from does not.
     """
     assert get_device_name(Mock(spec=PyViCareDevice)) is None
+
+
+@pytest.mark.usefixtures("current_request_with_host")
+async def test_get_redirect_url_without_my(hass: HomeAssistant) -> None:
+    """Test the host callback is used when my is not loaded."""
+    assert get_redirect_url(hass) == "https://example.com/auth/external/callback"
+
+
+async def test_get_redirect_url_without_request(hass: HomeAssistant) -> None:
+    """Test a flow started in the background falls back to the my callback."""
+    assert get_redirect_url(hass) == config_entry_oauth2_flow.MY_AUTH_CALLBACK_PATH
