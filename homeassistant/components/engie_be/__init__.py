@@ -116,16 +116,40 @@ class EngieBeRuntimeData:
             listener()
 
     @callback
+    def async_add_households_changed_listener(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Add a listener for household changes and return an unsubscribe callable."""
+        self.households_changed_listeners.append(listener)
+        return lambda: self.households_changed_listeners.remove(listener)
+
+    @callback
     def async_notify_ean_device_changed(self, ean: str) -> None:
         """Tell the platforms that the child device of an EAN was created or recreated."""
         for listener in self.ean_device_changed_listeners:
             listener(ean)
 
     @callback
+    def async_add_ean_device_changed_listener(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Add a listener for EAN device changes and return an unsubscribe callable."""
+        self.ean_device_changed_listeners.append(listener)
+        return lambda: self.ean_device_changed_listeners.remove(listener)
+
+    @callback
     def async_notify_ean_device_removed(self, ean: str) -> None:
         """Tell the platforms that the child device of an EAN was removed."""
         for listener in self.ean_device_removed_listeners:
             listener(ean)
+
+    @callback
+    def async_add_ean_device_removed_listener(
+        self, listener: Callable[[str], None]
+    ) -> Callable[[], None]:
+        """Add a listener for EAN device removals and return an unsubscribe callable."""
+        self.ean_device_removed_listeners.append(listener)
+        return lambda: self.ean_device_removed_listeners.remove(listener)
 
     @callback
     def async_add_household_entities(
@@ -196,9 +220,9 @@ class EngieBeRuntimeData:
             known_bans.update(new_bans)
             add_entities(new_bans)
 
-        self.households_changed_listeners.append(_async_add_new_bans)
+        unsub = self.async_add_households_changed_listener(_async_add_new_bans)
         _async_add_new_bans()
-        return _async_add_new_bans
+        return unsub
 
 
 type EngieBeConfigEntry = ConfigEntry[EngieBeRuntimeData]

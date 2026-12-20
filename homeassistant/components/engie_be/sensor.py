@@ -178,11 +178,8 @@ async def async_setup_entry(
             for description in _CAPACITY_TARIFF_SENSORS
         )
 
-    household_listener = runtime_data.async_add_household_entities(
-        _async_add_household_sensors
-    )
     entry.async_on_unload(
-        lambda: runtime_data.households_changed_listeners.remove(household_listener)
+        runtime_data.async_add_household_entities(_async_add_household_sensors)
     )
 
     @callback
@@ -199,10 +196,7 @@ async def async_setup_entry(
             for description in _EPEX_SENSORS
         )
 
-    epex_listener = runtime_data.async_add_epex_entities(_async_add_epex_sensors)
-    entry.async_on_unload(
-        lambda: runtime_data.households_changed_listeners.remove(epex_listener)
-    )
+    entry.async_on_unload(runtime_data.async_add_epex_entities(_async_add_epex_sensors))
 
     @callback
     def _async_add_new_tou_sensors() -> None:
@@ -248,29 +242,26 @@ async def async_setup_entry(
             )
         _async_add_new_tou_sensors()
 
-    tou_listener = runtime_data.async_add_tou_entities(_async_add_tou_sensors)
+    entry.async_on_unload(runtime_data.async_add_tou_entities(_async_add_tou_sensors))
     entry.async_on_unload(
-        lambda: runtime_data.households_changed_listeners.remove(tou_listener)
+        runtime_data.async_add_ean_device_changed_listener(
+            partial(
+                _recreate_ean_sensors,
+                known_price_sensors,
+                known_tou_sensors,
+                _async_add_new_entities,
+                _async_add_new_tou_sensors,
+            )
+        )
     )
-    ean_device_listener = partial(
-        _recreate_ean_sensors,
-        known_price_sensors,
-        known_tou_sensors,
-        _async_add_new_entities,
-        _async_add_new_tou_sensors,
-    )
-    runtime_data.ean_device_changed_listeners.append(ean_device_listener)
     entry.async_on_unload(
-        lambda: runtime_data.ean_device_changed_listeners.remove(ean_device_listener)
-    )
-    ean_removal_listener = partial(
-        _clear_ean_sensors,
-        known_price_sensors,
-        known_tou_sensors,
-    )
-    runtime_data.ean_device_removed_listeners.append(ean_removal_listener)
-    entry.async_on_unload(
-        lambda: runtime_data.ean_device_removed_listeners.remove(ean_removal_listener)
+        runtime_data.async_add_ean_device_removed_listener(
+            partial(
+                _clear_ean_sensors,
+                known_price_sensors,
+                known_tou_sensors,
+            )
+        )
     )
 
 
