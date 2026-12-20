@@ -480,6 +480,35 @@ async def test_dhcp_control_error(
     assert state.state == STATE_OFF
 
 
+@pytest.mark.parametrize("enabled_switches", [{"dhcp"}])
+async def test_dhcp_only_reauthentication(
+    hass: HomeAssistant,
+    mock_adguard: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Rejected credentials start reauthentication even when only DHCP is polled."""
+    mock_adguard.status.return_value = replace(
+        mock_adguard.status.return_value, dhcp_available=True
+    )
+    mock_adguard.dhcp.config.return_value = DhcpConfig(enabled=True)
+    mock_config_entry.add_to_hass(hass)
+    with patch("homeassistant.components.adguard.PLATFORMS", [Platform.SWITCH]):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    mock_adguard.reset_mock()
+    mock_adguard.dhcp.config.side_effect = AdGuardHomeAuthenticationError("Nope")
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_adguard.mock_calls == [call.dhcp.config()]
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
 async def test_dhcp_unavailable_and_recovery(
     hass: HomeAssistant,
     mock_adguard: AsyncMock,

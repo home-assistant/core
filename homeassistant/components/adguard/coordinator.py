@@ -169,6 +169,8 @@ class AdGuardHomeStateCoordinator(AdGuardHomeCoordinator[AdGuardHomeState]):
         """Read the DHCP switch state."""
         try:
             config = await self.client.dhcp.config()
+        except AdGuardHomeAuthenticationError:
+            raise
         except AdGuardHomeError:
             # A failure limited to DHCP must not make the other switches unavailable.
             LOGGER.debug("Failed to read DHCP configuration", exc_info=True)
