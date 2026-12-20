@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aioengiebelgium import (
@@ -325,6 +326,33 @@ def build_offtake_tou_schedules(
     if offtake is None:
         offtake = build_bi_horaire_tou_schedule()
     return build_two_source_tou_schedules(*eans, supplier_offtake=offtake)
+
+
+def build_source_tou_schedules(
+    source: Literal["supplier", "network"],
+    *eans: str,
+    offtake: TouDirectionSchedule | None = None,
+    injection: TouDirectionSchedule | None = None,
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response for one source on the given EANs.
+
+    When neither offtake nor injection is given, both default to bi-horaire.
+    Pass only offtake for an offtake-only schedule.
+    """
+    if not eans:
+        eans = (OFFTAKE_INJECTION_EAN,)
+    if offtake is None and injection is None:
+        offtake = build_bi_horaire_tou_schedule()
+        injection = build_bi_horaire_tou_schedule()
+    config_id = "supplier-config-1" if source == "supplier" else "dgo-config-1"
+    schedule = TouSchedule(
+        active_configuration_id=config_id,
+        offtake=offtake,
+        injection=injection,
+    )
+    if source == "supplier":
+        return build_two_source_tou_schedules(*eans, supplier=schedule)
+    return build_two_source_tou_schedules(*eans, network=schedule)
 
 
 def _api_timestamp(moment: datetime) -> datetime:
