@@ -15,6 +15,8 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized, Unkno
 
 from .const import DOMAIN
 
+TTS_MEDIA_SOURCE_PREFIX = f"{media_source.URI_SCHEME}tts/"
+
 
 @dataclass(frozen=True, slots=True)
 class Attachment:
@@ -54,17 +56,17 @@ async def async_check_attachment_permissions(
             break
 
 
-def _save_media_image(image: media_source.MediaImage) -> Path:
-    """Save a media image to a temporary file."""
+def _save_temp_file(content: bytes, suffix: str | None) -> Path:
+    """Save content to a temporary file."""
     temp_file = tempfile.NamedTemporaryFile(
         mode="wb",
-        suffix=mimetypes.guess_extension(image.mime_type, False),
+        suffix=suffix,
         delete=False,
     )
     path = Path(temp_file.name)
     try:
         with temp_file:
-            temp_file.write(image.content)
+            temp_file.write(content)
     except OSError:
         path.unlink(missing_ok=True)
         raise
@@ -91,10 +93,36 @@ async def async_resolve_attachments(
         for attachment in attachments:
             media_content_id: str = attachment["media_content_id"]
 
+            if media_content_id.startswith(TTS_MEDIA_SOURCE_PREFIX):
+                # Generated speech is only in the TTS file cache once it is
+                # done, so wait for the audio and save it to a temporary file.
+                from homeassistant.components import tts  # noqa: PLC0415
+
+                extension, audio = await tts.async_get_media_source_audio(
+                    hass, media_content_id
+                )
+                path = await hass.async_add_executor_job(
+                    _save_temp_file, audio, f".{extension}"
+                )
+                temp_files.append(path)
+                mime_type, _ = mimetypes.guess_type(path.name)
+                resolved.append(
+                    Attachment(
+                        media_content_id,
+                        mime_type or "application/octet-stream",
+                        path,
+                    )
+                )
+                continue
+
             if image := await media_source.async_get_media_image(
                 hass, media_content_id
             ):
-                path = await hass.async_add_executor_job(_save_media_image, image)
+                path = await hass.async_add_executor_job(
+                    _save_temp_file,
+                    image.content,
+                    mimetypes.guess_extension(image.mime_type, False),
+                )
                 temp_files.append(path)
                 resolved.append(Attachment(media_content_id, image.mime_type, path))
                 continue

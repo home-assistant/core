@@ -174,6 +174,29 @@ async def test_send_message_with_attachments(
     assert hass.states.get(ENTITY_ID).state != STATE_UNKNOWN
 
 
+async def test_tts_attachment(
+    hass: HomeAssistant, entity: MockNotifyEntityAttachments
+) -> None:
+    """Test TTS audio is generated and saved to a temporary file."""
+    tts_media_id = "media-source://tts/tts.test?message=Hello"
+    with patch(
+        "homeassistant.components.tts.async_get_media_source_audio",
+        return_value=("mp3", b"audio"),
+    ) as mock_get_audio:
+        await _send(
+            hass,
+            [{"media_content_id": tts_media_id, "media_content_type": "audio/mpeg"}],
+        )
+
+    mock_get_audio.assert_awaited_once_with(hass, tts_media_id)
+    (attachment,) = entity.received_attachments
+    assert attachment.media_content_id == tts_media_id
+    assert attachment.mime_type == "audio/mpeg"
+    assert attachment.path.suffix == ".mp3"
+    assert entity.paths_existed == [True]
+    assert not attachment.path.exists()
+
+
 @pytest.mark.usefixtures("mock_media")
 async def test_temp_files_removed_when_send_fails(
     hass: HomeAssistant, entity: MockNotifyEntityAttachments
@@ -351,14 +374,19 @@ async def test_attachment_without_local_path(
         pytest.raises(
             ServiceValidationError,
             match=(
-                "Attachment media-source://tts/demo is not a local file. Only media"
+                "Attachment media-source://radio_browser/station is not a local file. Only media"
                 " sources that provide a local file are supported as attachments"
             ),
         ),
     ):
         await _send(
             hass,
-            [{"media_content_id": "media-source://tts/demo", "media_content_type": ""}],
+            [
+                {
+                    "media_content_id": "media-source://radio_browser/station",
+                    "media_content_type": "",
+                }
+            ],
         )
 
     entity.send_message_mock.assert_not_awaited()

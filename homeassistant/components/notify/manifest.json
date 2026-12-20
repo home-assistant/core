@@ -1,6 +1,7 @@
 {
   "domain": "notify",
   "name": "Notifications",
+  "after_dependencies": ["tts"],
   "codeowners": ["@home-assistant/core"],
   "dependencies": ["media_source", "repairs"],
   "documentation": "https://www.home-assistant.io/integrations/notify",
