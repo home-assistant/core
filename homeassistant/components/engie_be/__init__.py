@@ -12,6 +12,7 @@ from aioengiebelgium import (
     EngieBeAuthenticationError,
     EngieBeClient,
     EngieBeError,
+    bare_ean,
 )
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -49,6 +50,7 @@ class EngieBeHouseholdCoordinators:
     peaks: EngieBePeaksCoordinator
     is_dynamic: bool | None
     ban_device_id: str
+    canonical_eans: dict[str, str] = field(default_factory=dict)
     tou: EngieBeTouCoordinator | None = None
 
     @property
@@ -65,11 +67,21 @@ class EngieBeHouseholdCoordinators:
         """Return the device info of the BAN parent device."""
         return self.prices.device_info
 
+    def canonical_ean(self, ean: str) -> str:
+        """Return the canonical EAN for device identification.
+
+        Maps a bare or suffixed EAN to the authoritative form from the
+        service points endpoint, preventing duplicate child devices when
+        endpoints return different EAN formats for the same meter.
+        """
+        return self.canonical_eans.get(bare_ean(ean), ean)
+
     def ean_device_info(self, ean: str) -> dr.ChildDeviceInfo:
         """Return the child device info for an EAN."""
+        canonical = self.canonical_ean(ean)
         return dr.ChildDeviceInfo(
-            identifiers={(DOMAIN, ean)},
-            name=ean,
+            identifiers={(DOMAIN, canonical)},
+            name=canonical,
             parent_device_id=self.ban_device_id,
         )
 
@@ -283,10 +295,20 @@ async def _async_create_households(
     return households
 
 
-async def _async_fetch_current_eans(client: EngieBeClient, ban: str) -> set[str]:
-    """Fetch the EANs of the service points currently on a business agreement."""
+async def _async_fetch_current_eans(
+    client: EngieBeClient, ban: str
+) -> tuple[set[str], dict[str, str]]:
+    """Fetch the EANs of the service points currently on a business agreement.
+
+    Returns the set of canonical EANs and a mapping from bare EAN to canonical
+    EAN for device identifier consistency across endpoints.
+    """
     service_points = await client.async_get_service_points(ban)
-    return {sp.ean_with_suffix or sp.ean for sp in service_points.items}
+    canonical_eans: dict[str, str] = {}
+    for sp in service_points.items:
+        canonical = sp.ean_with_suffix or sp.ean
+        canonical_eans[bare_ean(canonical)] = canonical
+    return set(canonical_eans.values()), canonical_eans
 
 
 async def _async_reconcile_ean_devices(
@@ -298,7 +320,7 @@ async def _async_reconcile_ean_devices(
 ) -> tuple[set[str], set[str]]:
     """Sync the EAN child devices of a household with its current service points."""
     try:
-        current_eans = await _async_fetch_current_eans(client, ban)
+        current_eans, canonical_eans = await _async_fetch_current_eans(client, ban)
     except EngieBeAuthenticationError as err:
         raise invalid_auth_error() from err
     except EngieBeError as err:
@@ -308,6 +330,7 @@ async def _async_reconcile_ean_devices(
             err,
         )
         return set(), set()
+    household.canonical_eans = canonical_eans
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
     for ean in current_eans:
@@ -619,7 +642,7 @@ async def _async_remove_ean_device(
     current_eans: set[str] = set()
     for ban in bans:
         try:
-            fetched_eans = await _async_fetch_current_eans(runtime_data.client, ban)
+            fetched_eans, _ = await _async_fetch_current_eans(runtime_data.client, ban)
         except EngieBeAuthenticationError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
