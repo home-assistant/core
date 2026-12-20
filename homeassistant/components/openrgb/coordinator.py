@@ -159,7 +159,8 @@ def _collect_slot_matches(
             # v2 kept the last controller among those sharing a legacy key
             selection_order = (
                 -item_idx
-                if (raw_location == slot["location"] or len(matching_paths) == 1)
+                if slot.get("name_from_registry")
+                and (raw_location == slot["location"] or len(matching_paths) == 1)
                 and _names_match(slot, device.name)
                 else item_idx
             )

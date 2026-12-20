@@ -1506,6 +1506,41 @@ async def test_device_key_preserves_duplicate_raw_locations_across_refreshes(
     assert not second.set_color.called
 
 
+async def test_v3_singleton_keeps_slot_when_second_channel_appears_at_same_path(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_openrgb_client: MagicMock,
+    mock_openrgb_device: MagicMock,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a v3 singleton keeps hid_0 when a second same-name channel joins its path."""
+    first = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    first.id = 0
+    mock_openrgb_client.devices = [first]
+
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_0 = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_0")
+    )
+    assert entity_0 is not None
+
+    second = _device_at(mock_openrgb_device, "", "HID: /dev/hidraw14")
+    second.id = 1
+    mock_openrgb_client.devices = [first, second]
+    await _poll(hass, mock_config_entry, freezer)
+
+    entity_1 = entity_registry.async_get_entity_id(
+        Platform.LIGHT, DOMAIN, _key(mock_config_entry, "none", "hid_1")
+    )
+    assert entity_1 is not None
+    await _assert_light_targets(hass, freezer, entity_0, first, second)
+    await _assert_light_targets(hass, freezer, entity_1, second, first)
+
+
 async def test_migrate_v2_to_v3_serial_less_devices(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
