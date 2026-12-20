@@ -15,6 +15,7 @@ from homeassistant.components.vallox.services import (
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 
 FAN_ENTITY_ID = "fan.vallox"
 
@@ -266,6 +267,55 @@ async def test_set_profile_error(
     assert exc_info.value.translation_placeholders == translation_placeholders
     # Nothing changed, so there is no refresh after the fetch at setup.
     mock_vallox_client.fetch_metric_data.assert_called_once()
+
+
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("service", "service_data", "translation_key"),
+    [
+        pytest.param(
+            ValloxService.SET_PROFILE,
+            {ValloxServiceArgument.PROFILE: "boost"},
+            "deprecated_profile_action",
+            id="set_profile",
+        ),
+        pytest.param(
+            ValloxService.SET_PROFILE_FAN_SPEED_HOME,
+            {ValloxServiceArgument.FAN_SPEED: 30},
+            "deprecated_fan_speed_action",
+            id="set_profile_fan_speed_home",
+        ),
+        pytest.param(
+            ValloxService.SET_PROFILE_FAN_SPEED_AWAY,
+            {ValloxServiceArgument.FAN_SPEED: 30},
+            "deprecated_fan_speed_action",
+            id="set_profile_fan_speed_away",
+        ),
+        pytest.param(
+            ValloxService.SET_PROFILE_FAN_SPEED_BOOST,
+            {ValloxServiceArgument.FAN_SPEED: 30},
+            "deprecated_fan_speed_action",
+            id="set_profile_fan_speed_boost",
+        ),
+    ],
+)
+async def test_deprecated_action_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    service: ValloxService,
+    service_data: dict[str, Any],
+    translation_key: str,
+) -> None:
+    """Test that the deprecated actions raise a repair issue."""
+    await hass.services.async_call(DOMAIN, service, service_data, blocking=True)
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"deprecated_action_{service}")
+    assert issue
+    assert issue.breaks_in_ha_version == "2027.7.0"
+    assert issue.severity is ir.IssueSeverity.WARNING
+    assert not issue.is_fixable
+    assert issue.translation_key == translation_key
+    assert issue.translation_placeholders == {"action": f"{DOMAIN}.{service}"}
 
 
 @pytest.mark.usefixtures("init_integration")
