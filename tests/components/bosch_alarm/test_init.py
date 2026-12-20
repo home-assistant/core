@@ -4,12 +4,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.bosch_alarm.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 
@@ -98,3 +100,39 @@ async def test_connection_error(
     mock_panel.connect.side_effect = exception
     await setup_integration(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("mock_panel")
+@pytest.mark.parametrize("model", ["solution_3000"])
+async def test_remove_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test only devices of network modules the panel no longer reports can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_integration(hass, mock_config_entry)
+    client = await hass_ws_client(hass)
+    unique_id = mock_config_entry.unique_id or mock_config_entry.entry_id
+
+    panel_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, unique_id), mock_config_entry.entry_id
+    )
+    response = await client.remove_device(panel_device.id)
+    assert not response["success"]
+
+    fitted_module_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{unique_id}_network_module_1")},
+    )
+    response = await client.remove_device(fitted_module_device.id)
+    assert not response["success"]
+
+    removed_module_device = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, f"{unique_id}_network_module_2")},
+    )
+    response = await client.remove_device(removed_module_device.id)
+    assert response["success"]
+    assert device_registry.async_get(removed_module_device.id) is None

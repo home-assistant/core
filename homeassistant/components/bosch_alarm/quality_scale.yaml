@@ -70,10 +70,7 @@ rules:
     status: exempt
     comment: |
       No repairs
-  stale-devices:
-    status: exempt
-    comment: |
-      Device type integration
+  stale-devices: done
   # Platinum
   async-dependency: done
   inject-websession: done
