@@ -137,7 +137,11 @@ async def async_setup_entry(
             prices_data: EngieBePricesData | None = household.prices.data
             if prices_data is None:
                 continue
-            for ean, direction, slot_code in prices_data.slots:
+            for ean, direction, slot_code in (
+                (ean, direction, slot_code)
+                for ean, direction, slot_code in prices_data.slots
+                if household.has_service_point(ean)
+            ):
                 type_key = _energy_type_key(ean, household.prices.ean_energy_types)
                 per_cubic_meter_options = [False]
                 if (
@@ -177,7 +181,12 @@ async def async_setup_entry(
             tou = household.tou
             if tou is None or tou.data is None:
                 continue
-            for ean, meter in tou.data.meters.items():
+            meters = {
+                ean: meter
+                for ean, meter in tou.data.meters.items()
+                if household.has_service_point(ean)
+            }
+            for ean, meter in meters.items():
                 if (supplier := meter.supplier) is None:
                     continue
                 for direction in EngieBeTouDirection:

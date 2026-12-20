@@ -52,6 +52,7 @@ class EngieBeHouseholdCoordinators:
     is_dynamic: bool | None
     ban_device_id: str
     canonical_eans: dict[str, str] = field(default_factory=dict)
+    service_point_eans: set[str] | None = None
     tou: EngieBeTouCoordinator | None = None
 
     @property
@@ -76,6 +77,16 @@ class EngieBeHouseholdCoordinators:
         endpoints return different EAN formats for the same meter.
         """
         return self.canonical_eans.get(bare_ean(ean), ean)
+
+    def has_service_point(self, ean: str) -> bool:
+        """Return whether the EAN is on the last fetched service-point list.
+
+        Returns True when no list has been fetched successfully yet, so an
+        unavailable service-points endpoint does not suppress sensors.
+        """
+        return (
+            self.service_point_eans is None or bare_ean(ean) in self.service_point_eans
+        )
 
     def ean_device_info(self, ean: str) -> dr.ChildDeviceInfo:
         """Return the child device info for an EAN."""
@@ -409,6 +420,7 @@ async def _async_reconcile_ean_devices(
         return _EanReconcileResult(set(), set())
     current_eans, canonical_eans = fetched
     household.canonical_eans = canonical_eans
+    household.service_point_eans = {bare_ean(ean) for ean in current_eans}
     device_registry = dr.async_get(hass)
     created_eans: set[str] = set()
     for ean in current_eans:

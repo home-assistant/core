@@ -624,6 +624,108 @@ async def test_ean_child_device_removed_when_service_point_disappears(
     )
 
 
+@pytest.mark.parametrize(
+    ("scan_interval", "unique_id", "removed_ean", "remaining_ean"),
+    [
+        pytest.param(
+            PRICES_SCAN_INTERVAL,
+            OFFTAKE_TOTAL_HOURS_UNIQUE_ID,
+            OFFTAKE_ONLY_EAN,
+            OFFTAKE_INJECTION_EAN,
+            id="prices",
+        ),
+        pytest.param(
+            TOU_SCAN_INTERVAL,
+            OFFTAKE_SLOT_UNIQUE_ID,
+            OFFTAKE_INJECTION_EAN,
+            OFFTAKE_ONLY_EAN,
+            id="tou",
+        ),
+    ],
+)
+async def test_removed_ean_device_not_recreated_by_stale_data(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    scan_interval: timedelta,
+    unique_id: str,
+    removed_ean: str,
+    remaining_ean: str,
+) -> None:
+    """Test stale coordinator data does not recreate a removed EAN child device."""
+    client = mock_engie_client.return_value
+    await setup_entry(hass, mock_config_entry)
+    assert entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id)
+
+    client.async_get_service_points.side_effect = lambda ban: build_service_points(
+        ban, remaining_ean
+    )
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, removed_ean), mock_config_entry.entry_id
+        )
+        is None
+    )
+
+    await mock_config_entry.runtime_data.relations.async_shutdown()
+    await advance_time(hass, freezer, scan_interval)
+
+    assert (
+        device_registry.async_get_child_device_by_identifier(
+            (DOMAIN, removed_ean), mock_config_entry.entry_id
+        )
+        is None
+    )
+    assert (
+        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, unique_id) is None
+    )
+
+
+async def test_service_points_fetch_failure_still_creates_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a failing service-points fetch does not suppress sensor creation."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = EngieBeCommunicationError("boom")
+    await setup_entry(hass, mock_config_entry)
+
+    assert entity_registry.async_get_entity_id(
+        Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+    )
+
+
+async def test_empty_service_point_list_creates_no_ean_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test a successfully empty service-point list suppresses EAN sensors."""
+    client = mock_engie_client.return_value
+    client.async_get_service_points.side_effect = lambda ban: (
+        MeteringServicePointsResponse(items=())
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert not dr.async_child_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert (
+        entity_registry.async_get_entity_id(
+            Platform.SENSOR, DOMAIN, OFFTAKE_TOTAL_HOURS_UNIQUE_ID
+        )
+        is None
+    )
+
+
 async def test_ean_formats_consistent_across_endpoints(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
