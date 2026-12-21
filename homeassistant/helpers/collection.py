@@ -268,10 +268,10 @@ class StorageCollection[_ItemT, _StoreT: SerializedStorageCollection](
         if (raw_storage := await self._async_load_data()) is None:
             return
 
-        if raw_storage.get("items") is None:
+        if not isinstance(raw_storage, dict) or raw_storage.get("items") is None:
             _LOGGER.warning(
-                "Storage collection %s has no 'items', starting empty; "
-                "the stored data will be overwritten on the next change",
+                "Storage collection %s has no 'items', skipping stored items; "
+                "saving the collection will overwrite the stored data",
                 self.store.key,
             )
             return

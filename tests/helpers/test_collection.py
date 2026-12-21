@@ -255,7 +255,7 @@ async def test_storage_collection(hass: HomeAssistant) -> None:
     }
 
 
-@pytest.mark.parametrize("raw_data", [{}, {"unexpected": "value"}, {"items": None}])
+@pytest.mark.parametrize("raw_data", [{}, [], {"unexpected": "value"}, {"items": None}])
 async def test_storage_collection_missing_items(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
