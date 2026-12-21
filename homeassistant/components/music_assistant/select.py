@@ -42,7 +42,7 @@ async def async_setup_entry(
     mass = entry.runtime_data.mass
     if TYPE_CHECKING:
         assert mass.server_info is not None
-    # older servers drop the preset when DSP is switched, so they get no preset select
+    # the client refuses the command on older servers
     dsp_supported = mass.server_info.schema_version >= PLAYER_SETTINGS_SCHEMA_VERSION
     # player_id -> keys of the player options that got an entity
     added_option_keys_by_player: dict[str, set[str]] = {}

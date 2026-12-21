@@ -18,7 +18,13 @@ from homeassistant.components.select import (
     SelectService,
     SelectServiceArgument,
 )
-from homeassistant.const import STATE_UNAVAILABLE, EntityCategory, Platform, TargetKey
+from homeassistant.const import (
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    EntityCategory,
+    Platform,
+    TargetKey,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -194,17 +200,19 @@ async def test_dsp_preset_select(
     )
     assert config.apply_dsp_preset.call_args == call("00:00:00:00:00:01", "party")
 
-    # the select follows the config the server reports, also while DSP is off
-    await trigger_subscription_callback(
-        hass,
-        music_assistant_client,
-        EventType.PLAYER_DSP_CONFIG_UPDATED,
-        "00:00:00:00:00:01",
-        DSPConfig(enabled=False, preset_id="party").to_dict(),
-    )
-    state = hass.states.get(entity_id)
-    assert state
-    assert state.state == "Party"
+    # the select follows the config the server reports, also while DSP is off,
+    # and shows no preset when the config matches none of them
+    for preset_id, expected_state in (("deleted", STATE_UNKNOWN), ("party", "Party")):
+        await trigger_subscription_callback(
+            hass,
+            music_assistant_client,
+            EventType.PLAYER_DSP_CONFIG_UPDATED,
+            "00:00:00:00:00:01",
+            DSPConfig(enabled=False, preset_id=preset_id).to_dict(),
+        )
+        state = hass.states.get(entity_id)
+        assert state
+        assert state.state == expected_state
 
     # the presets follow the server, without any the select is unavailable
     party = DSPConfigPreset(name="Party", config=DSPConfig(), preset_id="party")
