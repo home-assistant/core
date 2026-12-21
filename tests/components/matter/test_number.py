@@ -910,6 +910,41 @@ async def test_thermostat_unoccupied_setpoint_dead_band_follows(
     assert state.attributes["min"] == 19.5
 
 
+@pytest.mark.parametrize(
+    ("attribute_id", "entity_id", "limits"),
+    [
+        pytest.param(
+            19, UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID, (7.0, 30.0), id="null_cooling"
+        ),
+        pytest.param(
+            20, UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID, (16.0, 32.0), id="null_heating"
+        ),
+    ],
+)
+@pytest.mark.parametrize("node_fixture", ["mock_thermostat"])
+async def test_thermostat_unoccupied_setpoint_dead_band_null_paired(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    attribute_id: int,
+    entity_id: str,
+    limits: tuple[float, float],
+) -> None:
+    """Test a null paired setpoint leaves the limits without the dead band."""
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=513,
+        attribute_id=attribute_id,
+        value=None,
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert (state.attributes["min"], state.attributes["max"]) == limits
+
+
 # The fixture's FeatureMap is 423: Heating (1), Cooling (2) and Occupancy (4)
 @pytest.mark.parametrize(
     ("attributes", "heating", "cooling"),
