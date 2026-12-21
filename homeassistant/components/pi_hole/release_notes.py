@@ -4,8 +4,14 @@ import asyncio
 from dataclasses import dataclass
 import logging
 import time
+from typing import Any
 
-from aiogithubapi import GitHubAPI, GitHubException, GitHubNotFoundException
+from aiogithubapi import (
+    GitHubAPI,
+    GitHubException,
+    GitHubNotFoundException,
+    HttpStatusCode,
+)
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -81,10 +87,47 @@ class GitHubReleaseNotesCache:
             )
             return None, FAILURE_TTL_SECONDS
 
-        payload = response.data
-        body = getattr(payload, "body", None)
-        if body is None and isinstance(payload, dict):
-            body = payload.get("body")
+        # aiogithubapi does not map every non-2xx status to an exception (e.g. 502).
+        status = int(response.status) if response.status is not None else 0
+        if status == HttpStatusCode.NOT_FOUND:
+            _LOGGER.debug("GitHub release not found for %s tag %s", repo, tag)
+            return None, NOT_FOUND_TTL_SECONDS
+        if status != HttpStatusCode.OK:
+            _LOGGER.debug(
+                "GitHub release fetch for %s tag %s failed: HTTP %s",
+                repo,
+                tag,
+                status,
+            )
+            return None, FAILURE_TTL_SECONDS
+
+        payload: Any = response.data
+        if not isinstance(payload, dict):
+            _LOGGER.debug(
+                "Invalid GitHub release payload for %s tag %s: %s",
+                repo,
+                tag,
+                type(payload).__name__,
+            )
+            return None, FAILURE_TTL_SECONDS
+
+        if "body" not in payload:
+            _LOGGER.debug(
+                "GitHub release payload for %s tag %s missing body field", repo, tag
+            )
+            return None, FAILURE_TTL_SECONDS
+
+        body = payload["body"]
+        if body is not None and not isinstance(body, str):
+            _LOGGER.debug(
+                "GitHub release body for %s tag %s has invalid type %s",
+                repo,
+                tag,
+                type(body).__name__,
+            )
+            return None, FAILURE_TTL_SECONDS
+
         if isinstance(body, str) and body.strip():
             return body, SUCCESS_TTL_SECONDS
+        # Empty/null body is a resolved miss with the success TTL.
         return None, SUCCESS_TTL_SECONDS

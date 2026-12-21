@@ -303,93 +303,125 @@ async def test_release_notes_github_unavailable(
     assert state.attributes["latest_version"] == "v5.6"
 
 
+@pytest.mark.parametrize(
+    ("status", "text", "headers"),
+    [
+        (
+            HTTPStatus.NOT_FOUND,
+            '{"message":"Not Found"}',
+            {"Content-Type": "application/json"},
+        ),
+        (
+            HTTPStatus.FORBIDDEN,
+            '{"message":"Bad credentials"}',
+            {"Content-Type": "application/json"},
+        ),
+        (
+            HTTPStatus.BAD_GATEWAY,
+            "<html><body>Bad Gateway</body></html>",
+            {"Content-Type": "text/html; charset=utf-8"},
+        ),
+    ],
+)
 async def test_release_notes_http_errors(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     aioclient_mock: AiohttpClientMocker,
+    status: HTTPStatus,
+    text: str,
+    headers: dict[str, str],
 ) -> None:
-    """HTTP errors from GitHub return None without raising."""
+    """Each HTTP error path uses an independent cache and performs one HTTP call."""
     await _setup_update_entry(hass)
     client = await hass_ws_client(hass)
 
-    for status in (
-        HTTPStatus.NOT_FOUND,
-        HTTPStatus.FORBIDDEN,
-        HTTPStatus.BAD_GATEWAY,
-    ):
-        aioclient_mock.clear_requests()
-        _mock_github_release(
-            aioclient_mock,
-            "pi-hole/pi-hole",
-            "v5.6",
-            status=status,
-            text="error",
-        )
+    aioclient_mock.get(
+        _github_release_url("pi-hole/pi-hole", "v5.6"),
+        status=status,
+        text=text,
+        headers=headers,
+    )
 
-        await client.send_json_auto_id(
-            {
-                "type": "update/release_notes",
-                "entity_id": "update.pi_hole_core_update_available",
-            }
-        )
-        msg = await client.receive_json()
-        assert msg["success"] is True
-        assert msg["result"]["release_notes"] is None
+    assert await _ws_release_notes(client) is None
+    assert len(aioclient_mock.mock_calls) == 1
+
+    # Cached failure for this entry: no additional HTTP traffic.
+    assert await _ws_release_notes(client) is None
+    assert len(aioclient_mock.mock_calls) == 1
 
 
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        "connection_error",
+        "bad_gateway",
+        "malformed_payload",
+        "missing_body_field",
+        "non_string_body",
+    ],
+)
 async def test_release_notes_recover_after_failure_ttl(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
+    failure_mode: str,
 ) -> None:
     """Failed fetch can succeed after the failure TTL expires."""
     await _setup_update_entry(hass)
     client = await hass_ws_client(hass)
 
-    _mock_github_release(
-        aioclient_mock,
-        "pi-hole/pi-hole",
-        "v5.6",
-        exc=ClientConnectionError("temporary"),
-    )
-    await client.send_json_auto_id(
-        {
-            "type": "update/release_notes",
-            "entity_id": "update.pi_hole_core_update_available",
-        }
-    )
-    msg = await client.receive_json()
-    assert msg["success"] is True
-    assert msg["result"]["release_notes"] is None
+    if failure_mode == "connection_error":
+        _mock_github_release(
+            aioclient_mock,
+            "pi-hole/pi-hole",
+            "v5.6",
+            exc=ClientConnectionError("temporary"),
+        )
+    elif failure_mode == "bad_gateway":
+        aioclient_mock.get(
+            _github_release_url("pi-hole/pi-hole", "v5.6"),
+            status=HTTPStatus.BAD_GATEWAY,
+            text="<html><body>Bad Gateway</body></html>",
+            headers={"Content-Type": "text/html; charset=utf-8"},
+        )
+    elif failure_mode == "malformed_payload":
+        # HTTP 200 with a non-object body must not use the success TTL.
+        aioclient_mock.get(
+            _github_release_url("pi-hole/pi-hole", "v5.6"),
+            status=HTTPStatus.OK,
+            text="not-a-json-object",
+            headers={"Content-Type": "text/plain"},
+        )
+    elif failure_mode == "missing_body_field":
+        aioclient_mock.get(
+            _github_release_url("pi-hole/pi-hole", "v5.6"),
+            status=HTTPStatus.OK,
+            json={"tag_name": "v5.6"},
+            headers={"Content-Type": "application/json"},
+        )
+    else:
+        aioclient_mock.get(
+            _github_release_url("pi-hole/pi-hole", "v5.6"),
+            status=HTTPStatus.OK,
+            json={"tag_name": "v5.6", "body": ["not", "a", "string"]},
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert await _ws_release_notes(client) is None
     assert len(aioclient_mock.mock_calls) == 1
 
-    # Still within failure TTL: cached miss, no new HTTP call.
-    await client.send_json_auto_id(
-        {
-            "type": "update/release_notes",
-            "entity_id": "update.pi_hole_core_update_available",
-        }
-    )
-    msg = await client.receive_json()
-    assert msg["result"]["release_notes"] is None
+    # Immediately before expiry the failed result stays cached.
+    freezer.tick(timedelta(seconds=FAILURE_TTL_SECONDS - 1))
+    assert await _ws_release_notes(client) is None
     assert len(aioclient_mock.mock_calls) == 1
 
-    freezer.tick(timedelta(seconds=FAILURE_TTL_SECONDS + 1))
-
+    freezer.tick(timedelta(seconds=2))
     aioclient_mock.clear_requests()
     _mock_github_release(
         aioclient_mock, "pi-hole/pi-hole", "v5.6", body="recovered notes"
     )
-    await client.send_json_auto_id(
-        {
-            "type": "update/release_notes",
-            "entity_id": "update.pi_hole_core_update_available",
-        }
-    )
-    msg = await client.receive_json()
-    assert msg["success"] is True
-    assert msg["result"]["release_notes"] == "recovered notes"
+    assert await _ws_release_notes(client) == "recovered notes"
     assert len(aioclient_mock.mock_calls) == 1
 
 
@@ -499,7 +531,7 @@ async def test_release_notes_ttl_expiry(
     ttl_seconds: int,
     recovered_body: str,
 ) -> None:
-    """Cached hits expire after the configured success or not-found TTL."""
+    """Cached hits stay valid just before expiry and refresh right after."""
     await _setup_update_entry(hass)
     client = await hass_ws_client(hass)
 
@@ -509,21 +541,25 @@ async def test_release_notes_ttl_expiry(
         )
         assert await _ws_release_notes(client) == initial_body
     else:
-        _mock_github_release(
-            aioclient_mock,
-            "pi-hole/pi-hole",
-            "v5.6",
+        aioclient_mock.get(
+            _github_release_url("pi-hole/pi-hole", "v5.6"),
             status=initial_status,
-            text="missing",
+            text='{"message":"Not Found"}',
+            headers={"Content-Type": "application/json"},
         )
         assert await _ws_release_notes(client) is None
 
     assert len(aioclient_mock.mock_calls) == 1
-    # Still within TTL: no extra HTTP traffic.
+
+    # Still within TTL (including immediately before expiry): no extra HTTP traffic.
     assert await _ws_release_notes(client) == initial_body
     assert len(aioclient_mock.mock_calls) == 1
 
-    freezer.tick(timedelta(seconds=ttl_seconds + 1))
+    freezer.tick(timedelta(seconds=ttl_seconds - 1))
+    assert await _ws_release_notes(client) == initial_body
+    assert len(aioclient_mock.mock_calls) == 1
+
+    freezer.tick(timedelta(seconds=2))
     aioclient_mock.clear_requests()
     _mock_github_release(aioclient_mock, "pi-hole/pi-hole", "v5.6", body=recovered_body)
     assert await _ws_release_notes(client) == recovered_body
