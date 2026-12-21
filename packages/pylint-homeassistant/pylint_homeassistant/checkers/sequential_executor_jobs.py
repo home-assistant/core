@@ -254,6 +254,44 @@ def _executor_jobs(parts: list[nodes.NodeNG]) -> list[tuple[str, nodes.Call]] | 
     return jobs
 
 
+def _try_body_executor_key(body: list[nodes.NodeNG]) -> str | None:
+    """Return the executor key if *body* only awaits jobs on that executor.
+
+    The rest of *body* must be able to move into the same executor job.
+    """
+    keys = set()
+    for stmt in body:
+        if (key := _executor_job_key(stmt)) is not None:
+            keys.add(key)
+        elif not _is_transparent(stmt):
+            return None
+    if len(keys) != 1:
+        return None
+    key = keys.pop()
+    if any(_rebinds_executor(stmt, key) for stmt in body):
+        return None
+    return key
+
+
+def _first_executor_job(
+    handler: nodes.ExceptHandler, executor: str
+) -> nodes.NodeNG | None:
+    """Return the first statement of *handler* if it is a job on *executor*.
+
+    Only statements that can move into the same executor job may come before it.
+    """
+    if handler.name is not None and _rebinds_executor(handler.name, executor):
+        return None
+    for stmt in handler.body:
+        if (key := _executor_job_key(stmt)) is not None:
+            if key != executor or _rebinds_executor(stmt, executor):
+                return None
+            return stmt
+        if not _is_transparent(stmt) or _rebinds_executor(stmt, executor):
+            return None
+    return None
+
+
 def _runs_until_cancelled(loop: nodes.While) -> bool:
     """Return True if only cancellation or an exception can end *loop*.
 
@@ -417,6 +455,7 @@ class SequentialExecutorJobsChecker(BaseChecker):
                 self._check_body(stmt.body)
                 self._check_body(stmt.orelse)
             elif isinstance(stmt, (nodes.Try, nodes.TryStar)):
+                self._check_handlers(stmt)
                 self._check_body(stmt.body)
                 for handler in stmt.handlers:
                     self._check_body(handler.body)
@@ -436,6 +475,18 @@ class SequentialExecutorJobsChecker(BaseChecker):
             elif isinstance(stmt, nodes.Match):
                 for case in stmt.cases:
                     self._check_body(case.body)
+
+    def _check_handlers(self, node: nodes.Try | nodes.TryStar) -> None:
+        """Check for an executor job in an except handler after the try body.
+
+        When the try body only runs executor jobs, the handler's first job
+        can run in the same executor job, inside a try block there.
+        """
+        if (executor := _try_body_executor_key(node.body)) is None:
+            return
+        for handler in node.handlers:
+            if (job := _first_executor_job(handler, executor)) is not None:
+                self.add_message("home-assistant-sequential-executor-jobs", node=job)
 
 
 def register(linter: PyLinter) -> None:

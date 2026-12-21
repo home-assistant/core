@@ -314,6 +314,80 @@ async def async_setup(hass, config):
 """,
             id="executor_subscript_reassigned",
         ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await async_connect()
+    except Timeout:
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="try_body_awaits_coroutine",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+        await async_refresh()
+    except Timeout:
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="try_body_awaits_coroutine_after_job",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout:
+        await async_cleanup()
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="handler_awaits_coroutine_before_job",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout:
+        async_dismiss_issue(hass)
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="handler_calls_async_api_before_job",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout:
+        await hass.async_add_import_executor_job(cleanup)
+""",
+            id="handler_job_on_other_executor",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        if config:
+            await hass.async_add_executor_job(update)
+    except Timeout:
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="try_body_with_control_flow",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout:
+        raise ConfigEntryNotReady
+""",
+            id="handler_without_job",
+        ),
     ],
 )
 def test_no_warning(
@@ -439,6 +513,39 @@ async def async_setup(hass, config):
 """,
             id="separated_by_sync_generator",
         ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout as ex:
+        await hass.async_add_executor_job(cleanup)
+        raise ConfigEntryNotReady from ex
+""",
+            id="job_in_except_handler_after_try_job",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        client = create_client()
+        await hass.async_add_executor_job(client.update)
+    except Timeout:
+        _LOGGER.debug("Update timed out")
+        await hass.async_add_executor_job(client.close)
+""",
+            id="job_in_except_handler_after_sync_statements",
+        ),
+        pytest.param(
+            """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except* Timeout:
+        await hass.async_add_executor_job(cleanup)
+""",
+            id="job_in_except_star_handler_after_try_job",
+        ),
     ],
 )
 def test_flagged(
@@ -557,6 +664,30 @@ async def async_setup(hass, config):
     messages = linter.release_messages()
     assert len(messages) == 1
     assert messages[0].msg_id == "home-assistant-sequential-executor-jobs"
+
+
+def test_job_in_each_except_handler_flagged(
+    linter: UnittestLinter,
+    executor_checker: SequentialExecutorJobsChecker,
+) -> None:
+    """Test that the first job in every except handler is flagged."""
+    root_node = astroid.parse(
+        """
+async def async_setup(hass, config):
+    try:
+        await hass.async_add_executor_job(update)
+    except Timeout:
+        await hass.async_add_executor_job(cleanup)
+    except ConnectionError:
+        await hass.async_add_executor_job(cleanup)
+        await hass.async_add_executor_job(reset)
+""",
+        "homeassistant.components.test_integration",
+    )
+    walk_checker(linter, executor_checker, root_node)
+
+    messages = linter.release_messages()
+    assert [message.line for message in messages] == [6, 8, 9]
 
 
 def test_inside_finally_block_flagged(

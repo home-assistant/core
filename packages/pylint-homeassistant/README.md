@@ -1698,6 +1698,11 @@ function named `async_*`, as those must run in the event loop. Control
 flow such as `if`/`try`/`with`/`for`/`match` breaks the sequence, but the
 checker also inspects the bodies of these blocks.
 
+When a `try` body awaits only executor jobs on one executor, the first job in
+an `except` handler on the same executor is flagged too, for example a
+cleanup job after a failed update. Run the handler's work in the same
+executor job, in a `try` block there.
+
 ### `W7444`: `home-assistant-executor-job-in-loop`
 
 A `for` or `while` loop that only awaits executor jobs switches back to the
