@@ -1040,10 +1040,10 @@ def async_get_blu_trv_skipped_keys(
 
 
 @callback
-def remove_stale_blu_trv_devices(
+def async_claim_blu_trv_devices(
     hass: HomeAssistant, rpc_device: RpcDevice, entry: ShellyConfigEntry
 ) -> set[str]:
-    """Remove stale BLU TRV devices and return keys handled by another gateway."""
+    """Register BLU TRV devices of the gateway and return keys handled by another."""
     dev_reg = dr.async_get(hass)
     devices = dr.async_entries_for_config_entry(dev_reg, entry.entry_id)
     config = rpc_device.config
@@ -1079,6 +1079,21 @@ def remove_stale_blu_trv_devices(
 
         LOGGER.debug("Removing stale BLU TRV device %s", device.name)
         dev_reg.async_remove_device(device.id)
+
+    # Registering here reserves the TRVs before setup yields to another gateway
+    for key in config:
+        if key.startswith(f"{BLU_TRV_IDENTIFIER}:") and key not in skipped_keys:
+            dev_reg.async_get_or_create_from_info(
+                config_entry_id=entry.entry_id,
+                device_info=get_blu_trv_device_info(
+                    hass,
+                    entry.entry_id,
+                    config[key],
+                    config[key]["addr"],
+                    cast(str, entry.unique_id),
+                    rpc_device.status[key].get("fw_ver"),
+                ),
+            )
 
     return skipped_keys
 

@@ -1112,6 +1112,46 @@ async def test_blu_trv_other_gateway_device_disabled_by_user(
     )
 
 
+async def test_blu_trv_concurrent_gateway_setup(
+    hass: HomeAssistant,
+    entity_registry: EntityRegistry,
+    device_registry: DeviceRegistry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a BLU TRV paired with two gateways is set up by one gateway only."""
+    entry = await init_integration(hass, 3, model=MODEL_BLU_GATEWAY_G3, skip_setup=True)
+    other_entry = await init_integration(
+        hass,
+        3,
+        model=MODEL_BLU_GATEWAY_G3,
+        skip_setup=True,
+        unique_id=OTHER_MAC,
+    )
+
+    # Loading the integration sets up all its config entries concurrently
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    trv_devices = device_registry.async_get_devices(
+        identifiers={(DOMAIN, BLU_TRV_ADDR)}
+    )
+    assert len(trv_devices) == 1
+    owner_entry_id = trv_devices[0].config_entry_id
+    assert owner_entry_id in (entry.entry_id, other_entry.entry_id)
+
+    trv_entities = [
+        (entity.config_entry_id, entity.unique_id)
+        for config_entry in (entry, other_entry)
+        for entity in _trv_entities(entity_registry, config_entry)
+    ]
+    assert trv_entities
+    assert {config_entry_id for config_entry_id, _ in trv_entities} == {owner_entry_id}
+    assert len({unique_id for _, unique_id in trv_entities}) == len(trv_entities)
+    assert (
+        f"BLU TRV {BLU_TRV_ADDR} is already set up via another gateway" in caplog.text
+    )
+
+
 async def test_blu_trv_all_handled_by_other_gateway(
     hass: HomeAssistant,
     entity_registry: EntityRegistry,
