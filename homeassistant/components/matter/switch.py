@@ -23,8 +23,12 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
-from .const import DOMAIN, ZIMI_SWITCH_PRODUCT_IDS, ZIMI_VENDOR_ID
+from .const import (
+    DOMAIN,
+    PREVIEW_FEATURE_MATTER_OPTIMIZE,
+    ZIMI_SWITCH_PRODUCT_IDS,
+    ZIMI_VENDOR_ID,
+)
 from .entity import MatterEntity, MatterEntityDescription
 from .helpers import MatterConfigEntry, write_error_status
 from .models import MatterDiscoverySchema
