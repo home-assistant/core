@@ -12,6 +12,9 @@ from zigpy.application import ControllerApplication
 import zigpy.backups
 from zigpy.exceptions import NetworkSettingsInconsistent
 
+from homeassistant.components.homeassistant_connect_zbt2.const import (  # pylint: disable=home-assistant-component-root-import
+    DOMAIN as CONNECT_ZBT2_DOMAIN,
+)
 from homeassistant.components.homeassistant_hardware.util import ApplicationType
 from homeassistant.components.homeassistant_sky_connect.const import (  # pylint: disable=home-assistant-component-root-import
     DOMAIN as SKYCONNECT_DOMAIN,
@@ -42,6 +45,7 @@ CONNECT_ZBT1_DEVICE = (
     "/dev/serial/by-id/usb-Nabu_Casa_Home_Assistant_Connect_ZBT-1"
     "_3c0ed67c628beb11b1cd64a0f320645d-if00-port0"
 )
+CONNECT_ZBT2_DEVICE = "/dev/serial/by-id/usb-Nabu_Casa_ZBT-2_80B54EEFAE18-if01-port0"
 
 
 async def test_detect_radio_hardware(hass: HomeAssistant) -> None:
@@ -82,13 +86,37 @@ async def test_detect_radio_hardware(hass: HomeAssistant) -> None:
     )
     connect_zbt1_config_entry.add_to_hass(hass)
 
+    connect_zbt2_config_entry = MockConfigEntry(
+        data={
+            "device": CONNECT_ZBT2_DEVICE,
+            "vid": "303A",
+            "pid": "4001",
+            "serial_number": "80B54EEFAE18",
+            "manufacturer": "Nabu Casa",
+            "product": "ZBT-2",
+            "firmware": "ezsp",
+        },
+        version=1,
+        minor_version=2,
+        domain=CONNECT_ZBT2_DOMAIN,
+        options={},
+        title="Home Assistant Connect ZBT-2",
+    )
+    connect_zbt2_config_entry.add_to_hass(hass)
+
     await async_setup_component(hass, SKYCONNECT_DOMAIN, {})
     await hass.async_block_till_done()
 
     assert _detect_radio_hardware(hass, CONNECT_ZBT1_DEVICE) == HardwareType.SKYCONNECT
     assert _detect_radio_hardware(hass, SKYCONNECT_DEVICE) == HardwareType.SKYCONNECT
     assert (
+        _detect_radio_hardware(hass, CONNECT_ZBT2_DEVICE) == HardwareType.CONNECT_ZBT2
+    )
+    assert (
         _detect_radio_hardware(hass, SKYCONNECT_DEVICE + "_foo") == HardwareType.OTHER
+    )
+    assert (
+        _detect_radio_hardware(hass, CONNECT_ZBT2_DEVICE + "_foo") == HardwareType.OTHER
     )
     assert _detect_radio_hardware(hass, "/dev/ttyAMA1") == HardwareType.OTHER
 
@@ -115,18 +143,29 @@ def test_detect_radio_hardware_failure(hass: HomeAssistant) -> None:
             "homeassistant.components.homeassistant_sky_connect.hardware.async_info",
             side_effect=HomeAssistantError(),
         ),
+        patch(
+            "homeassistant.components.homeassistant_connect_zbt2.hardware.async_info",
+            side_effect=HomeAssistantError(),
+        ),
     ):
         assert _detect_radio_hardware(hass, SKYCONNECT_DEVICE) == HardwareType.OTHER
+        assert _detect_radio_hardware(hass, CONNECT_ZBT2_DEVICE) == HardwareType.OTHER
 
 
 @pytest.mark.parametrize(
-    ("detected_hardware"),
-    [HardwareType.SKYCONNECT, HardwareType.YELLOW, HardwareType.OTHER],
+    ("detected_hardware", "expected_translation_key"),
+    [
+        (HardwareType.SKYCONNECT, "wrong_silabs_firmware_installed_nabucasa"),
+        (HardwareType.CONNECT_ZBT2, "wrong_silabs_firmware_installed_nabucasa"),
+        (HardwareType.YELLOW, "wrong_silabs_firmware_installed_nabucasa"),
+        (HardwareType.OTHER, "wrong_silabs_firmware_installed_other"),
+    ],
 )
 @pytest.mark.usefixtures("mock_zigpy_connect")
 async def test_multipan_firmware_repair(
     hass: HomeAssistant,
     detected_hardware: HardwareType,
+    expected_translation_key: str,
     config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
@@ -163,6 +202,7 @@ async def test_multipan_firmware_repair(
 
     # The issue is created when we fail to probe
     assert issue is not None
+    assert issue.translation_key == expected_translation_key
     assert issue.translation_placeholders["firmware_type"] == "CPC"
     assert issue.config_entry_id == config_entry.entry_id
 
