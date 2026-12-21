@@ -20,9 +20,7 @@ SUPPORTED_LOCAL_DEVICES = ("Smappee1", "Smappee2", "Smappee50")
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=20)
 
-# pysmappee does not set a timeout on its cloud requests, so a request that
-# never gets an answer would block updates until the entry is reloaded.
-CLOUD_TIMEOUT = 60
+# Seconds to wait for Home Assistant to refresh the OAuth token for pysmappee.
 TOKEN_REFRESH_TIMEOUT = 30
 
 AUTHORIZE_URL = {

@@ -1,12 +1,12 @@
 """The Smappee integration."""
 # pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
-import asyncio
 import logging
 
 import probatio
 from pysmappee import Smappee, helper, mqtt
 from pysmappee.api import SmappeeLocalApi
+from requests.exceptions import RequestException
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -24,7 +24,6 @@ from homeassistant.util import Throttle
 from . import api, config_flow
 from .const import (
     AUTHORIZE_URL,
-    CLOUD_TIMEOUT,
     CONF_SERIALNUMBER,
     DOMAIN,
     MIN_TIME_BETWEEN_UPDATES,
@@ -117,11 +116,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
 
         smappee = Smappee(api=smappee_api)
         try:
-            async with asyncio.timeout(CLOUD_TIMEOUT):
-                await hass.async_add_executor_job(smappee.load_service_locations)
-        except TimeoutError as err:
+            await hass.async_add_executor_job(smappee.load_service_locations)
+        except RequestException as err:
+            # Don't leave MQTT connections of a partly loaded instance behind.
+            await hass.async_add_executor_job(smappee.close)
             raise ConfigEntryNotReady(
-                "Timeout while loading the Smappee service locations"
+                "Error while loading the Smappee service locations"
             ) from err
 
     entry.runtime_data = SmappeeBase(hass, smappee)
@@ -132,6 +132,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.async_add_executor_job(entry.runtime_data.smappee.close)
 
 
 class SmappeeBase:
@@ -146,13 +147,10 @@ class SmappeeBase:
     async def async_update(self) -> None:
         """Update all Smappee trends and appliance states."""
         try:
-            async with asyncio.timeout(CLOUD_TIMEOUT):
-                await self.hass.async_add_executor_job(
-                    self.smappee.update_trends_and_appliance_states
-                )
-        except TimeoutError:
-            # Without a timeout a request that never returns blocks every
-            # following poll of the platform, so the entities stop updating.
+            await self.hass.async_add_executor_job(
+                self.smappee.update_trends_and_appliance_states
+            )
+        except RequestException as err:
             _LOGGER.warning(
-                "Timeout while updating Smappee data, retrying on next update"
+                "Error while updating Smappee data, retrying on next update: %s", err
             )

@@ -1,16 +1,14 @@
 """Tests for the Smappee component init module."""
 
 import asyncio
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from http import HTTPStatus
 import re
-from typing import Any
 from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from requests.exceptions import ReadTimeout
 import requests_mock
 
 from homeassistant.components.smappee.const import DOMAIN, TOKEN_URL
@@ -34,20 +32,6 @@ MOCK_TOKEN_RESPONSE = {
     "type": "Bearer",
     "expires_in": 60,
 }
-
-
-@contextmanager
-def _hang_executor_job(hass: HomeAssistant, name: str) -> Iterator[None]:
-    """Make the executor job with the given function name never finish."""
-    original = hass.async_add_executor_job
-
-    def _add_executor_job(target: Callable[..., Any], *args: Any) -> Any:
-        if getattr(target, "__name__", None) == name:
-            return hass.loop.create_future()
-        return original(target, *args)
-
-    with patch.object(hass, "async_add_executor_job", _add_executor_job):
-        yield
 
 
 @pytest.fixture
@@ -209,13 +193,13 @@ async def test_token_refresh_auth_failure_after_setup(
     assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
 
 
-async def test_update_timeout_does_not_block_updates(
+async def test_update_request_error_retries(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a cloud update that never returns times out instead of hanging."""
+    """Test a failed cloud update is logged and retried on the next update."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
     with patch("pysmappee.Smappee.load_service_locations"):
         await hass.config_entries.async_setup(cloud_entry.entry_id)
@@ -223,12 +207,13 @@ async def test_update_timeout_does_not_block_updates(
     assert cloud_entry.state is ConfigEntryState.LOADED
 
     smappee_base = cloud_entry.runtime_data
-    with (
-        patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
-        _hang_executor_job(hass, "update_trends_and_appliance_states"),
+    with patch.object(
+        smappee_base.smappee,
+        "update_trends_and_appliance_states",
+        side_effect=ReadTimeout("read timed out"),
     ):
         await smappee_base.async_update()
-    assert "Timeout while updating Smappee data" in caplog.text
+    assert "Error while updating Smappee data" in caplog.text
 
     with patch.object(
         smappee_base.smappee, "update_trends_and_appliance_states"
@@ -237,21 +222,45 @@ async def test_update_timeout_does_not_block_updates(
     mock_update.assert_called_once()
 
 
-async def test_setup_timeout_retries_setup(
+async def test_setup_request_error_closes_and_retries(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
-    """Test a cloud request that never returns during setup retries setup."""
+    """Test a failed cloud request during setup closes the instance and retries."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
     with (
-        patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
-        _hang_executor_job(hass, "load_service_locations"),
+        patch(
+            "pysmappee.Smappee.load_service_locations",
+            side_effect=ReadTimeout("read timed out"),
+        ),
+        patch("pysmappee.Smappee.close") as mock_close,
     ):
         await hass.config_entries.async_setup(cloud_entry.entry_id)
         await hass.async_block_till_done()
 
     assert cloud_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_close.assert_called_once_with()
+
+
+async def test_unload_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test unloading a cloud entry closes its MQTT connections."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with patch("pysmappee.Smappee.load_service_locations"):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+    assert cloud_entry.state is ConfigEntryState.LOADED
+
+    with patch("pysmappee.Smappee.close") as mock_close:
+        await hass.config_entries.async_unload(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.NOT_LOADED
+    mock_close.assert_called_once_with()
 
 
 async def test_refresh_tokens_timeout(
