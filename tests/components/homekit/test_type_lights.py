@@ -185,7 +185,7 @@ async def test_multi_light(
 
     # Changes to both lightbulbs in one write still reach each light on its own
     call_turn_on = async_mock_service(hass, LIGHT_DOMAIN, "turn_on")
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -216,7 +216,7 @@ async def test_multi_light(
     assert len(events) == 2
 
     # Renaming a lightbulb in Apple Home does not call a light service
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -238,7 +238,7 @@ async def test_multi_light(
     async_mock_service(
         hass, LIGHT_DOMAIN, "turn_on", raise_exception=HomeAssistantError("nope")
     )
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {
@@ -417,7 +417,7 @@ async def test_multi_light_write_to_unavailable_member(
         {LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS]},
     )
     await hass.async_block_till_done()
-    hk_driver.set_characteristics(
+    await hk_driver.async_set_characteristics(
         {
             HAP_REPR_CHARS: [
                 {

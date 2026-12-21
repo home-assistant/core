@@ -95,6 +95,11 @@ class Light(HomeAccessory):
         return self.lightbulb.min_mireds
 
     @property
+    def max_mireds(self) -> float:
+        """Return the maximum color temperature of the lightbulb."""
+        return self.lightbulb.max_mireds
+
+    @property
     def char_on(self) -> Characteristic:
         """Return the on characteristic of the lightbulb."""
         return self.lightbulb.char_on
