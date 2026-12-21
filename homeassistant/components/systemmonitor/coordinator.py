@@ -167,6 +167,9 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
             _LOGGER.debug("cpu_percent: %s", cpu_percent)
 
         self._initial_update = False
+        # Throughput is a rate over time: when the network counters did not
+        # change, the listeners still have to run so the rate drops to 0
+        self.always_update = bool(self.update_subscribers[("io_counters", "")])
         return SensorData(
             addresses=_data["addresses"],
             battery=_data["battery"],
@@ -298,10 +301,13 @@ class SystemMonitorCoordinator(TimestampDataUpdateCoordinator[SensorData]):
                 battery = self._psutil.sensors_battery()
                 _LOGGER.debug("battery: %s", battery)
                 self.battery_missing = battery is None
-            except (FileNotFoundError, PermissionError) as err:
+            except PermissionError as err:
                 _LOGGER.debug("OS error when accessing battery sensors: %s", err)
-            except AttributeError:
-                _LOGGER.debug("OS does not provide battery sensors")
+            except (FileNotFoundError, AttributeError) as err:
+                # Without the power supply class in the kernel, or without battery
+                # support in psutil, no battery can appear
+                _LOGGER.debug("OS does not provide battery sensors: %s", err)
+                self.battery_missing = True
 
         pressure: dict[str, Any] = {}
         if self.update_subscribers[("pressure", "")] or self._initial_update:
