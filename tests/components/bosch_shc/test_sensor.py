@@ -34,6 +34,7 @@ from .conftest import (
     setup_integration,
     shutter_contact2_device,
     smart_plug_compact_device,
+    smart_plug_device,
     thermostat_device,
     thermostat_gen2_device,
     twinguard_device,
@@ -525,3 +526,50 @@ async def test_communication_quality_sensors(
         hass.states.get("sensor.smart_plug_compact_communication_quality").state
         == "GOOD"
     )
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [
+        {
+            "smart_plugs": [
+                smart_plug_device(
+                    device_id="hdm:ZigBee:plug-pv",
+                    energy_yield=2500.0,
+                )
+            ],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(
+                    device_id="hdm:ZigBee:compact-pv",
+                    name="Compact PV",
+                    energy_yield=500.0,
+                )
+            ],
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_pv_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug in Mini-PV mode reports its yield energy."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield").state == "2.5"
+    assert hass.states.get("sensor.compact_pv_energy_yield").state == "0.5"
+
+
+@pytest.mark.parametrize(
+    "device_buckets", [{"smart_plugs": [smart_plug_device()]}], indirect=True
+)
+@pytest.mark.usefixtures("mock_session")
+async def test_plug_without_pv_has_no_yield_sensors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A plug that does not report a yield gets no yield entities."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert hass.states.get("sensor.smart_plug_energy_yield") is None
