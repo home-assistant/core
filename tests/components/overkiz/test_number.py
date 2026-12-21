@@ -15,7 +15,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.components.overkiz.entity import ZONE_REFRESH_DELAY
+from homeassistant.components.overkiz.executor import PLANNED_REFRESH_DELAY
 from homeassistant.const import STATE_UNAVAILABLE, Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -294,7 +294,7 @@ async def test_zone_temperature_refreshes_zone_later(
     assert mock_client.execute_action_group.await_count == 2
     mock_client.execute_action_group.reset_mock()
 
-    freezer.tick(ZONE_REFRESH_DELAY)
+    freezer.tick(PLANNED_REFRESH_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -332,7 +332,7 @@ async def test_zone_refresh_cancelled_on_unload(
     mock_client.execute_action_group.reset_mock()
 
     await hass.config_entries.async_unload(entry.entry_id)
-    freezer.tick(ZONE_REFRESH_DELAY)
+    freezer.tick(PLANNED_REFRESH_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 

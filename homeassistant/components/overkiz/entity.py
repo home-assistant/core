@@ -1,6 +1,5 @@
 """Parent class for every Overkiz device."""
 
-from datetime import datetime, timedelta
 from typing import cast, override
 
 from pyoverkiz.enums import (
@@ -10,17 +9,14 @@ from pyoverkiz.enums import (
     OverkizCommandParam,
     OverkizState,
 )
-from pyoverkiz.models import Command, Device
+from pyoverkiz.models import Device
 
-from homeassistant.core import CALLBACK_TYPE
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
-from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN
 from .coordinator import OverkizDataUpdateCoordinator
 from .executor import OverkizExecutor
 
@@ -190,8 +186,7 @@ class OverkizExecutableEntity(OverkizDescriptiveEntity):
 # An Atlantic Pass APC zone does not report its new target temperature and profile
 # after a change of its settings. Its own refresh commands leave them unchanged; the
 # zone control's refresh of all its zones reports them, once the zone has worked them
-# out again (hence the delay).
-ZONE_REFRESH_DELAY = timedelta(seconds=60)
+# out again (hence the delay of the planned refresh).
 ZONE_CONTROL_DEVICE_INDEX = 1
 ZONE_REFRESH_COMMANDS = (
     OverkizCommand.REFRESH_ZONES_TARGET_TEMPERATURE,
@@ -203,41 +198,12 @@ ZONE_REFRESH_COMMANDS = (
 class OverkizZoneRefreshEntity(OverkizDescriptiveEntity):
     """Entity of an Atlantic Pass APC zone that refreshes the zone after a change."""
 
-    _cancel_zone_refresh: CALLBACK_TYPE | None = None
-
     def plan_zone_refresh(self) -> None:
-        """Plan one refresh of the zone states, a while after the last change."""
-        if self._cancel_zone_refresh:
-            self._cancel_zone_refresh()
-        self._cancel_zone_refresh = async_call_later(
-            self.hass, ZONE_REFRESH_DELAY, self._async_zone_refresh
-        )
-
-    async def _async_zone_refresh(self, _: datetime) -> None:
-        """Ask the zone control for the states of its zones."""
-        self._cancel_zone_refresh = None
+        """Plan one refresh of the zones by the zone control, after the last change."""
         if (
             zone_control := self.executor.linked_device(ZONE_CONTROL_DEVICE_INDEX)
         ) is None:
             return
-        commands = [
-            Command(name=command)
-            for command in ZONE_REFRESH_COMMANDS
-            if zone_control.supports_command(command)
-        ]
-        if not commands:
-            return
-        try:
-            await OverkizExecutor(
-                zone_control.device_url, self.coordinator
-            ).async_execute_commands(commands)
-        except HomeAssistantError as err:
-            LOGGER.debug("Zone refresh for %s failed: %s", self.entity_id, err)
-
-    @override
-    async def async_will_remove_from_hass(self) -> None:
-        """Cancel a planned refresh."""
-        if self._cancel_zone_refresh:
-            self._cancel_zone_refresh()
-            self._cancel_zone_refresh = None
-        await super().async_will_remove_from_hass()
+        OverkizExecutor(zone_control.device_url, self.coordinator).async_plan_refresh(
+            ZONE_REFRESH_COMMANDS
+        )
