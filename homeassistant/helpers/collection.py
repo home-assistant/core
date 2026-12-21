@@ -265,12 +265,13 @@ class StorageCollection[_ItemT, _StoreT: SerializedStorageCollection](
 
     async def async_load(self) -> None:
         """Load the storage Manager."""
-        if not (raw_storage := await self._async_load_data()):
+        if (raw_storage := await self._async_load_data()) is None:
             return
 
         if raw_storage.get("items") is None:
             _LOGGER.warning(
-                "Storage collection %s data is missing 'items', skipping load",
+                "Storage collection %s has no 'items', starting empty; "
+                "the stored data will be overwritten on the next change",
                 self.store.key,
             )
             return

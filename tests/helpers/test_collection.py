@@ -255,7 +255,7 @@ async def test_storage_collection(hass: HomeAssistant) -> None:
     }
 
 
-@pytest.mark.parametrize("raw_data", [{"unexpected": "value"}, {"items": None}])
+@pytest.mark.parametrize("raw_data", [{}, {"unexpected": "value"}, {"items": None}])
 async def test_storage_collection_missing_items(
     hass: HomeAssistant,
     caplog: pytest.LogCaptureFixture,
@@ -273,8 +273,8 @@ async def test_storage_collection_missing_items(
     assert coll.async_items() == []
     assert changes == []
     assert (
-        "Storage collection test-data data is missing 'items', skipping load"
-        in caplog.text
+        "Storage collection test-data has no 'items', starting empty; "
+        "the stored data will be overwritten on the next change" in caplog.text
     )
 
 
