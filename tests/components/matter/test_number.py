@@ -867,18 +867,41 @@ async def test_thermostat_unoccupied_setpoint_dead_band_follows(
     matter_node: MatterNode,
 ) -> None:
     """Test the dead band limits follow the other setpoint and the dead band."""
-    set_node_attribute(matter_node, 1, 513, 19, 2400)
-    set_node_attribute(matter_node, 1, 513, 20, 1900)
-    await trigger_subscription_callback(hass, matter_client)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=513,
+        attribute_id=19,
+        value=2400,
+    )
     state = hass.states.get(UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID)
     assert state
     assert state.attributes["max"] == 21.5
+
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=513,
+        attribute_id=20,
+        value=1900,
+    )
     state = hass.states.get(UNOCCUPIED_COOLING_SETPOINT_ENTITY_ID)
     assert state
     assert state.attributes["min"] == 21.5
 
-    set_node_attribute(matter_node, 1, 513, 25, 5)
-    await trigger_subscription_callback(hass, matter_client)
+    await set_node_attribute_and_notify(
+        hass,
+        matter_client,
+        matter_node,
+        endpoint=1,
+        cluster_id=513,
+        attribute_id=25,
+        value=5,
+    )
     state = hass.states.get(UNOCCUPIED_HEATING_SETPOINT_ENTITY_ID)
     assert state
     assert state.attributes["max"] == 23.5

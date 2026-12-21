@@ -39,7 +39,7 @@ from .models import MatterDiscoverySchema
 # data_model/1.4/clusters/Thermostat.xml vs. data_model/1.3/clusters/Thermostat.xml)
 THERMOSTAT_EXTENDED_CALIBRATION_REVISION = 7
 
-# Default of the Thermostat MinSetpointDeadBand attribute, in 0.1 °C
+# Matter SDK default of the Thermostat MinSetpointDeadBand attribute, in 0.1 °C
 DEFAULT_MIN_SETPOINT_DEAD_BAND = 25
 
 
@@ -219,8 +219,9 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
     In the Matter Thermostat cluster, the Min/Max...SetpointLimit attributes
     are optional, defaulting to the Abs...SetpointLimit attributes, which are
     also optional and default to fixed values (native_min_value and
-    native_max_value). With the AutoMode feature, the thermostat also rejects
-    a heating setpoint less than MinSetpointDeadBand below the cooling one.
+    native_max_value). With the AutoMode feature, the setpoints must stay
+    MinSetpointDeadBand apart: older thermostats reject a write closer than
+    that, newer ones move the other setpoint instead.
     """
 
     entity_description: MatterThermostatSetpointNumberEntityDescription
@@ -247,7 +248,8 @@ class MatterThermostatSetpointNumber(MatterRangeNumber):
         ):
             self._attr_native_min_value = description.format_min_value(abs_min)
         if (
-            self.get_matter_attribute_value(description.max_attribute) is None
+            description.max_attribute is not None
+            and self.get_matter_attribute_value(description.max_attribute) is None
             and (
                 abs_max := self.get_matter_attribute_value(
                     description.abs_max_attribute
