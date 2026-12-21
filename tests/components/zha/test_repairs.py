@@ -10,6 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from zigpy.application import ControllerApplication
 import zigpy.backups
+import zigpy.config
 from zigpy.exceptions import NetworkSettingsInconsistent
 
 from homeassistant.components.homeassistant_hardware.util import ApplicationType
@@ -28,8 +29,13 @@ from homeassistant.components.zha.repairs.wrong_silabs_firmware import (
     _detect_radio_hardware,
     warn_on_wrong_silabs_firmware,
 )
-from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -541,3 +547,74 @@ async def test_inconsistent_settings_restore_old(
     )
 
     assert mock_zigpy_connect.backups.restore_backup.mock_calls == [call(old_state)]
+
+
+async def test_inconsistent_settings_issue_kept_after_radio_probe(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    network_backup: zigpy.backups.NetworkBackup,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that probing the radio in a config flow keeps the settings repair."""
+
+    config_entry.add_to_hass(hass)
+
+    new_state = network_backup.replace(
+        network_info=network_backup.network_info.replace(pan_id=0xBBBB)
+    )
+
+    with patch(
+        "homeassistant.components.zha.Gateway.async_initialize",
+        side_effect=NetworkSettingsInconsistent(
+            message="Network settings are inconsistent",
+            new_state=new_state,
+            old_state=network_backup,
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(
+        domain=DOMAIN, issue_id=ISSUE_INCONSISTENT_NETWORK_SETTINGS
+    )
+
+    # Left over from an earlier wrong firmware detection
+    ir.async_create_issue(
+        hass,
+        domain=DOMAIN,
+        issue_id=ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED,
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=f"{ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED}_other",
+        translation_placeholders={"firmware_type": "CPC"},
+    )
+
+    # The user starts adding ZHA again, picks the adapter and then cancels the flow
+    with patch(
+        "bellows.zigbee.application.ControllerApplication.probe", return_value=True
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}
+        )
+        assert result["step_id"] == "choose_serial_port"
+
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            user_input={zigpy.config.CONF_DEVICE_PATH: "/dev/ttyUSB0"},
+        )
+
+    assert result["type"] is FlowResultType.MENU
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+
+    # The detected radio clears the firmware repair
+    assert not issue_registry.async_get_issue(
+        domain=DOMAIN, issue_id=ISSUE_WRONG_SILABS_FIRMWARE_INSTALLED
+    )
+
+    # The radio probing successfully does not fix the network settings
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert issue_registry.async_get_issue(
+        domain=DOMAIN, issue_id=ISSUE_INCONSISTENT_NETWORK_SETTINGS
+    )
