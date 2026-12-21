@@ -643,6 +643,10 @@ async def test_player_renamed_on_server_updates_device_name(
 
     # renaming again in Home Assistant keeps the user's choice
     device_registry.async_update_device(device_entry.id, name_by_user="My name")
+    music_assistant_client.players._players[PLAYER_1_ID] = dataclasses.replace(
+        music_assistant_client.players._players[PLAYER_1_ID],
+        name="Küche OG",
+    )
     await trigger_subscription_callback(
         hass, music_assistant_client, EventType.PLAYER_UPDATED, PLAYER_1_ID
     )
@@ -650,7 +654,7 @@ async def test_player_renamed_on_server_updates_device_name(
         (DOMAIN, PLAYER_1_ID), config_entry.entry_id
     )
     assert device_entry
-    assert device_entry.name == "Küche EG"
+    assert device_entry.name == "Küche OG"
     assert device_entry.name_by_user == "My name"
 
 
