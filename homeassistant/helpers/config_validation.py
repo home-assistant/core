@@ -2101,15 +2101,6 @@ _SCRIPT_DELAY_SCHEMA = probatio.Schema(
     }
 )
 
-_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.Schema(
-    {
-        **SCRIPT_ACTION_BASE_SCHEMA,
-        probatio.Required(CONF_WAIT_TEMPLATE): template,
-        probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
-        probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
-    }
-)
-
 DEVICE_ACTION_BASE_SCHEMA = probatio.Schema(
     {
         **SCRIPT_ACTION_BASE_SCHEMA,
@@ -2171,7 +2162,7 @@ _SCRIPT_CHOOSE_SCHEMA = probatio.Schema(
 )
 
 
-def _validate_wait_for_trigger_branches(value: dict[str, Any]) -> dict[str, Any]:
+def _validate_wait_branches(value: dict[str, Any]) -> dict[str, Any]:
     """Only allow on_complete/on_timeout when the wait can time out and continue."""
     for key in (CONF_ON_COMPLETE, CONF_ON_TIMEOUT):
         if key not in value:
@@ -2199,7 +2190,21 @@ _SCRIPT_WAIT_FOR_TRIGGER_SCHEMA = probatio.All(
             probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
         }
     ),
-    _validate_wait_for_trigger_branches,
+    _validate_wait_branches,
+)
+
+_SCRIPT_WAIT_TEMPLATE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {
+            **SCRIPT_ACTION_BASE_SCHEMA,
+            probatio.Required(CONF_WAIT_TEMPLATE): template,
+            probatio.Optional(CONF_TIMEOUT): positive_time_period_template,
+            probatio.Optional(CONF_CONTINUE_ON_TIMEOUT): boolean,
+            probatio.Optional(CONF_ON_COMPLETE): SCRIPT_SCHEMA,
+            probatio.Optional(CONF_ON_TIMEOUT): SCRIPT_SCHEMA,
+        }
+    ),
+    _validate_wait_branches,
 )
 
 _SCRIPT_IF_SCHEMA = probatio.Schema(
