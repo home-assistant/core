@@ -186,15 +186,6 @@
       },
       "radio_firmware": {
         "name": "Radio {radio} firmware"
-      },
-      "thread_update": {
-        "name": "Thread firmware"
-      },
-      "z_wave_update": {
-        "name": "Z-Wave firmware"
-      },
-      "zigbee_update": {
-        "name": "Zigbee firmware"
       }
     }
   },

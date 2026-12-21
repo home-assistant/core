@@ -53,7 +53,7 @@ CORE_UPDATE_ENTITY = SmUpdateEntityDescription(
 
 ZB_UPDATE_ENTITY = SmUpdateEntityDescription(
     key="zigbee_update",
-    translation_key="zigbee_update",
+    translation_key="radio_firmware",
     installed_version=lambda x, idx: x.radios[idx].zb_version,
     firmware_list=zigbee_firmware_list,
 )
@@ -116,19 +116,8 @@ class SmUpdateEntity(SmEntity, UpdateEntity):
         self._unload: list[Callable[[], None]] = []
         self.idx = idx
 
-        radios = coordinator.data.info.radios
-        if len(radios) > 1 and description.key == "zigbee_update":
-            self._attr_translation_key = "radio_firmware"
+        if description.key == "zigbee_update":
             self._attr_translation_placeholders = {"radio": str(idx + 1)}
-        elif idx < len(radios) and radios[idx].zb_type in ZWAVE_TYPES:
-            if description.key == "zigbee_update":
-                self._attr_translation_key = "z_wave_update"
-        elif (
-            idx < len(radios)
-            and radios[idx].zb_type in THREAD_TYPES
-            and description.key == "zigbee_update"
-        ):
-            self._attr_translation_key = "thread_update"
 
     @override
     async def async_added_to_hass(self) -> None:

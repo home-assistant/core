@@ -119,7 +119,7 @@ async def test_update_setup(
             id="core",
         ),
         pytest.param(
-            "update.mock_title_zigbee_firmware",
+            "update.mock_title_radio_1_firmware",
             "zigbee",
             Firmware(ver="20250202", mode="ZB"),
             Firmware(ver="20250201", mode="ZB"),
@@ -169,7 +169,7 @@ async def test_firmware_catalog_channel_change(
 @pytest.mark.parametrize("error", [TimeoutError, ValueError])
 @pytest.mark.parametrize(
     "entity_id",
-    ["update.mock_title_core_firmware", "update.mock_title_zigbee_firmware"],
+    ["update.mock_title_core_firmware", "update.mock_title_radio_1_firmware"],
 )
 async def test_firmware_catalog_failure_recovery(
     hass: HomeAssistant,
@@ -278,7 +278,7 @@ async def test_catalog_connection_error_recovery(
     """Test catalog connection errors preserve availability and recover."""
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get("update.mock_title_core_firmware").state == STATE_ON
-    assert hass.states.get("update.mock_title_zigbee_firmware").state == STATE_ON
+    assert hass.states.get("update.mock_title_radio_1_firmware").state == STATE_ON
 
     side_effect = mock_smlight_client.get_firmware_version.side_effect
     mock_smlight_client.get_firmware_version.side_effect = catalog_responses
@@ -290,7 +290,7 @@ async def test_catalog_connection_error_recovery(
     assert (
         hass.states.get("update.mock_title_core_firmware").state == expected_core_state
     )
-    assert hass.states.get("update.mock_title_zigbee_firmware").state == STATE_UNKNOWN
+    assert hass.states.get("update.mock_title_radio_1_firmware").state == STATE_UNKNOWN
 
     mock_smlight_client.get_firmware_version.side_effect = side_effect
     mock_smlight_client.get_info.side_effect = None
@@ -307,7 +307,7 @@ async def test_catalog_connection_error_recovery(
     await hass.async_block_till_done()
 
     assert hass.states.get("update.mock_title_core_firmware").state == STATE_OFF
-    assert hass.states.get("update.mock_title_zigbee_firmware").state == STATE_OFF
+    assert hass.states.get("update.mock_title_radio_1_firmware").state == STATE_OFF
 
 
 @pytest.mark.parametrize(
@@ -943,7 +943,7 @@ async def test_thread_update_naming(
 
     state = hass.states.get(entry.entity_id)
     assert state is not None
-    assert state.name == "Mock Title Thread firmware"
+    assert state.name == "Mock Title Radio 1 firmware"
 
 
 async def test_mixed_zwave_and_thread_update_naming(
@@ -1019,7 +1019,7 @@ async def test_zwave_update_naming_mr10(
             id="core",
         ),
         pytest.param(
-            "update.mock_title_zigbee_firmware",
+            "update.mock_title_radio_1_firmware",
             "20240315",
             "20240314",
             "20250201",
@@ -1179,3 +1179,37 @@ async def test_radio_firmware_label_stays_neutral_on_mode_change(
     assert (
         entity_registry.async_get(entry.entity_id).translation_key == "radio_firmware"
     )
+
+
+@pytest.mark.parametrize("radio_type", [2, 5, 8])
+async def test_single_radio_firmware_label_stays_neutral_on_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    radio_type: int,
+) -> None:
+    """Keep the indexed name and existing ID when a single radio changes mode."""
+    info = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        radios=[Radio(chip_index=0, zb_type=radio_type, zb_version="20260416")],
+    )
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = info
+    entry = entity_registry.async_get_or_create(
+        UPDATE_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff-zigbee_update",
+        suggested_object_id="existing_firmware",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(entry.entity_id).name == "Mock Title Radio 1 firmware"
+    info.radios[0].zb_type = 0
+    info.radios[0].zb_version = "20261219"
+    coordinator = mock_config_entry.runtime_data.firmware
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    state = hass.states.get(entry.entity_id)
+    assert state.name == "Mock Title Radio 1 firmware"
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20261219"
+    assert entity_registry.async_get(entry.entity_id).unique_id == entry.unique_id
