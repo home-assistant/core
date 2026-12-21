@@ -1575,7 +1575,14 @@ async def test_plug_warning_suppressed(
 
 @pytest.mark.parametrize(
     "device_buckets",
-    [{"smart_plugs": [smart_plug_device(supports_power_switch_warning=False)]}],
+    [
+        {
+            "smart_plugs": [smart_plug_device(supports_power_switch_warning=False)],
+            "smart_plugs_compact": [
+                smart_plug_compact_device(supports_power_switch_warning=False)
+            ],
+        }
+    ],
     indirect=True,
 )
 @pytest.mark.usefixtures("mock_session")
@@ -1587,3 +1594,4 @@ async def test_plug_no_warning_suppressed_support(
     await setup_integration(hass, mock_config_entry)
 
     assert hass.states.get("switch.smart_plug_warning_suppressed") is None
+    assert hass.states.get("switch.smart_plug_compact_warning_suppressed") is None
