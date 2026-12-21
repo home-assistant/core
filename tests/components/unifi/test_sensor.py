@@ -24,7 +24,7 @@ from homeassistant.components.sensor import (
     DOMAIN as SENSOR_DOMAIN,
     SCAN_INTERVAL,
     SensorDeviceClass,
-    SensorEntityStateAttribute,
+    SensorEntityCapabilityAttribute,
 )
 from homeassistant.components.unifi.const import (
     CONF_ALLOW_BANDWIDTH_SENSORS,
@@ -3286,7 +3286,7 @@ async def test_network_api_device_state_sensor(
 
     state = hass.states.get("sensor.switch_state")
     assert state.state == expected
-    assert expected in state.attributes[SensorEntityStateAttribute.OPTIONS]
+    assert expected in state.attributes[SensorEntityCapabilityAttribute.OPTIONS]
 
 
 @pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
