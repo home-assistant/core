@@ -3226,7 +3226,7 @@ soco==0.32.6
 sofar-modbus==0.34.0
 
 # homeassistant.components.solaredge
-solaredge-web==0.5.1
+solaredge-web==0.5.2
 
 # homeassistant.components.solaredge_modbus
 solaredged==0.5.0
