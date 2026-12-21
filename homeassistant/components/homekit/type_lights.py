@@ -390,8 +390,7 @@ class Lightbulb:
         state = self.hass.states.get(self.entity_id)
         if state is not None and state.state == STATE_UNAVAILABLE:
             # The light service skips unavailable entities, so we show the last values again
-            for char, value in self.last_values.items():
-                char.set_value(value)
+            self._async_restore_last_values()
             return
         events = []
         service = LightService.TURN_ON
@@ -416,11 +415,8 @@ class Lightbulb:
             events.append(f"brightness at {char_values[CHAR_BRIGHTNESS]}%")
 
         if service == LightService.TURN_OFF:
-            self.accessory.async_call_service(
-                LIGHT_DOMAIN,
-                service,
-                {TargetKey.ENTITY_ID: self.entity_id},
-                ", ".join(events),
+            self._async_call_light_service(
+                service, {TargetKey.ENTITY_ID: self.entity_id}, ", ".join(events)
             )
             return
 
@@ -468,9 +464,34 @@ class Lightbulb:
         _LOGGER.debug(
             "Calling light service with params: %s -> %s", char_values, params
         )
-        self.accessory.async_call_service(
-            LIGHT_DOMAIN, service, params, ", ".join(events)
+        self._async_call_light_service(service, params, ", ".join(events))
+
+    @callback
+    def _async_call_light_service(
+        self, service: LightService, params: dict[str, Any], value: str
+    ) -> None:
+        """Call the light service without waiting for it to finish."""
+        self.hass.async_create_task(
+            self._async_call_light_service_and_wait(service, params, value),
+            eager_start=True,
         )
+
+    async def _async_call_light_service_and_wait(
+        self, service: LightService, params: dict[str, Any], value: str
+    ) -> None:
+        """Call the light service, and show the last values again if it fails."""
+        if not await self.accessory.async_call_service_and_wait(
+            LIGHT_DOMAIN, service, params, value
+        ):
+            # The resync after a failure skips the brightness and color a light that is
+            # off doesn't report, so we restore them from the values it last reported
+            self._async_restore_last_values()
+
+    @callback
+    def _async_restore_last_values(self) -> None:
+        """Show the values last synced from the light state again."""
+        for char, value in self.last_values.items():
+            char.set_value(value)
 
     @callback
     def async_update_state(self, new_state: State) -> None:
