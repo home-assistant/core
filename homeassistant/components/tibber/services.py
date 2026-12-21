@@ -87,10 +87,7 @@ async def __get_prices(call: ServiceCall) -> ServiceResponse:
                 translation_domain=DOMAIN,
                 translation_key="get_prices_invalid_login",
             ) from err
-        except (
-            tibber.RetryableHttpExceptionError,
-            tibber.FatalHttpExceptionError,
-        ) as err:
+        except tibber.exceptions.HttpExceptionError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="get_prices_communication_failed",
