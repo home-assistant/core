@@ -6,7 +6,7 @@
     "lighting.lighting_systems",
     "hubs_protocols.building_automation"
   ],
-  "codeowners": ["@ziv1234"],
+  "codeowners": ["@ziv1234", "@sdunster"],
   "config_flow": true,
   "connectivity": ["network"],
   "dependencies": ["http", "websocket_api"],
