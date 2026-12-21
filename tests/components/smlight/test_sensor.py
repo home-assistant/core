@@ -142,7 +142,7 @@ async def test_thread_radio_type(
     state = hass.states.get(entry.entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.name == "Mock Title Thread type"
+    assert state.name == "Mock Title Radio 1 type"
 
 
 async def test_mixed_zwave_and_thread_radio_types(
@@ -266,3 +266,35 @@ async def test_single_radio_modes(
     )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == type_state
+
+
+async def test_single_radio_type_name_stays_stable_on_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the indexed name and entity ID while its radio mode changes."""
+    info = Info(MAC="AA:BB:CC:DD:EE:FF", radios=[Radio(chip_index=0, zb_type=8)])
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = info
+    entry = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff_zigbee_type",
+        suggested_object_id="existing_zigbee_type",
+    )
+    await setup_integration(hass, mock_config_entry)
+    state = hass.states.get(entry.entity_id)
+    assert state.name == "Mock Title Radio 1 type"
+    assert state.state == "thread_border_router"
+
+    info.radios[0].zb_type = 0
+    coordinator = mock_config_entry.runtime_data.data
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entry.entity_id)
+    assert state.name == "Mock Title Radio 1 type"
+    assert state.state == "coordinator"
+    assert entity_registry.async_get(entry.entity_id).unique_id == entry.unique_id

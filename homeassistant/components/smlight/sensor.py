@@ -71,7 +71,7 @@ RADIO_MODES: dict[int | None, str] = {
 
 RADIO_INFO = SmInfoEntityDescription(
     key="zigbee_type",
-    translation_key="zigbee_type",
+    translation_key="radio_type",
     device_class=SensorDeviceClass.ENUM,
     options=list(RADIO_MODES.values()),
     value_fn=lambda x, idx: RADIO_MODES.get(x.radios[idx].zb_type),
@@ -239,17 +239,8 @@ class SmInfoSensorEntity(SmEntity, SensorEntity):
         self.idx = idx
         sensor = f"_{idx}" if idx else ""
         self._attr_unique_id = f"{coordinator.unique_id}_{description.key}{sensor}"
-        if len(coordinator.data.info.radios) > 1 and description.key == "zigbee_type":
-            self._attr_translation_key = "radio_type"
+        if description.key == "zigbee_type":
             self._attr_translation_placeholders = {"radio": str(idx + 1)}
-        elif description.key == "zigbee_type" and (
-            coordinator.data.info.radios[idx].zb_type in ZWAVE_TYPES
-        ):
-            self._attr_translation_key = "z_wave_type"
-        elif description.key == "zigbee_type" and (
-            coordinator.data.info.radios[idx].zb_type in THREAD_TYPES
-        ):
-            self._attr_translation_key = "thread_type"
 
     @property
     @override

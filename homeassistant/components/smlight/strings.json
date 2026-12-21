@@ -162,47 +162,8 @@
       "socket_uptime": {
         "name": "Zigbee uptime"
       },
-      "thread_type": {
-        "name": "Thread type",
-        "state": {
-          "coordinator": "Coordinator",
-          "router": "Router",
-          "thread": "Thread",
-          "thread_border_router": "Thread border router",
-          "zigbee_hub": "Zigbee hub",
-          "zwave_anz": "Z-Wave ANZ",
-          "zwave_eu": "Z-Wave EU",
-          "zwave_us": "Z-Wave US"
-        }
-      },
-      "z_wave_type": {
-        "name": "Z-Wave type",
-        "state": {
-          "coordinator": "Zigbee coordinator",
-          "router": "Zigbee router",
-          "thread": "Thread radio",
-          "thread_border_router": "Thread border gateway",
-          "zigbee_hub": "Zigbee hub",
-          "zwave_anz": "Z-Wave ANZ",
-          "zwave_eu": "Z-Wave EU",
-          "zwave_us": "Z-Wave US"
-        }
-      },
       "zigbee_temperature": {
         "name": "Zigbee chip temp"
-      },
-      "zigbee_type": {
-        "name": "Zigbee type",
-        "state": {
-          "coordinator": "Coordinator",
-          "router": "Router",
-          "thread": "Thread",
-          "thread_border_router": "Thread border router",
-          "zigbee_hub": "Zigbee hub",
-          "zwave_anz": "Z-Wave ANZ",
-          "zwave_eu": "Z-Wave EU",
-          "zwave_us": "Z-Wave US"
-        }
       }
     },
     "switch": {
