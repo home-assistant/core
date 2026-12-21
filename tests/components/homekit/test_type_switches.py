@@ -34,6 +34,7 @@ from homeassistant.components.input_number import (
     DOMAIN as INPUT_NUMBER_DOMAIN,
     InputNumberService,
 )
+from homeassistant.components.input_select import InputSelectService
 from homeassistant.components.lawn_mower import (
     DOMAIN as LAWN_MOWER_DOMAIN,
     LawnMowerActivity,
@@ -41,7 +42,10 @@ from homeassistant.components.lawn_mower import (
     LawnMowerService,
 )
 from homeassistant.components.number import DOMAIN as NUMBER_DOMAIN, NumberService
-from homeassistant.components.select import SelectEntityCapabilityAttribute
+from homeassistant.components.select import (
+    SelectEntityCapabilityAttribute,
+    SelectService,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.components.vacuum import (
     DOMAIN as VACUUM_DOMAIN,
@@ -53,7 +57,6 @@ from homeassistant.components.valve import ValveService
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     CONF_TYPE,
-    SERVICE_SELECT_OPTION,
     STATE_CLOSED,
     STATE_OFF,
     STATE_ON,
@@ -822,11 +825,20 @@ async def test_script_switch(
 
 
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_input_select_switch(
-    hass: HomeAssistant, hk_driver, events: list[Event], domain
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test if select switch accessory is handled correctly."""
     entity_id = f"{domain}.test"
@@ -849,7 +861,7 @@ async def test_input_select_switch(
     assert acc.select_chars["option2"].value is False
     assert acc.select_chars["option3"].value is False
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["option2"].client_update_value(True)
     await hass.async_block_till_done()
 
@@ -890,11 +902,20 @@ async def test_input_select_switch(
 
 
 @pytest.mark.parametrize(
-    "domain",
-    ["input_select", "select"],
+    ("domain", "service"),
+    [
+        pytest.param(
+            "input_select", InputSelectService.SELECT_OPTION, id="input_select"
+        ),
+        pytest.param("select", SelectService.SELECT_OPTION, id="select"),
+    ],
 )
 async def test_select_switch_with_options_needing_name_cleanup(
-    hass: HomeAssistant, hk_driver: HomeDriver, events: list[Event], domain: str
+    hass: HomeAssistant,
+    hk_driver: HomeDriver,
+    events: list[Event],
+    domain: str,
+    service: str,
 ) -> None:
     """Test select options altered by HomeKit name cleanup still sync state."""
     entity_id = f"{domain}.test"
@@ -931,7 +952,7 @@ async def test_select_switch_with_options_needing_name_cleanup(
         "always on": True,
     }
 
-    call_select_option = async_mock_service(hass, domain, SERVICE_SELECT_OPTION)
+    call_select_option = async_mock_service(hass, domain, service)
     acc.select_chars["always_on"].client_update_value(True)
     await hass.async_block_till_done()
 

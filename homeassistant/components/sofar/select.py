@@ -5,13 +5,16 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import override
 
+from modbus_connection import ModbusError
 from sofar_modbus import ChargerUseMode, EpsControlMode, SofarInverter
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import SofarConfigEntry
 from .entity import SofarEntity, SofarEntityDescription, async_remove_unserved_entities
 from .helpers import enum_member, enum_options, option_slug
@@ -81,5 +84,11 @@ class SofarSelect(SofarEntity, SelectEntity):
     @override
     async def async_select_option(self, option: str) -> None:
         """Write the selected option to the device."""
-        await self.entity_description.write_fn(self.coordinator.device, option)
+        try:
+            await self.entity_description.write_fn(self.coordinator.device, option)
+        except ModbusError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+            ) from err
         await self.coordinator.async_request_refresh()

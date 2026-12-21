@@ -33,6 +33,8 @@ class DynaliteBridge:
         self.async_add_devices: dict[str, Callable] = {}
         self.waiting_devices: dict[str, list[str]] = {}
         self.host = config[CONF_HOST]
+        # Config saved when a device was removed; the next change to it reloads
+        self.config_at_device_removal: Mapping[str, Any] | None = None
         # Configure the dynalite devices
         self.dynalite_devices = DynaliteDevices(
             new_device_func=self.add_devices_when_registered,
@@ -46,6 +48,11 @@ class DynaliteBridge:
         # Configure the dynalite devices
         LOGGER.debug("Setting up bridge - host %s", self.host)
         return await self.dynalite_devices.async_setup()
+
+    async def async_reset(self) -> None:
+        """Close the connection to the Dynalite gateway."""
+        LOGGER.debug("Resetting bridge - host %s", self.host)
+        await self.dynalite_devices.async_reset()
 
     def reload_config(self, config: Mapping[str, Any]) -> None:
         """Reconfigure a bridge when config changes."""

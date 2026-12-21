@@ -1191,10 +1191,9 @@ async def test_setup_component_bad_config_logs_error(
                 ],
             },
             "Invalid config for 'template':"
-            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'triggers', got"
-            " [{'event_type': 'valid', 'platform': 'event'},"
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'triggers->1', got"
             " {'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa', 'domain': 'light',"
-            " 'type': 'turned_on', 'entity_id': 'light.test', 'platform': 'device'}]\n",
+            " 'type': 'turned_on', 'entity_id': 'light.test', 'platform': 'device'}\n",
             id="trigger",
         ),
         pytest.param(
@@ -1209,9 +1208,9 @@ async def test_setup_component_bad_config_logs_error(
                 },
             },
             "Invalid config for 'template':"
-            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'conditions', got"
-            " [{'condition': 'device', 'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa',"
-            " 'domain': 'light', 'type': 'is_on', 'entity_id': 'light.test'}]\n",
+            " Unknown device '70c5f67ec2f82f9ba128fe6e99eb7dfa' 'conditions->0', got"
+            " {'condition': 'device', 'device_id': '70c5f67ec2f82f9ba128fe6e99eb7dfa',"
+            " 'domain': 'light', 'type': 'is_on', 'entity_id': 'light.test'}\n",
             id="condition",
         ),
     ],
