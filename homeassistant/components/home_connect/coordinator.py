@@ -1,7 +1,7 @@
 """Coordinator for Home Connect."""
 
-from asyncio import sleep as asyncio_sleep
-from collections.abc import Callable
+from asyncio import Future, sleep as asyncio_sleep
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 import logging
 from typing import override
@@ -133,21 +133,66 @@ class HomeConnectRuntimeData:
         self.device_registry = dr.async_get(self.hass)
         self.appliance_coordinators = {}
 
-    @callback
-    def start_event_listener(self) -> None:
-        """Start event listener."""
-        self.config_entry.async_create_background_task(
+    async def async_start_event_listener(self) -> None:
+        """Start the event listener and wait until the event stream is connected."""
+        connected: Future[None] = self.hass.loop.create_future()
+        task = self.config_entry.async_create_background_task(
             self.hass,
-            self._event_listener(),
+            self._event_listener(connected),
             f"home_connect-events_listener_task-{self.config_entry.entry_id}",
         )
+        # Stop waiting if the task ends without resolving the future,
+        # e.g. when it is cancelled
+        task.add_done_callback(lambda _: connected.cancel())
+        try:
+            await connected
+        except TooManyRequestsError as error:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="fetch_api_error",
+                translation_placeholders=get_dict_from_home_connect_error(error),
+                retry_after=error.retry_after or API_DEFAULT_RETRY_AFTER,
+            ) from error
+        except UnauthorizedError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="auth_error",
+                translation_placeholders=get_dict_from_home_connect_error(error),
+            ) from error
+        except HomeConnectError as error:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="fetch_api_error",
+                translation_placeholders=get_dict_from_home_connect_error(error),
+            ) from error
+        # The token request leaves a bare TimeoutError unmapped
+        except TimeoutError as error:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="fetch_api_error",
+                translation_placeholders={"error": repr(error)},
+            ) from error
 
-    async def _event_listener(self) -> None:
+    async def _event_listener(self, connected: Future[None]) -> None:
         """Match event with listener for event type."""
+        event_stream: AsyncGenerator[EventMessage | None] | None
+        try:
+            event_stream = self.client.stream_all_events()
+            # The first message is None when the connection is established
+            await anext(event_stream)
+        except Exception as error:  # noqa: BLE001
+            # Errors before the first connection make the config entry setup
+            # fail, so that the config entry retries the setup with back-off
+            connected.set_exception(error)
+            return
+        connected.set_result(None)
+
         retry_time = 10
         while True:
             try:
-                async for event_message in self.client.stream_all_events():
+                if event_stream is None:
+                    event_stream = self.client.stream_all_events()
+                async for event_message in event_stream:
                     if event_message is None:
                         # Event message is None when the connection is established successfully
                         if retry_time > 10:
@@ -219,6 +264,7 @@ class HomeConnectRuntimeData:
                 )
                 await asyncio_sleep(retry_time)
                 retry_time = min(retry_time * 2, 3600)
+            event_stream = None
 
     async def _refresh_all_appliances(self) -> None:
         """Refresh all appliances' data and call their listeners."""
