@@ -1,17 +1,18 @@
 """Tests for the Overkiz switch platform."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pyoverkiz.enums import OverkizCommand, OverkizState
+from pyoverkiz.exceptions import OverkizError
 from pyoverkiz.models import CommandDefinitions, Setup
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.overkiz.switch import REFRESH_DELAY
+from homeassistant.components.overkiz.executor import PLANNED_REFRESH_DELAY
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.const import (
     STATE_OFF,
@@ -276,7 +277,7 @@ async def test_zone_switch_refreshes_states_later(
     assert mock_client.execute_action_group.await_count == 2
     mock_client.execute_action_group.reset_mock()
 
-    freezer.tick(REFRESH_DELAY)
+    freezer.tick(PLANNED_REFRESH_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -322,7 +323,7 @@ async def test_zone_switch_refreshes_supported_states_only(
     )
     mock_client.execute_action_group.reset_mock()
 
-    freezer.tick(REFRESH_DELAY)
+    freezer.tick(PLANNED_REFRESH_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -354,7 +355,7 @@ async def test_zone_switch_refresh_cancelled_on_unload(
     mock_client.execute_action_group.reset_mock()
 
     await hass.config_entries.async_unload(entry.entry_id)
-    freezer.tick(REFRESH_DELAY)
+    freezer.tick(PLANNED_REFRESH_DELAY)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
@@ -492,3 +493,115 @@ async def test_oven_switch_local_control_transition(
     )
 
     assert hass.states.get(OVEN.entity_id).state != STATE_UNAVAILABLE
+
+
+async def _turn_off(hass: HomeAssistant, entity_id: str) -> None:
+    """Turn a switch off."""
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: entity_id},
+        blocking=True,
+    )
+
+
+async def test_zone_refresh_once_after_switches_in_two_zones(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test switches of two zones 30 s apart send one refresh, after the last one."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
+
+    await _turn_off(hass, ZONE_HEATING.entity_id)
+    freezer.tick(PLANNED_REFRESH_DELAY / 2)
+    async_fire_time_changed(hass)
+    await _turn_off(hass, "switch.somfy_tahoma_switch_bedroom_heating")
+    mock_client.execute_action_group.reset_mock()
+
+    # the first switch's deadline passes without a refresh
+    freezer.tick(PLANNED_REFRESH_DELAY / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert mock_client.execute_action_group.await_count == 0
+
+    freezer.tick(PLANNED_REFRESH_DELAY / 2)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL_DEVICE_URL,
+        commands=[
+            ("refreshZonesTargetTemperature", None),
+            ("refreshZonesPassAPCHeatingProfile", None),
+            ("refreshZonesPassAPCCoolingProfile", None),
+        ],
+    )
+
+
+def _remove_zone_control(setup: Setup) -> None:
+    """Leave the zone control out of the setup."""
+    setup.devices = [
+        device
+        for device in setup.devices
+        if device.device_url != ZONE_CONTROL_DEVICE_URL
+    ]
+
+
+def _remove_zone_refresh_commands(setup: Setup) -> None:
+    """Remove the zone control's zone refresh commands from the setup."""
+    for device in setup.devices:
+        device.definition.commands = CommandDefinitions(
+            [
+                command
+                for command in device.definition.commands.values()
+                if not command.command_name.startswith("refreshZones")
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [_remove_zone_control, _remove_zone_refresh_commands],
+    ids=["no_zone_control", "no_refresh_commands"],
+)
+async def test_zone_refresh_skipped(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    mutate: Callable[[Setup], None],
+) -> None:
+    """Test nothing is sent without a zone control or its refresh commands."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING.fixture, mutate=mutate)
+
+    await _turn_off(hass, ZONE_HEATING.entity_id)
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(PLANNED_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.execute_action_group.await_count == 0
+
+
+async def test_zone_refresh_failure_is_logged(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a failing refresh is only logged."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
+
+    await _turn_off(hass, ZONE_HEATING.entity_id)
+    mock_client.execute_action_group.side_effect = OverkizError("Server busy")
+
+    with caplog.at_level("DEBUG", logger="homeassistant.components.overkiz"):
+        freezer.tick(PLANNED_REFRESH_DELAY)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    assert "Planned refresh of io://1234-5678-4411/1234567#1 failed" in caplog.text

@@ -1,5 +1,8 @@
 """Class for helpers and communication with the OverKiz API."""
 
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from aiohttp import ClientConnectorError, ServerDisconnectedError
@@ -7,9 +10,15 @@ from pyoverkiz.enums import OverkizCommand
 from pyoverkiz.exceptions import BaseOverkizError
 from pyoverkiz.models import Action, Command, Device, StateDefinition
 
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 
+from .const import LOGGER
 from .coordinator import OverkizDataUpdateCoordinator
+
+# Delay of a planned refresh, counted from the last request for the device
+PLANNED_REFRESH_DELAY = timedelta(seconds=60)
 
 
 class OverkizExecutor:
@@ -39,6 +48,47 @@ class OverkizExecutor:
             if state_name in self.device.definition.states:
                 return self.device.definition.states[state_name]
         return None
+
+    @callback
+    def async_plan_refresh(self, commands: Iterable[str]) -> None:
+        """Send refresh commands to the device once, a while after the last request.
+
+        All entities share one planned refresh per device: a new request moves it
+        and adds its commands, so a burst of changes sends one execution.
+        """
+        planned = self.coordinator.planned_refreshes
+        cancel, pending = planned.pop(self.device_url, (None, ()))
+        if cancel:
+            cancel()
+        merged = (
+            *pending,
+            *(command for command in commands if command not in pending),
+        )
+        planned[self.device_url] = (
+            async_call_later(
+                self.coordinator.hass,
+                PLANNED_REFRESH_DELAY,
+                partial(self._async_send_planned_refresh, merged),
+            ),
+            merged,
+        )
+
+    async def _async_send_planned_refresh(
+        self, commands: tuple[str, ...], _: datetime
+    ) -> None:
+        """Send the planned refresh commands the device supports."""
+        self.coordinator.planned_refreshes.pop(self.device_url, None)
+        supported = [
+            Command(name=command)
+            for command in commands
+            if self.device.supports_command(command)
+        ]
+        if not supported:
+            return
+        try:
+            await self.async_execute_commands(supported)
+        except HomeAssistantError as err:
+            LOGGER.debug("Planned refresh of %s failed: %s", self.device_url, err)
 
     async def async_execute_command(self, command_name: str, *args: Any) -> None:
         """Execute device command in async context."""
