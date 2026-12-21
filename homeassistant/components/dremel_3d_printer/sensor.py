@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import override
+from typing import cast, override
 
 from dremel3dpy import Dremel3DPrinter
 
@@ -27,7 +27,7 @@ from homeassistant.util.dt import utcnow
 from homeassistant.util.variance import ignore_variance
 
 from .const import ATTR_EXTRUDER, ATTR_PLATFORM
-from .coordinator import DremelConfigEntry
+from .coordinator import Dremel3DPrinterDataUpdateCoordinator, DremelConfigEntry
 from .entity import Dremel3DPrinterEntity
 
 
@@ -37,6 +37,7 @@ class Dremel3DPrinterSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[Dremel3DPrinter, str], StateType | datetime]
     available_fn: Callable[[Dremel3DPrinter, str], bool] = lambda api, _: True
+    ignored_variance: timedelta | None = None
 
 
 SENSOR_TYPES: tuple[Dremel3DPrinterSensorEntityDescription, ...] = (
@@ -50,10 +51,10 @@ SENSOR_TYPES: tuple[Dremel3DPrinterSensorEntityDescription, ...] = (
         translation_key="completion_time",
         device_class=SensorDeviceClass.TIMESTAMP,
         available_fn=lambda api, key: api.get_job_status()[key] > 0,
-        value_fn=ignore_variance(
-            lambda api, key: utcnow() + timedelta(seconds=api.get_job_status()[key]),
-            timedelta(minutes=2),
+        value_fn=lambda api, key: (
+            utcnow() + timedelta(seconds=api.get_job_status()[key])
         ),
+        ignored_variance=timedelta(minutes=2),
     ),
     Dremel3DPrinterSensorEntityDescription(
         key="progress",
@@ -248,6 +249,19 @@ class Dremel3DPrinterSensor(Dremel3DPrinterEntity, SensorEntity):
 
     entity_description: Dremel3DPrinterSensorEntityDescription
 
+    def __init__(
+        self,
+        coordinator: Dremel3DPrinterDataUpdateCoordinator,
+        description: Dremel3DPrinterSensorEntityDescription,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, description)
+        self._ignore_variance: Callable[[datetime], datetime] | None = None
+        if description.ignored_variance is not None:
+            self._ignore_variance = ignore_variance(
+                lambda value: value, description.ignored_variance
+            )
+
     @property
     @override
     def available(self) -> bool:
@@ -260,4 +274,7 @@ class Dremel3DPrinterSensor(Dremel3DPrinterEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the sensor state."""
-        return self.entity_description.value_fn(self._api, self.entity_description.key)
+        value = self.entity_description.value_fn(self._api, self.entity_description.key)
+        if self._ignore_variance is not None:
+            return self._ignore_variance(cast(datetime, value))
+        return value

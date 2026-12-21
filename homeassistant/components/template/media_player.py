@@ -672,17 +672,31 @@ class AbstractTemplateMediaPlayer(
     @override
     def restore_extra_data(self, extra_data: MediaPlayerExtraStoredData) -> None:
         """Restore the extra data."""
-        self._attr_is_volume_muted = extra_data.is_volume_muted
-        for option, attr in RESTORED_MEDIA_TEMPLATES:
-            setattr(self, attr, extra_data.media[option])
-        self._attr_media_position_updated_at = extra_data.media_position_updated_at
-        self._attr_repeat = extra_data.repeat
-        self._attr_shuffle = extra_data.shuffle
-        self._attr_sound_mode = extra_data.sound_mode
-        self._attr_sound_mode_list = extra_data.sound_mode_list
-        self._attr_source = extra_data.source
-        self._attr_source_list = extra_data.source_list
-        self._attr_volume_level = extra_data.volume_level
+        for option, attribute, value in (
+            (
+                CONF_IS_VOLUME_MUTED,
+                "_attr_is_volume_muted",
+                extra_data.is_volume_muted,
+            ),
+            *(
+                (option, attr, extra_data.media[option])
+                for option, attr in RESTORED_MEDIA_TEMPLATES
+            ),
+            (
+                CONF_MEDIA_POSITION,
+                "_attr_media_position_updated_at",
+                extra_data.media_position_updated_at,
+            ),
+            (CONF_REPEAT, "_attr_repeat", extra_data.repeat),
+            (CONF_SHUFFLE, "_attr_shuffle", extra_data.shuffle),
+            (CONF_SOUND_MODE, "_attr_sound_mode", extra_data.sound_mode),
+            (CONF_SOUND_MODE_LIST, "_attr_sound_mode_list", extra_data.sound_mode_list),
+            (CONF_SOURCE, "_attr_source", extra_data.source),
+            (CONF_SOURCE_LIST, "_attr_source_list", extra_data.source_list),
+            (CONF_VOLUME_LEVEL, "_attr_volume_level", extra_data.volume_level),
+        ):
+            if self.option_restorable(option):
+                setattr(self, attribute, value)
 
 
 class StateMediaPlayerEntity(TemplateEntity, AbstractTemplateMediaPlayer):
