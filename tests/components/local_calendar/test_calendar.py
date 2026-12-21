@@ -1,29 +1,30 @@
 """Tests for calendar platform of local calendar."""
 
-import datetime
+import datetime as dt
 from datetime import timedelta
+import errno
 import textwrap
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
-from homeassistant.components.local_calendar.const import DOMAIN
+from homeassistant.components.local_calendar.store import LocalCalendarStore
 from homeassistant.const import STATE_OFF, STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.template import DATE_STR_FORMAT
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
     FRIENDLY_NAME,
+    STORAGE_KEY,
     TEST_ENTITY,
     ClientFixture,
     GetEventsFn,
     event_fields,
 )
-
-from tests.common import MockConfigEntry, async_fire_time_changed
 
 
 async def test_empty_calendar(
@@ -156,8 +157,8 @@ async def test_active_event(
     setup_integration: None,
 ) -> None:
     """Test an event with a start/end date time."""
-    start = dt_util.now() - datetime.timedelta(minutes=30)
-    end = dt_util.now() + datetime.timedelta(minutes=30)
+    start = dt_util.now() - dt.timedelta(minutes=30)
+    end = dt_util.now() + dt.timedelta(minutes=30)
     client = await ws_client()
     await client.cmd_result(
         "create",
@@ -193,8 +194,8 @@ async def test_upcoming_event(
     setup_integration: None,
 ) -> None:
     """Test an event with a start/end date time."""
-    start = dt_util.now() + datetime.timedelta(days=1)
-    end = dt_util.now() + datetime.timedelta(days=1, hours=1)
+    start = dt_util.now() + dt.timedelta(days=1)
+    end = dt_util.now() + dt.timedelta(days=1, hours=1)
     client = await ws_client()
     await client.cmd_result(
         "create",
@@ -1009,6 +1010,46 @@ async def test_delete_invalid_event_id(
     assert resp["error"].get("code") == "failed"
 
 
+@pytest.mark.usefixtures("setup_integration")
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        pytest.param(
+            errno.EACCES, "os_write_permission_denied", id="permission_denied"
+        ),
+        pytest.param(errno.ENOSPC, "os_write_no_space", id="no_space"),
+        pytest.param(errno.EROFS, "os_write_read_only", id="read_only"),
+        pytest.param(errno.ENOENT, "os_write_dir_not_found", id="dir_not_found"),
+        pytest.param(errno.EIO, "os_write_error", id="other"),
+    ],
+)
+async def test_create_event_write_error(
+    hass: HomeAssistant, error: int, translation_key: str
+) -> None:
+    """Test creating an event when the calendar can't be written."""
+    with (
+        patch.object(LocalCalendarStore, "_store", side_effect=OSError(error, "Error")),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await hass.services.async_call(
+            "calendar",
+            "create_event",
+            {
+                "start_date_time": "1997-07-14T17:00:00+00:00",
+                "end_date_time": "1997-07-15T04:00:00+00:00",
+                "summary": "Bastille Day Party",
+            },
+            target={"entity_id": TEST_ENTITY},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_domain == HOMEASSISTANT_DOMAIN
+    assert exc_info.value.translation_key == translation_key
+    assert exc_info.value.translation_placeholders == {
+        "path": hass.config.path(f".storage/local_calendar.{STORAGE_KEY}.ics")
+    }
+
+
 @pytest.mark.parametrize(
     ("start_date_time", "end_date_time"),
     [
@@ -1200,7 +1241,7 @@ async def test_adjacent_events_stay_on(
 
     config_entry.add_to_hass(hass)
     with patch("homeassistant.components.calendar.SCAN_INTERVAL", timedelta(hours=1)):
-        assert await async_setup_component(hass, DOMAIN, {})
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done()
 
         state = hass.states.get(TEST_ENTITY)
@@ -1288,7 +1329,7 @@ async def test_cancelled_event_does_not_turn_the_entity_on(
     freezer.move_to("2026-07-29 07:50:20+00:00")  # 01:50:20 in America/Regina
 
     config_entry.add_to_hass(hass)
-    assert await async_setup_component(hass, DOMAIN, {})
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
     state = hass.states.get(TEST_ENTITY)

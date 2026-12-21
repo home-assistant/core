@@ -15,8 +15,6 @@ from switchbot_api import (
 
 from homeassistant.components import climate as FanState
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
-    ATTR_TEMPERATURE,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
@@ -25,7 +23,9 @@ from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
     ClimateEntityStateAttribute,
+    ClimateServiceArgument,
     HVACMode,
+    RestoreClimate,
 )
 from homeassistant.const import (
     PRECISION_TENTHS,
@@ -35,14 +35,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.util.unit_conversion import TemperatureConverter
 
-from . import SwitchbotCloudConfigEntry, SwitchBotCoordinator
+from . import SwitchbotCloudConfigEntry
 from .const import (
     CLIMATE_PRESET_SCHEDULE,
     SMART_RADIATOR_THERMOSTAT_AFTER_COMMAND_REFRESH,
 )
+from .coordinator import SwitchBotCoordinator
 from .entity import SwitchBotCloudEntity
 
 _LOGGER = getLogger(__name__)
@@ -80,7 +79,7 @@ async def async_setup_entry(
     )
 
 
-class SwitchBotCloudAirConditioner(SwitchBotCloudEntity, ClimateEntity, RestoreEntity):
+class SwitchBotCloudAirConditioner(SwitchBotCloudEntity, RestoreClimate):
     """Representation of a SwitchBot air conditioner.
 
     As it is an IR device, we don't know the actual state.
@@ -133,22 +132,11 @@ class SwitchBotCloudAirConditioner(SwitchBotCloudEntity, ClimateEntity, RestoreE
             ClimateEntityStateAttribute.FAN_MODE, self._attr_fan_mode
         )
         if (
-            temperature := last_state.attributes.get(
-                ClimateEntityStateAttribute.TARGET_TEMPERATURE
-            )
+            climate_data := await self.async_get_last_climate_data(validate_range=True)
+        ) is not None and (
+            temperature := climate_data.native_target_temperature
         ) is not None:
-            # The attribute was published in the unit of the system, not the one
-            # this entity reports in, so it converts back on the way in
-            temperature = round(
-                TemperatureConverter.convert(
-                    temperature,
-                    self.hass.config.units.temperature_unit,
-                    self.native_temperature_unit,
-                )
-            )
-            # A state written before that conversion was made can hold anything
-            if self.min_temp <= temperature <= self.max_temp:
-                self._attr_native_target_temperature = temperature
+            self._attr_native_target_temperature = round(temperature)
 
     def _get_mode(self, hvac_mode: HVACMode) -> int:
         """Return the SwitchBot mode for the command.
@@ -204,9 +192,9 @@ class SwitchBotCloudAirConditioner(SwitchBotCloudEntity, ClimateEntity, RestoreE
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temperature := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
-        hvac_mode: HVACMode | None = kwargs.get(ATTR_HVAC_MODE)
+        hvac_mode: HVACMode | None = kwargs.get(ClimateServiceArgument.HVAC_MODE)
         if hvac_mode is not None:
             self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
 
@@ -275,7 +263,9 @@ class SwitchBotCloudSmartRadiatorThermostat(SwitchBotCloudEntity, ClimateEntity)
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set target temperature."""
-        self._attr_native_target_temperature = kwargs["temperature"]
+        self._attr_native_target_temperature = kwargs[
+            ClimateServiceArgument.TEMPERATURE
+        ]
         await self.send_api_command(
             command=SmartRadiatorThermostatCommands.SET_MANUAL_MODE_TEMPERATURE,
             parameters=str(self._attr_native_target_temperature),
@@ -337,7 +327,14 @@ class SwitchBotCloudSmartRadiatorThermostat(SwitchBotCloudEntity, ClimateEntity)
             self._attr_hvac_mode = HVACMode.OFF
         else:
             self._attr_hvac_mode = HVACMode.HEAT
-            if self.preset_mode == PRESET_HOME:
+            if (
+                "targetTemperature" in self.coordinator.data
+                and self.coordinator.data["targetTemperature"] is not None
+            ):
+                self._attr_native_target_temperature = float(
+                    self.coordinator.data["targetTemperature"]
+                )
+            elif self.preset_mode == PRESET_HOME:
                 self._attr_native_target_temperature = (
                     self._attr_native_current_temperature
                 )

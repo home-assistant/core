@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import RequestInfo
 from electrickiwi_api.exceptions import ApiException, AuthException
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.electric_kiwi.const import DOMAIN
 from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
@@ -18,8 +19,6 @@ from homeassistant.exceptions import (
 from homeassistant.helpers import entity_registry as er
 
 from . import init_integration
-
-from tests.common import MockConfigEntry
 
 
 async def test_async_setup_entry(
@@ -145,5 +144,6 @@ async def test_unique_id_migration_auth_failure(
     assert config_entry.state is ConfigEntryState.MIGRATION_ERROR
     assert (
         config_entry.reason
-        == "Authentication with Electric Kiwi failed. Please re-authenticate"
+        == "Authentication with Electric Kiwi failed. Remove the integration and set it up again"
     )
+    assert hass.config_entries.flow.async_progress() == []

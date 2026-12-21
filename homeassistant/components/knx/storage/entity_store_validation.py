@@ -41,9 +41,7 @@ def parse_invalid(exc: probatio.Invalid) -> _ErrorDescription:
     return description  # type: ignore[return-value]
 
 
-def validate_config_store_data(
-    schema: Callable[[dict], dict], entity_data: dict
-) -> dict:
+def validate_config_store_data[T](schema: Callable[[dict], T], entity_data: dict) -> T:
     """Validate data for config store.
 
     Return validated data or raise EntityStoreValidationException.
@@ -67,7 +65,9 @@ def validate_entity_data(entity_data: dict) -> dict:
 
     Return validated data or raise EntityStoreValidationException.
     """
-    return validate_config_store_data(ENTITY_STORE_DATA_SCHEMA, entity_data)
+    return validate_config_store_data(  # type: ignore[no-any-return]
+        ENTITY_STORE_DATA_SCHEMA, entity_data
+    )
 
 
 class EntityStoreValidationException(Exception):

@@ -5,29 +5,24 @@ from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from syrupy.assertion import SnapshotAssertion
-from watergate_local_api import WatergateApiException
-from watergate_local_api.models import AutoShutOffState
-
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
-
-from . import init_integration
-
-from tests.common import (
+from pytest_homeassistant.common import (
     AsyncMock,
     MockConfigEntry,
     async_fire_time_changed,
     patch,
     snapshot_platform,
 )
+from syrupy.assertion import SnapshotAssertion
+from watergate_local_api import WatergateApiException
+from watergate_local_api.models import AutoShutOffState
+
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
+from homeassistant.const import STATE_OFF, STATE_ON, Platform, TargetKey
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from . import init_integration
 
 ENTITY_ID = "switch.sonic_auto_shut_off"
 
@@ -46,8 +41,8 @@ async def test_auto_shut_off_switch(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_watergate_client.async_update_auto_shut_off.assert_called_once_with(
@@ -58,8 +53,8 @@ async def test_auto_shut_off_switch(
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     mock_watergate_client.async_update_auto_shut_off.assert_called_once_with(
@@ -102,7 +97,7 @@ async def test_switch_reflects_polled_state(
     assert hass.states.get(ENTITY_ID).state == STATE_OFF
 
 
-@pytest.mark.parametrize("service", [SERVICE_TURN_ON, SERVICE_TURN_OFF])
+@pytest.mark.parametrize("service", [SwitchService.TURN_ON, SwitchService.TURN_OFF])
 async def test_switch_raises_on_client_failure(
     hass: HomeAssistant,
     mock_watergate_client: Generator[AsyncMock],
@@ -120,7 +115,7 @@ async def test_switch_raises_on_client_failure(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             service,
-            {ATTR_ENTITY_ID: ENTITY_ID},
+            {TargetKey.ENTITY_ID: ENTITY_ID},
             blocking=True,
         )
 

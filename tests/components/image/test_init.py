@@ -1,19 +1,30 @@
 """The tests for the image component."""
 
+import asyncio
 import errno
 from http import HTTPStatus
 import ssl
+from types import ModuleType
 from unittest.mock import MagicMock, mock_open, patch
 
 from aiohttp import hdrs
 from freezegun.api import FrozenDateTimeFactory
 import httpx2
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    async_fire_time_changed,
+    import_and_test_deprecated_constant_enum,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 import respx
 
 from homeassistant.components import image
+from homeassistant.components.image import ImageService, ImageServiceArgument
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID
+from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
@@ -29,14 +40,6 @@ from .conftest import (
     MockImageSyncEntity,
     MockURLImageEntity,
 )
-
-from tests.common import (
-    MockModule,
-    async_fire_time_changed,
-    mock_integration,
-    mock_platform,
-)
-from tests.typing import ClientSessionGenerator
 
 
 @pytest.mark.freeze_time("2023-04-01 00:00:00+00:00")
@@ -458,8 +461,29 @@ async def test_get_image_action(hass: HomeAssistant, mock_image_platform: None) 
     image_data = await image.async_get_image(hass, "image.test")
     assert image_data == image.Image(content_type="image/jpeg", content=b"Test")
 
-    with pytest.raises(HomeAssistantError, match="not found"):
+    with pytest.raises(HomeAssistantError, match="not found") as exc_info:
         await image.async_get_image(hass, "image.unknown")
+    assert exc_info.value.translation_key == "entity_not_found"
+
+
+async def test_get_image_cancelled(
+    hass: HomeAssistant, mock_image_platform: None
+) -> None:
+    """Test cancelling fetching an image propagates the cancellation."""
+    started = asyncio.Event()
+
+    async def _async_image() -> bytes:
+        started.set()
+        await asyncio.Event().wait()
+        return b"Test"
+
+    with patch.object(MockImageEntity, "async_image", side_effect=_async_image):
+        task = hass.async_create_task(image.async_get_image(hass, "image.test"))
+        await started.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 async def test_snapshot_service(hass: HomeAssistant) -> None:
@@ -479,10 +503,10 @@ async def test_snapshot_service(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             image.DOMAIN,
-            image.SERVICE_SNAPSHOT,
+            ImageService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "image.test",
-                image.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "image.test",
+                ImageServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -512,10 +536,10 @@ async def test_snapshot_service_no_image(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             image.DOMAIN,
-            image.SERVICE_SNAPSHOT,
+            ImageService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "image.test",
-                image.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "image.test",
+                ImageServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -540,10 +564,10 @@ async def test_snapshot_service_not_allowed_path(hass: HomeAssistant) -> None:
     ):
         await hass.services.async_call(
             image.DOMAIN,
-            image.SERVICE_SNAPSHOT,
+            ImageService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "image.test",
-                image.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "image.test",
+                ImageServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
@@ -596,10 +620,30 @@ async def test_snapshot_service_os_error(
     ):
         await hass.services.async_call(
             image.DOMAIN,
-            image.SERVICE_SNAPSHOT,
+            ImageService.SNAPSHOT,
             {
-                ATTR_ENTITY_ID: "image.test",
-                image.ATTR_FILENAME: "/test/snapshot.jpg",
+                TargetKey.ENTITY_ID: "image.test",
+                ImageServiceArgument.FILENAME: "/test/snapshot.jpg",
             },
             blocking=True,
         )
+
+
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(ImageServiceArgument.FILENAME, "ATTR_", id="ATTR_FILENAME"),
+        pytest.param(ImageService.SNAPSHOT, "SERVICE_", id="SERVICE_SNAPSHOT"),
+    ],
+)
+@pytest.mark.parametrize("module", [image, image.const])
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: ImageService | ImageServiceArgument,
+    constant_prefix: str,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )

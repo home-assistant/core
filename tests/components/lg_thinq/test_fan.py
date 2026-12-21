@@ -3,25 +3,19 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.fan import (
-    ATTR_PERCENTAGE,
     DOMAIN as FAN_DOMAIN,
-    SERVICE_SET_PERCENTAGE,
+    FanService,
+    FanServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-    Platform,
-)
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 HOOD_FAN_ENTITY_ID = "fan.test_hood_hood"
 
@@ -45,11 +39,11 @@ async def test_fan_entities(
 @pytest.mark.parametrize(
     ("device_fixture", "service", "service_data", "expected_value"),
     [
-        ("hood", SERVICE_TURN_ON, {}, 1),
-        ("hood", SERVICE_TURN_OFF, {}, 0),
-        ("hood", SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 100}, 5),
-        ("hood", SERVICE_TURN_ON, {ATTR_PERCENTAGE: 60}, 3),
-        ("hood", SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 0}, 0),
+        ("hood", FanService.TURN_ON, {}, 1),
+        ("hood", FanService.TURN_OFF, {}, 0),
+        ("hood", FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 100}, 5),
+        ("hood", FanService.TURN_ON, {FanServiceArgument.PERCENTAGE: 60}, 3),
+        ("hood", FanService.SET_PERCENTAGE, {FanServiceArgument.PERCENTAGE: 0}, 0),
     ],
 )
 async def test_fan_service_calls(
@@ -71,7 +65,7 @@ async def test_fan_service_calls(
     await hass.services.async_call(
         FAN_DOMAIN,
         service,
-        {ATTR_ENTITY_ID: HOOD_FAN_ENTITY_ID, **service_data},
+        {TargetKey.ENTITY_ID: HOOD_FAN_ENTITY_ID, **service_data},
         blocking=True,
     )
 

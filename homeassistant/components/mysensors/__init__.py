@@ -3,9 +3,10 @@
 from collections.abc import Mapping
 import logging
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.device_registry import AnyDeviceEntry, DeviceEntry
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -18,7 +19,7 @@ from .models import MySensorsConfigEntry, MySensorsData
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) -> None:
     """Set up an instance of the MySensors integration.
 
     Every instance has a connection to exactly one Gateway.
@@ -36,17 +37,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) ->
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await finish_setup(hass, entry)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MySensorsConfigEntry) -> None:
     """Remove an instance of the MySensors integration."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
-        return False
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
     await gw_stop(entry)
-    return True
 
 
 async def async_remove_config_entry_device(
@@ -58,11 +54,30 @@ async def async_remove_config_entry_device(
     if not isinstance(device_entry, DeviceEntry):
         # This integration does not create child devices.
         return False
-    gateway = config_entry.runtime_data.gateway
     device_id = next(
-        device_id for domain, device_id in device_entry.identifiers if domain == DOMAIN
+        (
+            device_id
+            for domain, device_id in device_entry.identifiers
+            if domain == DOMAIN
+        ),
+        None,
     )
-    node_id = int(device_id.partition("-")[2])
+    if device_id is None:
+        return True
+    gateway_id, _, node_part = device_id.partition("-")
+    if gateway_id != config_entry.entry_id:
+        # Stale device left by another gateway, see #151167.
+        return True
+    try:
+        node_id = int(node_part)
+    except ValueError:
+        return True
+    if config_entry.state is not ConfigEntryState.LOADED:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="gateway_not_loaded",
+        )
+    gateway = config_entry.runtime_data.gateway
     gateway.sensors.pop(node_id, None)
     gateway.tasks.persistence.need_save = True
 

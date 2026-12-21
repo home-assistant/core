@@ -4,16 +4,15 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.climate import ATTR_HVAC_MODE, ATTR_PRESET_MODE, HVACMode
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.components.climate import ClimateServiceArgument, HVACMode
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import find_update_callback, setup_integration
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 async def test_entities(
@@ -36,10 +35,30 @@ async def test_entities(
     ("service", "service_parameters", "api_method", "api_parameters"),
     [
         ("set_temperature", {"temperature": 25}, "set_temperature", (25,)),
-        ("set_preset_mode", {ATTR_PRESET_MODE: "eco"}, "set_mode", (2,)),
-        ("set_hvac_mode", {ATTR_HVAC_MODE: HVACMode.COOL}, "set_mode", (4,)),
-        ("set_hvac_mode", {ATTR_HVAC_MODE: HVACMode.OFF}, "set_mode", (3,)),
-        ("set_hvac_mode", {ATTR_HVAC_MODE: HVACMode.AUTO}, "set_mode", (5,)),
+        (
+            "set_preset_mode",
+            {ClimateServiceArgument.PRESET_MODE: "eco"},
+            "set_mode",
+            (2,),
+        ),
+        (
+            "set_hvac_mode",
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.COOL},
+            "set_mode",
+            (4,),
+        ),
+        (
+            "set_hvac_mode",
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+            "set_mode",
+            (3,),
+        ),
+        (
+            "set_hvac_mode",
+            {ClimateServiceArgument.HVAC_MODE: HVACMode.AUTO},
+            "set_mode",
+            (5,),
+        ),
     ],
 )
 async def test_set(
@@ -57,7 +76,7 @@ async def test_set(
     await hass.services.async_call(
         "climate",
         service,
-        {ATTR_ENTITY_ID: "climate.room_thermostat"} | service_parameters,
+        {TargetKey.ENTITY_ID: "climate.room_thermostat"} | service_parameters,
         blocking=True,
     )
     getattr(

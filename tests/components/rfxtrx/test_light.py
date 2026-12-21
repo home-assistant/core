@@ -3,14 +3,13 @@
 from unittest.mock import call
 
 import pytest
+from pytest_homeassistant.common import mock_restore_cache
 
-from homeassistant.components.light import ATTR_BRIGHTNESS
+from homeassistant.components.light import LightEntityStateAttribute
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 
 from .conftest import create_rfx_test_entry
-
-from tests.common import mock_restore_cache
 
 
 async def test_one_light(hass: HomeAssistant, rfxtrx) -> None:
@@ -96,7 +95,14 @@ async def test_state_restore(hass: HomeAssistant, rfxtrx, state, brightness) -> 
     entity_id = "light.ac_213c7f2_16"
 
     mock_restore_cache(
-        hass, [State(entity_id, state, attributes={ATTR_BRIGHTNESS: brightness})]
+        hass,
+        [
+            State(
+                entity_id,
+                state,
+                attributes={LightEntityStateAttribute.BRIGHTNESS: brightness},
+            )
+        ],
     )
 
     mock_entry = create_rfx_test_entry(devices={"0b1100cd0213c7f210020f51": {}})
@@ -106,7 +112,10 @@ async def test_state_restore(hass: HomeAssistant, rfxtrx, state, brightness) -> 
     await hass.async_block_till_done()
 
     assert hass.states.get(entity_id).state == state
-    assert hass.states.get(entity_id).attributes.get(ATTR_BRIGHTNESS) == brightness
+    assert (
+        hass.states.get(entity_id).attributes.get(LightEntityStateAttribute.BRIGHTNESS)
+        == brightness
+    )
 
 
 async def test_several_lights(hass: HomeAssistant, rfxtrx) -> None:

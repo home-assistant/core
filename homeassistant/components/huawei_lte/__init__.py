@@ -21,10 +21,6 @@ from requests.exceptions import Timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    ATTR_CONFIG_ENTRY_ID,
-    ATTR_HW_VERSION,
-    ATTR_MODEL,
-    ATTR_SW_VERSION,
     CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
@@ -54,6 +50,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     ALL_KEYS,
+    CONF_CONFIG_ENTRY_ID,
     CONF_MANUFACTURER,
     CONF_UNAUTHENTICATED_MODE,
     CONF_UPNP_UDN,
@@ -278,7 +275,7 @@ class Router:
 type HuaweiLteConfigEntry = ConfigEntry[Router]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) -> None:
     """Set up Huawei LTE component from config entry."""
     url = entry.data[CONF_URL]
 
@@ -309,8 +306,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
     # Set up router
     router = Router(hass, entry, connection, url)
 
-    # Do initial data update
-    await hass.async_add_executor_job(router.update)
+    def _initial_update() -> None:
+        """Do initial data update, clean up if it times out."""
+        try:
+            router.update()
+        except Timeout as ex:
+            router.cleanup()
+            raise ConfigEntryNotReady from ex
+
+    await hass.async_add_executor_job(_initial_update)
 
     # Check that we found required information
     router_info = router.data.get(KEY_DEVICE_INFORMATION)
@@ -379,19 +383,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
             hw_version = router_info.get("HardwareVersion")
             sw_version = router_info.get("SoftwareVersion")
             if router_info.get("DeviceName"):
-                device_info[ATTR_MODEL] = router_info["DeviceName"]
+                device_info.model = router_info["DeviceName"]
         if not sw_version and router.data.get(KEY_DEVICE_BASIC_INFORMATION):
             sw_version = router.data[KEY_DEVICE_BASIC_INFORMATION].get(
                 "SoftwareVersion"
             )
         if hw_version:
-            device_info[ATTR_HW_VERSION] = hw_version
+            device_info.hw_version = hw_version
         if sw_version:
-            device_info[ATTR_SW_VERSION] = sw_version
+            device_info.sw_version = sw_version
         device_registry = dr.async_get(hass)
-        device_registry.async_get_or_create(
+        device_registry.async_get_or_create_from_info(
             config_entry_id=entry.entry_id,
-            **device_info,
+            device_info=device_info,
         )
 
     # Forward config entry setup to platforms
@@ -403,7 +407,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         Platform.NOTIFY,
         DOMAIN,
         {
-            ATTR_CONFIG_ENTRY_ID: entry.entry_id,
+            CONF_CONFIG_ENTRY_ID: entry.entry_id,
             CONF_NAME: entry.options.get(CONF_NAME, DEFAULT_NOTIFY_SERVICE_NAME),
             CONF_RECIPIENT: entry.options.get(CONF_RECIPIENT),
         },
@@ -428,21 +432,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, router.cleanup)
     )
 
-    return True
-
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: HuaweiLteConfigEntry
-) -> bool:
+) -> None:
     """Unload config entry."""
 
-    # Forward config entry unload to platforms
-    await hass.config_entries.async_unload_platforms(config_entry, PLATFORMS)
-
-    # Invoke router cleanup
-    await hass.async_add_executor_job(config_entry.runtime_data.cleanup)
-
-    return True
+    try:
+        # Forward config entry unload to platforms
+        await hass.config_entries.async_unload_platforms_or_raise(
+            config_entry, PLATFORMS
+        )
+    finally:
+        # Invoke router cleanup
+        await hass.async_add_executor_job(config_entry.runtime_data.cleanup)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -457,7 +460,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_migrate_entry(
     hass: HomeAssistant, config_entry: HuaweiLteConfigEntry
-) -> bool:
+) -> None:
     """Migrate config entry to new version."""
     if config_entry.version == 1:
         options = dict(config_entry.options)
@@ -474,4 +477,3 @@ async def async_migrate_entry(
     # There can be no longer needed *_from_yaml data and options things left behind
     # from pre-2022.4ish; they can be removed while at it when/if we eventually bump and
     # migrate to version > 3 for some other reason.
-    return True

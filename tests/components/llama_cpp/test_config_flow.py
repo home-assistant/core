@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import openai
+from openai import Omit
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
 from homeassistant.components.llama_cpp.const import (
@@ -20,12 +22,21 @@ from homeassistant.components.llama_cpp.const import (
     DEFAULT_MODEL,
     DOMAIN,
 )
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_PROMPT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import llm
 
-from tests.common import MockConfigEntry
+
+def _get_subentry(entry: MockConfigEntry, subentry_type: str) -> ConfigSubentry:
+    """Return the first subentry of the given type."""
+    return next(
+        subentry
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type == subentry_type
+    )
+
 
 RECOMMENDED_OPTIONS = {
     CONF_RECOMMENDED: True,
@@ -38,7 +49,7 @@ RECOMMENDED_OPTIONS = {
 def mock_setup(hass: HomeAssistant) -> Generator[AsyncMock]:
     """Mock the setup of the integration."""
     with patch(
-        f"homeassistant.components.{DOMAIN}.async_setup_entry", return_value=True
+        f"homeassistant.components.{DOMAIN}.async_setup_entry", return_value=None
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -88,6 +99,15 @@ async def test_config_flow(
                 CONF_CHAT_MODEL: "gpt-4",
             },
             "title": "Gpt 4",
+            "unique_id": None,
+        },
+        {
+            "subentry_type": "ai_task_data",
+            "data": {
+                CONF_RECOMMENDED: True,
+                CONF_CHAT_MODEL: "gpt-4",
+            },
+            "title": "Gpt 4 AI task",
             "unique_id": None,
         },
     ]
@@ -226,6 +246,15 @@ async def test_config_flow_no_streaming(
             "title": "Gpt 4",
             "unique_id": None,
         },
+        {
+            "subentry_type": "ai_task_data",
+            "data": {
+                CONF_RECOMMENDED: True,
+                CONF_CHAT_MODEL: "gpt-4",
+            },
+            "title": "Gpt 4 AI task",
+            "unique_id": None,
+        },
     ]
 
     assert len(mock_setup.mock_calls) == 1
@@ -246,9 +275,15 @@ async def test_creating_conversation_subentry(
     assert result["step_id"] == "init"
     assert not result["errors"]
 
+    # Advanced options are hidden when recommended and must not be saved
     result2 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        RECOMMENDED_OPTIONS,
+        {
+            **RECOMMENDED_OPTIONS,
+            CONF_MAX_TOKENS: 500,
+            CONF_TEMPERATURE: 0.5,
+            CONF_TOP_P: 0.9,
+        },
     )
     await hass.async_block_till_done()
 
@@ -258,19 +293,27 @@ async def test_creating_conversation_subentry(
     assert result2["data"] == RECOMMENDED_OPTIONS
 
 
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
 @pytest.mark.usefixtures("setup_integration")
-async def test_creating_conversation_subentry_not_loaded(
+async def test_creating_subentry_not_loaded(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
-    """Test creating a conversation subentry when entry is not loaded."""
+    """Test creating a subentry when entry is not loaded."""
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     with patch(
         "homeassistant.components.llama_cpp.config_flow.openai.resources.models.AsyncModels.list",
         return_value=[],
     ):
         result = await hass.config_entries.subentries.async_init(
-            (mock_config_entry.entry_id, "conversation"),
+            (mock_config_entry.entry_id, subentry_type),
             context={"source": config_entries.SOURCE_USER},
         )
 
@@ -278,18 +321,28 @@ async def test_creating_conversation_subentry_not_loaded(
     assert result["reason"] == "entry_not_loaded"
 
 
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
 @pytest.mark.usefixtures("setup_integration")
-async def test_creating_conversation_subentry_error(
+async def test_creating_subentry_error(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
-    """Test creating a conversation subentry handles connection errors."""
+    """Test creating a subentry handles connection errors."""
     with patch(
         "homeassistant.components.llama_cpp.config_flow.openai.resources.models.AsyncModels.list",
-        side_effect=openai.APIConnectionError(request=None),
+        side_effect=openai.APIConnectionError(
+            request=httpx2.Request(method="GET", url="test")
+        ),
     ):
         result = await hass.config_entries.subentries.async_init(
-            (mock_config_entry.entry_id, "conversation"),
+            (mock_config_entry.entry_id, subentry_type),
             context={"source": config_entries.SOURCE_USER},
         )
 
@@ -310,21 +363,8 @@ async def test_creating_conversation_subentry_advanced(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
-    # Toggle recommended to False to show advanced options
     result2 = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {
-            CONF_RECOMMENDED: False,
-            CONF_CHAT_MODEL: "gpt-4",
-            CONF_PROMPT: "Custom instructions",
-        },
-    )
-    assert result2["type"] is FlowResultType.FORM
-    assert result2["step_id"] == "init"
-
-    # Now configure the advanced options
-    result3 = await hass.config_entries.subentries.async_configure(
-        result2["flow_id"],
         {
             CONF_RECOMMENDED: False,
             CONF_CHAT_MODEL: "gpt-4",
@@ -336,9 +376,9 @@ async def test_creating_conversation_subentry_advanced(
     )
     await hass.async_block_till_done()
 
-    assert result3["type"] is FlowResultType.CREATE_ENTRY
-    assert result3["title"] == "Gpt 4"
-    assert result3["data"] == {
+    assert result2["type"] is FlowResultType.CREATE_ENTRY
+    assert result2["title"] == "Gpt 4"
+    assert result2["data"] == {
         CONF_RECOMMENDED: False,
         CONF_CHAT_MODEL: "gpt-4",
         CONF_PROMPT: "Custom instructions",
@@ -524,39 +564,57 @@ async def test_reconfiguring_conversation_subentry(
     assert CONF_STREAMING not in updated_subentry.data
 
 
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
 async def test_subentry_options_entry_not_loaded(
     hass: HomeAssistant,
-    setup_integration: None,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
     """Test options flow aborts if config entry is not loaded."""
-    subentry = list(mock_config_entry.subentries.values())[0]
+    subentry = _get_subentry(mock_config_entry, subentry_type)
 
     await hass.config_entries.async_unload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     result = await hass.config_entries.subentries.async_init(
-        (mock_config_entry.entry_id, "conversation"),
+        (mock_config_entry.entry_id, subentry_type),
         context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "entry_not_loaded"
 
 
-async def test_reconfiguring_conversation_subentry_connection_error(
+@pytest.mark.parametrize(
+    "subentry_type",
+    [
+        pytest.param("conversation", id="conversation"),
+        pytest.param("ai_task_data", id="ai_task"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_reconfiguring_subentry_connection_error(
     hass: HomeAssistant,
-    setup_integration: None,
     mock_config_entry: MockConfigEntry,
+    subentry_type: str,
 ) -> None:
     """Test reconfiguring subentry aborts if model listing fails."""
-    subentry = list(mock_config_entry.subentries.values())[0]
+    subentry = _get_subentry(mock_config_entry, subentry_type)
 
     with patch(
         "openai.resources.models.AsyncModels.list",
-        side_effect=openai.APIConnectionError(request=None),
+        side_effect=openai.APIConnectionError(
+            request=httpx2.Request(method="GET", url="test")
+        ),
     ):
         result = await hass.config_entries.subentries.async_init(
-            (mock_config_entry.entry_id, "conversation"),
+            (mock_config_entry.entry_id, subentry_type),
             context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
         )
         assert result["type"] is FlowResultType.ABORT
@@ -648,3 +706,220 @@ async def test_config_flow_unexpected_exception(
     await hass.async_block_till_done()
 
     assert result4["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_reauth_flow(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_setup: AsyncMock,
+    mock_models_list: AsyncMock,
+) -> None:
+    """Test the reauthentication flow."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["description_placeholders"] == {
+        "name": "llama.cpp",
+        CONF_BASE_URL: "http://localhost:8080/v1",
+    }
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "sk-new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data == {
+        CONF_API_KEY: "sk-new-key",
+        CONF_BASE_URL: "http://localhost:8080/v1",
+    }
+    assert mock_models_list.call_count == 1
+    assert len(mock_setup.mock_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "api_key",
+    [
+        pytest.param("sk-new-key", id="changed_key"),
+        pytest.param("sk-0000000000000000000", id="same_key"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_reauth_flow_loaded_entry_reloads_once(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_models_list: AsyncMock,
+    api_key: str,
+) -> None:
+    """Test reauth of a loaded entry reloads it exactly once."""
+    assert mock_config_entry.state is config_entries.ConfigEntryState.LOADED
+    mock_models_list.reset_mock()
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: api_key}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == api_key
+    assert mock_config_entry.state is config_entries.ConfigEntryState.LOADED
+    # One call validates the key in the flow, one comes from the single reload
+    assert mock_models_list.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_error"),
+    [
+        pytest.param(
+            openai.AuthenticationError(
+                message="Invalid Key",
+                response=httpx2.Response(
+                    status_code=401,
+                    request=httpx2.Request(method="GET", url="test"),
+                ),
+                body=None,
+            ),
+            "invalid_auth",
+            id="invalid_auth",
+        ),
+        pytest.param(
+            openai.APIConnectionError(request=httpx2.Request(method="GET", url="test")),
+            "cannot_connect",
+            id="cannot_connect",
+        ),
+        pytest.param(openai.OpenAIError("generic error"), "api_error", id="api_error"),
+        pytest.param(RuntimeError("Unexpected error"), "unknown", id="unknown"),
+    ],
+)
+@pytest.mark.usefixtures("mock_setup")
+async def test_reauth_flow_errors(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_models_list: AsyncMock,
+    side_effect: Exception,
+    expected_error: str,
+) -> None:
+    """Test reauth flow errors and recovery."""
+    result = await mock_config_entry.start_reauth_flow(hass)
+
+    mock_models_list.side_effect = side_effect
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "sk-new-key"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": expected_error}
+
+    mock_models_list.side_effect = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_API_KEY: "sk-new-key"}
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_KEY] == "sk-new-key"
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_creating_ai_task_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test creating an AI task subentry."""
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": config_entries.SOURCE_USER},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    assert not result["errors"]
+    # AI tasks run without a prompt or AI tools
+    assert set(result["data_schema"].schema) == {
+        CONF_CHAT_MODEL,
+        CONF_RECOMMENDED,
+        CONF_MAX_TOKENS,
+        CONF_TOP_P,
+        CONF_TEMPERATURE,
+    }
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_RECOMMENDED: True, CONF_CHAT_MODEL: "gpt-4"},
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Gpt 4 AI task"
+    assert result["data"] == {CONF_RECOMMENDED: True, CONF_CHAT_MODEL: "gpt-4"}
+
+
+@pytest.mark.usefixtures("setup_integration")
+async def test_reconfiguring_ai_task_subentry(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test reconfiguring an AI task subentry."""
+    subentry = _get_subentry(mock_config_entry, "ai_task_data")
+
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, "ai_task_data"),
+        context={"source": "reconfigure", "subentry_id": subentry.subentry_id},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {
+            CONF_RECOMMENDED: False,
+            CONF_CHAT_MODEL: "gpt-4",
+            CONF_TEMPERATURE: 0.2,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+
+    updated_subentry = mock_config_entry.subentries[subentry.subentry_id]
+    assert updated_subentry.title == "Gpt 4 AI task"
+    assert updated_subentry.data[CONF_CHAT_MODEL] == "gpt-4"
+    assert updated_subentry.data[CONF_TEMPERATURE] == 0.2
+
+
+@pytest.mark.parametrize(
+    ("subentry_type", "with_tools"),
+    [
+        pytest.param("conversation", True, id="conversation"),
+        pytest.param("ai_task_data", False, id="ai_task"),
+    ],
+)
+@pytest.mark.usefixtures("setup_integration")
+async def test_subentry_validation_tools(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_completion: AsyncMock,
+    subentry_type: str,
+    with_tools: bool,
+) -> None:
+    """Test only conversation subentries require tool support from the model."""
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, subentry_type),
+        context={"source": config_entries.SOURCE_USER},
+    )
+    mock_completion.reset_mock()
+
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"],
+        {CONF_RECOMMENDED: True, CONF_CHAT_MODEL: "gpt-4"},
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (
+        not isinstance(mock_completion.call_args.kwargs["tools"], Omit)
+    ) is with_tools

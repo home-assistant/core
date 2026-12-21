@@ -1,18 +1,22 @@
 """Integration to UniFi Network and its various features."""
 
-import aiounifi
 from aiounifi.models.client import Client
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, PLATFORMS, UNIFI_WIRELESS_CLIENTS
+from .entity import async_device_supported_fn, async_firewall_policy_id_of_device
 from .errors import AuthenticationRequired, CannotConnect
 from .hub import UnifiHub, get_unifi_api
 from .services import async_setup_services
@@ -38,7 +42,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, config_entry: UnifiConfigEntry
-) -> bool:
+) -> None:
     """Set up the UniFi Network integration."""
     try:
         api = await get_unifi_api(hass, config_entry.data)
@@ -50,27 +54,7 @@ async def async_setup_entry(
         raise ConfigEntryAuthFailed from err
 
     hub = config_entry.runtime_data = UnifiHub(hass, config_entry, api)
-    try:
-        await hub.initialize()
-    except aiounifi.Unauthorized as err:
-        # The Integration API needs more requests to set up than the one
-        # get_unifi_api makes; the classic path never raises here
-        raise ConfigEntryAuthFailed from err
-    except (TimeoutError, aiounifi.AiounifiException) as err:
-        raise ConfigEntryNotReady from err
-
-    # Pre-populate device registry with UniFi devices before forwarding to
-    # platforms. Without this, device_tracker entities may be registered as
-    # disabled-by-default if their platform is set up before another platform
-    # creates the device entry, since their default enabled state depends on
-    # the matching device existing in the registry. Other fields are populated
-    # when entities with DeviceInfo are added by their respective platforms.
-    device_registry = dr.async_get(hass)
-    for mac in _device_macs(hub):
-        device_registry.async_get_or_create(
-            config_entry_id=config_entry.entry_id,
-            connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        )
+    await hub.initialize()
 
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
     hub.async_update_device_registry()
@@ -82,14 +66,17 @@ async def async_setup_entry(
     config_entry.async_on_unload(
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, hub.shutdown)
     )
-    return True
 
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: UnifiConfigEntry
-) -> bool:
+) -> None:
     """Unload a config entry."""
-    return await config_entry.runtime_data.async_reset()
+    if not await config_entry.runtime_data.async_reset():
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="unload_failed",
+        )
 
 
 async def async_remove_config_entry_device(
@@ -97,19 +84,31 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Remove config entry from a device."""
     if not isinstance(device_entry, dr.DeviceEntry):
-        # This integration does not create child devices.
-        return False
-    device_macs = set(_device_macs(config_entry.runtime_data))
-    return not any(
-        identifier in device_macs for _, identifier in device_entry.connections
-    )
-
-
-def _device_macs(hub: UnifiHub) -> list[str]:
-    """MAC addresses of the UniFi devices of the site."""
+        # A firewall policy's device can go once the policy is no longer listed.
+        # Other child devices are retained until their removal can be confirmed.
+        if config_entry.state is not ConfigEntryState.LOADED:
+            return False
+        policies = config_entry.runtime_data.api.firewall_policies
+        policy_id = async_firewall_policy_id_of_device(device_entry)
+        return (
+            policy_id is not None
+            and bool(policies.values())
+            and policy_id not in policies
+        )
+    hub = config_entry.runtime_data
     if hub.config.uses_api_key:
-        return list(hub.api.network.devices)
-    return [device.mac for device in hub.api.devices.values()]
+        return not any(
+            identifier in hub.api.network.devices
+            for _, identifier in device_entry.connections
+        )
+    if any(
+        identifier in hub.api.devices and async_device_supported_fn(hub, identifier)
+        for _, identifier in device_entry.connections
+    ):
+        return False
+    for _, identifier in device_entry.connections:
+        hub.adoption.async_follow_if_unadopted(identifier)
+    return True
 
 
 class UnifiWirelessClients:

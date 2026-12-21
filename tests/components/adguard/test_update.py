@@ -4,16 +4,15 @@ from unittest.mock import AsyncMock, patch
 
 from adguardhome import AdGuardHomeError, AvailableUpdate
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.update import ATTR_LATEST_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 @pytest.fixture
@@ -66,7 +65,7 @@ async def test_update_no_new_version(
 
     state = hass.states.get("update.adguard_home")
     assert state
-    assert state.attributes[ATTR_LATEST_VERSION] is None
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] is None
 
 
 async def test_update_check_failed(

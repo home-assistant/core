@@ -5,11 +5,13 @@ from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, override
 
-import broadlink as blk
-from broadlink.exceptions import AuthorizationError, BroadlinkException
+import broadlink_async as blk
+from broadlink_async.exceptions import AuthorizationError, BroadlinkException
 
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN
 
 if TYPE_CHECKING:
     from .device import BroadlinkDevice
@@ -43,6 +45,7 @@ def get_update_manager(device: BroadlinkDevice[_ApiT]) -> BroadlinkUpdateManager
         "SP3S": BroadlinkSP2UpdateManager,
         "SP4": BroadlinkSP4UpdateManager,
         "SP4B": BroadlinkSP4UpdateManager,
+        "LIFAAIR": BroadlinkLIFAAIRUpdateManager,
     }
     return update_managers[device.api.type](device)
 
@@ -96,7 +99,10 @@ class BroadlinkUpdateManager(ABC, Generic[_ApiT]):  # noqa: UP046
                     # will skip listener notification, so notify explicitly to
                     # ensure entities flip to unavailable on this transition.
                     self.coordinator.async_update_listeners()
-            raise UpdateFailed(err) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+            ) from err
 
         if self.available is False:
             _LOGGER.warning(
@@ -247,3 +253,14 @@ class BroadlinkThermostatUpdateManager(BroadlinkUpdateManager[blk.hysen]):
     async def async_fetch_data(self) -> dict[str, Any]:
         """Fetch data from the device."""
         return await self.device.async_request(self.device.api.get_full_status)
+
+
+class BroadlinkLIFAAIRUpdateManager(BroadlinkUpdateManager[blk.lifaair]):
+    """Manages updates for LIFAair."""
+
+    SCAN_INTERVAL = timedelta(seconds=10)
+
+    @override
+    async def async_fetch_data(self) -> dict[str, Any]:
+        """Fetch data from the device."""
+        return await self.device.async_request(self.device.api.get_state)

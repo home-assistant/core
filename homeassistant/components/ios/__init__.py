@@ -1,6 +1,7 @@
 """Native Home Assistant iOS app component."""
 
 from http import HTTPStatus
+import logging
 from typing import Any, cast
 
 from aiohttp import web
@@ -42,6 +43,8 @@ from .const import (
     DOMAIN,
     IOS_DATA,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_PUSH = "push"
 CONF_PUSH_CATEGORIES = "categories"
@@ -282,7 +285,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: config_entries.ConfigEntry
-) -> bool:
+) -> None:
     """Set up an iOS entry."""
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -291,8 +294,6 @@ async def async_setup_entry(
         iOSPushConfigView(hass.data[IOS_DATA][CONF_USER][CONF_PUSH])
     )
     hass.http.register_view(iOSConfigView(hass.data[IOS_DATA][CONF_USER]))
-
-    return True
 
 
 class iOSPushConfigView(HomeAssistantView):
@@ -354,7 +355,8 @@ class iOSIdentifyDeviceView(HomeAssistantView):
 
         try:
             save_json(self._config_path, hass.data[IOS_DATA])
-        except HomeAssistantError:
+        except HomeAssistantError as err:
+            _LOGGER.error("Error saving device: %s", err)
             return self.json_message(
                 "Error saving device.", HTTPStatus.INTERNAL_SERVER_ERROR
             )

@@ -187,7 +187,7 @@ class HomeeConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
             description_placeholders={
-                CONF_HOST: self._name,
+                "host": self._name,
             },
             last_step=True,
         )
@@ -245,9 +245,6 @@ class HomeeConfigFlow(ConfigFlow, domain=DOMAIN):
                     probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                 }
             ),
-            description_placeholders={
-                "host": self._reauth_host,
-            },
             errors=errors,
         )
 
@@ -289,6 +286,7 @@ class HomeeConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
+            step_id="reconfigure",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(

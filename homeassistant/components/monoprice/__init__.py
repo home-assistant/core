@@ -37,7 +37,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: MonopriceConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MonopriceConfigEntry) -> None:
     """Set up Monoprice 6-Zone Amplifier from a config entry."""
     port = entry.data[CONF_PORT]
 
@@ -65,29 +65,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: MonopriceConfigEntry) ->
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
+
+def cleanup(monoprice: Monoprice) -> None:
+    """Destroy the Monoprice object.
+
+    Destroying the Monoprice closes the serial connection,
+    do it in an executor so the garbage collection
+    does not block.
+    """
+    del monoprice
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: MonopriceConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MonopriceConfigEntry) -> None:
     """Unload a config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
-        return False
-
-    def _cleanup(monoprice) -> None:
-        """Destroy the Monoprice object.
-
-        Destroying the Monoprice closes the serial connection,
-        do it in an executor so the garbage collection
-        does not block.
-        """
-        del monoprice
-
-    await hass.async_add_executor_job(_cleanup, entry.runtime_data.client)
-
-    return True
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.async_add_executor_job(cleanup, entry.runtime_data.client)
 
 
-async def _update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def _update_listener(hass: HomeAssistant, entry: MonopriceConfigEntry) -> None:
     """Handle options update."""
     await hass.config_entries.async_reload(entry.entry_id)

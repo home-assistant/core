@@ -4,6 +4,7 @@ import dataclasses
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from vizaio import VizioConnectionError
 
 from homeassistant.components.media_player import MediaPlayerDeviceClass
@@ -46,8 +47,6 @@ from .const import (
     VOLUME_STEP,
     ZEROCONF_HOST,
 )
-
-from tests.common import MockConfigEntry
 
 
 @pytest.mark.usefixtures(
@@ -609,6 +608,7 @@ async def test_zeroconf_flow_already_configured_updates_host(
     config[CONF_HOST] = HOST2
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=config,
         options={CONF_VOLUME_STEP: VOLUME_STEP},
         unique_id=UNIQUE_ID,
@@ -743,6 +743,7 @@ async def test_zeroconf_flow_already_configured_hostname(hass: HomeAssistant) ->
     config[CONF_HOST] = "hostname"
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=config,
         options={CONF_VOLUME_STEP: VOLUME_STEP},
         unique_id=UNIQUE_ID,
@@ -769,6 +770,7 @@ async def test_reauth_flow(hass: HomeAssistant) -> None:
     """Test reauth flow re-pairs the TV and updates the access token."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data={**MOCK_USER_VALID_TV_CONFIG, CONF_ACCESS_TOKEN: "expiredtoken"},
         unique_id=UNIQUE_ID,
     )
@@ -799,6 +801,7 @@ async def test_reauth_flow_cannot_connect(hass: HomeAssistant) -> None:
     """Test reauth flow shows an error when pairing cannot start."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=MOCK_USER_VALID_TV_CONFIG,
         unique_id=UNIQUE_ID,
     )
@@ -841,6 +844,7 @@ async def test_reauth_flow_token_still_valid(hass: HomeAssistant) -> None:
     """Test reauth flow finishes without pairing when the token works again."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data=MOCK_USER_VALID_TV_CONFIG,
         unique_id=UNIQUE_ID,
     )
@@ -863,7 +867,7 @@ async def test_reauth_flow_token_still_valid(hass: HomeAssistant) -> None:
 async def test_reconfigure_flow_speaker(hass: HomeAssistant) -> None:
     """Test reconfigure flow updates the host of a speaker."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_SPEAKER_CONFIG, unique_id=UNIQUE_ID
+        domain=DOMAIN, minor_version=2, data=MOCK_SPEAKER_CONFIG, unique_id=UNIQUE_ID
     )
     entry.add_to_hass(hass)
 
@@ -883,7 +887,10 @@ async def test_reconfigure_flow_speaker(hass: HomeAssistant) -> None:
 async def test_reconfigure_flow_tv_valid_token(hass: HomeAssistant) -> None:
     """Test reconfigure flow updates a TV host without re-pairing."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_USER_VALID_TV_CONFIG, unique_id=UNIQUE_ID
+        domain=DOMAIN,
+        minor_version=2,
+        data=MOCK_USER_VALID_TV_CONFIG,
+        unique_id=UNIQUE_ID,
     )
     entry.add_to_hass(hass)
 
@@ -907,6 +914,7 @@ async def test_reconfigure_flow_repairs_token(hass: HomeAssistant) -> None:
     """Test reconfigure flow re-pairs a TV whose token is rejected."""
     entry = MockConfigEntry(
         domain=DOMAIN,
+        minor_version=2,
         data={**MOCK_USER_VALID_TV_CONFIG, CONF_ACCESS_TOKEN: "expiredtoken"},
         unique_id=UNIQUE_ID,
     )
@@ -934,7 +942,10 @@ async def test_reconfigure_flow_repairs_token(hass: HomeAssistant) -> None:
 async def test_reconfigure_flow_wrong_device(hass: HomeAssistant) -> None:
     """Test reconfigure flow aborts when the new host is a different device."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_USER_VALID_TV_CONFIG, unique_id=UNIQUE_ID
+        domain=DOMAIN,
+        minor_version=2,
+        data=MOCK_USER_VALID_TV_CONFIG,
+        unique_id=UNIQUE_ID,
     )
     entry.add_to_hass(hass)
 
@@ -957,7 +968,10 @@ async def test_reconfigure_flow_wrong_device(hass: HomeAssistant) -> None:
 async def test_reconfigure_flow_cannot_connect(hass: HomeAssistant) -> None:
     """Test reconfigure flow shows an error when the device is unreachable."""
     entry = MockConfigEntry(
-        domain=DOMAIN, data=MOCK_USER_VALID_TV_CONFIG, unique_id=UNIQUE_ID
+        domain=DOMAIN,
+        minor_version=2,
+        data=MOCK_USER_VALID_TV_CONFIG,
+        unique_id=UNIQUE_ID,
     )
     entry.add_to_hass(hass)
 

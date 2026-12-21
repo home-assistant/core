@@ -6,20 +6,19 @@ from unittest.mock import AsyncMock, MagicMock
 from bsblan import BSBLANAuthError, BSBLANConnectionError, BSBLANError
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.bsblan.const import (
     CONF_HEATING_CIRCUITS,
     CONF_PASSKEY,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER, SOURCE_ZEROCONF
+from homeassistant.config_entries import SOURCE_USER, SOURCE_ZEROCONF
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-
-from tests.common import MockConfigEntry
 
 # ZeroconfServiceInfo fixtures for different discovery scenarios
 
@@ -555,8 +554,11 @@ async def test_zeroconf_discovery_updates_host_port_on_existing_entry(
             CONF_PORT: 8080,  # Different port
             CONF_USERNAME: "admin",
             CONF_PASSWORD: "admin1234",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -581,8 +583,11 @@ async def test_user_flow_can_update_existing_host_port(
             CONF_PORT: 8080,
             CONF_USERNAME: "admin",
             CONF_PASSWORD: "admin1234",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
@@ -761,13 +766,7 @@ async def test_reauth_flow_success(
     mock_config_entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-        },
-    )
+    result = await mock_config_entry.start_reauth_flow(hass)
 
     _assert_form_result(result, "reauth_confirm")
 
@@ -813,13 +812,7 @@ async def test_reauth_flow_auth_error(
     mock_bsblan.device.side_effect = BSBLANAuthError
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-        },
-    )
+    result = await mock_config_entry.start_reauth_flow(hass)
 
     _assert_form_result(result, "reauth_confirm")
 
@@ -879,13 +872,7 @@ async def test_reauth_flow_connection_error(
     mock_bsblan.device.side_effect = BSBLANConnectionError
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-        },
-    )
+    result = await mock_config_entry.start_reauth_flow(hass)
 
     _assert_form_result(result, "reauth_confirm")
 
@@ -926,13 +913,7 @@ async def test_reauth_flow_preserves_existing_values(
     mock_config_entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-        },
-    )
+    result = await mock_config_entry.start_reauth_flow(hass)
 
     _assert_form_result(result, "reauth_confirm")
 
@@ -962,13 +943,7 @@ async def test_reauth_flow_partial_credentials_update(
     mock_config_entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": mock_config_entry.entry_id,
-        },
-    )
+    result = await mock_config_entry.start_reauth_flow(hass)
 
     # Submit with only username and password changes
     result = await _configure_flow(
@@ -1008,19 +983,16 @@ async def test_reauth_flow_preserves_non_credential_fields(
             # Add some custom fields that should be preserved
             "custom_field": "should_be_preserved",
             "another_field": 42,
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": entry.entry_id,
-        },
-    )
+    result = await entry.start_reauth_flow(hass)
 
     # Submit with only new credentials
     result = await _configure_flow(
@@ -1061,19 +1033,16 @@ async def test_reauth_flow_clears_credentials_with_empty_strings(
             CONF_PASSKEY: "existing_key",
             CONF_USERNAME: "existing_user",
             CONF_PASSWORD: "existing_pass",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": entry.entry_id,
-        },
-    )
+    result = await entry.start_reauth_flow(hass)
 
     # Submit with empty strings to clear credentials
     result = await _configure_flow(
@@ -1112,19 +1081,16 @@ async def test_reauth_flow_partial_clear_credentials(
             CONF_PASSKEY: "existing_key",
             CONF_USERNAME: "existing_user",
             CONF_PASSWORD: "existing_pass",
+            CONF_HEATING_CIRCUITS: [1],
         },
         unique_id="00:80:41:19:69:90",
+        version=1,
+        minor_version=3,
     )
     entry.add_to_hass(hass)
 
     # Start reauth flow
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={
-            "source": SOURCE_REAUTH,
-            "entry_id": entry.entry_id,
-        },
-    )
+    result = await entry.start_reauth_flow(hass)
 
     # Submit with mix of clearing and updating credentials
     result = await _configure_flow(

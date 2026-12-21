@@ -1,8 +1,10 @@
 """Hand out Modbus units over connections shared between integrations."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from functools import partial
 import logging
 from typing import Any
 
@@ -16,7 +18,8 @@ from modbus_connection import (
 from modbus_connection.tmodbus import ModbusConnection
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.hass_dict import HassKey
 
@@ -28,6 +31,15 @@ type ModbusParams = (
     ModbusTcpParams | ModbusUdpParams | ModbusTlsParams | ModbusSerialParams
 )
 type ModbusEndpoint = tuple[str, str, int] | tuple[str, str]
+
+
+class ModbusDeviceInUseError(HomeAssistantError):
+    """The device is already in use over different link settings.
+
+    One connection can only be framed one way, so a second consumer asking
+    for other settings on the same device cannot be served.
+    """
+
 
 DATA_MODBUS_CONNECTIONS: HassKey[dict[ModbusEndpoint, _SharedConnection]] = HassKey(
     f"{DOMAIN}_connections"
@@ -82,6 +94,25 @@ class ModbusConnectionInfo:
     """The unit ids each config entry holds, keyed by entry id."""
 
 
+async def _async_close_all(hass: HomeAssistant, event: Event) -> None:
+    """Close every shared connection when Home Assistant stops."""
+    connections = hass.data.get(DATA_MODBUS_CONNECTIONS, {})
+    shared_connections = list(connections.values())
+    # Drop them first, so a hold released later does not close one twice.
+    connections.clear()
+    results = await asyncio.gather(
+        *(shared.connection.close() for shared in shared_connections),
+        return_exceptions=True,
+    )
+    for shared, result in zip(shared_connections, results, strict=True):
+        if isinstance(result, Exception):
+            _LOGGER.error(
+                "Error closing the Modbus connection to %s",
+                shared.params.endpoint,
+                exc_info=result,
+            )
+
+
 @callback
 def _async_acquire(
     hass: HomeAssistant,
@@ -95,20 +126,29 @@ def _async_acquire(
     connection up without belonging to anything that could be shown as using
     it.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     params = _canonical(params)
     endpoint = params.endpoint
-    connections = hass.data.setdefault(DATA_MODBUS_CONNECTIONS, {})
+    if (connections := hass.data.get(DATA_MODBUS_CONNECTIONS)) is None:
+        connections = hass.data[DATA_MODBUS_CONNECTIONS] = {}
+        hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, partial(_async_close_all, hass)
+        )
     if (shared := connections.get(endpoint)) is None:
         shared = connections[endpoint] = _SharedConnection(
             params, ModbusConnection(params)
         )
     elif shared.params != params:
-        raise HomeAssistantError(
-            f"Modbus device {endpoint} is already in use with different link "
-            f"settings: {shared.params} against {params}"
+        raise ModbusDeviceInUseError(
+            translation_domain=DOMAIN,
+            translation_key="device_in_use",
+            translation_placeholders={
+                "endpoint": str(endpoint),
+                "existing_params": str(shared.params),
+                "params": str(params),
+            },
         )
 
     if entry_id is None:
@@ -146,7 +186,7 @@ def async_get_unit(
     behind its lock. It is closed when the last config entry holding a unit on
     it unloads.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     connection, release = _async_acquire(hass, params, entry.entry_id, unit_id)
@@ -166,7 +206,7 @@ async def async_get_temporary_unit(
     connection already held by a config entry is shared and stays up; one
     opened here is closed on exit.
 
-    Raises `HomeAssistantError` if the device is already in use over different
+    Raises `ModbusDeviceInUseError` if the device is already in use over different
     link settings, which cannot both be honoured on one connection.
     """
     connection, release = _async_acquire(hass, params, None, unit_id)

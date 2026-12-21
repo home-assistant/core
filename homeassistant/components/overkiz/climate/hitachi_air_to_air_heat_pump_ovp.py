@@ -16,9 +16,10 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..const import DOMAIN
 from ..coordinator import OverkizDataUpdateCoordinator
@@ -112,7 +113,7 @@ class HitachiAirToAirHeatPumpOVP(OverkizEntity, ClimateEntity):
             self._attr_supported_features |= ClimateEntityFeature.SWING_MODE
 
         if self._attr_device_info:
-            self._attr_device_info["manufacturer"] = "Hitachi"
+            self._attr_device_info.manufacturer = "Hitachi"
 
     @property
     @override
@@ -202,7 +203,9 @@ class HitachiAirToAirHeatPumpOVP(OverkizEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new temperature."""
-        await self._global_control(target_temperature=int(kwargs[ATTR_TEMPERATURE]))
+        await self._global_control(
+            target_temperature=int(kwargs[ClimateServiceArgument.TEMPERATURE])
+        )
 
     @property
     @override

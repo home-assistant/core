@@ -6,14 +6,13 @@ from typing import Any, override
 from pymystrom.exceptions import MyStromConnectionError
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_HS_COLOR,
     ColorMode,
     LightEntity,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -66,12 +65,12 @@ class MyStromLight(LightEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on the light."""
-        brightness = kwargs.get(ATTR_BRIGHTNESS, 255)
-        effect = kwargs.get(ATTR_EFFECT)
+        brightness = kwargs.get(LightServiceArgument.BRIGHTNESS, 255)
+        effect = kwargs.get(LightServiceArgument.EFFECT)
 
-        if ATTR_HS_COLOR in kwargs:
-            color_h, color_s = kwargs[ATTR_HS_COLOR]
-        elif ATTR_BRIGHTNESS in kwargs:
+        if LightServiceArgument.HS_COLOR in kwargs:
+            color_h, color_s = kwargs[LightServiceArgument.HS_COLOR]
+        elif LightServiceArgument.BRIGHTNESS in kwargs:
             # Brightness update, keep color
             if self.hs_color is not None:
                 color_h, color_s = self.hs_color
@@ -91,18 +90,22 @@ class MyStromLight(LightEntity):
                 await self._bulb.set_sunrise(30)
             if effect == EFFECT_RAINBOW:
                 await self._bulb.set_rainbow(30)
-        # pylint: disable-next=home-assistant-action-swallowed-exception
-        except MyStromConnectionError:
-            _LOGGER.warning("No route to myStrom bulb")
+        except MyStromConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="light_action_failed",
+            ) from err
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the bulb."""
         try:
             await self._bulb.set_off()
-        # pylint: disable-next=home-assistant-action-swallowed-exception
-        except MyStromConnectionError:
-            _LOGGER.warning("The myStrom bulb not online")
+        except MyStromConnectionError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="light_action_failed",
+            ) from err
 
     async def async_update(self) -> None:
         """Fetch new state data for this light."""

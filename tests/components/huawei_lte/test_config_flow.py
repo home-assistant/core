@@ -7,6 +7,7 @@ from urllib.parse import urlparse, urlunparse
 from huawei_lte_api.enums.client import ResponseCodeEnum
 from huawei_lte_api.enums.user import LoginErrorEnum, LoginStateEnum, PasswordTypeEnum
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import requests.exceptions
 from requests.exceptions import ConnectionError
 import requests_mock
@@ -19,6 +20,7 @@ from homeassistant.components.huawei_lte.const import (
     DOMAIN,
 )
 from homeassistant.const import (
+    CONF_MAC,
     CONF_NAME,
     CONF_PASSWORD,
     CONF_RECIPIENT,
@@ -41,8 +43,6 @@ from homeassistant.helpers.service_info.ssdp import (
     SsdpServiceInfo,
 )
 
-from tests.common import MockConfigEntry
-
 FIXTURE_UNIQUE_ID = "SERIALNUMBER"
 
 FIXTURE_USER_INPUT: dict[str, Any] = {
@@ -54,7 +54,7 @@ FIXTURE_USER_INPUT: dict[str, Any] = {
 
 FIXTURE_USER_INPUT_OPTIONS = {
     CONF_NAME: DOMAIN,
-    CONF_RECIPIENT: "+15555551234",
+    CONF_RECIPIENT: ["+15555551234"],
 }
 
 
@@ -207,6 +207,15 @@ def _mock_login_requests(requests_mock: requests_mock.Mocker) -> requests_mock.M
     )
     for url in FIXTURE_USER_INPUT[CONF_URL], https_url:
         requests_mock.request(ANY, url, text='<meta name="csrf_token" content="x"/>')
+        requests_mock.request(
+            ANY,
+            f"{url}api/user/challenge_login",
+            text=(
+                "<error><code>"
+                f"{ResponseCodeEnum.ERROR_SYSTEM_NO_SUPPORT}"
+                "</code><message/></error>"
+            ),
+        )
         requests_mock.request(
             ANY,
             f"{url}api/user/state-login",
@@ -536,9 +545,14 @@ async def test_reauth(
     expected_entry_data,
 ) -> None:
     """Test reauth."""
-    mock_entry_data = {**FIXTURE_USER_INPUT, CONF_PASSWORD: "invalid-password"}
+    mock_entry_data = {
+        **FIXTURE_USER_INPUT,
+        CONF_PASSWORD: "invalid-password",
+        CONF_MAC: [],
+    }
     entry = MockConfigEntry(
         domain=DOMAIN,
+        version=3,
         unique_id=FIXTURE_UNIQUE_ID,
         data=mock_entry_data,
         title="Reauth canary",
@@ -579,7 +593,10 @@ async def test_options(hass: HomeAssistant) -> None:
     """Test options produce expected data."""
 
     config_entry = MockConfigEntry(
-        domain=DOMAIN, data=FIXTURE_USER_INPUT, options=FIXTURE_USER_INPUT_OPTIONS
+        domain=DOMAIN,
+        version=3,
+        data={**FIXTURE_USER_INPUT, CONF_MAC: []},
+        options=FIXTURE_USER_INPUT_OPTIONS,
     )
     config_entry.add_to_hass(hass)
 

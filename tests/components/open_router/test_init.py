@@ -1,8 +1,13 @@
 """Tests for the OpenRouter integration."""
 
+import subprocess
+import sys
 from unittest.mock import AsyncMock, patch
 
+import httpx
+from openai import AuthenticationError, OpenAIError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from python_open_router import (
     OpenRouterAuthenticationError,
     OpenRouterConnectionError,
@@ -19,7 +24,30 @@ from homeassistant.config_entries import ConfigEntryState, ConfigSubentryData
 from homeassistant.const import CONF_API_KEY, CONF_LLM_HASS_API, CONF_MODEL
 from homeassistant.core import HomeAssistant
 
-from tests.common import MockConfigEntry
+from . import setup_integration
+
+IMPORT_TIMEOUT = 60
+
+CHECK_CLIENT_RESOURCE_IMPORTS = """
+import importlib
+
+import homeassistant.components.open_router
+import openai
+
+imports = []
+import_module = importlib.import_module
+
+
+def record_import(name, package=None):
+    imports.append(name)
+    return import_module(name, package)
+
+
+importlib.import_module = record_import
+client = openai.AsyncOpenAI(api_key="test")
+client.chat.completions
+print(imports)
+"""
 
 
 async def test_migrate_entry_from_v1_1_to_v1_4(
@@ -70,7 +98,7 @@ async def test_migrate_entry_from_v1_1_to_v1_4(
 
     with patch(
         "homeassistant.components.open_router.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -139,7 +167,7 @@ async def test_migrate_entry_from_v1_2_to_v1_4(
 
     with patch(
         "homeassistant.components.open_router.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -190,7 +218,7 @@ async def test_migrate_entry_web_search_not_reapplied(
 
     with patch(
         "homeassistant.components.open_router.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -232,7 +260,7 @@ async def test_migrate_entry_v1_3_to_v1_4_unknown_model(
 
     with patch(
         "homeassistant.components.open_router.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -272,7 +300,7 @@ async def test_migrate_entry_v1_3_to_v1_4_keeps_existing_modalities(
 
     with patch(
         "homeassistant.components.open_router.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
@@ -370,3 +398,65 @@ async def test_migrate_entry_from_future_version_fails(
     assert entry.version == 100
     assert entry.minor_version == 99
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "state", "reason"),
+    [
+        pytest.param(
+            AuthenticationError(
+                "Unauthorized",
+                response=httpx.Response(
+                    401, request=httpx.Request("GET", "https://openrouter.ai")
+                ),
+                body=None,
+            ),
+            ConfigEntryState.SETUP_ERROR,
+            "Invalid API key",
+            id="authentication_error",
+        ),
+        pytest.param(
+            OpenAIError("boom"),
+            ConfigEntryState.SETUP_RETRY,
+            "Error communicating with the OpenRouter API: boom",
+            id="api_error",
+        ),
+    ],
+)
+async def test_setup_entry_errors(
+    hass: HomeAssistant,
+    mock_openai_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    side_effect: Exception,
+    state: ConfigEntryState,
+    reason: str,
+) -> None:
+    """Test setup errors when the API cannot be reached."""
+    mock_openai_client.with_options.return_value.models.list.side_effect = side_effect
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is state
+    assert mock_config_entry.reason == reason
+
+
+def test_client_resources_are_imported_with_the_integration() -> None:
+    """Accessing the client chat resource must not import anything in the event loop.
+
+    The OpenAI client imports its chat resource on first use through
+    importlib.import_module, which Home Assistant reports as a blocking call
+    when it happens in the event loop. Having the submodules in sys.modules is
+    not enough: the call uses a relative name that the check does not resolve.
+
+    A clean interpreter is the only way to see this: anything the test suite
+    imported first would hide it.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", CHECK_CLIENT_RESOURCE_IMPORTS],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=IMPORT_TIMEOUT,
+    )
+
+    assert result.stdout.strip() == "[]"

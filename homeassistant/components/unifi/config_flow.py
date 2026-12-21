@@ -6,8 +6,10 @@ Reauthentication when issue with credentials are reported.
 Configuration of options through options flow.
 """
 
+import asyncio
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+import json
 import operator
 import socket
 from types import MappingProxyType
@@ -20,7 +22,7 @@ import probatio
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
-    ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
@@ -28,7 +30,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import (
     CONF_API_KEY,
     CONF_HOST,
-    CONF_NAME,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_USERNAME,
@@ -61,14 +62,16 @@ from .const import (
     CONNECTION_MODE_LOCAL_USER,
     DEFAULT_DPI_RESTRICTIONS,
     DOMAIN,
+    LOGGER,
 )
-from .errors import AuthenticationRequired, CannotConnect
-from .hub import UnifiHub, get_unifi_api
+from .errors import AuthenticationRequired, CannotConnect, MfaRequired
+from .hub import UnifiHub, get_unifi_api, update_site_unique_id
 
 DEFAULT_HOST = "unifi"
 DEFAULT_PORT = 443
 DEFAULT_SITE_ID = "default"
 DEFAULT_VERIFY_SSL = False
+SITE_REQUEST_TIMEOUT = 10
 
 API_KEY_DOCUMENTATION_URL = "https://www.home-assistant.io/integrations/unifi/#api-key"
 API_KEY_SELECTOR = selector.TextSelector(
@@ -256,8 +259,8 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         """Trigger a reauthentication flow."""
         reauth_entry = self._get_reauth_entry()
         self.context["title_placeholders"] = {
-            CONF_HOST: reauth_entry.data[CONF_HOST],
-            CONF_NAME: reauth_entry.title,
+            "host": reauth_entry.data[CONF_HOST],
+            "name": reauth_entry.title,
         }
 
         if reauth_entry.data.get(CONF_CONNECTION_MODE) == CONNECTION_MODE_API_KEY:
@@ -277,7 +280,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
                 sites = await self._async_update_network_sites(config_data)
                 if reauth_entry.unique_id not in sites:
                     raise AbortFlow("unknown_site_id")
-                return self.async_update_reload_and_abort(
+                return self._async_update_and_reload(
                     reauth_entry, data_updates={CONF_API_KEY: user_input[CONF_API_KEY]}
                 )
 
@@ -313,13 +316,20 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             with _catch_unifi_api_flow_errors(errors):
                 sites = await self._async_update_sites(config_data)
 
-                if (
-                    (unique_id := config_entry.unique_id) is not None
-                ) and unique_id in sites:
-                    config_data[CONF_SITE_ID] = sites[unique_id].name
-                    return self.async_update_reload_and_abort(
-                        config_entry, data_updates=config_data
-                    )
+                if (unique_id := config_entry.unique_id) is not None:
+                    if unique_id not in sites:
+                        unique_id = update_site_unique_id(
+                            self.hass,
+                            config_entry,
+                            unique_id,
+                            config_entry.data[CONF_SITE_ID],
+                            sites,
+                        )
+                    if unique_id in sites:
+                        config_data[CONF_SITE_ID] = sites[unique_id].name
+                        return self._async_update_and_reload(
+                            config_entry, data_updates=config_data
+                        )
                 raise AbortFlow("unknown_site_id")
         else:
             data_schema = self._build_form_schema(
@@ -359,7 +369,7 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
                 if (site := sites.get(config_entry.unique_id or "")) is None:
                     raise AbortFlow("unknown_site_id")
                 config_data[CONF_SITE_ID] = site.internal_reference
-                return self.async_update_reload_and_abort(
+                return self._async_update_and_reload(
                     config_entry, data_updates=config_data
                 )
         else:
@@ -376,6 +386,19 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "api_key_documentation_url": API_KEY_DOCUMENTATION_URL
             },
+        )
+
+    @callback
+    def _async_update_and_reload(
+        self, config_entry: UnifiConfigEntry, *, data_updates: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Use the update listener to reload an entry when one is registered."""
+        if config_entry.update_listeners:
+            if data_updates.items() <= config_entry.data.items():
+                self.hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return self.async_update_and_abort(config_entry, data_updates=data_updates)
+        return self.async_update_reload_and_abort(
+            config_entry, data_updates=data_updates
         )
 
     @override
@@ -409,14 +432,24 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
             if entry.data.get(CONF_HOST) in known_hosts:
                 return self.async_abort(reason="already_configured")
 
+        # Entries are keyed by site and a console may announce no address.
+        # Not the device registry: it also holds clients, which a console can be.
+        loaded_entries: list[UnifiConfigEntry] = (
+            self.hass.config_entries.async_loaded_entries(DOMAIN)
+        )
+        if any(
+            mac_address in entry.runtime_data.api.devices for entry in loaded_entries
+        ):
+            return self.async_abort(reason="already_configured")
+
         self.context["title_placeholders"] = {
-            CONF_NAME: (
+            "name": (
                 discovery_info.get("name")
                 or discovery_info.get("hostname")
                 or discovery_info.get("product_name")
                 or "UniFi Network"
             ),
-            CONF_HOST: source_ip,
+            "host": source_ip,
         }
         self.context["configuration_url"] = f"https://{host}"
 
@@ -453,11 +486,38 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
     async def _async_update_sites(self, data: Mapping[str, Any]) -> Sites:
         """Get updated sites through UniFi API."""
         hub = await get_unifi_api(self.hass, MappingProxyType(data))
-        await hub.sites.update()
+        try:
+            async with asyncio.timeout(SITE_REQUEST_TIMEOUT):
+                await hub.sites.update()
+        except (
+            aiounifi.Forbidden,
+            aiounifi.LoginRequired,
+            aiounifi.NoPermission,
+            aiounifi.Unauthorized,
+        ) as err:
+            LOGGER.warning(
+                "UniFi Network at %s rejected the site request: %s",
+                data[CONF_HOST],
+                type(err).__name__,
+            )
+            raise AuthenticationRequired from err
+        # aiounifi 97 does not wrap JSON decode errors, newer releases do
+        except (TimeoutError, json.JSONDecodeError, aiounifi.AiounifiException) as err:
+            LOGGER.warning(
+                "Error fetching sites from UniFi Network at %s: %r",
+                data[CONF_HOST],
+                err,
+            )
+            raise CannotConnect from err
+        if not hub.sites.values():
+            # aiounifi 97 returns no sites when the console answers with HTML,
+            # as it does while the Network application is missing or starting
+            LOGGER.warning("No sites found on UniFi Network at %s", data[CONF_HOST])
+            raise CannotConnect
         return hub.sites
 
     @callback
-    def _get_reauth_or_reconfigure_entry(self) -> ConfigEntry:
+    def _get_reauth_or_reconfigure_entry(self) -> UnifiConfigEntry:
         """Return the config entry the current flow is modifying."""
         if self.source == SOURCE_REAUTH:
             return self._get_reauth_entry()
@@ -477,6 +537,9 @@ class UnifiOptionsFlowHandler(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the UniFi Network options."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="integration_not_setup")
+
         self.hub = self.config_entry.runtime_data
         self.options[CONF_BLOCK_CLIENT] = self.hub.config.option_block_clients
 
@@ -666,6 +729,8 @@ def _catch_unifi_api_flow_errors(
     """
     try:
         yield
+    except MfaRequired:
+        errors["base"] = "mfa_required"
     except AuthenticationRequired, aiounifi.Unauthorized, aiounifi.LoginRequired:
         errors[auth_error_field] = "faulty_credentials"
     except CannotConnect, TimeoutError, aiounifi.AiounifiException:

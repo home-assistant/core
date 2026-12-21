@@ -10,12 +10,14 @@ from homeassistant.components.climate import (
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 
 from ..const import DOMAIN
-from ..entity import OverkizDataUpdateCoordinator, OverkizEntity
+from ..coordinator import OverkizDataUpdateCoordinator
+from ..entity import OverkizEntity
 
 OVERKIZ_TO_HVAC_MODE: dict[str, HVACMode] = {
     OverkizCommandParam.MANU: HVACMode.HEAT,
@@ -62,7 +64,7 @@ class HitachiAirToWaterHeatingZone(OverkizEntity, ClimateEntity):
         super().__init__(device_url, coordinator)
 
         if self._attr_device_info:
-            self._attr_device_info["manufacturer"] = "Hitachi"
+            self._attr_device_info.manufacturer = "Hitachi"
 
         if "Zone2" in self.device.controllable_name:
             self._auto_manu_mode_state = OverkizState.MODBUS_AUTO_MANU_MODE_ZONE2
@@ -137,7 +139,7 @@ class HitachiAirToWaterHeatingZone(OverkizEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
-        temperature = cast(float, kwargs.get(ATTR_TEMPERATURE))
+        temperature = cast(float, kwargs.get(ClimateServiceArgument.TEMPERATURE))
 
         await self.executor.async_execute_command(
             self._set_thermostat_setting_command, float(temperature)

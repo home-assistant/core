@@ -1,6 +1,7 @@
 """Constants for the KNX integration."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Final, TypedDict
 
@@ -18,6 +19,32 @@ if TYPE_CHECKING:
 
 DOMAIN: Final = "knx"
 KNX_MODULE_KEY: HassKey[KNXModule] = HassKey(DOMAIN)
+
+
+@dataclass(slots=True, frozen=True)
+class KnxEntityIdentifier:
+    """Class to identify KNX entities in KNX frontend."""
+
+    platform: str
+    unique_id: str
+    ui: bool  # ui or yaml entity
+
+
+class GroupAddressEntity(TypedDict):
+    """An entity using a group address, as reported to the KNX frontend."""
+
+    platform: str
+    unique_id: str
+    ui: bool
+    disabled: bool  # disabled in the entity registry
+
+
+class ExposeGroupAddress(TypedDict):
+    """A group address of an exposed entity, as reported to the KNX frontend."""
+
+    ga: str
+    ui: bool  # ui or yaml expose
+
 
 # Prefix of device identifiers created via the `knx/create_device` websocket
 # command (see websocket.py). A YAML `device.id` matching this prefix is
@@ -77,6 +104,13 @@ KNX_TELEGRAM_DB_RETENTION_DEFAULT: Final = 10  # days
 KNX_TELEGRAM_LOAD_HOURS_DEFAULT: Final = 24  # 1 day
 KNX_TELEGRAM_DB_PATH_SQLITE: Final = "knx/telegrams.db"  # relative to STORAGE_DIR
 
+# Event for KNX telegram sender attribution in Activity.
+EVENT_KNX_STATE_CHANGED = "knx_state_changed"
+
+SIGNAL_KNX_CONNECTION_STATE_CHANGED: SignalType[()] = SignalType(
+    "knx_connection_state_changed"
+)
+
 # dispatcher signal for KNX interface device triggers
 SIGNAL_KNX_TELEGRAM: SignalType[Telegram, TelegramDict] = SignalType("knx_telegram")
 SIGNAL_KNX_DATA_SECURE_ISSUE_TELEGRAM: SignalType[Telegram, TelegramDict] = SignalType(
@@ -114,17 +148,10 @@ ATTR_SOURCE: Final = "source"
 type AsyncMessageCallbackType = Callable[[Telegram], Awaitable[None]]
 type MessageCallbackType = Callable[[Telegram], None]
 
-SERVICE_KNX_SEND: Final = "send"
-SERVICE_KNX_ATTR_PAYLOAD: Final = "payload"
-SERVICE_KNX_ATTR_TYPE: Final = "type"
-SERVICE_KNX_ATTR_RESPONSE: Final = "response"
-SERVICE_KNX_ATTR_REMOVE: Final = "remove"
-SERVICE_KNX_EVENT_REGISTER: Final = "event_register"
-SERVICE_KNX_EXPOSURE_REGISTER: Final = "exposure_register"
-SERVICE_KNX_READ: Final = "read"
-
 REPAIR_ISSUE_DATA_SECURE_GROUP_KEY: Final = "data_secure_group_key_issue"
 REPAIR_ISSUE_ENTITY_VALIDATION_ERROR: Final = "entity_validation_error"
+REPAIR_ISSUE_EXPOSE_VALIDATION_ERROR: Final = "expose_validation_error"
+REPAIR_ISSUE_TIME_SERVER_VALIDATION_ERROR: Final = "time_server_validation_error"
 REPAIR_ISSUE_TELEGRAM_BACKEND_ERROR: Final = "telegram_backend_error"
 
 
@@ -144,8 +171,8 @@ class KNXConfigEntryData(TypedDict, total=False):
     user_id: int | None  # not required
     user_password: str | None  # not required
     device_authentication: str | None  # not required
-    knxkeys_filename: str  # not required
-    knxkeys_password: str  # not required
+    knxkeys_filename: str | None  # not required
+    knxkeys_password: str | None  # not required
     backbone_key: str | None  # not required
     sync_latency_tolerance: int | None  # not required
 
@@ -251,6 +278,7 @@ class CoverConf:
     INVERT_UPDOWN: Final = "invert_updown"
     INVERT_POSITION: Final = "invert_position"
     INVERT_ANGLE: Final = "invert_angle"
+    OPEN_TILT_POSITION: Final = "open_tilt_position"
 
 
 class ClimateConf:

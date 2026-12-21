@@ -7,14 +7,9 @@ from typing import NoReturn
 from aiohttp.client_exceptions import ServerDisconnectedError
 from uiprotect import ProtectApiClient
 from uiprotect.api import DEVICE_UPDATE_INTERVAL
-from uiprotect.data import Bootstrap
+from uiprotect.data import Bootstrap, ModelType
 from uiprotect.data.public_devices import PublicDeviceModel, PublicNVR
 from uiprotect.exceptions import BadRequest, ClientError, NotAuthorized
-
-# Import the test_util.anonymize module from the uiprotect package
-# in __init__ to ensure it gets imported in the executor since the
-# diagnostics module will not be imported in the executor.
-from uiprotect.test_util.anonymize import anonymize_data  # noqa: F401
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_API_KEY, EVENT_HOMEASSISTANT_STOP
@@ -44,9 +39,9 @@ from .const import (
 )
 from .data import ProtectData, UFPConfigEntry
 from .migrate import (
-    async_deprecate_light_setting_mirrors,
-    async_deprecate_sense_setting_mirrors,
     async_migrate_data,
+    async_remove_private_api_entities,
+    async_remove_sense_setting_mirrors,
 )
 from .services import async_setup_services
 from .utils import (
@@ -75,7 +70,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     """Set up the UniFi Protect config entries."""
 
     protect = async_create_api_client(hass, entry)
@@ -96,9 +91,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
         hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, data_service.async_stop)
     )
 
+    cloud_user_issue_id = f"cloud_user_{entry.entry_id}"
     if protect.is_public_only:
+        # An entry switched to API-key-only no longer signs in as the cloud user
+        ir.async_delete_issue(hass, DOMAIN, cloud_user_issue_id)
         await _async_setup_public_only_entry(hass, entry, data_service)
-        return True
+        return
 
     try:
         await protect.update()
@@ -140,7 +138,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
         ir.async_create_issue(
             hass,
             DOMAIN,
-            "cloud_user",
+            cloud_user_issue_id,
+            config_entry_id=entry.entry_id,
             is_fixable=True,
             is_persistent=False,
             learn_more_url="https://www.home-assistant.io/integrations/unifiprotect/#full-access",
@@ -148,6 +147,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
             translation_key="cloud_user",
             data={"entry_id": entry.entry_id},
         )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, cloud_user_issue_id)
 
     if nvr_info.version < MIN_REQUIRED_PROTECT_V:
         raise ConfigEntryError(
@@ -163,8 +164,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, unique_id=nvr_info.mac)
 
     await _async_setup_entry(hass, entry, data_service, bootstrap)
-
-    return True
 
 
 def _raise_buffered_public_auth_error(
@@ -262,6 +261,22 @@ async def _async_setup_public_only_entry(
     data_service.nvr_device_id = nvr_device.id
 
     await hass.config_entries.async_forward_entry_setups(entry, PUBLIC_ONLY_PLATFORMS)
+    public_bootstrap = protect.public_bootstrap
+    async_remove_sense_setting_mirrors(
+        hass, entry, {sensor.mac for sensor in public_bootstrap.sensors.values()}
+    )
+    async_remove_private_api_entities(
+        hass,
+        entry,
+        unifi_mac,
+        {
+            ModelType.CAMERA: public_bootstrap.cameras.values(),
+            ModelType.LIGHT: public_bootstrap.lights.values(),
+            ModelType.SENSOR: public_bootstrap.sensors.values(),
+            ModelType.CHIME: public_bootstrap.chimes.values(),
+        },
+        public_only=True,
+    )
 
 
 async def _async_setup_entry(
@@ -320,23 +335,35 @@ async def _async_setup_entry(
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # The replacement entities only exist once platforms are set
-    # up, so this migration runs here rather than with the others above.
-    async_deprecate_sense_setting_mirrors(hass, entry, bootstrap)
-    async_deprecate_light_setting_mirrors(hass, entry, bootstrap)
+    # up, so these migrations run here rather than with the others above.
+    async_remove_sense_setting_mirrors(
+        hass, entry, {sensor.mac for sensor in bootstrap.sensors.values()}
+    )
+    async_remove_private_api_entities(
+        hass,
+        entry,
+        nvr.mac,
+        {
+            ModelType.CAMERA: bootstrap.cameras.values(),
+            ModelType.LIGHT: bootstrap.lights.values(),
+            ModelType.VIEWPORT: bootstrap.viewers.values(),
+            ModelType.SENSOR: bootstrap.sensors.values(),
+            ModelType.CHIME: bootstrap.chimes.values(),
+        },
+    )
     hass.http.register_view(ThumbnailProxyView(hass))
     hass.http.register_view(SnapshotProxyView(hass))
     hass.http.register_view(VideoProxyView(hass))
     hass.http.register_view(VideoEventProxyView(hass))
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     """Unload UniFi Protect config entry."""
     platforms = (
         PUBLIC_ONLY_PLATFORMS if entry.runtime_data.api.is_public_only else PLATFORMS
     )
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, platforms):
-        await entry.runtime_data.async_stop()
-    return unload_ok
+    await entry.runtime_data.async_stop()
+    await hass.config_entries.async_unload_platforms_or_raise(entry, platforms)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
@@ -371,15 +398,16 @@ async def async_remove_config_entry_device(
         if connection[0] == dr.CONNECTION_NETWORK_MAC
     }
     api = config_entry.runtime_data.api
+    # all_devices() walks every public device family (and the NVR), including
+    # the ones the private bootstrap does not have, like fobs and relays.
+    if any(
+        device.mac and _async_unifi_mac_from_hass(device.mac) in unifi_macs
+        for device in api.public_bootstrap.all_devices(include_nvr=True)
+        if isinstance(device, PublicDeviceModel | PublicNVR)
+    ):
+        return False
     if api.is_public_only:
-        # No private bootstrap: judge against the public cache. all_devices()
-        # walks every public device family (and the NVR), so new families are
-        # covered without changes here.
-        return not any(
-            device.mac and _async_unifi_mac_from_hass(device.mac) in unifi_macs
-            for device in api.public_bootstrap.all_devices(include_nvr=True)
-            if isinstance(device, PublicDeviceModel | PublicNVR)
-        )
+        return True
     if api.bootstrap.nvr.mac in unifi_macs:
         return False
     for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT):
@@ -388,7 +416,7 @@ async def async_remove_config_entry_device(
     return True
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     """Migrate entry."""
     _LOGGER.debug("Migrating configuration from version %s", entry.version)
 
@@ -401,5 +429,3 @@ async def async_migrate_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> boo
         )
 
     _LOGGER.debug("Migration to configuration version %s successful", entry.version)
-
-    return True

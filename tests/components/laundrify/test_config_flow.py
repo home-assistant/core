@@ -1,6 +1,7 @@
 """Test the laundrify config flow."""
 
 from laundrify_aio import LaundrifyAPI, exceptions
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.laundrify.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
@@ -9,8 +10,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from .const import VALID_ACCESS_TOKEN, VALID_AUTH_CODE, VALID_USER_INPUT
-
-from tests.common import MockConfigEntry
 
 
 async def _assert_recovers(
@@ -119,9 +118,12 @@ async def test_form_unkown_exception(
 
 
 async def test_step_reauth(
-    hass: HomeAssistant, laundrify_config_entry: MockConfigEntry
+    hass: HomeAssistant,
+    laundrify_config_entry: MockConfigEntry,
+    laundrify_api_mock: LaundrifyAPI,
 ) -> None:
-    """Test the reauth form is shown."""
+    """Test reauth stores the new access token."""
+    laundrify_api_mock.exchange_auth_code.return_value = "newAccessToken"
     result = await laundrify_config_entry.start_reauth_flow(hass)
 
     assert result["type"] is FlowResultType.FORM
@@ -131,9 +133,38 @@ async def test_step_reauth(
         result["flow_id"],
         {},
     )
-    await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=VALID_USER_INPUT
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert laundrify_config_entry.data == {CONF_ACCESS_TOKEN: "newAccessToken"}
+
+
+async def test_step_reauth_different_account(
+    hass: HomeAssistant,
+    laundrify_config_entry: MockConfigEntry,
+    laundrify_api_mock: LaundrifyAPI,
+) -> None:
+    """Test reauth with an Auth Code of another account aborts."""
+    laundrify_api_mock.exchange_auth_code.return_value = "otherAccessToken"
+    laundrify_api_mock.get_account_id.return_value = 5678
+    result = await laundrify_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=VALID_USER_INPUT
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
+    assert laundrify_config_entry.data == {CONF_ACCESS_TOKEN: VALID_ACCESS_TOKEN}
 
 
 async def test_integration_already_exists(

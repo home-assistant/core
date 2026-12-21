@@ -1,6 +1,6 @@
 """Support for MQTT notify."""
 
-from typing import override
+from typing import Any, override
 
 import probatio
 
@@ -13,8 +13,13 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import ConfigType
 
-from .config import DEFAULT_RETAIN, MQTT_BASE_SCHEMA
-from .const import CONF_COMMAND_TEMPLATE, CONF_COMMAND_TOPIC, CONF_RETAIN
+from .config import MQTT_BASE_SCHEMA
+from .const import (
+    CONF_COMMAND_TEMPLATE,
+    CONF_COMMAND_TOPIC,
+    CONF_RETAIN,
+    DEFAULT_RETAIN,
+)
 from .entity import MqttEntity, async_setup_entity_entry_helper
 from .models import MqttCommandTemplate
 from .schemas import MQTT_ENTITY_COMMON_SCHEMA
@@ -82,7 +87,9 @@ class MqttNotify(MqttEntity, NotifyEntity):
         """(Re)Subscribe to topics."""
 
     @override
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         payload = self._command_template(message)
         await self.async_publish_with_config(self._config[CONF_COMMAND_TOPIC], payload)

@@ -4,12 +4,11 @@ from dataclasses import dataclass
 import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import broadlink as blk
+import broadlink_async as blk
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.core import HomeAssistant
-
-from tests.common import MockConfigEntry
 
 # Do not edit/remove. Adding is ok.
 BROADLINK_DEVICES = {
@@ -111,6 +110,16 @@ BROADLINK_DEVICES = {
         "RM5PLUS",
         0x5224,
         57,
+        5,
+    ),
+    "Nursery": (
+        "192.168.0.18",
+        "34ea34b61d30",
+        "LM05",
+        "LIFAair",
+        "LIFAAIR",
+        0x4EC2,
+        10026,
         5,
     ),
 }

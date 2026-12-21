@@ -2,11 +2,11 @@
 
 from mitsubishi_comfort import DeviceInfo
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 
 from .const import CONF_ADDRESSES, CONF_CREDENTIALS, DOMAIN
+from .coordinator import MitsubishiComfortConfigEntry
 
 
 def is_fully_credentialed(info: DeviceInfo) -> bool:
@@ -24,12 +24,28 @@ def has_full_credentials(cred: dict[str, str]) -> bool:
     return bool(cred["password"] and cred["crypto_serial"] and cred["mac"])
 
 
+def async_disabled_serials(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """Return the serials of the entry's devices the user has disabled.
+
+    An account can span several sites; disabling a unit that is not on this
+    network excludes it from setup and from the missing-address repair.
+    """
+    return {
+        identifier
+        for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry_id)
+        if device.disabled
+        for domain, identifier in device.identifiers
+        if domain == DOMAIN
+    }
+
+
 def async_create_missing_address_issue(hass: HomeAssistant, entry_id: str) -> None:
     """Raise the fixable repair offering manual entry of missing LAN addresses."""
     ir.async_create_issue(
         hass,
         DOMAIN,
         f"missing_address_{entry_id}",
+        config_entry_id=entry_id,
         is_fixable=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key="missing_address",
@@ -38,21 +54,22 @@ def async_create_missing_address_issue(hass: HomeAssistant, entry_id: str) -> No
 
 
 def async_reconcile_missing_address_issue(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: MitsubishiComfortConfigEntry
 ) -> None:
     """Create or clear the repair from the entry's stored data alone.
 
-    The issue is not persistent and unload deletes it, so paths that cannot
-    consult the cloud's fresh device list — setup before the cloud is
-    reached, a reload whose unload failed — reconcile it from the cached
-    credentials and stored addresses instead.
+    The issue is not persistent and finishing the fix flow deletes it, so
+    paths that cannot consult the cloud's fresh device list — setup before
+    the cloud is reached, a reload whose unload failed — reconcile it from
+    the cached credentials and stored addresses instead.
     """
     addresses: dict[str, str] = entry.data.get(CONF_ADDRESSES, {})
     credentials: dict[str, dict[str, str]] = entry.data.get(CONF_CREDENTIALS, {})
+    disabled = async_disabled_serials(hass, entry.entry_id)
     if any(
         dr.format_mac(cred["mac"]) not in addresses
-        for cred in credentials.values()
-        if has_full_credentials(cred)
+        for serial, cred in credentials.items()
+        if has_full_credentials(cred) and serial not in disabled
     ):
         async_create_missing_address_issue(hass, entry.entry_id)
     else:

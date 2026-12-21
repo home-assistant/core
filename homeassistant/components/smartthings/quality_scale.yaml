@@ -72,13 +72,10 @@ rules:
     comment: |
       This integration does not have any entities that are disabled by default.
   entity-translations: done
-  exception-translations: todo
+  exception-translations: done
   icon-translations: todo
   reconfiguration-flow: todo
-  repair-issues:
-    status: exempt
-    comment: |
-      This integration doesn't have any cases where raising an issue is needed.
+  repair-issues: done
   stale-devices: done
   # Platinum
   async-dependency: done

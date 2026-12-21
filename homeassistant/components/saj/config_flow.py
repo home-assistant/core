@@ -1,21 +1,15 @@
 """Config flow for SAJ."""
 
+from collections.abc import Mapping
 import logging
 from typing import TYPE_CHECKING, Any, override
 
+import aiosaj
 import probatio
-import pysaj
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import (
-    CONF_HOST,
-    CONF_NAME,
-    CONF_PASSWORD,
-    CONF_TYPE,
-    CONF_USERNAME,
-)
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_TYPE, CONF_USERNAME
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.typing import ConfigType
 
 from .const import CONNECTION_TYPES, DOMAIN, INTEGRATION_TITLE
 
@@ -42,38 +36,6 @@ class SAJConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pending_username: str = ""
         self._pending_password: str = ""
 
-    async def async_step_import(self, import_config: ConfigType) -> ConfigFlowResult:
-        """Import a config entry from configuration.yaml (sensor platform)."""
-        _LOGGER.warning("Importing SAJ from YAML is deprecated and will be removed")
-        entry_input: dict[str, Any] = {
-            CONF_HOST: import_config[CONF_HOST],
-            CONF_TYPE: import_config.get(CONF_TYPE, CONNECTION_TYPES[0]),
-            CONF_USERNAME: import_config.get(CONF_USERNAME),
-            CONF_PASSWORD: import_config.get(CONF_PASSWORD),
-        }
-        try:
-            serial_number = await self._async_validate_input(entry_input)
-        except InvalidAuth:
-            return self.async_abort(reason="invalid_auth")
-        except CannotConnect:
-            return self.async_abort(reason="cannot_connect")
-        except Exception:
-            _LOGGER.exception("Unexpected error importing SAJ from YAML")
-            return self.async_abort(reason="unknown")
-
-        data = {
-            CONF_HOST: entry_input[CONF_HOST],
-            CONF_TYPE: entry_input[CONF_TYPE],
-            CONF_USERNAME: entry_input.get(CONF_USERNAME),
-            CONF_PASSWORD: entry_input.get(CONF_PASSWORD),
-        }
-        title = (import_config.get(CONF_NAME) or "").strip() or INTEGRATION_TITLE
-
-        await self.async_set_unique_id(serial_number)
-        self._abort_if_unique_id_configured(updates=data)
-
-        return self.async_create_entry(title=title, data=data)
-
     async def _async_validate_input(self, user_input: dict[str, Any]) -> str:
         """Validate the user input allows us to connect.
 
@@ -95,27 +57,29 @@ class SAJConfigFlow(ConfigFlow, domain=DOMAIN):
 
         async def _async_validate_connection() -> str:
             """Validate connection and get serial number."""
-            saj = pysaj.SAJ(host, **kwargs)
-            sensor_def = pysaj.Sensors(wifi)
+            saj = aiosaj.SAJ(host, **kwargs)
+            sensor_def = aiosaj.Sensors(wifi)
             done = await saj.read(sensor_def)
             if not done:
                 raise CannotConnect("Failed to read sensor data")
 
+            # aiosaj keeps reading when the info page is unavailable and leaves
+            # the serial at its placeholder, which is not a usable unique ID.
             serial_number = saj.serialnumber
-            if not serial_number:
+            if serial_number == aiosaj.UNKNOWN_SERIAL:
                 raise CannotConnect("Device did not return a serial number")
             return serial_number
 
         try:
             serial_number = await _async_validate_connection()
 
-        except pysaj.UnauthorizedException as err:
+        except aiosaj.UnauthorizedException as err:
             # Only raise auth error for WiFi connections with wrong credentials
             if wifi:
                 raise InvalidAuth("Invalid authentication") from err
             # For ethernet, this likely means wrong connection type - treat as connection error
             raise CannotConnect("Wrong connection type or cannot connect") from err
-        except pysaj.UnexpectedResponseException as err:
+        except aiosaj.UnexpectedResponseException as err:
             raise CannotConnect(f"Connection error: {err}") from err
         except CannotConnect, InvalidAuth:
             raise
@@ -244,4 +208,46 @@ class SAJConfigFlow(ConfigFlow, domain=DOMAIN):
                     probatio.Secret(CONF_PASSWORD), default=self._pending_password
                 ): str,
             }
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Handle reauthentication when the inverter rejects the credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new password for the inverter."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+
+        if user_input is not None:
+            try:
+                serial_number = await self._async_validate_input(
+                    {**reauth_entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                )
+            except InvalidAuth:
+                errors["base"] = "invalid_auth"
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            else:
+                await self.async_set_unique_id(serial_number)
+                self._abort_if_unique_id_mismatch()
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]},
+                )
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=probatio.Schema(
+                {probatio.Required(probatio.Secret(CONF_PASSWORD)): str}
+            ),
+            description_placeholders={
+                "host": reauth_entry.data[CONF_HOST],
+                "username": reauth_entry.data.get(CONF_USERNAME) or "",
+            },
+            errors=errors,
         )

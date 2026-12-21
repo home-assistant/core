@@ -1,6 +1,6 @@
 """Support for Envisalink zone states- represented as binary sensors."""
 
-import datetime
+import datetime as dt
 import logging
 from typing import Any, override
 
@@ -10,7 +10,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import ATTR_LAST_TRIP_TIME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -101,12 +100,12 @@ class EnvisalinkBinarySensor(EnvisalinkEntity, BinarySensorEntity):
         seconds_ago = self._info["last_fault"]
         if seconds_ago < 65536 * 5:
             now = dt_util.now().replace(microsecond=0)
-            delta = datetime.timedelta(seconds=seconds_ago)
+            delta = dt.timedelta(seconds=seconds_ago)
             last_trip_time = (now - delta).isoformat()
         else:
             last_trip_time = None
 
-        attr[ATTR_LAST_TRIP_TIME] = last_trip_time
+        attr["last_tripped_time"] = last_trip_time
 
         # Expose the zone number as an attribute to allow
         # for easier entity to zone mapping (e.g. to bypass

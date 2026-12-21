@@ -6,7 +6,7 @@ from functools import partial
 from typing import override
 
 from homematicip.base.channel_event import ChannelEvent
-from homematicip.base.enums import FunctionalChannelType
+from homematicip.base.enums import FunctionalChannelType, MultiModeInputMode
 from homematicip.base.functionalChannels import FunctionalChannel
 from homematicip.device import Device
 
@@ -61,6 +61,12 @@ EVENT_DESCRIPTIONS: tuple[HmipEventEntityDescription, ...] = (
         },
         channel_selector_fn=lambda channel: (
             channel.functionalChannelType == FunctionalChannelType.SINGLE_KEY_CHANNEL
+            or (
+                channel.functionalChannelType
+                == FunctionalChannelType.MULTI_MODE_INPUT_CHANNEL
+                and channel.multiModeInputMode == MultiModeInputMode.KEY_BEHAVIOR
+                and channel.channelRole != "DOOR_BELL_INPUT"
+            )
         ),
         is_multi_channel=True,
     ),
@@ -110,17 +116,6 @@ class HomematicipChannelEvent(HomematicipGenericEntity, EventEntity):
         self._channel_event_signal: str | None = None
         if description.is_multi_channel:
             self._attr_translation_placeholders = {"channel": str(channel.index)}
-
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt in to in-place entity_id changes.
-
-        Can be removed when backwards compatibility is disabled for core
-        integrations, i.e. once all core integrations have been migrated
-        to in-place entity ID change.
-        """
-        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

@@ -3,22 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.air_quality.trigger import TRIGGERS
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
-    ATTR_UNIT_OF_MEASUREMENT,
-    CONF_ENTITY_ID,
-    STATE_OFF,
-    STATE_ON,
-    UnitOfDensity,
-    UnitOfRatio,
-)
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     TargetSupport,
     TriggerStateDescription,
     arm_trigger,
@@ -34,11 +19,32 @@ from tests.components.common import (
     target_entities,
 )
 
+from homeassistant.components.air_quality.trigger import TRIGGERS
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.const import (
+    STATE_OFF,
+    STATE_ON,
+    EntityStateAttribute,
+    TargetKey,
+    UnitOfDensity,
+    UnitOfRadiationConcentration,
+    UnitOfRatio,
+)
+from homeassistant.core import HomeAssistant
+
 _UGM3_UNIT_ATTRIBUTES = {
-    ATTR_UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfDensity.MICROGRAMS_PER_CUBIC_METER
 }
-_PPB_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_BILLION}
-_PPM_UNIT_ATTRIBUTES = {ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION}
+_PPB_UNIT_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_BILLION
+}
+_PPM_UNIT_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION
+}
+_BQM3_UNIT_ATTRIBUTES = {
+    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
+}
 
 
 @pytest.fixture
@@ -73,6 +79,17 @@ _UGM3_CROSSED_THRESHOLD = {
         },
     }
 }
+_BQM3_CROSSED_THRESHOLD = {
+    "threshold": {
+        "type": "above",
+        "value": {
+            "number": 50,
+            "unit_of_measurement": (
+                UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER
+            ),
+        },
+    }
+}
 
 
 _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
@@ -96,6 +113,8 @@ _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
     "no2_crossed_threshold": TargetSupport.STANDARD,
     "so2_changed": TargetSupport.STANDARD,
     "so2_crossed_threshold": TargetSupport.STANDARD,
+    "radon_changed": TargetSupport.STANDARD,
+    "radon_crossed_threshold": TargetSupport.STANDARD,
     "co2_changed": TargetSupport.STANDARD,
     "co2_crossed_threshold": TargetSupport.STANDARD,
     "pm1_changed": TargetSupport.STANDARD,
@@ -146,6 +165,8 @@ _TRIGGER_TARGET_SUPPORT: dict[str, TargetSupport] = {
         ("air_quality.n2o_crossed_threshold", _PLAIN_CROSSED_THRESHOLD, True, True),
         ("air_quality.so2_changed", _CHANGED_THRESHOLD, False, False),
         ("air_quality.so2_crossed_threshold", _UGM3_CROSSED_THRESHOLD, True, True),
+        ("air_quality.radon_changed", _CHANGED_THRESHOLD, False, False),
+        ("air_quality.radon_crossed_threshold", _BQM3_CROSSED_THRESHOLD, True, True),
     ],
 )
 async def test_air_quality_trigger_options_validation(
@@ -181,28 +202,36 @@ def test_trigger_target_support() -> None:
             trigger="air_quality.co_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.co_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
@@ -210,7 +239,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -219,7 +248,7 @@ def test_trigger_target_support() -> None:
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -262,28 +291,36 @@ async def test_air_quality_trigger_binary_sensor_behavior_each(
             trigger="air_quality.co_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.co_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
@@ -291,7 +328,7 @@ async def test_air_quality_trigger_binary_sensor_behavior_each(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -300,7 +337,7 @@ async def test_air_quality_trigger_binary_sensor_behavior_each(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -340,28 +377,36 @@ async def test_air_quality_trigger_binary_sensor_behavior_first(
             trigger="air_quality.co_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.co_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.CO},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.CO
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_detected",
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
             trigger="air_quality.gas_cleared",
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
-            required_filter_attributes={ATTR_DEVICE_CLASS: BinarySensorDeviceClass.GAS},
+            required_filter_attributes={
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.GAS
+            },
             trigger_from_none=False,
         ),
         *parametrize_trigger_states(
@@ -369,7 +414,7 @@ async def test_air_quality_trigger_binary_sensor_behavior_first(
             target_states=[STATE_ON],
             other_states=[STATE_OFF],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -378,7 +423,7 @@ async def test_air_quality_trigger_binary_sensor_behavior_first(
             target_states=[STATE_OFF],
             other_states=[STATE_ON],
             required_filter_attributes={
-                ATTR_DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
+                EntityStateAttribute.DEVICE_CLASS: BinarySensorDeviceClass.SMOKE
             },
             trigger_from_none=False,
         ),
@@ -499,6 +544,19 @@ async def test_air_quality_trigger_binary_sensor_behavior_all(
             device_class=SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
             threshold_unit=UnitOfRatio.PARTS_PER_BILLION,
             unit_attributes=_PPB_UNIT_ATTRIBUTES,
+        ),
+        # With unit conversion (Bq/m³ base unit)
+        *parametrize_numerical_state_value_changed_trigger_states(
+            "air_quality.radon_changed",
+            device_class=SensorDeviceClass.RADON,
+            threshold_unit=UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER,
+            unit_attributes=_BQM3_UNIT_ATTRIBUTES,
+        ),
+        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
+            "air_quality.radon_crossed_threshold",
+            device_class=SensorDeviceClass.RADON,
+            threshold_unit=UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER,
+            unit_attributes=_BQM3_UNIT_ATTRIBUTES,
         ),
         # Without unit conversion (single-unit device classes)
         *parametrize_numerical_state_value_changed_trigger_states(
@@ -637,6 +695,13 @@ async def test_air_quality_trigger_sensor_behavior_each(
             threshold_unit=UnitOfRatio.PARTS_PER_BILLION,
             unit_attributes=_PPB_UNIT_ATTRIBUTES,
         ),
+        # With unit conversion (Bq/m³ base unit)
+        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
+            "air_quality.radon_crossed_threshold",
+            device_class=SensorDeviceClass.RADON,
+            threshold_unit=UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER,
+            unit_attributes=_BQM3_UNIT_ATTRIBUTES,
+        ),
         # Without unit conversion (single-unit device classes)
         *parametrize_numerical_state_value_crossed_threshold_trigger_states(
             "air_quality.co2_crossed_threshold",
@@ -747,6 +812,13 @@ async def test_air_quality_trigger_sensor_crossed_threshold_behavior_first(
             threshold_unit=UnitOfRatio.PARTS_PER_BILLION,
             unit_attributes=_PPB_UNIT_ATTRIBUTES,
         ),
+        # With unit conversion (Bq/m³ base unit)
+        *parametrize_numerical_state_value_crossed_threshold_trigger_states(
+            "air_quality.radon_crossed_threshold",
+            device_class=SensorDeviceClass.RADON,
+            threshold_unit=UnitOfRadiationConcentration.BECQUEREL_PER_CUBIC_METER,
+            unit_attributes=_BQM3_UNIT_ATTRIBUTES,
+        ),
         # Without unit conversion (single-unit device classes)
         *parametrize_numerical_state_value_crossed_threshold_trigger_states(
             "air_quality.co2_crossed_threshold",
@@ -819,8 +891,8 @@ async def test_air_quality_trigger_unit_conversion_co_ppm_to_ugm3(
         entity_id,
         "0.5",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.CO,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
         },
     )
     await hass.async_block_till_done()
@@ -834,7 +906,7 @@ async def test_air_quality_trigger_unit_conversion_co_ppm_to_ugm3(
                 "value": {"number": 1000, "unit_of_measurement": "μg/m³"},
             }
         },
-        {CONF_ENTITY_ID: [entity_id]},
+        {TargetKey.ENTITY_ID: [entity_id]},
         calls,
     )
 
@@ -843,8 +915,8 @@ async def test_air_quality_trigger_unit_conversion_co_ppm_to_ugm3(
         entity_id,
         "0.5",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.CO,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
         },
     )
     await hass.async_block_till_done()
@@ -855,8 +927,8 @@ async def test_air_quality_trigger_unit_conversion_co_ppm_to_ugm3(
         entity_id,
         "1",
         {
-            ATTR_DEVICE_CLASS: SensorDeviceClass.CO,
-            ATTR_UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
+            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.CO,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfRatio.PARTS_PER_MILLION,
         },
     )
     await hass.async_block_till_done()

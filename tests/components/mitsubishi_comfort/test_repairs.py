@@ -5,6 +5,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from mitsubishi_comfort import DeviceInfo
 from mitsubishi_comfort.exceptions import DeviceConnectionError
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from homeassistant.components.mitsubishi_comfort.const import (
     CONF_ADDRESSES,
@@ -14,16 +20,12 @@ from homeassistant.components.mitsubishi_comfort.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from homeassistant.setup import async_setup_component
 
 from .conftest import MOCK_MAC, MOCK_PASSWORD, MOCK_SERIAL, MOCK_USERNAME
-
-from tests.common import MockConfigEntry
-from tests.components.repairs import process_repair_fix_flow, start_repair_fix_flow
-from tests.typing import ClientSessionGenerator
 
 pytestmark = pytest.mark.usefixtures("mock_setup_integration")
 
@@ -106,7 +108,8 @@ async def test_fix_flow_sets_missing_address(
             client, flow_id, json={dr.format_mac(MOCK_MAC): "192.168.1.50"}
         )
     assert data["type"] == "create_entry"
-    assert mock_probe.call_args.kwargs["session"] is async_get_clientsession(hass)
+    # A shared session would pool the probe's connection on the adapter.
+    assert "session" not in mock_probe.call_args.kwargs
     # The probe must authenticate with the cached local secrets; without them
     # every correct IP would be rejected as cannot_connect.
     probed = mock_probe.call_args.args[0]
@@ -179,7 +182,7 @@ async def test_fix_flow_failed_reload_restores_issue(
         ),
         patch(
             "homeassistant.components.mitsubishi_comfort.async_unload_entry",
-            return_value=False,
+            side_effect=ConfigEntryError,
         ),
     ):
         data = await process_repair_fix_flow(client, data["flow_id"], json=submission)
@@ -209,7 +212,7 @@ async def test_fix_flow_retry_on_wedged_entry_keeps_issue(
     data = await start_repair_fix_flow(client, DOMAIN, issue_id)
     with patch(
         "homeassistant.components.mitsubishi_comfort.async_unload_entry",
-        return_value=False,
+        side_effect=ConfigEntryError,
     ):
         data = await process_repair_fix_flow(client, data["flow_id"], json={})
         await hass.async_block_till_done()
@@ -264,7 +267,7 @@ async def test_fix_flow_failed_reload_ignores_partial_records(
         ),
         patch(
             "homeassistant.components.mitsubishi_comfort.async_unload_entry",
-            return_value=False,
+            side_effect=ConfigEntryError,
         ),
     ):
         data = await process_repair_fix_flow(
@@ -653,3 +656,42 @@ async def test_fix_flow_without_entry_falls_back_to_confirm(
     await hass.async_block_till_done()
 
     assert not issue_registry.async_get_issue(DOMAIN, "missing_address_gone")
+
+
+@pytest.mark.parametrize("ignore_missing_translations", [IGNORE_FORM_TRANSLATIONS])
+async def test_fix_flow_omits_disabled_devices(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    device_registry: dr.DeviceRegistry,
+    mock_setup_integration: tuple[AsyncMock, MagicMock],
+    mock_device_info: DeviceInfo,
+) -> None:
+    """Test the form omits disabled devices, such as units at another site."""
+    mock_account, _ = mock_setup_integration
+    mock_account.discover_devices.return_value = {
+        MOCK_SERIAL: mock_device_info,
+        "SERIAL002": _second_device_info(),
+    }
+    assert await async_setup_component(hass, "repairs", {})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_USERNAME: MOCK_USERNAME, CONF_PASSWORD: MOCK_PASSWORD},
+        unique_id="user-12345",
+    )
+    entry.add_to_hass(hass)
+    device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "SERIAL002")},
+        disabled_by=dr.DeviceEntryDisabler.USER,
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(
+        client, DOMAIN, f"missing_address_{entry.entry_id}"
+    )
+
+    mac = dr.format_mac(MOCK_MAC)
+    assert [field["name"] for field in data["data_schema"]] == [mac]
+    assert data["description_placeholders"]["devices"] == f"Living Room ({mac})"

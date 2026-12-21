@@ -1,7 +1,9 @@
 """Validate integration quality scale files."""
 
 from dataclasses import dataclass
+import re
 
+from hassfest.model import Config, Integration, IntegrationType, ScaledQualityScaleTiers
 import probatio
 from probatio.humanize import humanize_error
 
@@ -9,11 +11,14 @@ from homeassistant.const import Platform
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.yaml import load_yaml_dict
 
-from .model import Config, Integration, IntegrationType, ScaledQualityScaleTiers
 from .quality_scale_validation import (
     RuleValidationProtocol,
+    config_entry_unloading,
     config_flow,
+    devices,
+    diagnostics,
     discovery,
+    reauthentication_flow,
     reconfiguration_flow,
     runtime_data,
     strict_typing,
@@ -57,18 +62,34 @@ ALL_RULES = [
     Rule("unique-config-entry", ScaledQualityScaleTiers.BRONZE, unique_config_entry),
     # SILVER
     Rule("action-exceptions", ScaledQualityScaleTiers.SILVER),
-    Rule("config-entry-unloading", ScaledQualityScaleTiers.SILVER),
+    Rule(
+        "config-entry-unloading",
+        ScaledQualityScaleTiers.SILVER,
+        config_entry_unloading,
+    ),
     Rule("docs-configuration-parameters", ScaledQualityScaleTiers.SILVER),
     Rule("docs-installation-parameters", ScaledQualityScaleTiers.SILVER),
     Rule("entity-unavailable", ScaledQualityScaleTiers.SILVER),
     Rule("integration-owner", ScaledQualityScaleTiers.SILVER),
     Rule("log-when-unavailable", ScaledQualityScaleTiers.SILVER),
     Rule("parallel-updates", ScaledQualityScaleTiers.SILVER),
-    Rule("reauthentication-flow", ScaledQualityScaleTiers.SILVER),
+    Rule(
+        "reauthentication-flow",
+        ScaledQualityScaleTiers.SILVER,
+        reauthentication_flow,
+    ),
     Rule("test-coverage", ScaledQualityScaleTiers.SILVER),
     # GOLD: [
-    Rule("devices", ScaledQualityScaleTiers.GOLD),
-    Rule("diagnostics", ScaledQualityScaleTiers.GOLD),
+    Rule(
+        "devices",
+        ScaledQualityScaleTiers.GOLD,
+        devices,
+    ),
+    Rule(
+        "diagnostics",
+        ScaledQualityScaleTiers.GOLD,
+        diagnostics,
+    ),
     Rule("discovery", ScaledQualityScaleTiers.GOLD, discovery),
     Rule("discovery-update-info", ScaledQualityScaleTiers.GOLD),
     Rule("docs-data-update", ScaledQualityScaleTiers.GOLD),
@@ -103,24 +124,21 @@ VALIDATORS = {rule.name: rule.validator for rule in ALL_RULES if rule.validator}
 
 RULE_URL = (
     "Please check the documentation at "
-    "https://developers.home-assistant.io/docs/core/"
-    "integration-quality-scale/rules/{rule_name}/"
+    "https://contributors.home-assistant.io/core/"
+    "quality-scale/{rule_name}/"
 )
 
 INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "abode",
-    "accuweather",
     "acmeda",
     "actiontec",
     "adax",
     "adguard",
-    "ads",
     "aemet",
     "aftership",
     "agent_dvr",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -190,14 +208,12 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "blockchain",
     "blue_current",
     "bluemaestro",
-    "bluesound",
     "bluetooth",
     "bluetooth_adapters",
     "bluetooth_le_tracker",
     "bmw_connected_drive",
     "bond",
     "bosch_shc",
-    "braviatv",
     "broadlink",
     "brottsplatskartan",
     "browser",
@@ -337,6 +353,7 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "fints",
     "fireservicerota",
     "firmata",
+    "fitbit",
     "fivem",
     "fixer",
     "fjaraskupan",
@@ -399,13 +416,11 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "google_sheets",
     "google_translate",
     "google_travel_time",
-    "google_wifi",
     "govee_ble",
     "govee_light_local",
     "gpsd",
     "gpslogger",
     "graphite",
-    "gree",
     "greeneye_monitor",
     "group",
     "gtfs",
@@ -425,7 +440,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "hive",
     "hko",
     "hlk_sw16",
-    "holiday",
     "homekit",
     "homekit_controller",
     "homematic",
@@ -439,7 +453,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "huisbaasje",
     "hunterdouglas_powerview",
     "husqvarna_automower_ble",
-    "hydrawise",
     "hyperion",
     "ialarm",
     "iammeter",
@@ -473,7 +486,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "isy994",
     "itach",
     "itunes",
-    "izone",
     "jellyfin",
     "joaoapps_join",
     "juicenet",
@@ -493,7 +505,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "kitchen_sink",
     "kiwi",
     "kmtronic",
-    "kodi",
     "konnected",
     "kostal_plenticore",
     "kraken",
@@ -536,7 +547,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "london_air",
     "london_underground",
     "lookin",
-    "loqed",
     "luftdaten",
     "lupusec",
     "lutron",
@@ -565,8 +575,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "message_bird",
     "met",
     "met_eireann",
-    "meteo_france",
-    "meteoalarm",
     "meteoclimatic",
     "mfi",
     "microbees",
@@ -603,7 +611,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "mystrom",
     "mythicbeastsdns",
     "nad",
-    "nam",
     "nanoleaf",
     "nasweb",
     "neato",
@@ -686,7 +693,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pilight",
     "ping",
     "pioneer",
-    "pjlink",
     "plaato",
     "plant",
     "plex",
@@ -713,7 +719,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "pushsafer",
     "pvpc_hourly_pricing",
     "qbittorrent",
-    "qingping",
     "qld_bushfire",
     "qnap",
     "qnap_qsw",
@@ -737,7 +742,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "recswitch",
     "reddit",
     "refoss",
-    "rejseplanen",
     "remember_the_milk",
     "remote_rpi_gpio",
     "renson",
@@ -799,7 +803,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "simulated",
     "sinch",
     "sisyphus",
-    "sky_hub",
     "sky_remote",
     "skybeacon",
     "skybell",
@@ -811,10 +814,8 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "smappee",
     "smart_meter_texas",
     "smarty",
-    "smhi",
     "sms",
     "snapcast",
-    "snmp",
     "snooz",
     "solaredge",
     "solax",
@@ -855,8 +856,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "synology_chat",
     "synology_srm",
     "syslog",
-    "system_bridge",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",
@@ -893,17 +892,11 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "tomorrowio",
     "toon",
     "torque",
-    "touchline",
     "touchline_sl",
     "tplink_lte",
     "traccar",
     "traccar_server",
-    "tractive",
     "tradfri",
-    "trafikverket_camera",
-    "trafikverket_ferry",
-    "trafikverket_train",
-    "trafikverket_weatherstation",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -929,7 +922,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "utility_meter",
     "uvc",
     "v2c",
-    "vallox",
     "vasttrafik",
     "venstar",
     "vera",
@@ -985,7 +977,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "yamaha_musiccast",
     "yandex_transport",
     "yandextts",
-    "yardian",
     "yeelight",
     "yeelightsunflower",
     "yi",
@@ -1008,7 +999,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
 
 INTEGRATIONS_WITHOUT_SCALE = [
     "abode",
-    "accuweather",
     "acmeda",
     "actiontec",
     "adax",
@@ -1021,7 +1011,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "airnow",
     "airq",
     "airthings",
-    "airthings_ble",
     "airtouch4",
     "airtouch5",
     "airvisual",
@@ -1094,14 +1083,12 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "blockchain",
     "blue_current",
     "bluemaestro",
-    "bluesound",
     "bluetooth",
     "bluetooth_adapters",
     "bluetooth_le_tracker",
     "bmw_connected_drive",
     "bond",
     "bosch_shc",
-    "braviatv",
     "broadlink",
     "brottsplatskartan",
     "browser",
@@ -1244,10 +1231,10 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "file",
     "filesize",
     "filter",
-    "fitbit",
     "fints",
     "fireservicerota",
     "firmata",
+    "fitbit",
     "fivem",
     "fixer",
     "fjaraskupan",
@@ -1319,7 +1306,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "gpsd",
     "gpslogger",
     "graphite",
-    "gree",
     "greeneye_monitor",
     "group",
     "gtfs",
@@ -1340,7 +1326,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "hive",
     "hko",
     "hlk_sw16",
-    "holiday",
     "homekit",
     "homekit_controller",
     "homematic",
@@ -1392,7 +1377,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "isy994",
     "itach",
     "itunes",
-    "izone",
     "jellyfin",
     "jewish_calendar",
     "joaoapps_join",
@@ -1457,7 +1441,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "london_air",
     "london_underground",
     "lookin",
-    "loqed",
     "luftdaten",
     "lupusec",
     "lutron",
@@ -1487,8 +1470,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "message_bird",
     "met",
     "met_eireann",
-    "meteo_france",
-    "meteoalarm",
     "meteoclimatic",
     "mfi",
     "microbees",
@@ -1505,7 +1486,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "modern_forms",
     "moehlenhoff_alpha2",
     "mold_indicator",
-    "monarch_money",
     "monoprice",
     "moon",
     "mopeka",
@@ -1526,7 +1506,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "mystrom",
     "mythicbeastsdns",
     "nad",
-    "nam",
     "nanoleaf",
     "nasweb",
     "neato",
@@ -1576,7 +1555,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "oncue",
     "ondilo_ico",
     "onvif",
-    "open_meteo",
     "openalpr_cloud",
     "openerz",
     "openexchangerates",
@@ -1602,7 +1580,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "p1_monitor",
     "panasonic_bluray",
     "panasonic_viera",
-    "palazzetti",
     "panel_iframe",
     "peco",
     "pencom",
@@ -1643,7 +1620,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "pushsafer",
     "pvpc_hourly_pricing",
     "qbittorrent",
-    "qingping",
     "qld_bushfire",
     "qnap",
     "qnap_qsw",
@@ -1668,7 +1644,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "recswitch",
     "reddit",
     "refoss",
-    "rejseplanen",
     "remember_the_milk",
     "remote_rpi_gpio",
     "renson",
@@ -1701,7 +1676,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "rympro",
     "saj",
     "sanix",
-    "schlage",
     "schluter",
     "scrape",
     "screenlogic",
@@ -1745,7 +1719,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "smart_meter_texas",
     "smarttub",
     "smarty",
-    "smhi",
     "sms",
     "snapcast",
     "snmp",
@@ -1795,7 +1768,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "synology_dsm",
     "synology_srm",
     "syslog",
-    "system_bridge",
     "systemmonitor",
     "tado",
     "tailscale",
@@ -1835,17 +1807,11 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "toon",
     "totalconnect",
     "torque",
-    "touchline",
     "touchline_sl",
     "tplink_lte",
     "traccar",
     "traccar_server",
-    "tractive",
     "tradfri",
-    "trafikverket_camera",
-    "trafikverket_ferry",
-    "trafikverket_train",
-    "trafikverket_weatherstation",
     "transport_nsw",
     "trend",
     "triggercmd",
@@ -1894,7 +1860,6 @@ INTEGRATIONS_WITHOUT_SCALE = [
     "waqi",
     "watttime",
     "waze_travel_time",
-    "weatherflow",
     "weatherflow_cloud",
     "weatherkit",
     "webmin",
@@ -1963,6 +1928,7 @@ NO_QUALITY_SCALE = [
     "config",
     "configurator",
     "counter",
+    "debug_console",
     "default_config",
     "device_automation",
     "device_tracker",
@@ -1998,6 +1964,7 @@ NO_QUALITY_SCALE = [
     "llm",
     "logbook",
     "logger",
+    "lorawan",
     "lovelace",
     "map_tiles",
     "media_source",
@@ -2025,12 +1992,24 @@ NO_QUALITY_SCALE = [
     "trace",
     "usage_prediction",
     "vibration",
+    "voice_support",
     "web_rtc",
     "webhook",
     "websocket_api",
     "window",
     "zone",
 ]
+
+# Matches references to a specific pull request, like a GitHub pull request URL,
+# "owner/repo#123", "PR #123", "PR 123" or "#12345". A comment that points to a
+# pull request goes stale as soon as that pull request merges.
+PULL_REQUEST_REFERENCE = re.compile(
+    r"github\.com/[\w.-]+/[\w.-]+/pull/\d+"
+    r"|[\w.-]+/[\w.-]+#\d+"
+    r"|\bPR\s*#?\d+"
+    r"|(?<![\w&/])#\d{3,}\b",
+    re.IGNORECASE,
+)
 
 SCHEMA = probatio.Schema(
     {
@@ -2058,10 +2037,39 @@ SCHEMA = probatio.Schema(
 )
 
 
+def _warn_implemented_todo_rules(
+    config: Config,
+    integration: Integration,
+    rules_todo_without_comment: set[str],
+    rules_done: set[str],
+) -> None:
+    """Warn about rules marked as todo that the integration already implements.
+
+    Rules that are only partially done should explain what is missing in a
+    comment, so only a todo without a comment is checked.
+    """
+    for rule_name in sorted(rules_todo_without_comment):
+        if (validator := VALIDATORS.get(rule_name)) and not validator.validate(
+            config, integration, rules_done=rules_done
+        ):
+            integration.add_warning(
+                "quality_scale",
+                f"[{rule_name}] Rule is marked as todo, but the integration"
+                " appears to implement it. Mark it as done, or add a comment"
+                " explaining what is still missing",
+            )
+
+
 def validate_iqs_file(config: Config, integration: Integration) -> None:
     """Validate quality scale file for integration."""
     if not integration.core:
         return
+
+    if integration.config_flow and integration.quality_scale == "legacy":
+        integration.add_error(
+            "quality_scale",
+            "Integrations with a config flow cannot have a legacy quality scale.",
+        )
 
     declared_quality_scale = QUALITY_SCALE_TIERS.get(integration.quality_scale)
 
@@ -2161,9 +2169,24 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
 
     rules_done = set[str]()
     rules_met = set[str]()
+    rules_todo_without_comment = set[str]()
     for rule_name, rule_value in data.get("rules", {}).items():
+        if (
+            isinstance(rule_value, dict)
+            and isinstance(comment := rule_value.get("comment"), str)
+            and (match := PULL_REQUEST_REFERENCE.search(comment))
+        ):
+            integration.add_error(
+                "quality_scale",
+                f"[{rule_name}] The comment refers to a pull request"
+                f" ({match.group(0)}). Describe what is missing or why"
+                " the rule is exempt instead, and update the status in"
+                " the pull request that completes the rule.",
+            )
         status = rule_value["status"] if isinstance(rule_value, dict) else rule_value
         if status not in {"done", "exempt"}:
+            if status == "todo" and not isinstance(rule_value, dict):
+                rules_todo_without_comment.add(rule_name)
             continue
         rules_met.add(rule_name)
         if status == "done":
@@ -2176,6 +2199,10 @@ def validate_iqs_file(config: Config, integration: Integration) -> None:
             for error in errors:
                 integration.add_error("quality_scale", f"[{rule_name}] {error}")
             integration.add_error("quality_scale", RULE_URL.format(rule_name=rule_name))
+
+    _warn_implemented_todo_rules(
+        config, integration, rules_todo_without_comment, rules_done
+    )
 
     # An integration must have all the necessary rules for the declared
     # quality scale, and all the rules below.

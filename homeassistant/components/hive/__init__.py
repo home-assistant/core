@@ -4,13 +4,25 @@ from collections.abc import Awaitable, Callable, Coroutine
 from functools import wraps
 from typing import Any, Concatenate
 
+from aiohttp import ClientError
 from aiohttp.web_exceptions import HTTPException
 from apyhiveapi import Auth, Hive
-from apyhiveapi.helper.hive_exceptions import HiveReauthRequired
+from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
+    HiveFailedToRefreshTokens,
+    HiveInvalidDeviceAuthentication,
+    HiveReauthRequired,
+    HiveRefreshTokenExpired,
+    NoApiToken,
+)
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import (
     aiohttp_client,
     config_validation as cv,
@@ -35,7 +47,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None:
     """Set up Hive from a config entry."""
     web_session = aiohttp_client.async_get_clientsession(hass)
     hive_config = dict(entry.data)
@@ -49,7 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> bool
         raise ConfigEntryNotReady(
             f"Could not connect to the internet: {error}"
         ) from error
-    except HiveReauthRequired as err:
+    except (HiveReauthRequired, HiveInvalidDeviceAuthentication) as err:
         raise ConfigEntryAuthFailed from err
 
     hub_data = devices["parent"][0]
@@ -70,12 +82,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> bool
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None:
     """Unload a config entry."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HiveConfigEntry) -> None:
@@ -101,7 +111,23 @@ def refresh_system[_HiveEntityT: HiveEntity, **_P](
 
     @wraps(func)
     async def wrapper(self: _HiveEntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
-        await func(self, *args, **kwargs)
+        try:
+            await func(self, *args, **kwargs)
+        except (
+            ClientError,
+            HiveApiError,
+            HiveFailedToRefreshTokens,
+            HiveInvalidDeviceAuthentication,
+            HiveReauthRequired,
+            HiveRefreshTokenExpired,
+            HTTPException,
+            NoApiToken,
+            TimeoutError,
+        ) as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+            ) from err
         async_dispatcher_send(self.hass, DOMAIN)
 
     return wrapper

@@ -9,6 +9,16 @@
       "unknown": "[%key:common::config_flow::error::unknown%]"
     },
     "step": {
+      "reauth_confirm": {
+        "data": {
+          "api_key": "[%key:common::config_flow::data::api_key%]"
+        },
+        "data_description": {
+          "api_key": "The LiteLLM API key or virtual key to use for the proxy."
+        },
+        "description": "The API key for the LiteLLM proxy at {url} is no longer valid. Enter a new API key.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "api_key": "[%key:common::config_flow::data::api_key%]",
@@ -22,6 +32,30 @@
     }
   },
   "config_subentries": {
+    "ai_task_evaluate": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
+        "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
+      "entry_type": "AI task evaluation",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure AI task evaluation",
+        "user": "Add AI task evaluation"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "model": "[%key:common::generic::model%]"
+          },
+          "data_description": {
+            "model": "The decision model that answers evaluation questions"
+          },
+          "description": "Select the decision model. The list shows the models with the `decisions` or `evaluation` mode, and the models without a mode."
+        }
+      }
+    },
     "conversation": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
@@ -39,12 +73,14 @@
           "data": {
             "llm_hass_api": "[%key:common::config_flow::data::llm_hass_api%]",
             "model": "[%key:common::generic::model%]",
-            "prompt": "[%key:common::config_flow::data::prompt%]"
+            "prompt": "[%key:common::config_flow::data::prompt%]",
+            "web_search": "Web search"
           },
           "data_description": {
-            "llm_hass_api": "Select which tools the model can use to interact with your devices and entities.",
+            "llm_hass_api": "[%key:common::config_flow::data_description::llm_hass_api%]",
             "model": "The model to use for the conversation agent",
-            "prompt": "Instruct how the LLM should respond. This can be a template."
+            "prompt": "Instruct how the LLM should respond. This can be a template.",
+            "web_search": "Let the model search the web. The LiteLLM proxy runs the search server-side, so it needs a search tool configured and the `websearch_interception` callback enabled."
           },
           "description": "Configure the conversation agent"
         }
@@ -53,7 +89,7 @@
     "stt": {
       "abort": {
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
-        "entry_not_loaded": "The main integration entry is not loaded. Please ensure the integration is loaded before reconfiguring.",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
         "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
         "unknown": "[%key:common::config_flow::error::unknown%]"
       },
@@ -77,6 +113,32 @@
             "prompt": "Optional context or instructions for the transcription. Supports Home Assistant templates. The prompt must match the language of the audio and be supported by the selected model."
           },
           "description": "Select the speech-to-text model. The transcription language is selected in the Assist pipeline. LiteLLM does not report language capabilities for individual backend models."
+        }
+      }
+    },
+    "tts": {
+      "abort": {
+        "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+        "entry_not_loaded": "[%key:component::litellm::config_subentries::conversation::abort::entry_not_loaded%]",
+        "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+        "unknown": "[%key:common::config_flow::error::unknown%]"
+      },
+      "entry_type": "Text-to-speech",
+      "initiate_flow": {
+        "reconfigure": "Reconfigure text-to-speech service",
+        "user": "Add text-to-speech service"
+      },
+      "step": {
+        "init": {
+          "data": {
+            "model": "[%key:common::generic::model%]",
+            "voice": "Voice"
+          },
+          "data_description": {
+            "model": "The model to use to generate speech",
+            "voice": "The voice to speak with. The listed voices are OpenAI voices; enter the voice name of your backend for other models."
+          },
+          "description": "Select the text-to-speech model and voice. LiteLLM does not report language capabilities for individual backend models."
         }
       }
     }

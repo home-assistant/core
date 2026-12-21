@@ -3,12 +3,7 @@
 from typing import Any
 
 import pytest
-
-from homeassistant.components.power.condition import CONDITIONS
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, UnitOfPower
-from homeassistant.core import HomeAssistant
-
-from tests.components.common import (
+from pytest_homeassistant.components.common import (
     ConditionStateDescription,
     TargetSupport,
     assert_condition_behavior_all,
@@ -21,6 +16,10 @@ from tests.components.common import (
     parametrize_target_entities,
     target_entities,
 )
+
+from homeassistant.components.power.condition import CONDITIONS
+from homeassistant.const import EntityStateAttribute, UnitOfPower
+from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -80,7 +79,7 @@ def test_condition_target_support() -> None:
         "power.is_value",
         device_class="power",
         threshold_unit=UnitOfPower.WATT,
-        unit_attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     ),
 )
 async def test_power_sensor_condition_behavior_any(
@@ -116,7 +115,7 @@ async def test_power_sensor_condition_behavior_any(
         "power.is_value",
         device_class="power",
         threshold_unit=UnitOfPower.WATT,
-        unit_attributes={ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
+        unit_attributes={EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT},
     ),
 )
 async def test_power_sensor_condition_behavior_all(
@@ -146,9 +145,9 @@ async def test_power_condition_unit_conversion_sensor(
     hass: HomeAssistant,
 ) -> None:
     """Test that the power condition converts units correctly for sensors."""
-    _unit_watt = {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
-    _unit_kilowatt = {ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
-    _unit_invalid = {ATTR_UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
+    _unit_watt = {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT}
+    _unit_kilowatt = {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.KILO_WATT}
+    _unit_invalid = {EntityStateAttribute.UNIT_OF_MEASUREMENT: "not_a_valid_unit"}
 
     await assert_numerical_condition_unit_conversion(
         hass,
@@ -159,7 +158,7 @@ async def test_power_condition_unit_conversion_sensor(
                 "state": "500",
                 "attributes": {
                     "device_class": "power",
-                    ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT,
+                    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT,
                 },
             }
         ],
@@ -168,7 +167,7 @@ async def test_power_condition_unit_conversion_sensor(
                 "state": "100",
                 "attributes": {
                     "device_class": "power",
-                    ATTR_UNIT_OF_MEASUREMENT: UnitOfPower.WATT,
+                    EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfPower.WATT,
                 },
             }
         ],

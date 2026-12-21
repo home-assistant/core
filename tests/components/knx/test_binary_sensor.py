@@ -5,6 +5,11 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
+from pytest_homeassistant.common import (
+    async_capture_events,
+    async_fire_time_changed,
+    mock_restore_cache,
+)
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.knx.const import (
@@ -18,13 +23,13 @@ from homeassistant.components.knx.const import (
 from homeassistant.components.knx.project import STORAGE_KEY as KNX_PROJECT_STORAGE_KEY
 from homeassistant.components.knx.schema import BinarySensorSchema
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     CONF_DEVICE_CLASS,
     CONF_ENTITY_CATEGORY,
     CONF_NAME,
     STATE_OFF,
     STATE_ON,
     EntityCategory,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant, State
@@ -32,12 +37,6 @@ from homeassistant.helpers import entity_registry as er
 
 from . import KnxEntityGenerator
 from .conftest import KNXTestKit
-
-from tests.common import (
-    async_capture_events,
-    async_fire_time_changed,
-    mock_restore_cache,
-)
 
 
 async def test_binary_sensor_entity_category(
@@ -464,7 +463,7 @@ async def test_binary_sensor_device_class_from_project(
         }
     )
     state = hass.states.get("binary_sensor.test")
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
+    assert state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == device_class
 
 
 @pytest.mark.usefixtures("load_knxproj_dpt1")
@@ -481,4 +480,7 @@ async def test_binary_sensor_ui_device_class_from_project(
         knx_data={"ga_sensor": {"state": "1/0/18"}, "sync_state": False},
     )
     state = hass.states.get("binary_sensor.test")
-    assert state.attributes[ATTR_DEVICE_CLASS] == BinarySensorDeviceClass.OCCUPANCY
+    assert (
+        state.attributes[EntityStateAttribute.DEVICE_CLASS]
+        == BinarySensorDeviceClass.OCCUPANCY
+    )

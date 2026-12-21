@@ -12,14 +12,9 @@ from dsmr_parser.objects import DSMRObject
 import probatio
 from serialx import SerialException
 
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-    OptionsFlow,
-)
-from homeassistant.const import CONF_PORT, CONF_PROTOCOL
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_HOST, CONF_PORT, CONF_PROTOCOL
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.selector import SerialPortSelector
 
@@ -28,8 +23,6 @@ from .const import (
     CONF_ENCRYPTION_KEY,
     CONF_SERIAL_ID,
     CONF_SERIAL_ID_GAS,
-    CONF_TIME_BETWEEN_UPDATE,
-    DEFAULT_TIME_BETWEEN_UPDATE,
     DOMAIN,
     DSMR_PROTOCOL,
     DSMR_VERSIONS,
@@ -66,6 +59,8 @@ class DSMRConnection:
             self._equipment_identifier = obis_ref.LUXEMBOURG_EQUIPMENT_IDENTIFIER
         if dsmr_version == "Q3D":
             self._equipment_identifier = obis_ref.Q3D_EQUIPMENT_IDENTIFIER
+        if dsmr_version == "5SWISS":
+            self._equipment_identifier = obis_ref.SWISS_EQUIPMENT_IDENTIFIER
 
     def equipment_identifier(self) -> str | None:
         """Equipment identifier."""
@@ -140,6 +135,10 @@ class DSMRConnection:
                 self._decryption_failed = True
         return True
 
+    def has_received_telegram(self) -> bool:
+        """Return whether a valid telegram was received."""
+        return bool(self._telegram)
+
     def decryption_failed(self) -> bool:
         """Return whether decryption failed (wrong key)."""
         return self._decryption_failed
@@ -161,6 +160,9 @@ async def _validate_dsmr_connection(
 
     if conn.decryption_failed():
         raise InvalidKey
+
+    if not conn.has_received_telegram():
+        raise CannotCommunicate
 
     equipment_identifier = conn.equipment_identifier()
     equipment_identifier_gas = conn.equipment_identifier_gas()
@@ -185,15 +187,6 @@ class DSMRFlowHandler(ConfigFlow, domain=DOMAIN):
 
     _pending_data: dict[str, Any]
     _pending_title: str
-
-    @staticmethod
-    @callback
-    @override
-    def async_get_options_flow(
-        config_entry: ConfigEntry,
-    ) -> DSMROptionFlowHandler:
-        """Get the options flow for this handler."""
-        return DSMROptionFlowHandler()
 
     @override
     async def async_step_user(
@@ -253,12 +246,63 @@ class DSMRFlowHandler(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Handle reconfiguration of the connection to the meter."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        encrypted = entry.data[CONF_DSMR_VERSION] in ENCRYPTED_DSMR_VERSIONS
+
+        if user_input is not None:
+            self._async_abort_entries_match({CONF_PORT: user_input[CONF_PORT]})
+            if encrypted and not ENCRYPTION_KEY_PATTERN.fullmatch(
+                user_input[CONF_ENCRYPTION_KEY]
+            ):
+                errors["base"] = "invalid_key"
+            else:
+                data = await self._async_validate_connection(
+                    {**entry.data, **user_input}, errors
+                )
+                if not errors:
+                    await self.async_set_unique_id(data[CONF_SERIAL_ID])
+                    self._abort_if_unique_id_mismatch()
+                    # The port now holds the full address; sensor.py would
+                    # otherwise prefix it with the legacy host.
+                    data.pop(CONF_HOST, None)
+                    return self.async_update_reload_and_abort(entry, data=data)
+
+        suggested_port = entry.data[CONF_PORT]
+        if CONF_HOST in entry.data:
+            suggested_port = f"socket://{entry.data[CONF_HOST]}:{suggested_port}"
+        fields: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_PORT): SerialPortSelector()
+        }
+        if encrypted:
+            fields[probatio.Required(probatio.Secret(CONF_ENCRYPTION_KEY))] = str
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(fields),
+                {CONF_PORT: user_input[CONF_PORT] if user_input else suggested_port},
+            ),
+            errors=errors,
+        )
+
     async def async_validate_dsmr(
         self, input_data: dict[str, Any], errors: dict[str, str]
     ) -> dict[str, Any]:
         """Validate dsmr connection and create data."""
-        data = input_data
+        data = await self._async_validate_connection(input_data, errors)
+        if not errors and data[CONF_SERIAL_ID]:
+            await self.async_set_unique_id(data[CONF_SERIAL_ID])
+            self._abort_if_unique_id_configured()
+        return data
 
+    async def _async_validate_connection(
+        self, data: dict[str, Any], errors: dict[str, str]
+    ) -> dict[str, Any]:
+        """Connect to the meter and return the data including serial ids."""
         try:
             try:
                 protocol = DSMR_PROTOCOL
@@ -269,45 +313,15 @@ class DSMRFlowHandler(ConfigFlow, domain=DOMAIN):
                     raise
                 protocol = RFXTRX_DSMR_PROTOCOL
                 info = await _validate_dsmr_connection(self.hass, data, protocol)
-
-            data = {**data, **info, CONF_PROTOCOL: protocol}
-
-            if info[CONF_SERIAL_ID]:
-                await self.async_set_unique_id(info[CONF_SERIAL_ID])
-                self._abort_if_unique_id_configured()
         except CannotConnect:
             errors["base"] = "cannot_connect"
         except CannotCommunicate:
             errors["base"] = "cannot_communicate"
         except InvalidKey:
             errors["base"] = "invalid_key"
-
+        else:
+            return {**data, **info, CONF_PROTOCOL: protocol}
         return data
-
-
-class DSMROptionFlowHandler(OptionsFlow):
-    """Handle options."""
-
-    async def async_step_init(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Manage the options."""
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
-        return self.async_show_form(
-            step_id="init",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Optional(
-                        CONF_TIME_BETWEEN_UPDATE,
-                        default=self.config_entry.options.get(
-                            CONF_TIME_BETWEEN_UPDATE, DEFAULT_TIME_BETWEEN_UPDATE
-                        ),
-                    ): probatio.All(probatio.Coerce(int), probatio.Range(min=0)),
-                }
-            ),
-        )
 
 
 class CannotConnect(HomeAssistantError):

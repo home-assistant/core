@@ -30,6 +30,7 @@ from .const import (
     DEFAULT_SKIP_FIRST,
     DOMAIN,
     LOGGER,
+    AlertService,
 )
 from .entity import AlertEntity
 from .services import async_setup_services
@@ -60,6 +61,11 @@ ALERT_SCHEMA = probatio.Schema(
 CONFIG_SCHEMA = probatio.Schema(
     {DOMAIN: cv.schema_with_slug_keys(ALERT_SCHEMA)}, extra=probatio.ALLOW_EXTRA
 )
+
+__all__ = [
+    "DOMAIN",
+    "AlertService",
+]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

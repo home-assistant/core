@@ -1,24 +1,34 @@
 """Tests for the NeoPool select platform."""
 
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from neopool_modbus import NeoPoolError
 from neopool_modbus.exceptions import InvalidStateReason, NeoPoolInvalidStateError
 from neopool_modbus.registers import ConfigKind, FiltValveMode, RelayKind, RelayMode
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.select import DOMAIN as SELECT_DOMAIN
-from homeassistant.const import ATTR_OPTION, SERVICE_SELECT_OPTION, Platform
+from homeassistant.components.neopool.const import DEFAULT_SCAN_INTERVAL
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+    SelectService,
+    SelectServiceArgument,
+)
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
 from .conftest import MOCK_POOL_DATA
-
-from tests.common import MockConfigEntry, snapshot_platform
 
 
 def _select_entity_id(
@@ -45,10 +55,17 @@ def _select_entity_id(
 async def _select_option(hass: HomeAssistant, entity_id: str, option: str) -> None:
     await hass.services.async_call(
         SELECT_DOMAIN,
-        SERVICE_SELECT_OPTION,
-        {"entity_id": entity_id, ATTR_OPTION: option},
+        SelectService.SELECT_OPTION,
+        {"entity_id": entity_id, SelectServiceArgument.OPTION: option},
         blocking=True,
     )
+
+
+async def _poll(hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
+    """Advance past the scan interval so the coordinator polls the device."""
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_filt_mode_select_writes_register(
@@ -95,6 +112,7 @@ async def test_filt_mode_leaving_manual_delegates_exit_to_lib(
 
 async def test_filt_mode_backwash_option_is_display_only(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry_timers: MockConfigEntry,
     mock_neopool_client: MagicMock,
 ) -> None:
@@ -113,8 +131,7 @@ async def test_filt_mode_backwash_option_is_display_only(
         **MOCK_POOL_DATA,
         "MBF_PAR_FILT_MODE": 13,
     }
-    await mock_config_entry_timers.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    await _poll(hass, freezer)
     state = hass.states.get(entity_id)
     assert state is not None
     assert "backwash" in state.attributes["options"]
@@ -200,6 +217,27 @@ async def test_filtvalve_interval_writes_mapped_register(
     )
 
 
+async def test_mapped_register_off_map_option_writes_raw_value(
+    hass: HomeAssistant,
+    mock_config_entry_timers: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+) -> None:
+    """Selecting the fallback option of an off-map value writes the raw value."""
+    mock_neopool_client.async_read_all.return_value = {
+        **MOCK_POOL_DATA,
+        "MBF_PAR_FILTVALVE_INTERVAL": 200,
+    }
+    await setup_integration(hass, mock_config_entry_timers)
+    entity_id = _select_entity_id(
+        hass, mock_config_entry_timers, "mbf_par_filtvalve_interval"
+    )
+    mock_neopool_client.async_set_config_option.reset_mock()
+    await _select_option(hass, entity_id, "200s")
+    mock_neopool_client.async_set_config_option.assert_awaited_once_with(
+        ConfigKind.FILTVALVE_INTERVAL, 200
+    )
+
+
 async def test_relay_activation_delay_uses_dedicated_lib_method(
     hass: HomeAssistant,
     mock_config_entry_timers: MockConfigEntry,
@@ -223,6 +261,7 @@ async def test_relay_activation_delay_uses_dedicated_lib_method(
 
 async def test_relay_activation_delay_reads_back_user_facing_value(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry_timers: MockConfigEntry,
     mock_neopool_client: MagicMock,
 ) -> None:
@@ -240,8 +279,7 @@ async def test_relay_activation_delay_reads_back_user_facing_value(
         **MOCK_POOL_DATA,
         "MBF_PAR_RELAY_ACTIVATION_DELAY": 20,
     }
-    await mock_config_entry_timers.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    await _poll(hass, freezer)
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "20"
@@ -249,6 +287,7 @@ async def test_relay_activation_delay_reads_back_user_facing_value(
 
 async def test_filtvalve_interval_current_option_reads_register(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry_timers: MockConfigEntry,
     mock_neopool_client: MagicMock,
 ) -> None:
@@ -266,11 +305,38 @@ async def test_filtvalve_interval_current_option_reads_register(
         **MOCK_POOL_DATA,
         "MBF_PAR_FILTVALVE_INTERVAL": 200,
     }
-    await mock_config_entry_timers.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    await _poll(hass, freezer)
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "200s"
+
+
+@pytest.mark.parametrize(
+    ("missing_register", "key_lower_suffix"),
+    [
+        pytest.param("MBF_PAR_FILT_MODE", "mbf_par_filt_mode", id="register"),
+        pytest.param(
+            "MBF_PAR_FILTVALVE_MODE", "mbf_par_filtvalve_mode", id="filtvalve_mode"
+        ),
+    ],
+)
+async def test_select_state_unknown_when_register_missing(
+    hass: HomeAssistant,
+    mock_config_entry_timers: MockConfigEntry,
+    mock_neopool_client: MagicMock,
+    missing_register: str,
+    key_lower_suffix: str,
+) -> None:
+    """A register absent from the polled data reads as unknown."""
+    mock_neopool_client.async_read_all.return_value = {
+        k: v for k, v in MOCK_POOL_DATA.items() if k != missing_register
+    }
+    await setup_integration(hass, mock_config_entry_timers)
+
+    entity_id = _select_entity_id(hass, mock_config_entry_timers, key_lower_suffix)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNKNOWN
 
 
 async def test_filtvalve_mode_select_switches_via_lib_api(
@@ -373,6 +439,7 @@ async def test_filtvalve_mode_disabled_is_read_only(
 )
 async def test_filtvalve_mode_current_option_maps_register(
     hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
     mock_config_entry_timers: MockConfigEntry,
     mock_neopool_client: MagicMock,
     raw: int,
@@ -391,8 +458,7 @@ async def test_filtvalve_mode_current_option_maps_register(
         **MOCK_POOL_DATA,
         "MBF_PAR_FILTVALVE_MODE": raw,
     }
-    await mock_config_entry_timers.runtime_data.async_refresh()
-    await hass.async_block_till_done()
+    await _poll(hass, freezer)
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == expected
@@ -861,6 +927,65 @@ async def test_relay_mode_maps_communication_error_to_home_assistant_error(
         await _select_option(hass, entity_id, "auto")
 
 
+@pytest.mark.parametrize(
+    ("occupied_relay", "hidden_aux_number"),
+    [(4, 1), (5, 2), (6, 3), (7, 4)],
+)
+async def test_aux_select_absent_when_relay_assigned_to_function(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_neopool_client: MagicMock,
+    mock_config_entry_timers: MockConfigEntry,
+    occupied_relay: int,
+    hidden_aux_number: int,
+) -> None:
+    """AUX selects are suppressed when their relay serves a built-in function.
+
+    The option is enabled (mock_config_entry_timers), so this exercises the
+    entity-level safety net, not the option gate.
+    """
+    data = {**mock_neopool_client.async_read_all.return_value}
+    data["MBF_PAR_PH_BASE_RELAY_GPIO"] = occupied_relay
+    mock_neopool_client.async_read_all = AsyncMock(return_value=data)
+    with patch("homeassistant.components.neopool.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, mock_config_entry_timers)
+
+    all_entries = er.async_entries_for_config_entry(
+        entity_registry, mock_config_entry_timers.entry_id
+    )
+    present_aux_suffixes = {
+        suffix
+        for n in range(1, 5)
+        for suffix in (
+            f"relay_aux{n}_mode",
+            f"relay_aux{n}_period",
+            f"relay_aux{n}b_period",
+        )
+        if any(
+            e.domain == SELECT_DOMAIN and e.unique_id.endswith(f"_{suffix}")
+            for e in all_entries
+        )
+    }
+    hidden_suffixes = {
+        f"relay_aux{hidden_aux_number}_mode",
+        f"relay_aux{hidden_aux_number}_period",
+        f"relay_aux{hidden_aux_number}b_period",
+    }
+    assert not (present_aux_suffixes & hidden_suffixes)
+    # The other three AUX relays stay free and keep their selects.
+    free_aux_numbers = {1, 2, 3, 4} - {hidden_aux_number}
+    expected_free = {
+        suffix
+        for n in free_aux_numbers
+        for suffix in (
+            f"relay_aux{n}_mode",
+            f"relay_aux{n}_period",
+            f"relay_aux{n}b_period",
+        )
+    }
+    assert expected_free.issubset(present_aux_suffixes)
+
+
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_neopool_client")
 async def test_all_entities(
     hass: HomeAssistant,
@@ -892,3 +1017,32 @@ async def test_setup_when_modules_absent(
     await snapshot_platform(
         hass, entity_registry, snapshot, mock_config_entry_timers.entry_id
     )
+
+
+async def test_aux_select_becomes_unavailable_when_relay_occupied_mid_run(
+    hass: HomeAssistant,
+    mock_neopool_client: MagicMock,
+    mock_config_entry_timers: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """AUX select becomes unavailable when its relay is claimed mid-run.
+
+    The supported_fn gate runs only at setup. The available property must
+    re-evaluate it on every coordinator update so that an occupied relay
+    makes existing entities unavailable instead of leaving them writable
+    with stale values.
+    """
+    with patch("homeassistant.components.neopool.PLATFORMS", [Platform.SELECT]):
+        await setup_integration(hass, mock_config_entry_timers)
+
+    entity_id = _select_entity_id(hass, mock_config_entry_timers, "relay_aux1_mode")
+    assert hass.states.get(entity_id) is not None
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    occupied_data = {**MOCK_POOL_DATA, "MBF_PAR_HEATING_GPIO": 4}  # relay 4 == AUX1
+    mock_neopool_client.async_read_all.return_value = occupied_data
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE

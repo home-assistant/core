@@ -12,8 +12,10 @@ from airos.exceptions import (
     AirOSTLSCompatibilityError,
 )
 from airos.helpers import DetectDeviceData
+from airos.wave import WAVE_FAMILY
 import probatio
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.airos.const import (
     CONF_LEGACY_SSL,
@@ -24,12 +26,7 @@ from homeassistant.components.airos.const import (
     MAC_ADDRESS,
     SECTION_ADDITIONAL_SETTINGS,
 )
-from homeassistant.config_entries import (
-    SOURCE_DHCP,
-    SOURCE_REAUTH,
-    SOURCE_RECONFIGURE,
-    SOURCE_USER,
-)
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
@@ -42,8 +39,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from . import AirOSData
-
-from tests.common import MockConfigEntry
 
 NEW_PASSWORD = "new_password"
 REAUTH_STEP = "reauth_confirm"
@@ -190,6 +185,7 @@ async def test_form_exception_handling(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -210,6 +206,40 @@ async def test_form_exception_handling(
 
 
 @pytest.mark.usefixtures("mock_setup_entry")
+async def test_form_unsupported_wave_device(
+    hass: HomeAssistant,
+    mock_async_get_firmware_data: AsyncMock,
+) -> None:
+    """Test a Wave device is rejected until the integration supports it."""
+    supported_data = mock_async_get_firmware_data.return_value
+    mock_async_get_firmware_data.return_value = {
+        **supported_data,
+        "family": WAVE_FAMILY,
+    }
+
+    flow_start = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_USER},
+    )
+    menu = await hass.config_entries.flow.async_configure(
+        flow_start["flow_id"], {"next_step_id": "manual"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        menu["flow_id"], MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "unsupported_device"}
+
+    mock_async_get_firmware_data.return_value = supported_data
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], MOCK_CONFIG
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reauth_flow_scenario(
     hass: HomeAssistant,
     ap_status_fixture: AirOSData,
@@ -226,11 +256,7 @@ async def test_reauth_flow_scenario(
         "homeassistant.components.airos.config_flow.async_get_firmware_data",
         side_effect=AirOSConnectionAuthenticationError,
     ):
-        flow = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_REAUTH, "entry_id": mock_config_entry.entry_id},
-            data=mock_config_entry.data,
-        )
+        flow = await mock_config_entry.start_reauth_flow(hass)
 
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == REAUTH_STEP
@@ -238,6 +264,7 @@ async def test_reauth_flow_scenario(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -300,11 +327,7 @@ async def test_reauth_flow_scenarios(
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-        flow = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_REAUTH, "entry_id": mock_config_entry.entry_id},
-            data=mock_config_entry.data,
-        )
+        flow = await mock_config_entry.start_reauth_flow(hass)
 
     assert flow["type"] is FlowResultType.FORM
     assert flow["step_id"] == REAUTH_STEP
@@ -325,6 +348,7 @@ async def test_reauth_flow_scenarios(
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac=ap_status_fixture.derived.mac,
         hostname=ap_status_fixture.host.hostname,
     )
@@ -361,15 +385,12 @@ async def test_reauth_unique_id_mismatch(
     ):
         await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-        flow = await hass.config_entries.flow.async_init(
-            DOMAIN,
-            context={"source": SOURCE_REAUTH, "entry_id": mock_config_entry.entry_id},
-            data=mock_config_entry.data,
-        )
+        flow = await mock_config_entry.start_reauth_flow(hass)
 
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     valid_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )
@@ -401,10 +422,7 @@ async def test_successful_reconfigure(
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == RECONFIGURE_STEP
@@ -462,10 +480,7 @@ async def test_reconfigure_flow_failure(
 
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
 
     user_input = {
         CONF_PASSWORD: NEW_PASSWORD,
@@ -511,15 +526,13 @@ async def test_reconfigure_unique_id_mismatch(
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN,
-        context={"source": SOURCE_RECONFIGURE, "entry_id": mock_config_entry.entry_id},
-    )
+    result = await mock_config_entry.start_reconfigure_flow(hass)
     flow_id = result["flow_id"]
 
     fw_major = int(ap_status_fixture.host.fwversion.lstrip("v").split(".", 1)[0])
     mismatched_data = DetectDeviceData(
         fw_major=fw_major,
+        devmodel=ap_status_fixture.host.devmodel,
         mac="FF:23:45:67:89:AB",
         hostname=ap_status_fixture.host.hostname,
     )
@@ -836,12 +849,14 @@ async def test_configure_device_flow_exceptions(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("mock_airos_client", "mock_async_get_firmware_data")
 async def test_dhcp_ip_changed_updates_entry(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
 ) -> None:
     """DHCP event with new IP should update the config entry and reload."""
     mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
     macaddress = mock_config_entry.unique_id.lower().replace(":", "").replace("-", "")
 

@@ -1,7 +1,7 @@
 """Test Home Assistant remote methods and classes."""
 
 from collections.abc import Callable
-import datetime
+import datetime as dt
 from functools import partial
 import gc
 import json
@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 from unittest.mock import Mock, patch
 
 import pytest
+from pytest_homeassistant.common import json_round_trip
 
 from homeassistant.core import Event, HomeAssistant, State
 from homeassistant.helpers.json import (
@@ -29,13 +30,12 @@ from homeassistant.helpers.json import (
     json_dumps,
     json_dumps_sorted,
     json_fragment,
+    prepare_save_json,
     save_json,
 )
 from homeassistant.util import dt as dt_util
 from homeassistant.util.color import RGBColor
 from homeassistant.util.json import SerializationError, load_json
-
-from tests.common import json_round_trip
 
 # Test data that can be saved as JSON
 TEST_JSON_A = {"a": 1, "B": "two"}
@@ -65,10 +65,10 @@ def test_default_json_encoder(hass: HomeAssistant) -> None:
     """Test the default JSON encoder for date and time."""
     ha_json_enc = DefaultHASSJSONEncoder()
 
-    today = datetime.date(2026, 8, 23)
+    today = dt.date(2026, 8, 23)
     assert ha_json_enc.default(today) == today.isoformat()
 
-    current_time = datetime.time(12, 0)
+    current_time = dt.time(12, 0)
     assert ha_json_enc.default(current_time) == current_time.isoformat()
 
 
@@ -85,7 +85,7 @@ def test_extended_json_encoder(hass: HomeAssistant) -> None:
     """Test the extended JSON encoder."""
     ha_json_enc = ExtendedJSONEncoder()
     # Test serializing a timedelta
-    data = datetime.timedelta(
+    data = dt.timedelta(
         days=50,
         seconds=27,
         microseconds=10,
@@ -100,11 +100,11 @@ def test_extended_json_encoder(hass: HomeAssistant) -> None:
     }
 
     # Test serializing a time
-    o = datetime.time(7, 20)
+    o = dt.time(7, 20)
     assert ha_json_enc.default(o) == {"__type": str(type(o)), "isoformat": "07:20:00"}
 
     # Test serializing a date
-    o = datetime.date(2021, 12, 24)
+    o = dt.date(2021, 12, 24)
     assert ha_json_enc.default(o) == {"__type": str(type(o)), "isoformat": "2021-12-24"}
 
     # Default method falls back to repr(o)
@@ -168,20 +168,20 @@ def test_json_dumps_rgb_color_subclass() -> None:
 def test_json_dumps_date_time_subclasses() -> None:
     """Test the json dumps with date and time subclasses."""
 
-    class CustomDate(datetime.date):
+    class CustomDate(dt.date):
         """Custom date subclass."""
 
-    class CustomTime(datetime.time):
+    class CustomTime(dt.time):
         """Custom time subclass."""
 
-    class CustomDatetime(datetime.datetime):
+    class CustomDatetime(dt.datetime):
         """Custom datetime subclass."""
 
     d = CustomDate(2026, 8, 23)
     t = CustomTime(12, 30, 45)
-    dt = CustomDatetime(2026, 8, 23, 12, 30, 45)
+    date_time = CustomDatetime(2026, 8, 23, 12, 30, 45)
 
-    assert json_dumps({"date": d, "time": t, "datetime": dt}) == (
+    assert json_dumps({"date": d, "time": t, "datetime": date_time}) == (
         '{"date":"2026-08-23","time":"12:30:45","datetime":"2026-08-23T12:30:45"}'
     )
 
@@ -371,7 +371,7 @@ def test_custom_encoder(tmp_path: Path) -> None:
 def test_saving_subclassed_datetime(tmp_path: Path) -> None:
     """Test saving subclassed datetime objects."""
 
-    class SubClassDateTime(datetime.datetime):
+    class SubClassDateTime(dt.datetime):
         """Subclass datetime."""
 
     time = SubClassDateTime.fromtimestamp(0)
@@ -427,7 +427,7 @@ def test_find_unserializable_data() -> None:
 
         def default(self, o):
             """Mock JSON encode method."""
-            if isinstance(o, datetime.datetime):
+            if isinstance(o, dt.datetime):
                 return o.isoformat()
             return super().default(o)
 
@@ -454,3 +454,116 @@ def test_find_unserializable_data() -> None:
         BadData(),
         dump=partial(json.dumps, cls=MockJSONEncoder),
     ) == {"$(BadData).bla": bad_data}
+
+
+class _AsDictSelf:
+    """Object whose as_dict contains the object itself."""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"self": self}
+
+
+class _AsDictRaises:
+    """Object whose as_dict raises."""
+
+    def as_dict(self) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+
+class _AsDictParent:
+    """Object whose as_dict returns its parent dict."""
+
+    def __init__(self, parent: dict[str, Any]) -> None:
+        self.parent = parent
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.parent
+
+
+def _self_referencing_dict() -> tuple[Any, dict[str, Any]]:
+    data: dict[str, Any] = {"ok": 1}
+    data["self"] = data
+    return data, {"$.self<circular reference>": data}
+
+
+def _self_referencing_list() -> tuple[Any, dict[str, Any]]:
+    data: list[Any] = [1]
+    data.append(data)
+    return data, {"$[1]<circular reference>": data}
+
+
+def _mixed_dict_list_cycle() -> tuple[Any, dict[str, Any]]:
+    inner: list[Any] = []
+    data = {"list": inner}
+    inner.append({"back": data})
+    return data, {"$.list[0].back<circular reference>": data}
+
+
+def _as_dict_cycle() -> tuple[Any, dict[str, Any]]:
+    obj = _AsDictSelf()
+    return {"obj": obj}, {"$.obj(_AsDictSelf).self<circular reference>": obj}
+
+
+def _as_dict_returns_ancestor() -> tuple[Any, dict[str, Any]]:
+    data: dict[str, Any] = {}
+    objs = [_AsDictParent(data) for _ in range(3)]
+    data.update({f"o{idx}": obj for idx, obj in enumerate(objs)})
+    return data, {
+        f"$.o{idx}(_AsDictParent)<circular reference>": obj
+        for idx, obj in enumerate(objs)
+    }
+
+
+def _shared_reference() -> tuple[Any, dict[str, Any]]:
+    bad = object()
+    shared = {"bad": bad}
+    return {"a": shared, "b": [shared]}, {"$.a.bad": bad, "$.b[0].bad": bad}
+
+
+def _as_dict_raises() -> tuple[Any, dict[str, Any]]:
+    obj = _AsDictRaises()
+    return {"obj": [obj]}, {"$.obj[0]": obj}
+
+
+@pytest.mark.timeout(10)
+@pytest.mark.parametrize(
+    "dump",
+    [
+        pytest.param(json.dumps, id="json_dumps"),
+        pytest.param(json_dumps_sorted, id="json_dumps_sorted"),
+        pytest.param(
+            partial(json.dumps, cls=DefaultHASSJSONEncoder), id="json_dumps_ha_encoder"
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "make_data",
+    [
+        pytest.param(_self_referencing_dict, id="self_referencing_dict"),
+        pytest.param(_self_referencing_list, id="self_referencing_list"),
+        pytest.param(_mixed_dict_list_cycle, id="mixed_dict_list_cycle"),
+        pytest.param(_as_dict_cycle, id="as_dict_cycle"),
+        pytest.param(_as_dict_returns_ancestor, id="as_dict_returns_ancestor"),
+        pytest.param(_shared_reference, id="shared_reference_without_cycle"),
+        pytest.param(_as_dict_raises, id="as_dict_raises"),
+    ],
+)
+def test_find_unserializable_data_edge_cases(
+    dump: Callable[[Any], str],
+    make_data: Callable[[], tuple[Any, dict[str, Any]]],
+) -> None:
+    """Test circular data, shared references and a failing as_dict."""
+    data, expected = make_data()
+    assert find_paths_unserializable_data(data, dump=dump) == expected
+
+
+@pytest.mark.timeout(10)
+def test_prepare_save_json_circular_data() -> None:
+    """Test circular data raises SerializationError instead of hanging."""
+    data: dict[str, Any] = {}
+    data["self"] = data
+
+    with pytest.raises(
+        SerializationError, match=r"Bad data at \$\.self<circular reference>="
+    ):
+        prepare_save_json(data)

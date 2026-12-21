@@ -2,13 +2,16 @@
 
 import logging
 import os
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import cast, override
 
 from watchdog.events import (
+    DirAttribEvent,
     DirCreatedEvent,
     DirDeletedEvent,
     DirModifiedEvent,
     DirMovedEvent,
+    FileAttribEvent,
     FileClosedEvent,
     FileCreatedEvent,
     FileDeletedEvent,
@@ -32,7 +35,7 @@ from .const import CONF_FOLDER, CONF_PATTERNS, DOMAIN, PLATFORMS
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up Folder watcher from a config entry."""
 
     path: str = entry.options[CONF_FOLDER]
@@ -51,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "config_variable": "allowlist_external_dirs",
             },
             learn_more_url="https://www.home-assistant.io/docs/configuration/basic/#allowlist_external_dirs",
+            config_entry_id=entry.entry_id,
         )
         raise ConfigEntryError(
             translation_domain=DOMAIN,
@@ -59,7 +63,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     await hass.async_add_executor_job(Watcher, path, patterns, hass, entry.entry_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
 
 
 def create_event_handler(
@@ -77,6 +80,13 @@ class EventHandler(PatternMatchingEventHandler):
         super().__init__(patterns=patterns)
         self.hass = hass
         self.entry_id = entry_id
+
+    @override
+    def is_included(self, path: str, *, base_path: str | None = None) -> bool:
+        """Match relative patterns against path suffixes, preserving anchors."""
+        path_cls = PurePosixPath if self.case_sensitive else PureWindowsPath
+        patterns = ["*"] if self.patterns is None else self.patterns
+        return any(path_cls(path).match(pattern) for pattern in patterns)
 
     def process(self, event: FileSystemEvent, moved: bool = False) -> None:
         """On Watcher event, fire HA event."""
@@ -111,6 +121,12 @@ class EventHandler(PatternMatchingEventHandler):
     def on_modified(self, event: DirModifiedEvent | FileModifiedEvent) -> None:
         """File modified."""
         self.process(event)
+
+    @override
+    def on_attrib(self, event: DirAttribEvent | FileAttribEvent) -> None:
+        """Report file attribute changes as modified events."""
+        if not event.is_directory:
+            self.process(FileModifiedEvent(event.src_path))
 
     @override
     def on_moved(self, event: DirMovedEvent | FileMovedEvent) -> None:

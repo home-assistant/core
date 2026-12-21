@@ -4,6 +4,7 @@ from http import HTTPStatus
 
 import httpx2
 import pytest
+from pytest_homeassistant.common import assert_setup_component, async_fire_time_changed
 import respx
 
 from homeassistant.components.rest import DOMAIN
@@ -16,13 +17,10 @@ from homeassistant.components.switch import (
     DOMAIN as SWITCH_DOMAIN,
     SCAN_INTERVAL,
     SwitchDeviceClass,
+    SwitchService,
 )
 from homeassistant.const import (
-    ATTR_DEVICE_CLASS,
     ATTR_ENTITY_ID,
-    ATTR_ENTITY_PICTURE,
-    ATTR_FRIENDLY_NAME,
-    ATTR_ICON,
     CONF_DEVICE_CLASS,
     CONF_HEADERS,
     CONF_ICON,
@@ -33,12 +31,12 @@ from homeassistant.const import (
     CONF_RESOURCE,
     CONF_UNIQUE_ID,
     CONTENT_TYPE_JSON,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -46,8 +44,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.trigger_template_entity import CONF_PICTURE
 from homeassistant.setup import async_setup_component
 from homeassistant.util.dt import utcnow
-
-from tests.common import assert_setup_component, async_fire_time_changed
 
 NAME = "foo"
 DEVICE_CLASS = SwitchDeviceClass.SWITCH
@@ -258,7 +254,7 @@ async def test_name(hass: HomeAssistant) -> None:
     await _async_setup_test_switch(hass)
 
     state = hass.states.get("switch.foo")
-    assert state.attributes[ATTR_FRIENDLY_NAME] == NAME
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == NAME
 
 
 @respx.mock
@@ -267,7 +263,7 @@ async def test_device_class(hass: HomeAssistant) -> None:
     await _async_setup_test_switch(hass)
 
     state = hass.states.get("switch.foo")
-    assert state.attributes[ATTR_DEVICE_CLASS] == DEVICE_CLASS
+    assert state.attributes[EntityStateAttribute.DEVICE_CLASS] == DEVICE_CLASS
 
 
 @respx.mock
@@ -291,8 +287,8 @@ async def test_turn_on_success(
     respx.get(RESOURCE).mock(side_effect=httpx2.RequestError)
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_ON,
-        {ATTR_ENTITY_ID: "switch.foo"},
+        SwitchService.TURN_ON,
+        {TargetKey.ENTITY_ID: "switch.foo"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -312,8 +308,8 @@ async def test_turn_on_status_not_ok(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.foo"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.foo"},
             blocking=True,
         )
 
@@ -334,8 +330,8 @@ async def test_turn_on_timeout(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: "switch.foo"},
+            SwitchService.TURN_ON,
+            {TargetKey.ENTITY_ID: "switch.foo"},
             blocking=True,
         )
 
@@ -355,8 +351,8 @@ async def test_turn_off_success(
     respx.get(RESOURCE).mock(side_effect=httpx2.RequestError)
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SERVICE_TURN_OFF,
-        {ATTR_ENTITY_ID: "switch.foo"},
+        SwitchService.TURN_OFF,
+        {TargetKey.ENTITY_ID: "switch.foo"},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -377,8 +373,8 @@ async def test_turn_off_status_not_ok(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.foo"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.foo"},
             blocking=True,
         )
 
@@ -399,8 +395,8 @@ async def test_turn_off_timeout(hass: HomeAssistant) -> None:
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SWITCH_DOMAIN,
-            SERVICE_TURN_OFF,
-            {ATTR_ENTITY_ID: "switch.foo"},
+            SwitchService.TURN_OFF,
+            {TargetKey.ENTITY_ID: "switch.foo"},
             blocking=True,
         )
 
@@ -485,9 +481,9 @@ async def test_entity_config(
     state = hass.states.get("switch.rest_switch")
     assert state.state == "unknown"
     assert state.attributes == {
-        ATTR_ENTITY_PICTURE: "blabla.png",
-        ATTR_FRIENDLY_NAME: "REST Switch",
-        ATTR_ICON: "mdi:one_two_three",
+        EntityStateAttribute.ENTITY_PICTURE: "blabla.png",
+        EntityStateAttribute.FRIENDLY_NAME: "REST Switch",
+        EntityStateAttribute.ICON: "mdi:one_two_three",
     }
 
 

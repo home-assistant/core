@@ -3,6 +3,8 @@
 from typing import Any
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.plugins import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import template
@@ -41,9 +43,6 @@ from .conftest import (
     setup_mock_template_entity_restore_state,
     setup_restore_template_entity,
 )
-
-from tests.common import MockConfigEntry
-from tests.conftest import WebSocketGenerator
 
 TEST_STATE_ENTITY_ID = "sensor.test_state"
 TEST_AVAILABILITY_ENTITY = "binary_sensor.availability"
@@ -569,6 +568,9 @@ async def test_restore_state(
         RESTORE_STATE_SAVED_ATTRIBUTES,
     )
 
+    await hass.async_start()
+    await hass.async_block_till_done()
+
     await async_trigger(hass, TEST_STATE_ENTITY_ID, updated_state)
 
     assert_state_and_attributes(
@@ -602,6 +604,9 @@ async def test_restore_state_invalid_state(
     state = hass.states.get(TEST_PANEL.entity_id)
     assert state is not None
     assert state.state == STATE_UNKNOWN
+
+    await hass.async_start()
+    await hass.async_block_till_done()
 
     await async_trigger(hass, TEST_STATE_ENTITY_ID, AlarmControlPanelState.DISARMED)
     assert_state_and_attributes(

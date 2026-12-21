@@ -3,8 +3,13 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
-from jvcprojector import JvcProjectorAuthError, JvcProjectorTimeoutError
+from jvcprojector import (
+    JvcProjectorAuthError,
+    JvcProjectorConnectionError,
+    JvcProjectorTimeoutError,
+)
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.jvc_projector.const import DOMAIN
 from homeassistant.config_entries import SOURCE_USER
@@ -14,8 +19,6 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from . import MOCK_HOST, MOCK_MAC_FORMATED, MOCK_PASSWORD, MOCK_PORT
 
-from tests.common import MockConfigEntry
-
 TARGET = "homeassistant.components.jvc_projector.config_flow.JvcProjector"
 
 
@@ -24,7 +27,7 @@ def mock_setup_entry() -> Generator[AsyncMock]:
     """Override async_setup_entry."""
     with patch(
         "homeassistant.components.jvc_projector.async_setup_entry",
-        return_value=True,
+        return_value=None,
     ) as mock_setup_entry:
         yield mock_setup_entry
 
@@ -59,11 +62,18 @@ async def test_user_config_flow_success(
 
 
 @pytest.mark.parametrize("mock_device", [{"target": TARGET}], indirect=True)
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(JvcProjectorTimeoutError, id="timeout"),
+        pytest.param(JvcProjectorConnectionError, id="connection"),
+    ],
+)
 async def test_user_config_flow_bad_connect_errors(
-    hass: HomeAssistant, mock_device: AsyncMock
+    hass: HomeAssistant, mock_device: AsyncMock, error: type[Exception]
 ) -> None:
     """Test errors when connection error occurs."""
-    mock_device.connect.side_effect = JvcProjectorTimeoutError
+    mock_device.connect.side_effect = error
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
@@ -279,11 +289,21 @@ async def test_reauth_config_flow_auth_error(
 
 
 @pytest.mark.parametrize("mock_device", [{"target": TARGET}], indirect=True)
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(JvcProjectorTimeoutError, id="timeout"),
+        pytest.param(JvcProjectorConnectionError, id="connection"),
+    ],
+)
 async def test_reauth_config_flow_connect_error(
-    hass: HomeAssistant, mock_device: AsyncMock, mock_integration: MockConfigEntry
+    hass: HomeAssistant,
+    mock_device: AsyncMock,
+    mock_integration: MockConfigEntry,
+    error: type[Exception],
 ) -> None:
     """Test reauth config flow when connect fails."""
-    mock_device.connect.side_effect = JvcProjectorTimeoutError
+    mock_device.connect.side_effect = error
 
     result = await mock_integration.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM

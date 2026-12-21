@@ -9,6 +9,7 @@ from dynalite_devices_lib.dynalite_devices import (
     NOTIFICATION_PRESET,
     DynaliteNotification,
 )
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components import dynalite
 from homeassistant.components.dynalite.const import (
@@ -21,8 +22,6 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from tests.common import MockConfigEntry
-
 
 async def test_update_device(hass: HomeAssistant) -> None:
     """Test that update works."""
@@ -33,6 +32,7 @@ async def test_update_device(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         # Not waiting so it add the devices before registration
         update_device_func = mock_dyn_dev.mock_calls[1][2]["update_device_func"]
@@ -63,6 +63,7 @@ async def test_add_devices_then_register(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         # Not waiting so it add the devices before registration
         new_device_func = mock_dyn_dev.mock_calls[1][2]["new_device_func"]
@@ -98,6 +99,7 @@ async def test_register_then_add_devices(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         new_device_func = mock_dyn_dev.mock_calls[1][2]["new_device_func"]
@@ -127,6 +129,7 @@ async def test_notifications(hass: HomeAssistant) -> None:
         "homeassistant.components.dynalite.bridge.DynaliteDevices"
     ) as mock_dyn_dev:
         mock_dyn_dev().async_setup = AsyncMock(return_value=True)
+        mock_dyn_dev.return_value.async_reset = AsyncMock()
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         notification_func = mock_dyn_dev.mock_calls[1][2]["notification_func"]

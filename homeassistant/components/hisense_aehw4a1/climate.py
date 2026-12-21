@@ -1,5 +1,4 @@
 """Pyaehw4a1 platform to control of Hisense AEH-W4A1 Climate Devices."""
-# pylint: disable=home-assistant-use-runtime-data  # Uses legacy hass.data[DOMAIN] pattern
 
 import logging
 from typing import Any, override
@@ -22,14 +21,15 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.const import CONF_IP_ADDRESS, PRECISION_WHOLE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import CONF_IP_ADDRESS, DOMAIN
+from .const import DATA_HISENSE_AEHW4A1_CONFIG
 
 MIN_TEMP_C = 16
 MAX_TEMP_C = 32
@@ -124,8 +124,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the AEH-W4A1 climate platform."""
     # Priority 1: manual config
-    if hass.data[DOMAIN].get(CONF_IP_ADDRESS):
-        devices = hass.data[DOMAIN][CONF_IP_ADDRESS]
+    if hass.data[DATA_HISENSE_AEHW4A1_CONFIG].get(CONF_IP_ADDRESS):
+        devices = hass.data[DATA_HISENSE_AEHW4A1_CONFIG][CONF_IP_ADDRESS]
     else:
         # Priority 2: scanned interfaces
         devices = await AehW4a1().discovery()
@@ -235,7 +235,7 @@ class ClimateAehW4a1(ClimateEntity):
                 "AC at %s is off, could not set temperature", self._attr_unique_id
             )
             return
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is not None:
             _LOGGER.debug("Setting temp of %s to %s", self._attr_unique_id, temp)
             if self._attr_preset_mode != PRESET_NONE:
                 await self.async_set_preset_mode(PRESET_NONE)

@@ -14,7 +14,8 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -126,7 +127,19 @@ async def async_setup_entry(
             "",
         )
         for sensor_description in BINARY_SENSOR_TYPES
+        if not coordinator.battery_missing
     )
+
+    if coordinator.battery_missing:
+        entity_registry = er.async_get(hass)
+        for sensor_description in BINARY_SENSOR_TYPES:
+            if (
+                entity_id := entity_registry.async_get_entity_id(
+                    BINARY_SENSOR_DOMAIN, DOMAIN, slugify(f"{sensor_description.key}_")
+                )
+            ) and entity_registry.entities[entity_id].disabled:
+                entity_registry.async_remove(entity_id)
+
     async_add_entities(entities)
 
 
@@ -158,17 +171,6 @@ class SystemMonitorSensor(
             name="System Monitor",
         )
         self.argument = argument
-
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt in to in-place entity_id changes.
-
-        Can be removed when backwards compatibility is disabled for core
-        integrations, i.e. once all core integrations have been migrated
-        to in-place entity ID change.
-        """
-        super().async_entity_id_changed(old_entity_id)
 
     @override
     async def async_added_to_hass(self) -> None:

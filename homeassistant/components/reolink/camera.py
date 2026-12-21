@@ -1,12 +1,16 @@
 """Component providing support for Reolink IP cameras."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 import logging
 from typing import override
 
+from reolink_aio.api import Host
+
 from homeassistant.components.camera import (
     Camera,
+    CameraEntityCapabilities,
     CameraEntityDescription,
     CameraEntityFeature,
 )
@@ -30,6 +34,7 @@ class ReolinkCameraEntityDescription(
     """A class that describes camera entities for a camera channel."""
 
     stream: str
+    enabled_default: Callable[[Host, int, int | None], bool] | None = None
     # a camera stream always comes from a single lens
     lens_entity: bool = True
 
@@ -39,78 +44,85 @@ CAMERA_ENTITIES = (
         key="sub",
         stream="sub",
         translation_key="sub",
-        supported=lambda api, ch: (
-            api.supported(ch, "stream") and api.supported(ch, "sub")
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "stream", sub) and api.supported(ch, "sub", sub)
         ),
     ),
     ReolinkCameraEntityDescription(
         key="main",
         stream="main",
         translation_key="main",
-        supported=lambda api, ch: (
-            api.supported(ch, "stream") and api.supported(ch, "main")
+        enabled_default=lambda api, ch, sub: not api.supported(ch, "sub", sub),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "stream", sub) and api.supported(ch, "main", sub)
         ),
-        entity_registry_enabled_default=False,
     ),
     ReolinkCameraEntityDescription(
         key="snapshots_sub",
         stream="snapshots_sub",
         translation_key="snapshots_sub",
-        supported=lambda api, ch: (
-            api.supported(ch, "snapshot") and api.supported(ch, "sub")
+        enabled_default=lambda api, ch, sub: not api.supported(ch, "stream", sub),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "snapshot", sub) and api.supported(ch, "sub", sub)
         ),
-        entity_registry_enabled_default=False,
     ),
     ReolinkCameraEntityDescription(
         key="snapshots",
         stream="snapshots_main",
         translation_key="snapshots_main",
-        supported=lambda api, ch: (
-            api.supported(ch, "snapshot") and api.supported(ch, "main")
+        enabled_default=lambda api, ch, sub: (
+            not api.supported(ch, "stream", sub) and not api.supported(ch, "sub", sub)
         ),
-        entity_registry_enabled_default=False,
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "snapshot", sub) and api.supported(ch, "main", sub)
+        ),
     ),
     ReolinkCameraEntityDescription(
         key="ext",
         stream="ext",
         translation_key="ext",
-        supported=lambda api, ch: api.supported(ch, "ext_stream"),
+        supported=lambda api, ch, sub: api.supported(ch, "ext_stream", sub),
         entity_registry_enabled_default=False,
     ),
     ReolinkCameraEntityDescription(
         key="autotrack_sub",
         stream="telephoto_sub",
         translation_key="telephoto_sub",
-        supported=lambda api, ch: (
-            api.supported(ch, "autotrack_stream") and api.supported(ch, "sub")
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "autotrack_stream", sub) and api.supported(ch, "sub", sub)
         ),
     ),
     ReolinkCameraEntityDescription(
         key="autotrack_main",
         stream="telephoto_main",
         translation_key="telephoto_main",
-        supported=lambda api, ch: (
-            api.supported(ch, "autotrack_stream") and api.supported(ch, "main")
+        enabled_default=lambda api, ch, sub: not api.supported(ch, "sub", sub),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "autotrack_stream", sub)
+            and api.supported(ch, "main", sub)
         ),
-        entity_registry_enabled_default=False,
     ),
     ReolinkCameraEntityDescription(
         key="autotrack_snapshots_sub",
         stream="autotrack_snapshots_sub",
         translation_key="telephoto_snapshots_sub",
-        supported=lambda api, ch: (
-            api.supported(ch, "autotrack_snapshot") and api.supported(ch, "sub")
+        enabled_default=lambda api, ch, sub: not api.supported(ch, "stream", sub),
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "autotrack_snapshot", sub)
+            and api.supported(ch, "sub", sub)
         ),
-        entity_registry_enabled_default=False,
     ),
     ReolinkCameraEntityDescription(
         key="autotrack_snapshots_main",
         stream="autotrack_snapshots_main",
         translation_key="telephoto_snapshots_main",
-        supported=lambda api, ch: (
-            api.supported(ch, "autotrack_snapshot") and api.supported(ch, "main")
+        enabled_default=lambda api, ch, sub: (
+            not api.supported(ch, "stream", sub) and not api.supported(ch, "sub", sub)
         ),
-        entity_registry_enabled_default=False,
+        supported=lambda api, ch, sub: (
+            api.supported(ch, "autotrack_snapshot", sub)
+            and api.supported(ch, "main", sub)
+        ),
     ),
 )
 
@@ -126,15 +138,22 @@ async def async_setup_entry(
     entities: list[ReolinkCamera] = []
     for entity_description in CAMERA_ENTITIES:
         for channel in reolink_data.host.api.stream_channels:
-            if not entity_description.supported(reolink_data.host.api, channel):
-                continue
-            stream_url = await reolink_data.host.api.get_stream_source(
-                channel, entity_description.stream, False
-            )
-            if stream_url is None and "snapshots" not in entity_description.stream:
-                continue
+            for sub_channel in reolink_data.host.api.sub_channels(channel):
+                if not entity_description.supported(
+                    reolink_data.host.api, channel, sub_channel
+                ):
+                    continue
+                stream_url = await reolink_data.host.api.get_stream_source(
+                    channel, entity_description.stream, False
+                )
+                if stream_url is None and "snapshots" not in entity_description.stream:
+                    continue
 
-            entities.append(ReolinkCamera(reolink_data, channel, entity_description))
+                entities.append(
+                    ReolinkCamera(
+                        reolink_data, channel, sub_channel, entity_description
+                    )
+                )
 
     async_add_entities(entities)
 
@@ -148,19 +167,30 @@ class ReolinkCamera(ReolinkChannelCoordinatorEntity, Camera):
         self,
         reolink_data: ReolinkData,
         channel: int,
+        sub_channel: int | None,
         entity_description: ReolinkCameraEntityDescription,
     ) -> None:
         """Initialize Reolink camera stream."""
         self.entity_description = entity_description
-        ReolinkChannelCoordinatorEntity.__init__(self, reolink_data, channel)
+        ReolinkChannelCoordinatorEntity.__init__(
+            self, reolink_data, channel, sub_channel
+        )
         Camera.__init__(self)
 
         if "snapshots" not in entity_description.stream:
             self._attr_supported_features = CameraEntityFeature.STREAM
+            self._attr_camera_entity_capabilities = CameraEntityCapabilities(
+                two_way_audio=(
+                    self._host.api.protocol == "rtsp"
+                    and self._host.api.supported(self._channel, "two_way_audio")
+                )
+            )
 
-        if self._host.api.is_dual_lens:
-            self._attr_translation_key = (
-                f"{entity_description.translation_key}_lens_{self._channel}"
+        if entity_description.enabled_default is not None:
+            self._attr_entity_registry_enabled_default = (
+                entity_description.enabled_default(
+                    self._host.api, self._channel, self._sub_channel
+                )
             )
 
     @override

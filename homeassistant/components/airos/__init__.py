@@ -13,6 +13,7 @@ from airos.exceptions import (
     AirOSKeyDataMissingError,
     AirOSTLSCompatibilityError,
 )
+from airos.gigabeam import AirOSGigaBeam, is_gigabeam
 from airos.helpers import DetectDeviceData, async_get_firmware_data
 
 from homeassistant.const import (
@@ -58,7 +59,7 @@ _PLATFORMS: list[Platform] = [
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Set up Ubiquiti airOS from a config entry."""
     owns_session = False
     verify_ssl = entry.data[SECTION_ADDITIONAL_SETTINGS][CONF_VERIFY_SSL]
@@ -115,9 +116,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> boo
             translation_domain=DOMAIN, translation_key="unknown"
         ) from err
 
-    airos_class: type[AirOS8 | AirOS6] = (
+    airos_class: type[AirOS8 | AirOS6 | AirOSGigaBeam] = (
         AirOS8 if device_data["fw_major"] == 8 else AirOS6
     )
+    # GigaBeam runs its own firmware line (v1.x), detect it by model
+    if is_gigabeam(device_data["devmodel"]):
+        airos_class = AirOSGigaBeam
 
     airos_device = airos_class(**conn_data)
 
@@ -152,10 +156,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> boo
 
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
 
-    return True
 
-
-async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Migrate old config entry."""
 
     # 1.1 Migrate config_entry to add additional ssl settings
@@ -181,11 +183,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> b
         new_version = 2
         new_minor_version = 1
 
-        mac_adress = dr.format_mac(entry.unique_id)
+        mac_address = dr.format_mac(entry.unique_id)
 
         device_registry = dr.async_get(hass)
         if device_entry := device_registry.async_get_device_by_connection(
-            (dr.CONNECTION_NETWORK_MAC, mac_adress), entry.entry_id
+            (dr.CONNECTION_NETWORK_MAC, mac_address), entry.entry_id
         ):
             old_device_id = next(
                 (
@@ -202,7 +204,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> b
                 """Update unique id from device_id to mac address."""
                 if old_device_id and entity_entry.unique_id.startswith(old_device_id):
                     suffix = entity_entry.unique_id.removeprefix(old_device_id)
-                    new_unique_id = f"{mac_adress}{suffix}"
+                    new_unique_id = f"{mac_address}{suffix}"
                     return {"new_unique_id": new_unique_id}
                 return None
 
@@ -210,7 +212,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> b
 
             new_identifiers = device_entry.identifiers.copy()
             new_identifiers.discard((DOMAIN, old_device_id))
-            new_identifiers.add((DOMAIN, mac_adress))
+            new_identifiers.add((DOMAIN, mac_address))
             device_registry.async_update_device(
                 device_entry.id, new_identifiers=new_identifiers
             )
@@ -234,14 +236,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> b
             minor_version=new_minor_version,
         )
 
-    return True
 
-
-async def async_unload_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: AirOSConfigEntry) -> None:
     """Unload a config entry."""
-    unload_state = await hass.config_entries.async_unload_platforms(entry, _PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, _PLATFORMS)
     # Clean up legacy session if needed
-    if unload_state and entry.runtime_data.owns_session:
+    if entry.runtime_data.owns_session:
         await entry.runtime_data.session.close()
-
-    return unload_state

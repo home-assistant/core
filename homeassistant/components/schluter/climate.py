@@ -5,17 +5,20 @@ from typing import Any, override
 
 import probatio
 from requests import RequestException
+from schluter.thermostat import Thermostat
 
 from homeassistant.components.climate import (
     PLATFORM_SCHEMA as CLIMATE_PLATFORM_SCHEMA,
     SCAN_INTERVAL,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, CONF_SCAN_INTERVAL, UnitOfTemperature
+from homeassistant.const import CONF_SCAN_INTERVAL, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.helpers.update_coordinator import (
@@ -24,7 +27,8 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
-from . import DATA_SCHLUTER_API, DATA_SCHLUTER_SESSION, DOMAIN
+from . import DATA_SCHLUTER_API, DATA_SCHLUTER_SESSION
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORM_SCHEMA = CLIMATE_PLATFORM_SCHEMA.extend(
@@ -48,7 +52,7 @@ async def async_setup_platform(
     session_id = hass.data[DOMAIN][DATA_SCHLUTER_SESSION]
     api = hass.data[DOMAIN][DATA_SCHLUTER_API]
 
-    async def async_update_data():
+    async def async_update_data() -> dict[str, Thermostat]:
         try:
             thermostats = await hass.async_add_executor_job(
                 api.get_thermostats, session_id
@@ -78,7 +82,9 @@ async def async_setup_platform(
     )
 
 
-class SchluterThermostat(CoordinatorEntity, ClimateEntity):
+class SchluterThermostat(
+    CoordinatorEntity[DataUpdateCoordinator[dict[str, Thermostat]]], ClimateEntity
+):
     """Representation of a Schluter thermostat."""
 
     _attr_hvac_mode = HVACMode.HEAT
@@ -140,13 +146,15 @@ class SchluterThermostat(CoordinatorEntity, ClimateEntity):
     def set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         target_temp = None
-        target_temp = kwargs.get(ATTR_TEMPERATURE)
+        target_temp = kwargs.get(ClimateServiceArgument.TEMPERATURE)
         serial_number = self.coordinator.data[self._serial_number].serial_number
         _LOGGER.debug("Setting thermostat temperature: %s", target_temp)
 
         try:
             if target_temp is not None:
                 self._api.set_temperature(self._session_id, serial_number, target_temp)
-        # pylint: disable-next=home-assistant-action-swallowed-exception
         except RequestException as ex:
-            _LOGGER.error("An error occurred while setting temperature: %s", ex)
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="set_temperature_failed",
+            ) from ex

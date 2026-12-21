@@ -1,8 +1,11 @@
 """UniFi Protect data migrations."""
 
+from collections.abc import Iterable
 import logging
+from typing import TYPE_CHECKING, NamedTuple
 
-from uiprotect.data import Bootstrap
+from uiprotect.data import ModelType, ProtectAdoptableDeviceModel
+from uiprotect.data.public_devices import PublicDeviceModel
 
 from homeassistant.components.automation import automations_with_entity
 from homeassistant.components.script import scripts_with_entity
@@ -14,6 +17,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.issue_registry import IssueSeverity
+from homeassistant.helpers.start import async_at_started
 
 from .const import DOMAIN
 from .data import UFPConfigEntry
@@ -47,6 +51,10 @@ async def async_migrate_data(hass: HomeAssistant, entry: UFPConfigEntry) -> None
     _LOGGER.debug("Start Migrate: async_migrate_sensor_signal_strength")
     async_migrate_sensor_signal_strength(hass, entry)
     _LOGGER.debug("Completed Migrate: async_migrate_sensor_signal_strength")
+
+    _LOGGER.debug("Start Migrate: async_link_removal_repairs")
+    async_link_removal_repairs(hass, entry)
+    _LOGGER.debug("Completed Migrate: async_link_removal_repairs")
 
 
 # Device type (``ProtectAdoptableDeviceModel.type``) reported by AI Ports. Matched
@@ -87,6 +95,8 @@ def async_migrate_insecure_cameras(hass: HomeAssistant, entry: UFPConfigEntry) -
     Added in 2026.7.0
     """
     registry = er.async_get(hass)
+    # The rename must land before the camera platform sets up. Only the removal waits.
+    removals: list[_Removal] = []
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain != Platform.CAMERA or not entity.unique_id.endswith(
             "_insecure"
@@ -101,14 +111,69 @@ def async_migrate_insecure_cameras(hass: HomeAssistant, entry: UFPConfigEntry) -
                 entity.entity_id, new_unique_id=secure_unique_id
             )
             continue
-        _async_repair_if_used(
-            hass,
-            entity,
-            f"insecure_camera_removed_{entity.unique_id}",
-            "insecure_camera_removed",
-            {"replacement": secure_entity_id},
+        removals.append(
+            _Removal(
+                entity.domain,
+                entity.unique_id,
+                f"insecure_camera_removed_{entity.unique_id}",
+                "insecure_camera_removed",
+                {"replacement": secure_entity_id},
+            )
         )
-        registry.async_remove(entity.entity_id)
+    _async_remove_when_started(hass, entry, removals)
+
+
+# Persistent removal repairs, keyed by their issue id prefix up to
+# ``_removed_`` and pointing at the platforms the removed entity was on.
+_REMOVAL_REPAIR_PLATFORMS: dict[str, tuple[Platform, ...]] = {
+    "insecure_camera": (Platform.CAMERA,),
+    "package_binary_sensor": (Platform.BINARY_SENSOR,),
+    "hdr_switch": (Platform.SWITCH,),
+    "sense_setting_mirror": (Platform.BINARY_SENSOR, Platform.SENSOR),
+}
+
+
+@callback
+def async_link_removal_repairs(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
+    """Link the removal repairs raised before they named their config entry.
+
+    Their entity is gone, so they are never raised again. The deleted entity
+    registry entry of the removed entity still names the entry that owned it;
+    repairs of entities this entry did not own are left alone. Re-raising the
+    repair keeps its ignored state.
+
+    Added in 2026.12.0
+    """
+    owned = {
+        (deleted.domain, deleted.unique_id)
+        for deleted in er.async_get(hass).deleted_entities.values()
+        if deleted.platform == DOMAIN and deleted.config_entry_id == entry.entry_id
+    }
+    for (domain, issue_id), issue in list(ir.async_get(hass).issues.items()):
+        prefix, _, unique_id = issue_id.partition("_removed_")
+        if (
+            domain != DOMAIN
+            or not issue.is_persistent
+            or issue.config_entry_id is not None
+            or not any(
+                (platform, unique_id) in owned
+                for platform in _REMOVAL_REPAIR_PLATFORMS.get(prefix, ())
+            )
+        ):
+            continue
+        if TYPE_CHECKING:
+            assert issue.translation_key is not None
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=True,
+            config_entry_id=entry.entry_id,
+            severity=IssueSeverity.WARNING,
+            translation_key=issue.translation_key,
+            translation_placeholders=issue.translation_placeholders,
+        )
 
 
 @callback
@@ -118,16 +183,13 @@ def _async_repair_if_used(
     issue_id: str,
     translation_key: str,
     placeholders: dict[str, str] | None = None,
-    breaks_in: str | None = None,
 ) -> None:
     """Raise a repair for an entity that is going away and is still in use.
 
-    Neither a removal nor a deprecation can rewrite the user's
-    automations/scripts, so the repair lists the affected ones (the caller
-    supplies any replacement hint via ``placeholders``). Disabled entities are
-    skipped: they are not active in any automation. Pass ``breaks_in`` while the
-    entity still exists; the repair then clears itself once the last usage is
-    gone, where a removal repair has to persist.
+    A removal cannot rewrite the user's automations/scripts, so the repair
+    lists the affected ones (the caller supplies any replacement hint via
+    ``placeholders``). Disabled entities are skipped: they are not active in
+    any automation.
     """
     if entity.disabled_by is not None:
         return
@@ -136,16 +198,14 @@ def _async_repair_if_used(
         | set(scripts_with_entity(hass, entity.entity_id))
     )
     if not items:
-        if breaks_in is not None:
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
         return
     ir.async_create_issue(
         hass,
         DOMAIN,
         issue_id,
         is_fixable=False,
-        is_persistent=breaks_in is None,
-        breaks_in_ha_version=breaks_in,
+        is_persistent=True,
+        config_entry_id=entity.config_entry_id,
         severity=IssueSeverity.WARNING,
         translation_key=translation_key,
         translation_placeholders={
@@ -154,6 +214,51 @@ def _async_repair_if_used(
             **(placeholders or {}),
         },
     )
+
+
+class _Removal(NamedTuple):
+    """An entity to remove once startup is done, with the repair if it is used."""
+
+    domain: str
+    unique_id: str
+    issue_id: str
+    translation_key: str
+    placeholders: dict[str, str] | None = None
+
+
+@callback
+def _async_remove_when_started(
+    hass: HomeAssistant,
+    entry: UFPConfigEntry,
+    removals: list[_Removal],
+) -> None:
+    """Remove entities once startup is done, raising a repair for used ones.
+
+    Before the automations are loaded every entity looks unused, so removing
+    earlier would drop the repair for good.
+    """
+    if not removals:
+        return
+
+    @callback
+    def _async_remove(_hass: HomeAssistant) -> None:
+        registry = er.async_get(hass)
+        for removal in removals:
+            entity_id = registry.async_get_entity_id(
+                removal.domain, DOMAIN, removal.unique_id
+            )
+            if entity_id is None or (entity := registry.async_get(entity_id)) is None:
+                continue
+            _async_repair_if_used(
+                hass,
+                entity,
+                removal.issue_id,
+                removal.translation_key,
+                removal.placeholders,
+            )
+            registry.async_remove(entity_id)
+
+    entry.async_on_unload(async_at_started(hass, _async_remove))
 
 
 @callback
@@ -171,18 +276,21 @@ def async_remove_package_binary_sensor(
     Added in 2026.7.0
     """
     registry = er.async_get(hass)
+    removals: list[_Removal] = []
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain != Platform.BINARY_SENSOR or not entity.unique_id.endswith(
             "_smart_obj_package"
         ):
             continue
-        _async_repair_if_used(
-            hass,
-            entity,
-            f"package_binary_sensor_removed_{entity.unique_id}",
-            "package_binary_sensor_removed",
+        removals.append(
+            _Removal(
+                entity.domain,
+                entity.unique_id,
+                f"package_binary_sensor_removed_{entity.unique_id}",
+                "package_binary_sensor_removed",
+            )
         )
-        registry.async_remove(entity.entity_id)
+    _async_remove_when_started(hass, entry, removals)
 
 
 @callback
@@ -199,18 +307,21 @@ def async_remove_hdr_switch(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
     # Drop the stored record of the old deprecation repair.
     ir.async_delete_issue(hass, DOMAIN, "deprecate_hdr_switch")
     registry = er.async_get(hass)
+    removals: list[_Removal] = []
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         if entity.domain != Platform.SWITCH or not entity.unique_id.endswith(
             "_hdr_mode"
         ):
             continue
-        _async_repair_if_used(
-            hass,
-            entity,
-            f"hdr_switch_removed_{entity.unique_id}",
-            "hdr_switch_removed",
+        removals.append(
+            _Removal(
+                entity.domain,
+                entity.unique_id,
+                f"hdr_switch_removed_{entity.unique_id}",
+                "hdr_switch_removed",
+            )
         )
-        registry.async_remove(entity.entity_id)
+    _async_remove_when_started(hass, entry, removals)
 
 
 @callback
@@ -239,14 +350,11 @@ def async_migrate_sensor_signal_strength(
         registry.async_update_entity(entity.entity_id, new_unique_id=new_unique_id)
 
 
-# Release that removes the deprecated mirrors.
-SENSE_SETTING_MIRROR_BREAKS_IN = "2026.11.0"
-
-# Sense settings whose read-only mirror is deprecated, keyed by the mirror's own
+# Removed read-only mirrors of the sense setting controls, keyed by the mirror's
 # (platform, key) and pointing at the (platform, key) of the control that
-# replaces it. Camera and light entities reuse these key strings, so the match
-# is scoped to the sensor MACs below.
-_SENSE_SETTING_REPLACEMENTS: dict[tuple[str, str], tuple[Platform, str]] = {
+# replaces it. Camera and light entities reuse these keys, so the match is
+# scoped to sensor MACs.
+_SENSE_SETTING_MIRRORS: dict[tuple[str, str], tuple[Platform, str]] = {
     (Platform.BINARY_SENSOR, "motion_enabled"): (Platform.SWITCH, "motion"),
     (Platform.BINARY_SENSOR, "temperature"): (Platform.SWITCH, "temperature"),
     (Platform.BINARY_SENSOR, "humidity"): (Platform.SWITCH, "humidity"),
@@ -257,148 +365,298 @@ _SENSE_SETTING_REPLACEMENTS: dict[tuple[str, str], tuple[Platform, str]] = {
 
 
 @callback
-def async_deprecate_sense_setting_mirrors(
-    hass: HomeAssistant, entry: UFPConfigEntry, bootstrap: Bootstrap
+def async_remove_sense_setting_mirrors(
+    hass: HomeAssistant, entry: UFPConfigEntry, sensor_macs: set[str]
 ) -> None:
-    """Deprecate the read-only mirrors of the sense setting controls.
+    """Remove the read-only mirrors of the sense setting controls.
 
-    Those controls write through the public API, which the local user's write
-    permission does not gate, so the switch or number is now available to every
-    user and the ``PermRequired.NO_WRITE`` mirror only duplicates its state.
-
-    The mirrors keep working until the removal, so a dashboard or automation
-    referencing one does not break without warning. Two releases is enough
-    here: the replacement holds the same state, so the migration is an entity
-    id swap, and the repair points at the exact entity to swap in.
+    Deprecated in 2026.9.0: the switch or number they mirror writes through the
+    public API and is available to every user. Remove each stale entry, raising
+    a repair first if a still-enabled one is referenced by an automation or
+    script, and drop the stored deprecation repair.
 
     Runs after platform setup, unlike the other migrations in this file: the
-    repair needs the replacement switch/number to already be in the registry
-    so it can name it, and that entity is only created once the platform is
-    set up.
+    repair names the replacement, which only exists once the platform is set up.
 
-    Added in 2026.9.0
+    Added in 2026.11.0
     """
-    if not (macs := {sensor.mac for sensor in bootstrap.sensors.values()}):
+    if not sensor_macs:
         return
     registry = er.async_get(hass)
+    removals: list[_Removal] = []
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         mac, _, key = entity.unique_id.partition("_")
-        replacement = _SENSE_SETTING_REPLACEMENTS.get((entity.domain, key))
-        if replacement is None or mac not in macs:
+        replacement = _SENSE_SETTING_MIRRORS.get((entity.domain, key))
+        if replacement is None or mac not in sensor_macs:
             continue
+        ir.async_delete_issue(
+            hass, DOMAIN, f"sense_setting_mirror_deprecated_{entity.unique_id}"
+        )
         replacement_platform, replacement_key = replacement
-        # The device may not support the setting at all (no capability match),
-        # in which case there is nothing to point the repair at.
+        issue_id = f"sense_setting_mirror_removed_{entity.unique_id}"
         if replacement_entity_id := registry.async_get_entity_id(
             replacement_platform, DOMAIN, f"{mac}_{replacement_key}"
         ):
-            _async_repair_if_used(
-                hass,
-                entity,
-                f"sense_setting_mirror_deprecated_{entity.unique_id}",
-                "sense_setting_mirror_deprecated",
-                {"replacement": replacement_entity_id},
-                breaks_in=SENSE_SETTING_MIRROR_BREAKS_IN,
+            removals.append(
+                _Removal(
+                    entity.domain,
+                    entity.unique_id,
+                    issue_id,
+                    "sense_setting_mirror_removed",
+                    {"replacement": replacement_entity_id},
+                )
             )
         else:
-            _async_repair_if_used(
-                hass,
-                entity,
-                f"sense_setting_mirror_deprecated_{entity.unique_id}",
-                "sense_setting_mirror_deprecated_no_replacement",
-                breaks_in=SENSE_SETTING_MIRROR_BREAKS_IN,
+            removals.append(
+                _Removal(
+                    entity.domain,
+                    entity.unique_id,
+                    issue_id,
+                    "sense_setting_mirror_removed_no_replacement",
+                )
             )
+    _async_remove_when_started(hass, entry, removals)
 
 
-# Release that removes the deprecated light mirrors.
-LIGHT_SETTING_MIRROR_BREAKS_IN = "2027.1.0"
+# Removed read-only mirrors and private API sensors, keyed by device model and
+# then by their own (platform, key), pointing at the (platform, key) of the
+# public entity that replaces them and the repair text. A ``None`` replacement
+# key is the device entity itself, whose unique_id is the bare MAC. Scoped by
+# model because other devices reuse the keys.
+type _Replacements = dict[tuple[str, str], tuple[Platform, str | None, str]]
 
-# Light mirrors keyed by their own (platform, key), pointing at the (platform,
-# key) of the control that replaces them and the repair text. ``None`` is the
-# light entity itself, whose unique_id is the bare MAC.
-_LIGHT_MIRROR_REPLACEMENTS: dict[tuple[str, str], tuple[Platform, str | None, str]] = {
-    (Platform.BINARY_SENSOR, "light"): (
-        Platform.LIGHT,
-        None,
-        "setting_mirror_deprecated",
+_REPLACED_ENTITIES: dict[ModelType, _Replacements] = {
+    ModelType.LIGHT: {
+        (Platform.BINARY_SENSOR, "light"): (
+            Platform.LIGHT,
+            None,
+            "setting_mirror_removed",
+        ),
+        (Platform.BINARY_SENSOR, "status_light"): (
+            Platform.SWITCH,
+            "status_light",
+            "setting_mirror_removed",
+        ),
+        (Platform.SENSOR, "sensitivity"): (
+            Platform.NUMBER,
+            "sensitivity",
+            "setting_mirror_removed",
+        ),
+        # The sensor showed the raw mode, the select its own option names.
+        (Platform.SENSOR, "light_motion"): (
+            Platform.SELECT,
+            "light_motion",
+            "setting_mirror_removed_light_mode",
+        ),
+    },
+    ModelType.CAMERA: {
+        **{
+            (Platform.BINARY_SENSOR, key): (
+                Platform.SWITCH,
+                key,
+                "setting_mirror_removed",
+            )
+            for key in (
+                "status_light",
+                "high_fps",
+                "osd_name",
+                "osd_date",
+                "osd_logo",
+                "osd_bitrate",
+                "smart_person",
+                "smart_vehicle",
+                "smart_animal",
+                "smart_package",
+                "smart_licenseplate",
+                "smart_smoke",
+                "smart_cmonx",
+                "smart_siren",
+                "smart_baby_cry",
+                "smart_speak",
+                "smart_bark",
+                "smart_car_alarm",
+                "smart_car_horn",
+                "smart_glass_break",
+            )
+        },
+        # The binary sensor was on for both HDR modes the select tells apart.
+        (Platform.BINARY_SENSOR, "hdr_mode"): (
+            Platform.SELECT,
+            "hdr_mode",
+            "setting_mirror_removed_hdr_mode",
+        ),
+        # The number is unavailable while the microphone is disabled.
+        (Platform.SENSOR, "mic_level"): (
+            Platform.NUMBER,
+            "mic_level",
+            "setting_mirror_removed_mic_level",
+        ),
+        # The text entity falls back to the default message where the sensor
+        # was empty.
+        (Platform.SENSOR, "doorbell_text"): (
+            Platform.TEXT,
+            "doorbell",
+            "setting_mirror_removed_doorbell_text",
+        ),
+        (Platform.BINARY_SENSOR, "doorbell"): (
+            Platform.EVENT,
+            "doorbell",
+            "doorbell_sensor_removed",
+        ),
+        (Platform.SENSOR, "doorbell_last_trip_time"): (
+            Platform.EVENT,
+            "doorbell",
+            "last_event_sensor_removed",
+        ),
+        (Platform.SENSOR, "motion_last_trip_time"): (
+            Platform.EVENT,
+            "motion_detection",
+            "last_event_sensor_removed",
+        ),
+    },
+}
+
+# Replacements API key only mode does not create: it loads no text platform,
+# and the public API has no doorbell flag for the ring event.
+_PRIVATE_ONLY_REPLACEMENTS: frozenset[tuple[Platform, str | None]] = frozenset(
+    {(Platform.TEXT, "doorbell"), (Platform.EVENT, "doorbell")}
+)
+
+# Removed device setup and device data entities that only the private API
+# provided, keyed by device model and then by (platform, key).
+_PRIVATE_ONLY_ENTITIES: dict[ModelType, frozenset[tuple[Platform, str]]] = {
+    ModelType.CAMERA: frozenset(
+        {
+            (Platform.SWITCH, "ssh"),
+            (Platform.BINARY_SENSOR, "ssh"),
+            (Platform.SENSOR, "lens_type"),
+            (Platform.SENSOR, "voltage"),
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "phy_rate"),
+            (Platform.SENSOR, "oldest_recording"),
+            (Platform.SENSOR, "storage_used"),
+            (Platform.SENSOR, "write_rate"),
+            (Platform.SENSOR, "stats_rx"),
+            (Platform.SENSOR, "stats_tx"),
+        }
     ),
-    (Platform.BINARY_SENSOR, "status_light"): (
-        Platform.SWITCH,
-        "status_light",
-        "setting_mirror_deprecated",
+    ModelType.LIGHT: frozenset(
+        {
+            (Platform.SWITCH, "ssh"),
+            (Platform.BINARY_SENSOR, "ssh"),
+            (Platform.SELECT, "paired_camera"),
+            (Platform.SENSOR, "paired_camera"),
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "phy_rate"),
+        }
     ),
-    (Platform.SENSOR, "sensitivity"): (
-        Platform.NUMBER,
-        "sensitivity",
-        "setting_mirror_deprecated",
+    ModelType.VIEWPORT: frozenset(
+        {
+            (Platform.SWITCH, "ssh"),
+            (Platform.BINARY_SENSOR, "ssh"),
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "phy_rate"),
+        }
     ),
-    # The sensor shows the raw mode, the select its own option names.
-    (Platform.SENSOR, "light_motion"): (
-        Platform.SELECT,
-        "light_motion",
-        "setting_mirror_deprecated_light_mode",
+    ModelType.SENSOR: frozenset(
+        {
+            (Platform.SELECT, "mount_type"),
+            (Platform.SENSOR, "mount_type"),
+            (Platform.SELECT, "paired_camera"),
+            (Platform.SENSOR, "paired_camera"),
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "phy_rate"),
+        }
+    ),
+    ModelType.CHIME: frozenset(
+        {
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "phy_rate"),
+        }
+    ),
+    ModelType.NVR: frozenset(
+        {
+            (Platform.SWITCH, "analytics_enabled"),
+            (Platform.SWITCH, "insights_enabled"),
+            (Platform.SENSOR, "uptime"),
+            (Platform.SENSOR, "cpu_utilization"),
+            (Platform.SENSOR, "cpu_temperature"),
+            (Platform.SENSOR, "memory_utilization"),
+        }
     ),
 }
 
 
 @callback
-def async_deprecate_light_setting_mirrors(
-    hass: HomeAssistant, entry: UFPConfigEntry, bootstrap: Bootstrap
-) -> None:
-    """Deprecate the read-only mirrors of the light controls.
-
-    The light and its controls write through the public API, which the local
-    user's write permission does not gate, so they are now available to every
-    user and the ``PermRequired.NO_WRITE`` mirrors only duplicate them.
-
-    Runs after platform setup so the repair can name the replacement.
-
-    Added in 2026.11.0
-    """
-    _async_deprecate_setting_mirrors(
-        hass,
-        entry,
-        {light.mac for light in bootstrap.lights.values()},
-        _LIGHT_MIRROR_REPLACEMENTS,
-        LIGHT_SETTING_MIRROR_BREAKS_IN,
-    )
-
-
-@callback
-def _async_deprecate_setting_mirrors(
+def async_remove_private_api_entities(
     hass: HomeAssistant,
     entry: UFPConfigEntry,
-    macs: set[str],
-    replacements: dict[tuple[str, str], tuple[Platform, str | None, str]],
-    breaks_in: str,
+    nvr_mac: str,
+    devices: dict[ModelType, Iterable[ProtectAdoptableDeviceModel | PublicDeviceModel]],
+    public_only: bool = False,
 ) -> None:
-    """Raise a repair for each used mirror, pointing at its replacement.
+    """Remove the read-only mirrors and the private API only entities.
 
-    The mirror keys are shared across device types, so the match is scoped to
-    ``macs``.
+    Deprecated in 2026.11.0: the mirrors and the camera ring and motion sensors
+    are replaced by public API entities, and the official API does not provide
+    the other entities. Remove each stale entry, raising a repair first if a still-enabled one is
+    referenced by an automation or script, and drop the deprecation repair.
+
+    Runs after platform setup, like ``async_remove_sense_setting_mirrors``, so
+    the repair can name the replacement.
+
+    Added in 2027.1.0
     """
-    if not macs:
-        return
+    models = {nvr_mac: ModelType.NVR}
+    for device_model, model_devices in devices.items():
+        models.update(
+            dict.fromkeys((device.mac for device in model_devices), device_model)
+        )
     registry = er.async_get(hass)
+    removals: list[_Removal] = []
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
         mac, _, key = entity.unique_id.partition("_")
-        mirror = (entity.domain, key)
-        if mirror not in replacements or mac not in macs:
+        if (model := models.get(mac)) is None:
             continue
-        platform, replacement_key, translation_key = replacements[mirror]
-        replacement_id = registry.async_get_entity_id(
-            platform,
-            DOMAIN,
-            mac if replacement_key is None else f"{mac}_{replacement_key}",
+        platform_key = (entity.domain, key)
+        replacement = _REPLACED_ENTITIES.get(model, {}).get(platform_key)
+        if replacement is None and platform_key not in _PRIVATE_ONLY_ENTITIES.get(
+            model, frozenset()
+        ):
+            continue
+        ir.async_delete_issue(
+            hass, DOMAIN, f"setting_mirror_deprecated_{entity.unique_id}"
         )
-        # Nothing to point the repair at before the replacement exists.
-        if replacement_id is None:
-            continue
-        _async_repair_if_used(
+        ir.async_delete_issue(
             hass,
-            entity,
-            f"setting_mirror_deprecated_{entity.unique_id}",
-            translation_key,
-            {"replacement": replacement_id},
-            breaks_in=breaks_in,
+            DOMAIN,
+            f"private_only_entity_deprecated_{entity.domain}_{entity.unique_id}",
         )
+        translation_key = "private_api_entity_removed"
+        placeholders: dict[str, str] | None = None
+        if replacement is not None:
+            platform, replacement_key, replacement_translation_key = replacement
+            if not (
+                public_only
+                and (platform, replacement_key) in _PRIVATE_ONLY_REPLACEMENTS
+            ) and (
+                replacement_entity_id := registry.async_get_entity_id(
+                    platform,
+                    DOMAIN,
+                    mac if replacement_key is None else f"{mac}_{replacement_key}",
+                )
+            ):
+                translation_key = replacement_translation_key
+                placeholders = {"replacement": replacement_entity_id}
+        removals.append(
+            _Removal(
+                entity.domain,
+                entity.unique_id,
+                # SSH, mount type and paired camera share a unique_id across
+                # two platforms.
+                f"private_api_entity_removed_{entity.domain}_{entity.unique_id}",
+                translation_key,
+                placeholders,
+            )
+        )
+    _async_remove_when_started(hass, entry, removals)

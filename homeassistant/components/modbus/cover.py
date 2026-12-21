@@ -4,7 +4,7 @@ from typing import Any, override
 
 from homeassistant.components.cover import CoverEntity, CoverEntityFeature, CoverState
 from homeassistant.const import CONF_COVERS, CONF_NAME, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
@@ -60,7 +60,7 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
         self._status_register = config.get(CONF_STATUS_REGISTER)
         self._status_register_type = config[CONF_STATUS_REGISTER_TYPE]
 
-        self._attr_is_closed = False
+        self._attr_is_closed = None
 
         # If we read cover status from coil, and not from
         # optional status register, we interpret boolean value
@@ -84,17 +84,6 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
             self._address = self._status_register
             self._input_type = self._status_register_type
 
-    @callback
-    @override
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt in to in-place entity_id changes.
-
-        Can be removed when backwards compatibility is disabled for core
-        integrations, i.e. once all core integrations have been migrated
-        to in-place entity ID change.
-        """
-        super().async_entity_id_changed(old_entity_id)
-
     @override
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
@@ -108,7 +97,8 @@ class ModbusCover(ModbusBaseEntity, CoverEntity, RestoreEntity):
                 STATE_UNAVAILABLE: None,
                 STATE_UNKNOWN: None,
             }
-            self._set_attr_state(convert[state.state])
+            if (value := convert[state.state]) is not None:
+                self._set_attr_state(value)
 
     def _set_attr_state(self, value: str | bool | int) -> None:
         """Convert received value to HA state."""
