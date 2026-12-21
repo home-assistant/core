@@ -418,7 +418,7 @@ async def test_ll_hls_playlist_bad_msn_part(
 
     hls_client = await hls_stream(stream)
 
-    # All GET calls to '/.../playlist.m3u8' should raise a HTTPBadRequest exception
+    # All GET calls to '/.../playlist.m3u8' should raise an HTTPBadRequest exception
     hls_client.http_client.app.router._frozen = False
     parsed_url = urlparse(stream.endpoint_url(HLS_PROVIDER))
     url = "/".join(parsed_url.path.split("/")[:-1]) + "/playlist.m3u8"

@@ -165,6 +165,9 @@
       },
       "valve_status": {
         "default": "mdi:valve"
+      },
+      "wifi_bssid": {
+        "default": "mdi:wifi"
       }
     },
     "switch": {
@@ -222,13 +225,6 @@
       },
       "right_slot_boost": {
         "default": "mdi:rocket-launch"
-      },
-      "valve_switch": {
-        "default": "mdi:valve",
-        "state": {
-          "off": "mdi:valve-closed",
-          "on": "mdi:valve-open"
-        }
       }
     }
   },

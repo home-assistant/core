@@ -105,6 +105,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "guest_agent": {
+        "name": "Guest agent"
+      },
       "node_backup_status": {
         "name": "Backup status"
       },
@@ -303,10 +306,10 @@
       "message": "An error occurred while trying to authenticate."
     },
     "no_nodes_found": {
-      "message": "No active nodes were found on the Proxmox VE server."
+      "message": "[%key:component::proxmoxve::config::error::no_nodes_found%]"
     },
     "no_vmlxc_found": {
-      "message": "No LXC or VM were found on the Proxmox VE server."
+      "message": "[%key:component::proxmoxve::config::error::no_vmlxc_found%]"
     },
     "permissions_error": {
       "message": "Failed to retrieve Proxmox VE permissions. Please check your credentials and try again."
