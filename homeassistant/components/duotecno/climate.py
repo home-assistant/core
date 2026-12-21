@@ -51,11 +51,10 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
         | ClimateEntityFeature.TURN_ON
     )
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL]
     _attr_preset_modes = list(PRESETMODES)
     _attr_translation_key = "duotecno"
 
-    # A thermostat only offers cooling once it has shown that it cools.
-    _can_cool = False
     # Mode shown while switched on but idle: the last active one.
     _last_active_mode = HVACMode.HEAT
 
@@ -63,9 +62,7 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore what an idle thermostat can't tell after a restart."""
         if (extra_data := await self.async_get_last_extra_data()) is not None:
-            data = extra_data.as_dict()
-            self._can_cool = data["can_cool"]
-            self._last_active_mode = HVACMode(data["last_active_mode"])
+            self._last_active_mode = HVACMode(extra_data.as_dict()["last_active_mode"])
         self._remember_mode()
         await super().async_added_to_hass()
 
@@ -76,11 +73,8 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
         await super()._on_update()
 
     def _remember_mode(self) -> None:
-        """Remember whether the unit cools, and its last heat or cool mode."""
-        states = (self._unit.get_state(), self._working_mode())
-        if STATE_COOLING in states:
-            self._can_cool = True
-        for state in states:
+        """Remember the unit's last heat or cool mode."""
+        for state in (self._unit.get_state(), self._working_mode()):
             if state in ACTIVE_MODES:
                 self._last_active_mode = ACTIVE_MODES[state]
                 break
@@ -88,10 +82,8 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     @property
     @override
     def extra_restore_state_data(self) -> RestoredExtraData:
-        """Return whether the thermostat cools and its last active mode."""
-        return RestoredExtraData(
-            {"can_cool": self._can_cool, "last_active_mode": self._last_active_mode}
-        )
+        """Return the thermostat's last active mode."""
+        return RestoredExtraData({"last_active_mode": self._last_active_mode})
 
     @property
     @override
@@ -104,14 +96,6 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
     def native_target_temperature(self) -> float | None:
         """Get the target temperature."""
         return self._unit.get_target_temp()
-
-    @property
-    @override
-    def hvac_modes(self) -> list[HVACMode]:
-        """Return off and heat, and cool once the unit has shown it cools."""
-        if self._can_cool:
-            return [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL]
-        return [HVACMode.OFF, HVACMode.HEAT]
 
     @property
     @override

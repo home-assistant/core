@@ -43,27 +43,13 @@ def _thermostat(
 
 
 @pytest.mark.parametrize(
-    ("control_on", "state", "working_mode", "mode", "action", "modes"),
+    ("control_on", "state", "working_mode", "mode", "action"),
     [
-        (True, 0, 0, HVACMode.HEAT, HVACAction.IDLE, [HVACMode.OFF, HVACMode.HEAT]),
-        (True, 1, 1, HVACMode.HEAT, HVACAction.HEATING, [HVACMode.OFF, HVACMode.HEAT]),
-        (
-            True,
-            2,
-            2,
-            HVACMode.COOL,
-            HVACAction.COOLING,
-            [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL],
-        ),
-        (
-            True,
-            0,
-            2,
-            HVACMode.COOL,
-            HVACAction.IDLE,
-            [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL],
-        ),
-        (False, 0, 0, HVACMode.OFF, HVACAction.OFF, [HVACMode.OFF, HVACMode.HEAT]),
+        (True, 0, 0, HVACMode.HEAT, HVACAction.IDLE),
+        (True, 1, 1, HVACMode.HEAT, HVACAction.HEATING),
+        (True, 2, 2, HVACMode.COOL, HVACAction.COOLING),
+        (True, 0, 2, HVACMode.COOL, HVACAction.IDLE),
+        (False, 0, 0, HVACMode.OFF, HVACAction.OFF),
     ],
 )
 async def test_modes(
@@ -75,9 +61,8 @@ async def test_modes(
     working_mode: int,
     mode: HVACMode,
     action: HVACAction,
-    modes: list[HVACMode],
 ) -> None:
-    """Test an idle thermostat is not off, and cooling shows once seen."""
+    """Test an idle thermostat is not off, and shows its last heat or cool mode."""
     await setup_units(
         hass,
         mock_config_entry,
@@ -89,7 +74,11 @@ async def test_modes(
     assert climate is not None
     assert climate.state == mode
     assert climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == action
-    assert climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == modes
+    assert climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+    ]
 
 
 async def test_set_temperature(
@@ -115,17 +104,17 @@ async def test_remembers_cooling(
     mock_get_units: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test cool stays shown while idle, and offered once heating resumes."""
+    """Test the last active mode stays shown while idle."""
     thermostat = _thermostat(0)
     await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
     update = thermostat.on_status_update.call_args.args[0]
 
-    for state, mode, action, can_cool in (
-        (0, HVACMode.HEAT, HVACAction.IDLE, False),
-        (2, HVACMode.COOL, HVACAction.COOLING, True),
-        (0, HVACMode.COOL, HVACAction.IDLE, True),
-        (1, HVACMode.HEAT, HVACAction.HEATING, True),
-        (0, HVACMode.HEAT, HVACAction.IDLE, True),
+    for state, mode, action in (
+        (0, HVACMode.HEAT, HVACAction.IDLE),
+        (2, HVACMode.COOL, HVACAction.COOLING),
+        (0, HVACMode.COOL, HVACAction.IDLE),
+        (1, HVACMode.HEAT, HVACAction.HEATING),
+        (0, HVACMode.HEAT, HVACAction.IDLE),
     ):
         thermostat.get_state.return_value = state
         await update()
@@ -133,8 +122,6 @@ async def test_remembers_cooling(
         assert climate is not None
         assert climate.state == mode
         assert climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == action
-        modes = climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
-        assert (HVACMode.COOL in modes) is can_cool
 
 
 @pytest.mark.parametrize(
@@ -153,7 +140,7 @@ async def test_remembers_cooling_after_reload(
     state: int,
     working_mode: int,
 ) -> None:
-    """Test an idle cooling thermostat still shows and offers cool after a reload."""
+    """Test an idle cooling thermostat still shows cool after a reload."""
     thermostat = _thermostat(state, control_on, working_mode)
     await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
     thermostat.is_control_on.return_value = True
@@ -170,8 +157,6 @@ async def test_remembers_cooling_after_reload(
     assert (
         climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     )
-    modes = climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
-    assert HVACMode.COOL in modes
 
 
 async def test_restores_cooling_after_restart(
@@ -179,13 +164,13 @@ async def test_restores_cooling_after_restart(
     mock_get_units: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test an idle thermostat shows and offers cool from the restored data."""
+    """Test an idle thermostat shows cool from the restored data."""
     mock_restore_cache_with_extra_data(
         hass,
         [
             (
                 State(ENTITY_ID, HVACMode.COOL),
-                {"can_cool": True, "last_active_mode": HVACMode.COOL},
+                {"last_active_mode": HVACMode.COOL},
             )
         ],
     )
@@ -199,11 +184,6 @@ async def test_restores_cooling_after_restart(
     assert (
         climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
     )
-    assert climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
-        HVACMode.OFF,
-        HVACMode.HEAT,
-        HVACMode.COOL,
-    ]
 
 
 @pytest.mark.parametrize(
@@ -222,7 +202,7 @@ async def test_set_hvac_mode(
     command: str,
 ) -> None:
     """Test off switches the thermostat off, heat or cool switches it on."""
-    thermostat = _thermostat(0, control_on=False, working_mode=2)
+    thermostat = _thermostat(0, control_on=False)
     await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
 
     await hass.services.async_call(
