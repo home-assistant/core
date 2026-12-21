@@ -25,7 +25,7 @@
   },
   "issues": {
     "deprecated_yaml_import_issue_cannot_connect": {
-      "description": "Configuring {integration_title} using YAML is being removed, but the projector could not be reached while importing your YAML configuration. Make sure the projector is connected and its PJ Talk service is on, then restart Home Assistant to try the import again. Alternatively, remove the `{domain}` entries from your `switch` configuration and set up the integration from the UI.\n\n**Configuration that could not be imported:**\n\n```\n{config}```",
+      "description": "Configuring {integration_title} using YAML is being removed, but the projector could not be reached while importing your YAML configuration.\n\nMake sure the projector is connected and its PJ Talk service is on, then restart Home Assistant to try the import again.\n\nAlternatively, remove the `{domain}` entries from your `switch` configuration and set up the integration from the UI.\n\n**Configuration that could not be imported:**\n\n
       "title": "The {integration_title} YAML configuration import failed"
     }
   }

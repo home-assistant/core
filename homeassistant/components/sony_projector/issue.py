@@ -47,7 +47,13 @@ def async_create_import_failed_issue(hass: HomeAssistant, config: ConfigType) ->
             "integration_title": DEFAULT_NAME,
             # Other options, such as scan_interval, may not be YAML serializable.
             "config": yaml_util.dump(
-                {CONF_HOST: config[CONF_HOST], CONF_NAME: config[CONF_NAME]}
+                {
+                    SWITCH_DOMAIN: {
+                        CONF_PLATFORM: DOMAIN,
+                        CONF_HOST: config[CONF_HOST],
+                        CONF_NAME: config[CONF_NAME],
+                    }
+                }
             ),
         },
     )
