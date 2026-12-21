@@ -177,10 +177,8 @@ class ComelitCoverEntity(ComelitBridgeBaseEntity, RestoreEntity, CoverEntity):
             # Movement started or reversed outside HA (wall switch, Comelit app)
             self._start_movement(100 if self.is_opening else 0)
         elif not is_moving and self._movement_start is not None:
+            # The relay outlasts the travel time, so an earlier stop is a manual one
             self._end_movement()
-            if self._movement_target_position in (0, 100):
-                # Stopped on its own during full travel: end stop reached
-                self._position = self._movement_target_position
         self._update_cover_position()
         super()._handle_coordinator_update()
 
