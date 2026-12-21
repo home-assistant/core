@@ -9,6 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
+    ATTR_MAX,
+    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
     NumberService,
     NumberServiceArgument,
@@ -17,7 +19,7 @@ from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from . import load_appliance, setup_integration
+from . import load_appliance, merge_dict_recursive, setup_integration
 
 
 @pytest.fixture(autouse=True)
@@ -148,3 +150,50 @@ async def test_set_value_temperature(
         appliance_id,
         command_payload,
     )
+
+
+@pytest.mark.parametrize(
+    ("appliance_fixture", "reported_program", "entity_id", "fixed_temperature"),
+    [
+        pytest.param(
+            "fenix_oven",
+            {"program": "KEEP_WARM"},
+            "number.fenix_target_temperature",
+            50.0,
+            id="oven",
+        ),
+        pytest.param(
+            "supex_structured_oven",
+            {"upperOven": {"program": "STEAM_CLEAN_LIGHT"}},
+            "number.supex_oven_upper_cavity_target_temperature",
+            70.0,
+            id="structured_oven",
+        ),
+    ],
+)
+async def test_fixed_temperature_program(
+    hass: HomeAssistant,
+    appliances: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    appliance_fixture: str,
+    reported_program: dict[str, Any],
+    entity_id: str,
+    fixed_temperature: float,
+) -> None:
+    """Test a program with a fixed temperature, which reports a step of 0."""
+    appliance_id = load_appliance(appliance_fixture).applianceId
+
+    appliance_state = await appliances.get_appliance_state(appliance_id)
+    appliance_state.properties["reported"] = merge_dict_recursive(
+        appliance_state.properties["reported"], reported_program
+    )
+
+    appliances.get_appliance_state.side_effect = None
+    appliances.get_appliance_state.return_value = appliance_state
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_MIN] == fixed_temperature
+    assert state.attributes[ATTR_MAX] == fixed_temperature
