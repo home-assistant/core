@@ -1,6 +1,12 @@
 {
   "entity": {
     "button": {
+      "radio_flash_mode": {
+        "default": "mdi:memory-arrow-down"
+      },
+      "radio_router_reconnect": {
+        "default": "mdi:connection"
+      },
       "reconnect_zigbee_router": {
         "default": "mdi:connection"
       },
@@ -14,6 +20,9 @@
       },
       "firmware_channel": {
         "default": "mdi:update"
+      },
+      "radio_type": {
+        "default": "mdi:radio-tower"
       },
       "zigbee_type": {
         "default": "mdi:zigbee"
