@@ -421,7 +421,6 @@ async def command_test(
     ("reported_program", "expected_state"),
     [
         pytest.param("GUIDED_SOUS_VIDE", "guided_sous_vide", id="capability_spelling"),
-        pytest.param("GUIDED_SOUSVIDE", "guided_sous_vide", id="compact_spelling"),
         pytest.param("ASSIST_BAGUETTE", STATE_UNKNOWN, id="unmapped"),
     ],
 )
@@ -432,7 +431,7 @@ async def test_structured_oven_reported_program(
     reported_program: str,
     expected_state: str,
 ) -> None:
-    """Test the reported program, which may lack the underscores of the capability."""
+    """Test the reported program of a structured oven."""
     await setup_integration(hass, mock_config_entry)
 
     handle_event = appliances.add_listener.call_args.args[1]

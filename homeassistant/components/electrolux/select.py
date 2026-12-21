@@ -46,7 +46,7 @@ from .const import DOMAIN
 from .coordinator import ElectroluxConfigEntry, ElectroluxDataUpdateCoordinator
 from .entity import ElectroluxBaseEntity
 from .entity_helper import async_setup_entities_helper
-from .util import compact_option, convert_to_snake_case
+from .util import convert_to_snake_case
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -813,12 +813,6 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
                 )
 
         self._electrolux_to_ha_map = electrolux_to_ha_map
-        # Some appliances report the current option without the underscores
-        # used in their capabilities, e.g. GUIDED_SOUSVIDE for GUIDED_SOUS_VIDE
-        self._compact_electrolux_to_ha_map = {
-            compact_option(electrolux_option): ha_option
-            for electrolux_option, ha_option in electrolux_to_ha_map.items()
-        }
         self._ha_to_electrolux_map = {
             ha_option: electrolux_option
             for electrolux_option, ha_option in self._electrolux_to_ha_map.items()
@@ -846,9 +840,7 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
         electrolux_option = self._get_current_electrolux_option()
         if electrolux_option is None:
             return None
-        ha_option = self._electrolux_to_ha_map.get(
-            electrolux_option
-        ) or self._compact_electrolux_to_ha_map.get(compact_option(electrolux_option))
+        ha_option = self._electrolux_to_ha_map.get(electrolux_option)
         if ha_option is None:
             _LOGGER.warning(
                 "Unmapped Electrolux option found for %s: %s",

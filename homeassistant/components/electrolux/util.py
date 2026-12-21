@@ -2,31 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from electrolux_group_developer_sdk.client.appliances.so_appliance import SOAppliance
-
 from homeassistant.helpers.entity import EntityDescription
-
-
-def compact_option(option: str) -> str:
-    """Return an Electrolux option without underscores."""
-    return option.replace("_", "")
-
-
-def get_cavity_capability_program(appliance: SOAppliance, cavity: str) -> str:
-    """Return the current cavity program as it is spelled in the capabilities.
-
-    Some appliances report the current program without the underscores used in
-    their capabilities, e.g. GUIDED_SOUSVIDE for GUIDED_SOUS_VIDE.
-    """
-    program = appliance.get_current_cavity_program(cavity)
-    supported_programs = appliance.get_cavity_supported_programs(cavity)
-    if program in supported_programs:
-        return program
-    compact_program = compact_option(program)
-    for supported_program in supported_programs:
-        if compact_option(supported_program) == compact_program:
-            return supported_program
-    return program
 
 
 def round_to_multiple_of_step(value: float, step: float) -> float:

@@ -273,37 +273,3 @@ async def test_switch_to_fixed_temperature_program(
     assert state.attributes[NumberEntityCapabilityAttribute.MIN] == fixed_temperature
     assert state.attributes[NumberEntityCapabilityAttribute.MAX] == fixed_temperature
     assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 5.0
-
-
-@pytest.mark.parametrize("appliance_fixture", ["supex_structured_oven"])
-@pytest.mark.parametrize(
-    "reported_program",
-    [
-        pytest.param("GUIDED_SOUS_VIDE", id="capability_spelling"),
-        pytest.param("GUIDED_SOUSVIDE", id="compact_spelling"),
-    ],
-)
-async def test_structured_oven_temperature_limits_of_reported_program(
-    hass: HomeAssistant,
-    appliances: AsyncMock,
-    mock_config_entry: MockConfigEntry,
-    reported_program: str,
-) -> None:
-    """Test the limits of a program reported without the underscores of the capability."""
-    await setup_integration(hass, mock_config_entry)
-
-    handle_event = appliances.add_listener.call_args.args[1]
-    handle_event(
-        {
-            "applianceId": load_appliance("supex_structured_oven").applianceId,
-            "property": "upperOven/program",
-            "value": reported_program,
-        }
-    )
-    await hass.async_block_till_done()
-
-    state = hass.states.get("number.supex_oven_upper_cavity_target_temperature")
-    assert state is not None
-    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == 50.0
-    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == 95.0
-    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1.0
