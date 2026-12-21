@@ -939,6 +939,7 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
 
         self._attr_native_value = initial_state
         self._meter_id = coordinator.meter_id
+        self._meter_replaced = False
         self._attr_unique_id = f"{self._tibber_home.home_id}_rt_{description.key}"
 
         if description.key in ("accumulatedCost", "accumulatedReward"):
@@ -960,39 +961,48 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         if not (live_measurement := self.coordinator.get_live_measurement()):
             self.async_write_ha_state()
             return
-        if meter_replaced := self._meter_id != self.coordinator.meter_id:
+        if self._meter_id != self.coordinator.meter_id:
             # The value of a meter that was replaced is not kept.
             self._meter_id = self.coordinator.meter_id
+            self._meter_replaced = True
             self._attr_native_value = None
-            self._attr_last_reset = None
         state = live_measurement.get(self.entity_description.key)
+        timestamp = live_measurement.get("timestamp")
         if state is None:
             self.async_write_ha_state()
             return
-        if self.entity_description.key in (
-            "accumulatedConsumption",
-            "accumulatedProduction",
+        if self._meter_replaced:
+            if self.entity_description.state_class is SensorStateClass.TOTAL:
+                if timestamp is None:
+                    self.async_write_ha_state()
+                    return
+                # The total of another meter is a new cycle for the statistics.
+                self._attr_last_reset = dt_util.as_utc(timestamp)
+            self._meter_replaced = False
+        elif (
+            self.entity_description.key
+            in (
+                "accumulatedConsumption",
+                "accumulatedProduction",
+            )
+            and timestamp is not None
         ):
             # Value is reset to 0 at midnight, but not always strictly increasing
             # due to hourly corrections.
             # If device is offline, last_reset should be updated when it comes
             # back online if the value has decreased
-            if (timestamp := live_measurement.get("timestamp")) is not None:
-                ts_local = dt_util.as_local(timestamp)
-                if meter_replaced:
-                    # The total of another meter is a new cycle for the statistics.
-                    self._attr_last_reset = dt_util.as_utc(timestamp)
-                elif self.last_reset is None or (
-                    # native_value is float
-                    state < 0.5 * self.native_value  # type: ignore[operator]
-                    and (
-                        ts_local.hour == 0
-                        or (ts_local - self.last_reset) > timedelta(hours=24)
-                    )
-                ):
-                    self._attr_last_reset = dt_util.as_utc(
-                        ts_local.replace(hour=0, minute=0, second=0, microsecond=0)
-                    )
+            ts_local = dt_util.as_local(timestamp)
+            if self.last_reset is None or (
+                # native_value is float
+                state < 0.5 * self.native_value  # type: ignore[operator]
+                and (
+                    ts_local.hour == 0
+                    or (ts_local - self.last_reset) > timedelta(hours=24)
+                )
+            ):
+                self._attr_last_reset = dt_util.as_utc(
+                    ts_local.replace(hour=0, minute=0, second=0, microsecond=0)
+                )
         if self.entity_description.key == "powerFactor":
             state *= 100.0
         self._attr_native_value = state

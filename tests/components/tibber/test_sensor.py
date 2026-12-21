@@ -34,7 +34,6 @@ from homeassistant.util import dt as dt_util
 
 from .conftest import create_tibber_device, create_tibber_home
 
-RT_CONSUMPTION_ENTITY_ID = "sensor.tibber_pulse_home_accumulated_consumption"
 RT_POWER_ENTITY_ID = "sensor.tibber_pulse_home_power"
 RT_VOLTAGE_ENTITY_ID = "sensor.tibber_pulse_home_voltage_phase1"
 
@@ -128,10 +127,33 @@ async def test_realtime_follows_the_meter_the_library_streams(
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
+@pytest.mark.parametrize(
+    ("entity_id", "field", "first_reset", "next_day_reset"),
+    [
+        pytest.param(
+            "sensor.tibber_pulse_home_accumulated_consumption",
+            "accumulated_consumption",
+            "2026-04-26T00:00:00+00:00",
+            "2026-04-27T00:00:00+00:00",
+            id="energy",
+        ),
+        pytest.param(
+            "sensor.tibber_pulse_home_accumulated_cost",
+            "accumulated_cost",
+            None,
+            "2026-04-26T12:03:00+00:00",
+            id="cost",
+        ),
+    ],
+)
 async def test_realtime_meter_replacement_starts_a_new_total(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     realtime_home: MagicMock,
+    entity_id: str,
+    field: str,
+    first_reset: str | None,
+    next_day_reset: str,
 ) -> None:
     """The total of a replacement meter is not a decrease of the old meter's total."""
     await hass.config.async_set_time_zone("UTC")
@@ -141,52 +163,63 @@ async def test_realtime_meter_replacement_starts_a_new_total(
     noon = datetime.fromisoformat("2026-04-26T12:00:00+00:00")
 
     # The first measurement creates the sensor, the second one sets its reset.
-    for consumption in (9, 10):
-        on_update(
-            LiveMeasurement(
-                device_id="pulse", timestamp=noon, accumulated_consumption=consumption
-            )
-        )
+    for total in (9, 10):
+        on_update(LiveMeasurement(device_id="pulse", timestamp=noon, **{field: total}))
         await hass.async_block_till_done()
-    assert (state := hass.states.get(RT_CONSUMPTION_ENTITY_ID)) is not None
+    assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "10"
-    assert state.attributes["last_reset"] == "2026-04-26T00:00:00+00:00"
+    assert state.attributes.get("last_reset") == first_reset
+
+    # The replacement first reports without the total, then without a timestamp.
+    on_update(
+        LiveMeasurement(
+            device_id="replacement", timestamp=noon + timedelta(minutes=1), power=100
+        )
+    )
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state == STATE_UNKNOWN
+
+    on_update(LiveMeasurement(device_id="replacement", **{field: 1}))
+    await hass.async_block_till_done()
+    assert (state := hass.states.get(entity_id)) is not None
+    assert state.state == STATE_UNKNOWN
 
     on_update(
         LiveMeasurement(
             device_id="replacement",
-            timestamp=noon + timedelta(minutes=1),
-            accumulated_consumption=1,
+            timestamp=noon + timedelta(minutes=3),
+            **{field: 1},
         )
     )
     await hass.async_block_till_done()
-    assert (state := hass.states.get(RT_CONSUMPTION_ENTITY_ID)) is not None
+    assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "1"
-    assert state.attributes["last_reset"] == "2026-04-26T12:01:00+00:00"
+    assert state.attributes["last_reset"] == "2026-04-26T12:03:00+00:00"
 
     on_update(
         LiveMeasurement(
             device_id="replacement",
-            timestamp=noon + timedelta(minutes=2),
-            accumulated_consumption=1.5,
+            timestamp=noon + timedelta(minutes=4),
+            **{field: 1.5},
         )
     )
     await hass.async_block_till_done()
-    assert (state := hass.states.get(RT_CONSUMPTION_ENTITY_ID)) is not None
+    assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "1.5"
-    assert state.attributes["last_reset"] == "2026-04-26T12:01:00+00:00"
+    assert state.attributes["last_reset"] == "2026-04-26T12:03:00+00:00"
 
     on_update(
         LiveMeasurement(
             device_id="replacement",
             timestamp=noon + timedelta(hours=12, minutes=1),
-            accumulated_consumption=0.1,
+            **{field: 0.1},
         )
     )
     await hass.async_block_till_done()
-    assert (state := hass.states.get(RT_CONSUMPTION_ENTITY_ID)) is not None
+    assert (state := hass.states.get(entity_id)) is not None
     assert state.state == "0.1"
-    assert state.attributes["last_reset"] == "2026-04-27T00:00:00+00:00"
+    assert state.attributes["last_reset"] == next_day_reset
 
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
