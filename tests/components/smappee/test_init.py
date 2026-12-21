@@ -1,10 +1,12 @@
 """Tests for the Smappee component init module."""
 
 import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from http import HTTPStatus
 import re
-import threading
 import time
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,6 +35,20 @@ MOCK_TOKEN_RESPONSE = {
     "type": "Bearer",
     "expires_in": 60,
 }
+
+
+@contextmanager
+def _hang_executor_job(hass: HomeAssistant, name: str) -> Iterator[None]:
+    """Make the executor job with the given function name never finish."""
+    original = hass.async_add_executor_job
+
+    def _add_executor_job(target: Callable[..., Any], *args: Any) -> Any:
+        if getattr(target, "__name__", None) == name:
+            return hass.loop.create_future()
+        return original(target, *args)
+
+    with patch.object(hass, "async_add_executor_job", _add_executor_job):
+        yield
 
 
 @pytest.fixture
@@ -208,19 +224,11 @@ async def test_update_timeout_does_not_block_updates(
     assert cloud_entry.state is ConfigEntryState.LOADED
 
     smappee_base = cloud_entry.runtime_data
-    release = threading.Event()
-    try:
-        with (
-            patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
-            patch.object(
-                smappee_base.smappee,
-                "update_trends_and_appliance_states",
-                side_effect=release.wait,
-            ),
-        ):
-            await smappee_base.async_update()
-    finally:
-        release.set()
+    with (
+        patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
+        _hang_executor_job(hass, "_update"),
+    ):
+        await smappee_base.async_update()
     assert "Timeout while updating Smappee data" in caplog.text
 
     with patch.object(
@@ -237,19 +245,12 @@ async def test_setup_timeout_retries_setup(
 ) -> None:
     """Test a cloud request that never returns during setup retries setup."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
-    release = threading.Event()
-    try:
-        with (
-            patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
-            patch(
-                "pysmappee.Smappee.load_service_locations",
-                side_effect=release.wait,
-            ),
-        ):
-            await hass.config_entries.async_setup(cloud_entry.entry_id)
-            await hass.async_block_till_done()
-    finally:
-        release.set()
+    with (
+        patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
+        _hang_executor_job(hass, "load_service_locations"),
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
 
     assert cloud_entry.state is ConfigEntryState.SETUP_RETRY
 
