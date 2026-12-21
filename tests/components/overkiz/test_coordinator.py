@@ -339,7 +339,7 @@ async def test_device_removed_during_auth_outage(
     device_registry: dr.DeviceRegistry,
 ) -> None:
     """A device removed while the login was rejected is removed on relogin."""
-    await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
+    entry = await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
     device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
     base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
     remaining = [
@@ -351,12 +351,16 @@ async def test_device_removed_during_auth_outage(
     mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
     mock_client.get_devices.side_effect = None
     mock_client.get_devices.return_value = remaining
-    freezer.tick(UPDATE_INTERVAL)
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
+        freezer.tick(UPDATE_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
 
     assert device_registry.async_get(device_id) is None
     assert entity_registry.async_get(TEMPERATURE_SENSOR.entity_id) is None
+    # Its data stays until the reload, for entities not removed yet.
+    assert TEMPERATURE_SENSOR.device_url in entry.runtime_data.coordinator.data
+    mock_reload.assert_called_once()
 
 
 async def test_subdevice_removed_during_auth_outage_reloads(

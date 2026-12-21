@@ -281,13 +281,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         reload = bool(devices.keys() - self.setup_device_urls)
         returned_bases = {url.split("#", maxsplit=1)[0] for url in devices}
         for device_url in self.devices.keys() - devices.keys():
+            # Entities read their device from the data: keep it until they are
+            # removed and the reload drops it.
+            devices[device_url] = self.devices[device_url]
+            reload = True
             if device_url.split("#", maxsplit=1)[0] in returned_bases:
                 # Only a subdevice is gone: its physical device stays with the
-                # other subdevices. Remove the subdevice's entities, and keep its
-                # data until they are gone and the reload drops it.
+                # other subdevices, so remove only the subdevice's entities.
                 self._async_remove_entities(device_url)
-                devices[device_url] = self.devices[device_url]
-                reload = True
             else:
                 self.async_remove_device(device_url)
         if reload:
@@ -315,7 +316,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         for entity in er.async_entries_for_config_entry(
             registry, self.config_entry.entry_id
         ):
-            # Entity unique ids are the device URL, or it followed by - or _
+            # Entity unique ids are the device URL, alone or followed by - or _
             if entity.unique_id == device_url or entity.unique_id.startswith(
                 (f"{device_url}-", f"{device_url}_")
             ):
