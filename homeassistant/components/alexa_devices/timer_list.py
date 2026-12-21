@@ -92,14 +92,14 @@ async def async_setup_entry(
 
 
 class AlexaTimerList(AmazonEntity, TimerListEntity):
-    """Running and paused timers of an Alexa device.
+    """Running, paused and ringing timers of an Alexa device.
 
-    Amazon owns the timers and pushes the full set of running and paused ones;
-    this entity mirrors them and forwards changes back through the library.
-    Cancelling deletes the timer on the device. Timers that disappear on their
-    own (they finished, or were cancelled elsewhere) are reported as removed,
-    since Amazon does not say which, and are not archived. Amazon has no create
-    or finish endpoint, so those features are not advertised.
+    Amazon owns the timers and pushes the full set of them; this entity mirrors
+    them and forwards changes back through the library. A timer that reaches its
+    deadline keeps being pushed as running while it rings, so it is reported
+    finished once the deadline passes and removed when it is later dismissed or
+    otherwise disappears. Cancelling deletes the timer on the device. Amazon has
+    no create or finish-on-demand endpoint, so those features are not advertised.
     """
 
     _attr_supported_features = (
@@ -122,6 +122,7 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         }
         self._pending_add_time: dict[str, timedelta] = {}
         self._cancelled: set[str] = set()
+        self._finished: set[str] = set()
 
     def _current_items(self, now: datetime) -> list[TimerItem]:
         """Return the device's timers as timer list items."""
@@ -223,9 +224,8 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     @override
     def _handle_coordinator_update(self) -> None:
         """Reconcile the local timers with the pushed state, emitting events."""
-        current = {
-            item.timer_id: item for item in self._current_items(dt_util.utcnow())
-        }
+        now = dt_util.utcnow()
+        current = {item.timer_id: item for item in self._current_items(now)}
 
         # A just-cancelled timer lingers in the coordinator cache until the next
         # timer sync. Drop it from this snapshot so an unrelated push cannot
@@ -239,16 +239,42 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             }
 
         for timer_id in self._timers.keys() - current.keys():
+            self._finished.discard(timer_id)
             self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
 
         for timer_id, item in current.items():
             previous = self._timers.get(timer_id)
+
+            # A timer that reaches its deadline keeps being pushed as running
+            # while it rings, so a past deadline is how a finish is observed.
+            # Mirror it as finished until it is dismissed and disappears.
+            if (
+                item.status == TimerStatus.ACTIVE
+                and item.finishes_at is not None
+                and item.finishes_at <= now
+            ):
+                item.status = TimerStatus.FINISHED
+                item.finishes_at = None
+                item.ended_at = (
+                    previous.ended_at
+                    if previous is not None and previous.ended_at is not None
+                    else now
+                )
+
             if previous is not None:
                 # The progress total only ever grows
                 item.total_duration = max(item.total_duration, previous.total_duration)
             # Always store the latest item so changes without an event, such as
             # a renamed timer, are not left stale
             self._timers[timer_id] = item
+
+            if item.status == TimerStatus.FINISHED:
+                # Emit once; later snapshots keep pushing it as running until
+                # it is dismissed.
+                if timer_id not in self._finished:
+                    self._finished.add(timer_id)
+                    self._notify(TimerListEventType.FINISHED, item)
+                continue
 
             if previous is None:
                 self._notify(TimerListEventType.CREATED, item)

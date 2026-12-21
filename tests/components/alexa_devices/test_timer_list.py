@@ -34,6 +34,10 @@ ENTITY_ID = "timer_list.echo_test_timers"
 ATTR_TIMER_ID = "timer_id"
 ATTR_DURATION = "duration"
 
+# Pin the clock before the running fixture's 07:10 deadline so it stays active;
+# tests covering a finish move past it explicitly.
+pytestmark = pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
+
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_all_entities(
@@ -65,7 +69,6 @@ async def test_timer_list_state(
     assert state.state == "1"
 
 
-@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
 async def test_timer_list_pushed_events(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -321,7 +324,6 @@ async def test_timer_cancel(
     assert state.state == "0"
 
 
-@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
 async def test_timer_add_time_to_paused_reports_time_changed(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -464,7 +466,6 @@ async def _get_timers(hass: HomeAssistant) -> list[dict[str, Any]]:
     return result[ENTITY_ID]["timers"]
 
 
-@pytest.mark.freeze_time("2023-10-01 07:05:00+00:00")
 async def test_timer_total_duration_tracks_extension(
     hass: HomeAssistant,
     mock_amazon_devices_client: AsyncMock,
@@ -514,12 +515,12 @@ async def test_timer_rename_updates_cache(
     assert running["name"] == "Risotto"
 
 
-@pytest.mark.freeze_time("2023-10-01 07:12:00+00:00")
 async def test_timer_time_delta_past_deadline(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     """Test extending a timer whose deadline already passed reports the full delta."""
     await setup_integration(hass, mock_config_entry)
@@ -533,7 +534,9 @@ async def test_timer_time_delta_past_deadline(
 
     event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
 
-    # The old deadline (07:10) is already in the past; extend it to 07:20
+    # The old deadline (07:10) has just elapsed, but the extend to 07:20 arrives
+    # before any push reports the timer as still running past it.
+    freezer.move_to("2023-10-01 07:11:00+00:00")
     timers = deepcopy(TEST_TIMERS)
     timers[TEST_DEVICE_1_SN][0].finishes_at = timers[TEST_DEVICE_1_SN][
         0
@@ -544,3 +547,48 @@ async def test_timer_time_delta_past_deadline(
     assert msg["event"]["event_type"] == "time_changed"
     # Full 10 minutes, not clamped by the elapsed deadline
     assert msg["event"]["delta"] == 600.0
+
+
+async def test_timer_finished_when_deadline_passes(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a timer still pushed as running past its deadline is reported finished."""
+    await setup_integration(hass, mock_config_entry)
+
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json_auto_id(
+        {"type": "timer_list/item/subscribe", "entity_id": ENTITY_ID}
+    )
+    assert (await ws_client.receive_json())["success"]
+    assert (await ws_client.receive_json())["event"]["type"] == "timers"
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # Amazon keeps pushing a fired timer as running while it rings; the elapsed
+    # deadline is how the finish is observed.
+    freezer.move_to("2023-10-01 07:11:00+00:00")
+    await event_handler(deepcopy(TEST_TIMERS))
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "finished"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+    assert msg["event"]["timer"]["ended_at"] is not None
+
+    # A ringing timer no longer counts as active
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+    # A later push that still lists it ringing does not re-emit finished; the
+    # dismissal (it disappears) is surfaced as removed.
+    await event_handler(deepcopy(TEST_TIMERS))
+    dismissed = deepcopy(TEST_TIMERS)
+    dismissed[TEST_DEVICE_1_SN] = [dismissed[TEST_DEVICE_1_SN][1]]
+    await event_handler(dismissed)
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "removed"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
