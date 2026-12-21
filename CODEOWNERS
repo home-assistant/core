@@ -2161,6 +2161,8 @@ AGENTS.md @home-assistant/core
 /tests/components/vallox/ @andre-richter @slovdahl @viiru- @yozik04
 /homeassistant/components/valve/ @home-assistant/core
 /tests/components/valve/ @home-assistant/core
+/homeassistant/components/varta/ @FabianHardt
+/tests/components/varta/ @FabianHardt
 /homeassistant/components/vegehub/ @thulrus
 /tests/components/vegehub/ @thulrus
 /homeassistant/components/velbus/ @Cereal2nd @brefra

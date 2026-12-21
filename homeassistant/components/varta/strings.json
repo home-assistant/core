@@ -1,0 +1,85 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+    },
+    "error": {
+      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]"
+    },
+    "step": {
+      "user": {
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]"
+        },
+        "data_description": {
+          "host": "Hostname or IP address of your VARTA pulse neo. Modbus TCP must be reachable on port 502."
+        },
+        "description": "Connect to a VARTA pulse neo home battery over Modbus TCP."
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "available_charge_power": {
+        "name": "Available charge power"
+      },
+      "available_discharge_power": {
+        "name": "Available discharge power"
+      },
+      "battery_modules": {
+        "name": "Battery modules"
+      },
+      "battery_power": {
+        "name": "Battery power"
+      },
+      "capacity": {
+        "name": "Capacity"
+      },
+      "charge_power": {
+        "name": "Charge power"
+      },
+      "discharge_power": {
+        "name": "Discharge power"
+      },
+      "error_code": {
+        "name": "Error code"
+      },
+      "grid_frequency": {
+        "name": "Grid frequency"
+      },
+      "grid_power": {
+        "name": "Grid power"
+      },
+      "pv_power": {
+        "name": "PV power"
+      },
+      "state": {
+        "name": "State",
+        "state": {
+          "busy": "Busy",
+          "charge": "Charging",
+          "deep_sleep": "Deep sleep",
+          "discharge": "Discharging",
+          "error": "[%key:common::state::error%]",
+          "islanding": "Islanding",
+          "off": "[%key:common::state::off%]",
+          "passive": "Passive",
+          "run": "Running",
+          "shutdown": "Shutting down",
+          "standby": "[%key:common::state::standby%]"
+        }
+      },
+      "usable_charge_energy": {
+        "name": "Free capacity"
+      },
+      "usable_discharge_energy": {
+        "name": "Usable energy"
+      }
+    }
+  },
+  "exceptions": {
+    "update_failed": {
+      "message": "Error reading data from the battery: {error}"
+    }
+  }
+}

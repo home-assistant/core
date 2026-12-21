@@ -925,6 +925,7 @@ FLOWS = {
         "uptimerobot",
         "v2c",
         "vallox",
+        "varta",
         "vegehub",
         "velbus",
         "velux",

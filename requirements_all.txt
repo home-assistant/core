@@ -2967,6 +2967,9 @@ pytrydan==1.0.5
 # homeassistant.components.uptimerobot
 pyuptimerobot==25.0.0
 
+# homeassistant.components.varta
+pyvartapulseneo==0.2.0
+
 # homeassistant.components.vera
 pyvera==0.3.16
 

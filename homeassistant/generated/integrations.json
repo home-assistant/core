@@ -16446,6 +16446,18 @@
       ],
       "supported_by": "midea"
     },
+    "varta": {
+      "name": "VARTA",
+      "integration_type": "device",
+      "categories": [
+        "energy.solar_batteries"
+      ],
+      "connectivity": [
+        "network"
+      ],
+      "config_flow": true,
+      "iot_class": "local_polling"
+    },
     "vasttrafik": {
       "name": "V\u00e4sttrafik",
       "integration_type": "hub",
