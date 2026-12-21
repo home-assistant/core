@@ -345,6 +345,25 @@
       },
       "title": "{repository} was removed because it is marked as critical"
     },
+    "download_profile": {
+      "fix_flow": {
+        "abort": {
+          "entry_removed": "The Marketplace has been removed.",
+          "issue_ignored": "The Marketplace keeps using GitHub and stops suggesting the relays. You can switch at any time from the menu in the Marketplace."
+        },
+        "step": {
+          "init": {
+            "description": "The Marketplace can not reach its catalog. Unofficial relays run by {operator} are available for your country.\n\nEverything the Marketplace downloads, the catalog and the content you install, then goes through these relays instead of GitHub. When the relays can not be reached, downloads fall back to third-party relays. Your GitHub account is not used with the relays or the third-party relays. You can switch back at any time from the menu in the Marketplace.",
+            "menu_options": {
+              "ignore": "Keep using GitHub, stop suggesting this",
+              "use_profile": "Use the relays"
+            },
+            "title": "Use unofficial relays for the Marketplace?"
+          }
+        }
+      },
+      "title": "The Marketplace can not reach its catalog"
+    },
     "duplicate_install": {
       "fix_flow": {
         "abort": {
@@ -375,25 +394,6 @@
         }
       },
       "title": "More than one repository is installed for {domain}"
-    },
-    "download_profile": {
-      "fix_flow": {
-        "abort": {
-          "entry_removed": "The Marketplace has been removed.",
-          "issue_ignored": "The Marketplace keeps using GitHub and stops suggesting the relays. You can switch at any time from the menu in the Marketplace."
-        },
-        "step": {
-          "init": {
-            "description": "The Marketplace can not reach its catalog. Unofficial relays run by {operator} are available for your country.\n\nEverything the Marketplace downloads, the catalog and the content you install, then goes through these relays instead of GitHub. When the relays can not be reached, downloads fall back to third-party relays. Your GitHub account is not used with the relays or the third-party relays. You can switch back at any time from the menu in the Marketplace.",
-            "menu_options": {
-              "ignore": "Keep using GitHub, stop suggesting this",
-              "use_profile": "Use the relays"
-            },
-            "title": "Use unofficial relays for the Marketplace?"
-          }
-        }
-      },
-      "title": "The Marketplace can not reach its catalog"
     },
     "legacy_dashboard_resources": {
       "description": "Your dashboard resources in YAML still load from `/hacsfiles`, the path HACS used. The Marketplace keeps serving it for compatibility, but installed resources use `/local/community`. Change these resources in your YAML configuration:\n\n{resources}",
