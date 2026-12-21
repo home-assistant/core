@@ -245,7 +245,6 @@ SENSOR_TYPES: tuple[FlexitSensorEntityDescription, ...] = (
     FlexitSensorEntityDescription(
         key="humidity_setpoint",
         device_class=SensorDeviceClass.HUMIDITY,
-        state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         translation_key="humidity_setpoint",
         value_fn=lambda data: data.humidity_setpoint_present,
