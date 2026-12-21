@@ -15,7 +15,6 @@ from homeassistant.components.camera import (
     async_get_stream_source,
     async_register_webrtc_provider,
 )
-from homeassistant.components.labs import async_update_preview_feature
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -108,10 +107,8 @@ async def test_camera_two_way_audio(
         "two_way_audio": two_way_audio_supported,
     }.get(capability, True)
 
-    # Two way audio is only offered over WebRTC with the labs feature enabled
-    assert await async_setup_component(hass, "labs", {})
+    # Two way audio is only offered over WebRTC
     assert await async_setup_component(hass, CAMERA_DOMAIN, {})
-    await async_update_preview_feature(hass, CAMERA_DOMAIN, "two_way_audio", True)
     async_register_webrtc_provider(hass, SomeTestProvider())
 
     with patch("homeassistant.components.reolink.PLATFORMS", [Platform.CAMERA]):
