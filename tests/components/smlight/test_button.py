@@ -357,3 +357,46 @@ async def test_single_radio_controls_keep_names_after_mode_change(
     assert hass.states.get(flash.entity_id).name == "Mock Title Radio 1 flash mode"
     assert entity_registry.async_get(restart.entity_id).unique_id == restart.unique_id
     assert entity_registry.async_get(flash.entity_id).unique_id == flash.unique_id
+
+
+@pytest.mark.parametrize(
+    ("key", "name", "translation_key"),
+    [
+        ("zigbee_restart", "Radio restart", "shared_radio_restart"),
+        ("zigbee_flash_mode", "Radio flash mode", "shared_radio_flash_mode"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_shared_non_u_radio_buttons_have_neutral_names(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+    key: str,
+    name: str,
+    translation_key: str,
+) -> None:
+    """Keep the old ID and do not imply that a shared control targets radio 1."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        u_device=False,
+        radios=[Radio(chip_index=0, zb_type=0), Radio(chip_index=1, zb_type=1)],
+    )
+    entry = entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        f"aa:bb:cc:dd:ee:ff-{key}",
+        suggested_object_id=f"existing_{key}",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(entry.entity_id).name == f"Mock Title {name}"
+    updated = entity_registry.async_get(entry.entity_id)
+    assert updated.unique_id == entry.unique_id
+    assert updated.translation_key == translation_key
+    assert (
+        entity_registry.async_get_entity_id(
+            BUTTON_DOMAIN, DOMAIN, f"aa:bb:cc:dd:ee:ff-{key}_1"
+        )
+        is None
+    )

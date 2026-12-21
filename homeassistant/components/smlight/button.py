@@ -32,6 +32,8 @@ class SmButtonDescription(ButtonEntityDescription):
     """Class to describe a Button entity."""
 
     press_fn: Callable[[CmdWrapper, int], Awaitable[None]]
+    radio_indexed: bool = False
+    shared_translation_key: str | None = None
 
 
 CORE_BUTTON = SmButtonDescription(
@@ -44,13 +46,17 @@ CORE_BUTTON = SmButtonDescription(
 RADIO_BUTTONS: list[SmButtonDescription] = [
     SmButtonDescription(
         key="zigbee_restart",
-        translation_key="zigbee_restart",
+        translation_key="radio_restart",
+        radio_indexed=True,
+        shared_translation_key="shared_radio_restart",
         device_class=ButtonDeviceClass.RESTART,
         press_fn=lambda cmd, idx: cmd.zb_restart(idx=idx),
     ),
     SmButtonDescription(
         key="zigbee_flash_mode",
-        translation_key="zigbee_flash_mode",
+        translation_key="radio_flash_mode",
+        radio_indexed=True,
+        shared_translation_key="shared_radio_flash_mode",
         entity_registry_enabled_default=False,
         press_fn=lambda cmd, idx: cmd.zb_bootloader(idx=idx),
     ),
@@ -58,7 +64,8 @@ RADIO_BUTTONS: list[SmButtonDescription] = [
 
 ROUTER = SmButtonDescription(
     key="reconnect_zigbee_router",
-    translation_key="reconnect_zigbee_router",
+    translation_key="radio_router_reconnect",
+    radio_indexed=True,
     entity_registry_enabled_default=False,
     press_fn=lambda cmd, idx: cmd.zb_router(idx=idx),
 )
@@ -129,17 +136,16 @@ class SmButton(SmEntity, ButtonEntity):
         button = f"_{idx}" if idx else ""
         self._attr_unique_id = f"{coordinator.unique_id}-{description.key}{button}"
 
-        if description.key in {
-            "zigbee_restart",
-            "zigbee_flash_mode",
-            "reconnect_zigbee_router",
-        }:
-            self._attr_translation_key = {
-                "zigbee_restart": "radio_restart",
-                "zigbee_flash_mode": "radio_flash_mode",
-                "reconnect_zigbee_router": "radio_router_reconnect",
-            }[description.key]
-            self._attr_translation_placeholders = {"radio": str(idx + 1)}
+        if description.radio_indexed:
+            info = coordinator.data.info
+            if (
+                description.shared_translation_key
+                and len(info.radios) > 1
+                and not info.u_device
+            ):
+                self._attr_translation_key = description.shared_translation_key
+            else:
+                self._attr_translation_placeholders = {"radio": str(idx + 1)}
 
     @override
     async def async_press(self) -> None:

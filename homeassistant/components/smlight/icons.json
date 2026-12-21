@@ -10,6 +10,9 @@
       "reconnect_zigbee_router": {
         "default": "mdi:connection"
       },
+      "shared_radio_flash_mode": {
+        "default": "mdi:memory-arrow-down"
+      },
       "zigbee_flash_mode": {
         "default": "mdi:memory-arrow-down"
       }

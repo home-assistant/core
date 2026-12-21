@@ -342,3 +342,47 @@ async def test_single_radio_sensor_names_stay_stable_on_mode_change(
     assert hass.states.get(uptime.entity_id).name == "Mock Title Radio 1 socket uptime"
     assert entity_registry.async_get(temp.entity_id).unique_id == temp.unique_id
     assert entity_registry.async_get(uptime.entity_id).unique_id == uptime.unique_id
+
+
+async def test_radio_type_handles_removed_and_returned_radio(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """An add-on radio can disappear and return without an index error."""
+    radios = [
+        Radio(chip_index=0, zb_type=0),
+        Radio(chip_index=1, zb_type=2),
+        Radio(chip_index=2, zb_type=5),
+    ]
+    info = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        model="SLZB-Ultima3",
+        addons={"zwave": True},
+        radios=radios,
+    )
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = info
+    await setup_integration(hass, mock_config_entry)
+    entity_id = entity_registry.async_get_entity_id(
+        SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_zigbee_type_2"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == "zwave_eu"
+
+    coordinator = mock_config_entry.runtime_data.data
+    coordinator.data.info = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        model="SLZB-Ultima3",
+        addons={"zwave": False},
+        radios=radios,
+    )
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+
+    coordinator.data.info = info
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == "zwave_eu"

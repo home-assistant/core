@@ -91,6 +91,12 @@
       "reconnect_zigbee_router": {
         "name": "Reconnect Zigbee router"
       },
+      "shared_radio_flash_mode": {
+        "name": "Radio flash mode"
+      },
+      "shared_radio_restart": {
+        "name": "Radio restart"
+      },
       "z_wave_flash_mode": {
         "name": "Z-Wave flash mode"
       },
