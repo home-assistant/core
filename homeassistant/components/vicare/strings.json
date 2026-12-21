@@ -1,6 +1,6 @@
 {
   "application_credentials": {
-    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID."
+    "description": "The **client secret** is ignored, enter any value. Follow the [setup instructions]({more_info_url}) to obtain the Client ID. The API client needs `{redirect_url}` as its redirect URI."
   },
   "config": {
     "abort": {
@@ -16,18 +16,24 @@
         "title": "[%key:common::config_flow::title::oauth2_pick_implementation%]"
       },
       "reauth_confirm": {
-        "description": "The ViCare integration needs to re-authenticate your account.",
+        "description": "The ViCare integration needs to re-authenticate your account.\n\nThe API client in the [Viessmann Developer Portal]({viessmann_developer_portal}) must have `{redirect_url}` as a redirect URI. The redirect URI `vicare://oauth-callback/everest` from older guides does not work with Home Assistant.",
         "title": "[%key:common::config_flow::title::reauth%]"
       }
     }
   },
   "device": {
+    "heating_circuit": {
+      "name": "Heating circuit {circuit}"
+    },
     "room": {
       "name": "Room {room}"
     }
   },
   "entity": {
     "binary_sensor": {
+      "boiler_internal_pump": {
+        "name": "Internal pump"
+      },
       "burner": {
         "name": "Burner"
       },
@@ -48,6 +54,9 @@
       },
       "domestic_hot_water_circulation_pump": {
         "name": "DHW circulation pump"
+      },
+      "domestic_hot_water_hygiene": {
+        "name": "DHW legionella protection"
       },
       "domestic_hot_water_pump": {
         "name": "DHW pump"
@@ -161,8 +170,8 @@
       "dhw_operating_mode": {
         "name": "DHW operating mode",
         "state": {
-          "efficient": "Efficient",
-          "efficient_with_min_comfort": "Efficient with minimum comfort",
+          "efficient": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::eco%]",
+          "efficient_with_min_comfort": "[%key:component::climate::entity_component::_::state_attributes::preset_mode::state::comfort%]",
           "off": "[%key:common::state::off%]"
         }
       },
@@ -202,8 +211,17 @@
       "boiler_circuit_pump_power": {
         "name": "Boiler circuit pump"
       },
+      "boiler_internal_pump_modulation": {
+        "name": "Internal pump modulation"
+      },
+      "boiler_internal_pump_target_modulation": {
+        "name": "Internal pump target modulation"
+      },
       "boiler_supply_temperature": {
         "name": "Boiler supply temperature"
+      },
+      "boiler_target_temperature": {
+        "name": "Boiler target temperature"
       },
       "boiler_temperature": {
         "name": "Boiler temperature"
@@ -234,6 +252,48 @@
       },
       "burner_starts": {
         "name": "Burner starts"
+      },
+      "burner_stops_flame_loss_during_operation": {
+        "name": "Burner stops by flame loss"
+      },
+      "burner_stops_flue_gas_temperature_sensor": {
+        "name": "Burner stops by flue gas temperature sensor"
+      },
+      "burner_stops_ionization_alignment": {
+        "name": "Burner stops by ionization alignment"
+      },
+      "burner_stops_no_gas_at_start": {
+        "name": "Burner stops without gas at start"
+      },
+      "burner_stops_no_ignition_at_start": {
+        "name": "Burner stops without ignition at start"
+      },
+      "burner_stops_no_ionization_at_start": {
+        "name": "Burner stops without ionization at start"
+      },
+      "burner_stops_normal_stop": {
+        "name": "Normal burner stops"
+      },
+      "burner_stops_safety_shutdown": {
+        "name": "Burner stops by safety shutdown"
+      },
+      "burner_stops_safety_shutdown_error_shutdown": {
+        "name": "Burner stops by error shutdown"
+      },
+      "burner_stops_safety_time": {
+        "name": "Burner stops by safety time"
+      },
+      "burner_stops_stabilisation_process": {
+        "name": "Burner stops by stabilization process"
+      },
+      "burner_stops_temperature_monitor": {
+        "name": "Burner stops by temperature monitor"
+      },
+      "burner_stops_temperature_monitor_ionization_comparison": {
+        "name": "Burner stops by ionization comparison"
+      },
+      "burner_stops_undervoltage": {
+        "name": "Burner stops by undervoltage"
       },
       "collector_temperature": {
         "name": "Solar collector temperature"
@@ -600,6 +660,15 @@
           "ready": "[%key:common::state::standby%]"
         }
       },
+      "photovoltaic_string_power": {
+        "name": "PV string {string} power"
+      },
+      "photovoltaic_string_voltage": {
+        "name": "PV string {string} voltage"
+      },
+      "power_consumption_current": {
+        "name": "Power consumption"
+      },
       "power_consumption_this_month": {
         "name": "Electricity consumption this month"
       },
@@ -693,6 +762,9 @@
       "supply_temperature": {
         "name": "Supply temperature"
       },
+      "target_supply_temperature": {
+        "name": "Target supply temperature"
+      },
       "target_temperature": {
         "name": "Target temperature"
       },
@@ -776,22 +848,55 @@
     "circulation_schedule_not_supported": {
       "message": "This device does not support a domestic hot water circulation schedule"
     },
+    "holiday_end_before_start": {
+      "message": "The holiday end date must not be before the start date"
+    },
+    "holiday_not_cancelled": {
+      "message": "Unable to cancel the holiday program: {error}"
+    },
+    "holiday_not_scheduled": {
+      "message": "Unable to schedule the holiday program: {error}"
+    },
+    "holiday_not_supported": {
+      "message": "This device does not support the {program} program"
+    },
+    "hot_water_schedule_not_set": {
+      "message": "Unable to set the domestic hot water schedule: {error}"
+    },
+    "hot_water_schedule_not_supported": {
+      "message": "This device does not support a domestic hot water schedule"
+    },
     "program_not_activated": {
       "message": "Unable to activate ViCare program {program}"
     },
     "program_not_deactivated": {
       "message": "Unable to deactivate ViCare program {program}"
     },
+    "program_not_selectable": {
+      "message": "The {preset} preset follows the ViCare schedule and cannot be selected"
+    },
     "program_unknown": {
       "message": "Cannot translate preset {preset} into a valid ViCare program"
     },
     "quickmode_not_activated": {
       "message": "Unable to activate ViCare quickmode {quickmode}. Only one quickmode can be active at a time; another one may already be running."
+    },
+    "schedule_mode_not_supported": {
+      "message": "Mode {mode} is not supported by this device, supported modes: {modes}"
+    },
+    "schedule_slots_overlap": {
+      "message": "The slots on {day} overlap, which this device does not allow"
+    },
+    "schedule_time_off_grid": {
+      "message": "Time {time} is not a multiple of {resolution} minutes, which this device requires"
+    },
+    "schedule_too_many_slots": {
+      "message": "This device allows at most {max_entries} slots per day, but {day} has more"
     }
   },
   "issues": {
     "update_redirect_uri": {
-      "description": "ViCare has been migrated to OAuth2 authentication. Your existing session will continue to work, but if re-authentication is ever needed, you must first add a redirect URI to your API client.\n\nGo to the [Viessmann Developer Portal]({viessmann_developer_portal}) and add the following redirect URI to your API client:\n\n`{redirect_url}`\n\nThis is not urgent, but we recommend doing it soon.",
+      "description": "ViCare has been migrated to OAuth2 authentication. The session carried over from the migration expires about 180 days after it. To replace it before then, add the following redirect URI to your API client in the [Viessmann Developer Portal]({viessmann_developer_portal}), then re-authenticate through **Reconfigure** on the integration:\n\n`{redirect_url}`\n\nThe redirect URI `vicare://oauth-callback/everest` from older guides does not work with Home Assistant.",
       "title": "Update your API client in the Viessmann Developer Portal"
     }
   },
@@ -802,12 +907,58 @@
         "cycles_5_25": "5/25 cycles",
         "on": "[%key:common::state::on%]"
       }
+    },
+    "holiday_program": {
+      "options": {
+        "holiday": "[%key:component::vicare::entity::binary_sensor::holiday::name%]",
+        "holiday_at_home": "[%key:component::vicare::entity::binary_sensor::holiday_at_home::name%]"
+      }
+    },
+    "hot_water_mode": {
+      "options": {
+        "normal": "Normal",
+        "on": "[%key:common::state::on%]",
+        "temp_2": "Temp. 2",
+        "top": "Top section"
+      }
     }
   },
   "services": {
+    "cancel_holiday": {
+      "description": "Cancels a scheduled or running holiday program of the heating device.",
+      "fields": {
+        "program": {
+          "description": "[%key:component::vicare::services::schedule_holiday::fields::program::description%]",
+          "name": "[%key:component::vicare::services::schedule_holiday::fields::program::name%]"
+        }
+      },
+      "name": "Cancel holiday"
+    },
     "get_circulation_schedule": {
       "description": "Gets the domestic hot water circulation pump schedule.",
       "name": "Get circulation schedule"
+    },
+    "get_hot_water_schedule": {
+      "description": "Gets the domestic hot water heating schedule.",
+      "name": "Get hot water schedule"
+    },
+    "schedule_holiday": {
+      "description": "Schedules a holiday program of the heating device. It applies to all heating circuits of the device.",
+      "fields": {
+        "end_date": {
+          "description": "Last day of the holiday.",
+          "name": "End date"
+        },
+        "program": {
+          "description": "The holiday program to use. Not every device supports holiday at home.",
+          "name": "Program"
+        },
+        "start_date": {
+          "description": "First day of the holiday.",
+          "name": "Start date"
+        }
+      },
+      "name": "Schedule holiday"
     },
     "set_circulation_schedule": {
       "description": "Sets the domestic hot water circulation pump schedule.",
@@ -842,6 +993,40 @@
         }
       },
       "name": "Set circulation schedule"
+    },
+    "set_hot_water_schedule": {
+      "description": "Sets the domestic hot water heating schedule.",
+      "fields": {
+        "friday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::friday%]"
+        },
+        "monday": {
+          "description": "Hot water slots for this day. Each slot has a from and to time (use 00:00 or 24:00 as end time for the end of the day) and a mode supported by the device. Days not passed keep their current schedule.",
+          "name": "[%key:common::time::monday%]"
+        },
+        "saturday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::saturday%]"
+        },
+        "sunday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::sunday%]"
+        },
+        "thursday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::thursday%]"
+        },
+        "tuesday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::tuesday%]"
+        },
+        "wednesday": {
+          "description": "[%key:component::vicare::services::set_hot_water_schedule::fields::monday::description%]",
+          "name": "[%key:common::time::wednesday%]"
+        }
+      },
+      "name": "Set hot water schedule"
     },
     "set_vicare_mode": {
       "description": "Sets the mode of the climate device as defined by Viessmann.",

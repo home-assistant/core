@@ -20,8 +20,9 @@ from homeassistant.components.select import (
     SelectServiceArgument,
 )
 from homeassistant.components.sofar.const import DOMAIN, PACKS_SCAN_INTERVAL
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from . import (
@@ -141,7 +142,7 @@ async def test_select_option(
         SELECT_DOMAIN,
         SelectService.SELECT_OPTION,
         {
-            CommonServiceArgument.ENTITY_ID: entity_id,
+            TargetKey.ENTITY_ID: entity_id,
             SelectServiceArgument.OPTION: option,
         },
         blocking=True,
@@ -153,7 +154,7 @@ async def test_select_option(
 async def test_select_option_modbus_error(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
-    """Test a write failure propagates as-is."""
+    """Test a failed write raises a translated error."""
     _, connection = await _setup_hybrid(hass)
     charger_id = entity_registry.async_get_entity_id(
         SELECT_DOMAIN, DOMAIN, f"{MOCK_HYBRID_SERIAL}_charger_use_mode"
@@ -161,13 +162,14 @@ async def test_select_option_modbus_error(
     assert charger_id is not None
     connection.for_unit(1).fail_write(0x1110, ModbusError("busy"))
 
-    with pytest.raises(ModbusError, match="busy"):
+    with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: charger_id,
+                TargetKey.ENTITY_ID: charger_id,
                 SelectServiceArgument.OPTION: "feed_in_priority_mode",
             },
             blocking=True,
         )
+    assert exc_info.value.translation_key == "write_failed"

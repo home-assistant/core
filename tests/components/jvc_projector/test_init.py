@@ -1,18 +1,22 @@
 """Tests for JVC Projector config entry."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
-from jvcprojector import JvcProjectorAuthError, JvcProjectorTimeoutError
+from jvcprojector import (
+    JvcProjectorAuthError,
+    JvcProjectorConnectionError,
+    JvcProjectorTimeoutError,
+)
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.jvc_projector.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import format_mac
-from homeassistant.helpers.issue_registry import IssueRegistry
 
 from . import MOCK_MAC
 
@@ -76,19 +80,28 @@ async def test_disconnect_on_hass_stop(
     assert mock_device.disconnect.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(JvcProjectorTimeoutError, id="timeout"),
+        pytest.param(JvcProjectorConnectionError, id="connection"),
+    ],
+)
 async def test_config_entry_connect_error(
     hass: HomeAssistant,
     mock_device: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    error: type[Exception],
 ) -> None:
     """Test config entry with connect error."""
-    mock_device.connect.side_effect = JvcProjectorTimeoutError
+    mock_device.connect.side_effect = error
 
     mock_config_entry.add_to_hass(hass)
     await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_device.disconnect.assert_called_once()
 
 
 async def test_config_entry_auth_error(
@@ -104,49 +117,3 @@ async def test_config_entry_auth_error(
     await hass.async_block_till_done()
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
-
-
-async def test_deprecated_sensor_issue_lifecycle(
-    hass: HomeAssistant,
-    issue_registry: IssueRegistry,
-    entity_registry: er.EntityRegistry,
-    mock_integration: MockConfigEntry,
-) -> None:
-    """Test deprecated sensor cleanup and issue lifecycle."""
-    sensor_unique_id = f"{format_mac(MOCK_MAC)}_hdr_processing"
-    issue_id = f"deprecated_sensor_{mock_integration.entry_id}_hdr_processing"
-
-    assert (
-        entity_registry.async_get_entity_id(Platform.SENSOR, DOMAIN, sensor_unique_id)
-        is None
-    )
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
-
-    sensor_entry = entity_registry.async_get_or_create(
-        Platform.SENSOR,
-        DOMAIN,
-        sensor_unique_id,
-        config_entry=mock_integration,
-        suggested_object_id="jvc_projector_hdr_processing",
-        disabled_by=er.RegistryEntryDisabler.INTEGRATION,
-    )
-    entity_id = sensor_entry.entity_id
-
-    with patch(
-        "homeassistant.components.jvc_projector.util.get_automations_and_scripts_using_entity",
-        return_value=["- [Test Automation](/config/automation/edit/test_automation)"],
-    ):
-        await hass.config_entries.async_reload(mock_integration.entry_id)
-        await hass.async_block_till_done()
-
-    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
-    assert issue is not None
-    assert issue.translation_key == "deprecated_sensor_scripts"
-    assert issue.config_entry_id == mock_integration.entry_id
-    assert entity_registry.async_get(entity_id) is not None
-
-    await hass.config_entries.async_reload(mock_integration.entry_id)
-    await hass.async_block_till_done()
-
-    assert entity_registry.async_get(entity_id) is None
-    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

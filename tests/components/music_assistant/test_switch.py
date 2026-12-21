@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from music_assistant_models.dsp import DSPConfig
 from music_assistant_models.enums import EventType
-from music_assistant_models.event import MassEvent
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
@@ -18,6 +17,7 @@ from homeassistant.const import (
     CommonServiceArgument,
     EntityCategory,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -63,7 +63,7 @@ async def test_switch_action(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TOGGLE,
-        {CommonServiceArgument.ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert music_assistant_client.send_command.call_count == 1
@@ -129,8 +129,24 @@ async def test_ignored(
     registry_entries = er.async_entries_for_config_entry(
         entity_registry, config_entry_id=config_entry.entry_id
     )
-    # only a single player option available
-    assert sum(1 for entry in registry_entries if entry.domain == SWITCH_DOMAIN) == 1
+    # only enhancer and status_light are available
+    assert sum(1 for entry in registry_entries if entry.domain == SWITCH_DOMAIN) == 2
+
+
+async def test_disabled_by_default(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that a player option disabled by default is registered disabled."""
+    entity_id = "switch.test_player_1_status_light"
+
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+
+    entry = entity_registry.async_get(entity_id)
+    assert entry
+    assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert hass.states.get(entity_id) is None
 
 
 async def test_name_translation_availability(
@@ -156,9 +172,8 @@ async def test_dsp_switch(
     """Test the DSP switch keeps the player's DSP settings when switching."""
     music_assistant_client.server_info.schema_version = 101
     config = music_assistant_client.config
-    config.get_player_dsp_config = AsyncMock(
-        return_value=DSPConfig(enabled=True, preset_id="night")
-    )
+    dsp_configs = {"00:00:00:00:00:01": DSPConfig(enabled=True, preset_id="night")}
+    config.player_dsp_config = MagicMock(side_effect=dsp_configs.get)
     config.save_player_dsp_config = AsyncMock()
     await setup_integration_from_fixtures(hass, music_assistant_client)
     entity_id = "switch.test_player_1_dsp"
@@ -169,7 +184,7 @@ async def test_dsp_switch(
     await hass.services.async_call(
         SWITCH_DOMAIN,
         SwitchService.TURN_OFF,
-        {CommonServiceArgument.ENTITY_ID: entity_id},
+        {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
     assert config.save_player_dsp_config.call_args == call(
@@ -177,51 +192,32 @@ async def test_dsp_switch(
     )
 
     # the switch follows the config the server reports
+    dsp_configs["00:00:00:00:00:01"] = DSPConfig(enabled=False, preset_id="night")
     await trigger_subscription_callback(
         hass,
         music_assistant_client,
         EventType.PLAYER_DSP_CONFIG_UPDATED,
         "00:00:00:00:00:01",
-        DSPConfig(enabled=False, preset_id="night").to_dict(),
+        dsp_configs["00:00:00:00:00:01"].to_dict(),
     )
     state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_OFF
 
+    # without the DSP config from the server, the switch is unavailable
+    dsp_configs.clear()
+    await trigger_subscription_callback(
+        hass,
+        music_assistant_client,
+        EventType.PLAYER_UPDATED,
+        "00:00:00:00:00:01",
+    )
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
     # a group applies the DSP of each member
     assert hass.states.get("switch.test_group_player_1_dsp") is None
-
-
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_dsp_switch_update_while_loading(
-    hass: HomeAssistant,
-    music_assistant_client: MagicMock,
-) -> None:
-    """Test an update that arrives while loading wins over the older response."""
-    music_assistant_client.server_info.schema_version = 101
-
-    async def config_while_loading(player_id: str) -> DSPConfig:
-        on_config_updated = next(
-            sub.args[0]
-            for sub in music_assistant_client.subscribe.call_args_list
-            if sub.args[1:] == (EventType.PLAYER_DSP_CONFIG_UPDATED, player_id)
-        )
-        on_config_updated(
-            MassEvent(
-                EventType.PLAYER_DSP_CONFIG_UPDATED,
-                object_id=player_id,
-                data=DSPConfig(enabled=True).to_dict(),
-            )
-        )
-        return DSPConfig(enabled=False)
-
-    music_assistant_client.config.get_player_dsp_config = AsyncMock(
-        side_effect=config_while_loading
-    )
-    await setup_integration_from_fixtures(hass, music_assistant_client)
-    state = hass.states.get("switch.test_player_1_dsp")
-    assert state
-    assert state.state == STATE_ON
 
 
 async def test_dsp_switch_registry(
@@ -326,5 +322,39 @@ async def test_queue_switch_follows_queue(
         hass, music_assistant_client, EventType.QUEUE_UPDATED, queue.queue_id
     )
     state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+
+async def test_queue_crossfade_switch_follows_crossfade_available(
+    hass: HomeAssistant,
+    music_assistant_client: MagicMock,
+) -> None:
+    """Test the crossfade switch is unavailable while the queue can not crossfade."""
+    music_assistant_client.server_info.schema_version = 101
+    await setup_integration_from_fixtures(hass, music_assistant_client)
+    crossfade_entity_id = "switch.test_player_1_crossfade"
+    autoplay_entity_id = "switch.test_player_1_autoplay"
+    state = hass.states.get(crossfade_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+    queue = music_assistant_client.player_queues._queues["00:00:00:00:00:01"]
+    queue.crossfade_available = False
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.QUEUE_UPDATED, queue.queue_id
+    )
+    state = hass.states.get(crossfade_entity_id)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    state = hass.states.get(autoplay_entity_id)
+    assert state
+    assert state.state == STATE_OFF
+
+    queue.crossfade_available = True
+    await trigger_subscription_callback(
+        hass, music_assistant_client, EventType.QUEUE_UPDATED, queue.queue_id
+    )
+    state = hass.states.get(crossfade_entity_id)
     assert state
     assert state.state == STATE_OFF

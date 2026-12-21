@@ -4,13 +4,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
-from typing import override
+from typing import Any, override
 
 from pyvesync.base_devices.fryer_base import FryerState
 from pyvesync.base_devices.vesyncbasedevice import VeSyncBaseDevice
 from pyvesync.const import (
     RUNNING_STATUSES,
     AirFryerFeatures,
+    AirQualityLevel,
+    DryingModes,
+    HumidifierFeatures,
     TemperatureUnits,
     TimeUnits,
 )
@@ -39,8 +42,15 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 from homeassistant.util.variance import ignore_variance
 
-from .common import is_air_fryer, is_humidifier, is_outlet, is_purifier, rgetattr
-from .const import AIR_FRYER_MODE_MAP, VS_DEVICES, VS_DISCOVERY
+from .common import (
+    is_air_fryer,
+    is_humidifier,
+    is_outlet,
+    is_pedestal_fan,
+    is_purifier,
+    rgetattr,
+)
+from .const import AIR_FRYER_MODE_MAP, VS_DISCOVERY
 from .coordinator import VesyncConfigEntry, VeSyncDataCoordinator
 from .entity import VeSyncBaseEntity
 
@@ -53,13 +63,16 @@ PARALLEL_UPDATES = 0
 class VeSyncSensorEntityDescription(SensorEntityDescription):
     """Describe VeSync sensor entity."""
 
-    exists_fn: Callable[[VeSyncBaseDevice], bool]
+    exists_fn: Callable[[VeSyncBaseDevice[Any]], bool]
 
-    value_fn: Callable[[VeSyncBaseDevice], StateType] | None = None
+    value_fn: Callable[[VeSyncBaseDevice[Any]], StateType] | None = None
     state_value_fn: Callable[[FryerState], StateType] | None = None
     use_device_temperature_unit: bool = False
     # The state value is a remaining time in seconds, shown as the time it ends.
     end_time_from_remaining: bool = False
+    # How far the end time may move before it is updated; defaults to the
+    # device's time unit.
+    end_time_variance: timedelta | None = None
 
 
 def _get_cook_status(state: FryerState) -> str | None:
@@ -91,6 +104,18 @@ def _end_time(remaining: int) -> datetime:
 # a fryer reporting minutes steps a whole minute when polled near its boundary.
 END_TIME_VARIANCE_SECONDS = timedelta(seconds=5)
 END_TIME_VARIANCE_MINUTES = timedelta(seconds=90)
+# The cloud only lowers the drying countdown every few minutes.
+DRYING_END_TIME_VARIANCE = timedelta(minutes=5)
+
+
+def _get_air_quality(device: VeSyncBaseDevice[Any]) -> str | None:
+    """Return the air quality level, mapping unknown to None."""
+    if not is_purifier(device):
+        return None
+    value = device.state.air_quality_string
+    if value == str(AirQualityLevel.UNKNOWN):
+        return None
+    return value
 
 
 SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
@@ -104,9 +129,22 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         exists_fn=lambda device: rgetattr(device, "state.filter_life") is not None,
     ),
     VeSyncSensorEntityDescription(
+        key="hepa_filter_life",
+        translation_key="hepa_filter_life",
+        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.state.hepa_filter_life,
+        exists_fn=lambda device: (
+            is_humidifier(device) and device.state.hepa_filter_life is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
         key="air-quality",
         translation_key="air_quality",
-        value_fn=lambda device: device.state.air_quality_string,
+        device_class=SensorDeviceClass.ENUM,
+        options=["excellent", "good", "moderate", "poor"],
+        value_fn=_get_air_quality,
         exists_fn=(
             lambda device: rgetattr(device, "state.air_quality_string") is not None
         ),
@@ -142,6 +180,13 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda device: device.state.co2,
         exists_fn=lambda device: is_purifier(device) and device.state.co2 is not None,
+    ),
+    VeSyncSensorEntityDescription(
+        key="voc",
+        translation_key="voc",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda device: device.state.voc,
+        exists_fn=lambda device: is_purifier(device) and device.state.voc is not None,
     ),
     VeSyncSensorEntityDescription(
         key="power",
@@ -218,8 +263,25 @@ SENSORS: tuple[VeSyncSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda device: device.state.temperature,
+        # pyvesync scales only pedestal fan readings to °F; tower fan scale is unconfirmed.
         exists_fn=lambda device: (
-            is_humidifier(device) and device.state.temperature is not None
+            (is_humidifier(device) or is_pedestal_fan(device))
+            and device.state.temperature is not None
+        ),
+    ),
+    VeSyncSensorEntityDescription(
+        key="drying_end_time",
+        translation_key="drying_end_time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda device: (
+            device.state.drying_mode_time_remain
+            if device.state.drying_mode_status == DryingModes.RUNNING
+            else None
+        ),
+        end_time_from_remaining=True,
+        end_time_variance=DRYING_END_TIME_VARIANCE,
+        exists_fn=lambda device: (
+            is_humidifier(device) and HumidifierFeatures.DRYING_MODE in device.features
         ),
     ),
     VeSyncSensorEntityDescription(
@@ -299,12 +361,14 @@ async def async_setup_entry(
     coordinator = config_entry.runtime_data
 
     @callback
-    def discover(devices: list[VeSyncBaseDevice]) -> None:
+    def discover(devices: list[VeSyncBaseDevice[Any]]) -> None:
         """Add new devices to platform."""
         _setup_entities(devices, async_add_entities, coordinator)
 
     config_entry.async_on_unload(
-        async_dispatcher_connect(hass, VS_DISCOVERY.format(VS_DEVICES), discover)
+        async_dispatcher_connect(
+            hass, VS_DISCOVERY.format(config_entry.entry_id), discover
+        )
     )
 
     _setup_entities(
@@ -314,7 +378,7 @@ async def async_setup_entry(
 
 @callback
 def _setup_entities(
-    devices: DeviceContainer | list[VeSyncBaseDevice],
+    devices: DeviceContainer | list[VeSyncBaseDevice[Any]],
     async_add_entities: AddConfigEntryEntitiesCallback,
     coordinator: VeSyncDataCoordinator,
 ) -> None:
@@ -339,14 +403,14 @@ def _setup_entities(
     async_add_entities(entities, update_before_add=True)
 
 
-class VeSyncSensorEntity(VeSyncBaseEntity, SensorEntity):
+class VeSyncSensorEntity(VeSyncBaseEntity[VeSyncBaseDevice[Any]], SensorEntity):
     """Representation of a sensor describing a VeSync device."""
 
     entity_description: VeSyncSensorEntityDescription
 
     def __init__(
         self,
-        device: VeSyncBaseDevice,
+        device: VeSyncBaseDevice[Any],
         description: VeSyncSensorEntityDescription,
         coordinator: VeSyncDataCoordinator,
         chamber: int | None = None,
@@ -368,7 +432,7 @@ class VeSyncSensorEntity(VeSyncBaseEntity, SensorEntity):
         self._end_time_variance: timedelta | None = None
         self._get_end_time: Callable[[int], datetime] | None = None
         if description.end_time_from_remaining:
-            self._end_time_variance = (
+            self._end_time_variance = description.end_time_variance or (
                 END_TIME_VARIANCE_SECONDS
                 if rgetattr(device, "time_units") == TimeUnits.SECONDS
                 else END_TIME_VARIANCE_MINUTES
@@ -378,28 +442,32 @@ class VeSyncSensorEntity(VeSyncBaseEntity, SensorEntity):
     @override
     def native_value(self) -> StateType | datetime:
         """Return the state of the sensor."""
+        value: StateType
         if self.entity_description.state_value_fn is not None:
             if self._fryer_state is None:
                 return None
             value = self.entity_description.state_value_fn(self._fryer_state)
-            if self._end_time_variance is None:
-                return value
-            if value is None:
-                # Paused, stopped or done: the next cook starts from a fresh end time.
-                self._get_end_time = None
-                return None
-            if self._get_end_time is None:
-                self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
-            return self._get_end_time(int(value))
-        if self.entity_description.value_fn is None:
+        elif self.entity_description.value_fn is not None:
+            value = self.entity_description.value_fn(self.device)
+        else:
             return None
-        return self.entity_description.value_fn(self.device)
+        if self._end_time_variance is None:
+            return value
+        if value is None:
+            # Paused, stopped or done: the next run starts from a fresh end time.
+            self._get_end_time = None
+            return None
+        if self._get_end_time is None:
+            self._get_end_time = ignore_variance(_end_time, self._end_time_variance)
+        return self._get_end_time(int(value))
 
     @property
     @override
     def native_unit_of_measurement(self) -> str | None:
         """Return the unit the value was reported in by the sensor."""
-        if self.entity_description.use_device_temperature_unit:
+        if self.entity_description.use_device_temperature_unit and is_air_fryer(
+            self.device
+        ):
             if self.device.temp_unit == TemperatureUnits.CELSIUS:
                 return UnitOfTemperature.CELSIUS
             if self.device.temp_unit == TemperatureUnits.FAHRENHEIT:

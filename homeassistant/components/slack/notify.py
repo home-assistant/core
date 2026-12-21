@@ -13,10 +13,8 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web.async_client import AsyncWebClient
 
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_TARGET,
-    ATTR_TITLE,
     BaseNotificationService,
+    NotifyServiceArgument,
 )
 from homeassistant.const import CONF_ICON, CONF_PATH, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
@@ -277,7 +275,7 @@ class SlackNotificationService(BaseNotificationService):
     @override
     async def async_send_message(self, message: str, **kwargs: Any) -> None:
         """Send a message to Slack."""
-        data = kwargs.get(ATTR_DATA) or {}
+        data = kwargs.get(NotifyServiceArgument.DATA) or {}
 
         try:
             DATA_SCHEMA(data)
@@ -288,9 +286,11 @@ class SlackNotificationService(BaseNotificationService):
                 translation_placeholders={"error": str(err)},
             ) from err
 
-        title = kwargs.get(ATTR_TITLE)
+        title = kwargs.get(NotifyServiceArgument.TITLE)
         targets = _async_sanitize_channel_names(
-            kwargs.get(ATTR_TARGET, [self._config[CONF_DEFAULT_CHANNEL]])
+            kwargs.get(
+                NotifyServiceArgument.TARGET, [self._config[CONF_DEFAULT_CHANNEL]]
+            )
         )
 
         # Message Type 1: A text-only message

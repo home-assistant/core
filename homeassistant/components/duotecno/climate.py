@@ -7,9 +7,10 @@ from duotecno.unit import SensUnit
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -82,7 +83,7 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity):
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperatures."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is None:
+        if (temp := kwargs.get(ClimateServiceArgument.TEMPERATURE)) is None:
             return
         await self._unit.set_temp(temp)
 

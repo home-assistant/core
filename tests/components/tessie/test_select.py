@@ -9,7 +9,6 @@ from tesla_fleet_api.exceptions import UnsupportedVehicle
 
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
-    SERVICE_SELECT_OPTION,
     SelectService,
     SelectServiceArgument,
 )
@@ -17,7 +16,7 @@ from homeassistant.components.tessie.const import (
     TessieSeatCoolerOptions,
     TessieSeatHeaterOptions,
 )
-from homeassistant.const import CommonServiceArgument, Platform
+from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
@@ -44,7 +43,7 @@ async def test_select(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: [entity_id],
+                TargetKey.ENTITY_ID: [entity_id],
                 SelectServiceArgument.OPTION: TessieSeatHeaterOptions.LOW,
             },
             blocking=True,
@@ -52,7 +51,7 @@ async def test_select(
         mock_set.assert_called_once()
     assert mock_set.call_args[1]["seat"] == "front_left"
     assert mock_set.call_args[1]["level"] == 1
-    assert hass.states.get(entity_id) == snapshot(name=SERVICE_SELECT_OPTION)
+    assert hass.states.get(entity_id) == snapshot(name=SelectService.SELECT_OPTION)
 
     # Test site operation mode
     entity_id = "select.energy_site_operation_mode"
@@ -64,7 +63,7 @@ async def test_select(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 SelectServiceArgument.OPTION: EnergyOperationMode.AUTONOMOUS.value,
             },
             blocking=True,
@@ -83,7 +82,7 @@ async def test_select(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: entity_id,
+                TargetKey.ENTITY_ID: entity_id,
                 SelectServiceArgument.OPTION: EnergyExportMode.BATTERY_OK.value,
             },
             blocking=True,
@@ -102,7 +101,7 @@ async def test_select(
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: [entity_id],
+                TargetKey.ENTITY_ID: [entity_id],
                 SelectServiceArgument.OPTION: TessieSeatCoolerOptions.LOW,
             },
             blocking=True,
@@ -129,7 +128,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: ["select.test_seat_heater_left"],
+                TargetKey.ENTITY_ID: ["select.test_seat_heater_left"],
                 SelectServiceArgument.OPTION: TessieSeatHeaterOptions.LOW,
             },
             blocking=True,
@@ -151,7 +150,7 @@ async def test_errors(hass: HomeAssistant) -> None:
             SELECT_DOMAIN,
             SelectService.SELECT_OPTION,
             {
-                CommonServiceArgument.ENTITY_ID: ["select.energy_site_operation_mode"],
+                TargetKey.ENTITY_ID: ["select.energy_site_operation_mode"],
                 SelectServiceArgument.OPTION: EnergyOperationMode.AUTONOMOUS.value,
             },
             blocking=True,
