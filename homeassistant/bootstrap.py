@@ -940,9 +940,11 @@ async def _async_set_up_integrations(
     # Requested domains that were dropped are never set up. They are tracked
     # as well, so the progress reports them as failed.
     tracked_domains = all_domains | requested_domains
+    missing_domains = not_found_domains & requested_domains
     if hass.config.safe_mode:
         # Safe mode does not load custom integrations, so not finding them is expected.
         tracked_domains -= not_found_domains
+        missing_domains = set()
     watcher.async_set_planned_domains(tracked_domains)
 
     # Initialize recorder
@@ -1007,6 +1009,11 @@ async def _async_set_up_integrations(
                 name,
                 hass._active_tasks,  # noqa: SLF001
             )
+
+    if missing_domains:
+        # Integrations that were not found are in no stage. Their setup fails right
+        # away, which logs it and creates a repair issue for their config entries.
+        await _async_setup_multi_components(hass, missing_domains, config)
 
     # Wrap up startup
     _LOGGER.debug("Waiting for startup to wrap up")

@@ -23,11 +23,11 @@ from pytest_homeassistant.common import (
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant import bootstrap, config as config_util, core, loader, runner
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import STORAGE_KEY, ConfigEntry
 from homeassistant.const import BASE_PLATFORMS, CONF_DEBUG
 from homeassistant.core import CoreState, HomeAssistant, async_get_hass, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import bootstrap_progress
+from homeassistant.helpers import bootstrap_progress, issue_registry as ir
 from homeassistant.helpers.translation import async_translations_loaded
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import Integration
@@ -1505,6 +1505,58 @@ async def test_bootstrap_dependency_not_found(
     assert "bad_integration" not in hass.config.components
 
     assert "Unable to resolve dependencies for bad_integration" in caplog.text
+
+
+@pytest.mark.parametrize("load_registries", [False])
+@pytest.mark.parametrize(
+    ("safe_mode", "setup_failed", "issue_ids"),
+    [
+        pytest.param(False, True, {"integration_not_found.ios"}, id="normal"),
+        pytest.param(True, False, set(), id="safe_mode"),
+    ],
+)
+@patch("homeassistant.bootstrap.DEFAULT_INTEGRATIONS", set())
+async def test_bootstrap_integration_not_found(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    issue_registry: ir.IssueRegistry,
+    caplog: pytest.LogCaptureFixture,
+    safe_mode: bool,
+    setup_failed: bool,
+    issue_ids: set[str],
+) -> None:
+    """Test startup with a config entry and YAML of integrations that are gone."""
+    hass.config.safe_mode = safe_mode
+    hass_storage[STORAGE_KEY] = {
+        "version": 1,
+        "data": {
+            "entries": [
+                {
+                    "version": 1,
+                    "domain": "ios",
+                    "entry_id": "mock-id",
+                    "data": {},
+                    "source": "user",
+                    "title": "Home Assistant iOS",
+                }
+            ]
+        },
+    }
+
+    assert await bootstrap.async_from_config_dict({"not_found": {}}, hass)
+
+    assert (
+        "Setup failed for 'ios': Integration not found." in caplog.text
+    ) is setup_failed
+    assert (
+        "Setup failed for 'not_found': Integration not found." in caplog.text
+    ) is setup_failed
+    # Only a config entry can be removed from the repair issue.
+    assert {
+        issue_id
+        for _, issue_id in issue_registry.issues
+        if issue_id.startswith("integration_not_found.")
+    } == issue_ids
 
 
 @pytest.mark.parametrize("load_registries", [False])
