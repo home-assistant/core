@@ -960,7 +960,7 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
         if not (live_measurement := self.coordinator.get_live_measurement()):
             self.async_write_ha_state()
             return
-        if self._meter_id != self.coordinator.meter_id:
+        if meter_replaced := self._meter_id != self.coordinator.meter_id:
             # The value of a meter that was replaced is not kept.
             self._meter_id = self.coordinator.meter_id
             self._attr_native_value = None
@@ -979,7 +979,10 @@ class TibberSensorRT(TibberSensor, CoordinatorEntity["TibberRtDataCoordinator"])
             # back online if the value has decreased
             if (timestamp := live_measurement.get("timestamp")) is not None:
                 ts_local = dt_util.as_local(timestamp)
-                if self.last_reset is None or (
+                if meter_replaced:
+                    # The total of another meter is a new cycle for the statistics.
+                    self._attr_last_reset = dt_util.as_utc(timestamp)
+                elif self.last_reset is None or (
                     # native_value is float
                     state < 0.5 * self.native_value  # type: ignore[operator]
                     and (
