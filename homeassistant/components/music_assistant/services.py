@@ -77,6 +77,7 @@ class MusicAssistantService(StrEnum):
     PLAY_QUEUE_ITEM = "play_queue_item"
     SET_SLEEP_TIMER = "set_sleep_timer"
     CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    REMOVE_QUEUE_ITEM = "remove_queue_item"
     MOVE_QUEUE_ITEM = "move_queue_item"
 
 
@@ -115,6 +116,7 @@ class MusicAssistantServiceArgument(StrEnum):
     MODE = "mode"
     DURATION = "duration"
     SHIFT = "shift"
+    PLAY_NEXT = "play_next"
 
 
 @callback
@@ -331,16 +333,47 @@ def async_setup_services(hass: HomeAssistant) -> None:
     service.async_register_platform_entity_service(
         hass,
         DOMAIN,
-        MusicAssistantService.MOVE_QUEUE_ITEM,
+        MusicAssistantService.REMOVE_QUEUE_ITEM,
         entity_domain=MEDIA_PLAYER_DOMAIN,
         entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
         schema={
             probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
-            probatio.Required(MusicAssistantServiceArgument.SHIFT): probatio.Coerce(
-                int
-            ),
             probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
         },
+        func="_async_handle_remove_queue_item",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.MOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema=probatio.All(
+            cv.make_entity_service_schema(
+                {
+                    probatio.Required(
+                        MusicAssistantServiceArgument.QUEUE_ITEM_ID
+                    ): cv.string,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.SHIFT
+                    ): probatio.Coerce(int),
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.PLAY_NEXT
+                    ): cv.boolean,
+                    probatio.Optional(
+                        MusicAssistantServiceArgument.USERNAME
+                    ): cv.string,
+                }
+            ),
+            probatio.AtLeastOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+            probatio.AtMostOne(
+                MusicAssistantServiceArgument.SHIFT,
+                MusicAssistantServiceArgument.PLAY_NEXT,
+            ),
+        ),
         func="_async_handle_move_queue_item",
     )
 

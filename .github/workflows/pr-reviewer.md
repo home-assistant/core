@@ -89,6 +89,9 @@ safe-outputs:
     allowed-events: [COMMENT]
     # The footer's hidden marker is how collect.py finds this workflow's reviews.
     footer: always
+  messages:
+    # Blank, to drop the visible footer line but keep the hidden marker.
+    footer: " "
   needs:
     - prepare
 jobs:

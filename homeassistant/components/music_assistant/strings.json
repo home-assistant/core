@@ -564,12 +564,16 @@
     "move_queue_item": {
       "description": "Moves an item of the currently active queue of a Music Assistant player.",
       "fields": {
+        "play_next": {
+          "description": "Moves the item to the front of the upcoming items. Use instead of a shift.",
+          "name": "Play next"
+        },
         "queue_item_id": {
           "description": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::description%]",
           "name": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::name%]"
         },
         "shift": {
-          "description": "Number of positions to move the item: negative moves it up, positive moves it down, 0 moves it to the front of the upcoming items.",
+          "description": "Number of positions to move the item: negative moves it up, positive moves it down. 0 leaves it in place.",
           "name": "Shift"
         },
         "username": {
@@ -672,6 +676,20 @@
         }
       },
       "name": "Play queue item"
+    },
+    "remove_queue_item": {
+      "description": "Removes an item from the currently active queue of a Music Assistant player.",
+      "fields": {
+        "queue_item_id": {
+          "description": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::description%]",
+          "name": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::name%]"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::services::play_queue_item::fields::username::description%]",
+          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+        }
+      },
+      "name": "Remove queue item"
     },
     "search": {
       "description": "Performs a global search on the Music Assistant library and all providers.",

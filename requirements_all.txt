@@ -196,7 +196,7 @@ aioairzone-cloud==0.7.5
 aioairzone==1.2.2
 
 # homeassistant.components.alexa_devices
-aioamazondevices==18.2.1
+aioamazondevices==18.3.1
 
 # homeassistant.components.ambient_network
 # homeassistant.components.ambient_station
@@ -630,7 +630,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==1.21.4
+asusrouter==2.0.0
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -1311,7 +1311,7 @@ ha-xthings-cloud==1.1.0
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==9.0.0
+habluetooth==10.0.1
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
