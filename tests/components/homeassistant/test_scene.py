@@ -476,3 +476,81 @@ def test_validator() -> None:
     assert "light.test" in parsed
     assert parsed["light.test"].entity_id == "light.test"
     assert parsed["light.test"].state == "on"
+
+
+async def test_reload_config_service_invalid_config(hass: HomeAssistant) -> None:
+    """Test the reload config service keeps the scenes when the config is invalid."""
+    assert await async_setup_component(
+        hass,
+        "scene",
+        {"scene": {"name": "Hallo", "entities": {"light.kitchen": "on"}}},
+    )
+    await hass.async_block_till_done()
+
+    with (
+        patch("homeassistant.config.load_yaml_config_file", return_value={}),
+        patch(
+            "homeassistant.config.async_process_component_and_handle_errors",
+            return_value=None,
+        ),
+    ):
+        await hass.services.async_call("scene", SceneService.RELOAD, blocking=True)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("scene.hallo") is not None
+
+
+async def test_reload_config_service_other_platform(hass: HomeAssistant) -> None:
+    """Test the reload config service ignores the config of other scene platforms."""
+    assert await async_setup_component(hass, "scene", {})
+    await hass.async_block_till_done()
+
+    with patch(
+        "homeassistant.config.load_yaml_config_file",
+        autospec=True,
+        return_value={
+            "scene": [
+                {"name": "Hallo", "entities": {"light.kitchen": "on"}},
+                {"platform": "hue", "name": "Bye"},
+            ]
+        },
+    ):
+        await hass.services.async_call("scene", SceneService.RELOAD, blocking=True)
+        await hass.async_block_till_done()
+
+    assert hass.states.get("scene.hallo") is not None
+    assert hass.states.get("scene.bye") is None
+
+
+async def test_scene_helpers_without_scenes(hass: HomeAssistant) -> None:
+    """Test the scene helpers before the scene platform is set up."""
+    assert ha_scene.scenes_with_entity(hass, "light.kitchen") == []
+    assert ha_scene.entities_in_scene(hass, "scene.scene_1") == []
+
+
+async def test_entities_in_unknown_scene(hass: HomeAssistant) -> None:
+    """Test finding entities in a scene that does not exist."""
+    assert await async_setup_component(
+        hass,
+        "scene",
+        {"scene": [{"name": "scene_1", "entities": {"light.kitchen": "on"}}]},
+    )
+    await hass.async_block_till_done()
+
+    assert ha_scene.entities_in_scene(hass, "scene.unknown") == []
+
+
+def test_validator_boolean_states() -> None:
+    """Test the validator converts boolean states."""
+    parsed = ha_scene.STATES_SCHEMA({"light.on": True, "light.off": {"state": False}})
+
+    assert parsed["light.on"].state == "on"
+    assert parsed["light.off"].state == "off"
+
+
+def test_validator_invalid_state() -> None:
+    """Test the validator rejects states that are not strings."""
+    with pytest.raises(
+        probatio.Invalid, match="State for light.test should be a string"
+    ):
+        ha_scene.STATES_SCHEMA({"light.test": 5})

@@ -6,9 +6,9 @@ from pyoverkiz.enums import OverkizState
 from pyoverkiz.enums.command import OverkizCommand, OverkizCommandParam
 
 from homeassistant.components.siren import (
-    ATTR_DURATION,
     SirenEntity,
     SirenEntityFeature,
+    SirenServiceArgument,
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -55,8 +55,8 @@ class OverkizSiren(OverkizEntity, SirenEntity):
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Send the on command."""
-        if kwargs.get(ATTR_DURATION):
-            duration = kwargs[ATTR_DURATION]
+        if kwargs.get(SirenServiceArgument.DURATION):
+            duration = kwargs[SirenServiceArgument.DURATION]
         else:
             duration = 2 * 60  # 2 minutes
 

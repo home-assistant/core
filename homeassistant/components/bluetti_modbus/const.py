@@ -18,16 +18,20 @@ DEFAULT_UNIT_ID: Final = 1
 # Faster polling has made the device's Modbus TCP stack unresponsive.
 SCAN_INTERVAL: Final = timedelta(seconds=15)
 
+# Settings read on their own, slower poll: they only change when the owner
+# changes them.
+SETTINGS_SCAN_INTERVAL: Final = timedelta(seconds=60)
+SETTINGS_FIELDS: Final = frozenset({"b_soc_low", "b_soc_high", "d_working_mode"})
+
 # Left out of the read plan as well as entity creation.
 EXCLUDED_FIELDS: Final = frozenset(
     {
-        # Writable controls; this integration is read-only.
+        # Writable, but not exposed yet.
         "ac_o_switch",
+        # Writable, but the device's working mode can put them back right
+        # after a write.
         "g_i_switch",
         "g_o_switch",
-        "b_soc_high",
-        "b_soc_low",
-        "d_working_mode",
         # The library only decodes their zero member, so a real code reads None.
         "d_inverter_fault",
         "d_inverter_warning",
@@ -36,14 +40,7 @@ EXCLUDED_FIELDS: Final = frozenset(
         "b_error",
         "b_alarm_residential",
         "b_alarm_portable",
-        # Only served at the aggregate unit id (250); read 0 at the device's own.
-        "d_num_battery_packs",
-        "b_soc_total",
-        "b_soh_total",
-        "b_status",
-        "b_time_to_full_total",
-        "b_time_to_empty_total",
-        # Answer at the device's own unit id, but equal b_v and b_c with one pack.
+        # Read with the pack summary, but equal b_v and b_c with one pack.
         "b_v_total",
         "b_c_total",
         # Phases 2 and 3 read 0 on the single-phase units verified so far.

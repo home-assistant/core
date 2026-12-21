@@ -22,7 +22,7 @@ from homeassistant.components.number import (
     NumberService,
     NumberServiceArgument,
 )
-from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, PERCENTAGE, Platform
+from homeassistant.const import PERCENTAGE, EntityStateAttribute, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_platform, entity_registry as er
@@ -413,7 +413,7 @@ async def test_hidro_units_follow_visual_style(
     entity_id = _number_entity_id(hass, mock_config_entry_number, "mbf_par_hidro")
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_UNIT_OF_MEASUREMENT] == expected_unit
+    assert state.attributes[EntityStateAttribute.UNIT_OF_MEASUREMENT] == expected_unit
     assert state.attributes["step"] == float(expected_step)
     assert state.attributes["max"] == expected_max
 

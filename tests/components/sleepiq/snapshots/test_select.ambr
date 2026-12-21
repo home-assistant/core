@@ -1,0 +1,479 @@
+# serializer version: 1
+# name: test_single_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Foundation Preset',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:bed',
+    'original_name': 'SleepNumber Test Bed Foundation Preset',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456_preset',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_single_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Foundation Preset',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:bed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Flat',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset_left-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset_left',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Foundation Preset Left',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:bed',
+    'original_name': 'SleepNumber Test Bed Foundation Preset Left',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456_preset_L',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset_left-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Foundation Preset Left',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:bed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset_left',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Watch TV',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset_right-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset_right',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Foundation Preset Right',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:bed',
+    'original_name': 'SleepNumber Test Bed Foundation Preset Right',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': None,
+    'unique_id': '123456_preset_R',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_foundation_preset_right-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Foundation Preset Right',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:bed',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: dict({
+        'Favorite': 1,
+        'Flat': 4,
+        'Not at preset': 0,
+        'Read': 2,
+        'Snore': 6,
+        'Watch TV': 3,
+        'Zero G': 5,
+      }),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_foundation_preset_right',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'Flat',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeper_r_core_climate-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'heating_low',
+        'heating_medium',
+        'heating_high',
+        'cooling_low',
+        'cooling_medium',
+        'cooling_high',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeper_r_core_climate',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Sleeper R Core Climate',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:heat-wave',
+    'original_name': 'SleepNumber Test Bed Sleeper R Core Climate',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'core_temps',
+    'unique_id': '43219_core_climate',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeper_r_core_climate-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Sleeper R Core Climate',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:heat-wave',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'heating_low',
+        'heating_medium',
+        'heating_high',
+        'cooling_low',
+        'cooling_medium',
+        'cooling_high',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeper_r_core_climate',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeper_r_foot_warmer-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'low',
+        'medium',
+        'high',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeper_r_foot_warmer',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed Sleeper R Foot Warmer',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:heat-wave',
+    'original_name': 'SleepNumber Test Bed Sleeper R Foot Warmer',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'foot_warmer_temp',
+    'unique_id': '43219_foot_warmer',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeper_r_foot_warmer-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed Sleeper R Foot Warmer',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:heat-wave',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'low',
+        'medium',
+        'high',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeper_r_foot_warmer',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'off',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeperl_core_climate-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'heating_low',
+        'heating_medium',
+        'heating_high',
+        'cooling_low',
+        'cooling_medium',
+        'cooling_high',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeperl_core_climate',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed SleeperL Core Climate',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:heat-wave',
+    'original_name': 'SleepNumber Test Bed SleeperL Core Climate',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'core_temps',
+    'unique_id': '98765_core_climate',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeperl_core_climate-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed SleeperL Core Climate',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:heat-wave',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'heating_low',
+        'heating_medium',
+        'heating_high',
+        'cooling_low',
+        'cooling_medium',
+        'cooling_high',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeperl_core_climate',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'cooling_medium',
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeperl_foot_warmer-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'low',
+        'medium',
+        'high',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry connections=[('mac', '12:34:56:78:ab:cd')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeperl_foot_warmer',
+    'has_entity_name': False,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'SleepNumber Test Bed SleeperL Foot Warmer',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:heat-wave',
+    'original_name': 'SleepNumber Test Bed SleeperL Foot Warmer',
+    'platform': 'sleepiq',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'foot_warmer_temp',
+    'unique_id': '98765_foot_warmer',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_split_foundation_preset[select.test_bed_sleepnumber_test_bed_sleeperl_foot_warmer-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test Bed SleepNumber Test Bed SleeperL Foot Warmer',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:heat-wave',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'off',
+        'low',
+        'medium',
+        'high',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.test_bed_sleepnumber_test_bed_sleeperl_foot_warmer',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'medium',
+  })
+# ---

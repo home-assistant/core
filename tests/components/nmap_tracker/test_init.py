@@ -1,7 +1,6 @@
 """Tests for the nmap_tracker component."""
 
-from unittest.mock import patch
-
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.nmap_tracker.const import (
@@ -16,9 +15,9 @@ from homeassistant.components.nmap_tracker.const import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_EXCLUDE, CONF_HOSTS
 from homeassistant.core import HomeAssistant
-from homeassistant.setup import async_setup_component
 
 
+@pytest.mark.usefixtures("mock_port_scanner")
 async def test_migrate_entry(hass: HomeAssistant) -> None:
     """Test migrating a config entry from version 1 to version 2."""
     mock_entry = MockConfigEntry(
@@ -35,13 +34,8 @@ async def test_migrate_entry(hass: HomeAssistant) -> None:
     )
 
     mock_entry.add_to_hass(hass)
-    # Prevent the scanner from starting
-    with patch(
-        "homeassistant.components.nmap_tracker.NmapDeviceScanner._async_start_scanner",
-        return_value=None,
-    ):
-        assert await async_setup_component(hass, DOMAIN, {})
-        await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
 
     # Check that it has a source_id now
     updated_entry = hass.config_entries.async_get_entry(mock_entry.entry_id)
@@ -78,13 +72,8 @@ async def test_migrate_entry_fails_on_downgrade(hass: HomeAssistant) -> None:
 
     mock_entry.add_to_hass(hass)
 
-    # Prevent the scanner from starting
-    with patch(
-        "homeassistant.components.nmap_tracker.NmapDeviceScanner._async_start_scanner",
-        return_value=None,
-    ):
-        assert await async_setup_component(hass, DOMAIN, {})
-        await hass.async_block_till_done()
+    assert not await hass.config_entries.async_setup(mock_entry.entry_id)
+    await hass.async_block_till_done()
 
     # Check that entry is in migration error state
     updated_entry = hass.config_entries.async_get_entry(mock_entry.entry_id)
