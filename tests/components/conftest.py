@@ -1392,6 +1392,12 @@ async def _check_system_health_info_translations(
     ignore_translations_for_mock_domains: set[str],
 ) -> None:
     for key in keys:
+        # A trailing dot would turn the lookup into a prefix match
+        if key.endswith("."):
+            translation_errors[f"component.{domain}.system_health.info.{key}"] = (
+                f"Invalid system health info key for {domain}: `{key}`"
+            )
+            continue
         await _validate_translation(
             hass,
             translation_errors,
