@@ -15,7 +15,9 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.timer_list import (
     DOMAIN as TIMER_LIST_DOMAIN,
+    TimerListEventType,
     TimerListService,
+    async_get_timer_list_entity,
 )
 from homeassistant.const import Platform, TargetKey
 from homeassistant.core import HomeAssistant
@@ -324,6 +326,36 @@ async def test_timer_cancel(
     assert state.state == "0"
 
 
+async def test_timer_cancel_repeat_is_noop(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test cancelling an already-cancelled timer does nothing and does not raise."""
+    await setup_integration(hass, mock_config_entry)
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+    mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
+        TEST_TIMER_RUNNING_ID
+    )
+    mock_amazon_devices_client.delete_timer.reset_mock()
+
+    # The device sync has not yet dropped the timer, so a second cancel is a
+    # no-op rather than raising timer_not_found.
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.CANCEL_TIMER,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
+        blocking=True,
+    )
+    mock_amazon_devices_client.delete_timer.assert_not_awaited()
+
+
 async def test_timer_add_time_to_paused_reports_time_changed(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
@@ -411,13 +443,13 @@ async def test_timer_cancel_survives_unrelated_update(
     assert state.state == "0"
 
 
-async def test_timer_cancel_removed_mid_request(
+async def test_timer_cancel_wins_removal_race(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a push that removes the timer while cancelling reports it as removed."""
+    """Test a removal push landing mid-cancel still reports the timer as cancelled."""
     await setup_integration(hass, mock_config_entry)
 
     ws_client = await hass_ws_client(hass)
@@ -429,7 +461,7 @@ async def test_timer_cancel_removed_mid_request(
 
     event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
 
-    # The timer disappears from a push that lands while delete_timer is awaiting
+    # The confirmation push drops the timer while delete_timer is still awaiting
     without_running = deepcopy(TEST_TIMERS)
     without_running[TEST_DEVICE_1_SN] = [without_running[TEST_DEVICE_1_SN][1]]
 
@@ -445,10 +477,12 @@ async def test_timer_cancel_removed_mid_request(
         blocking=True,
     )
 
-    # The push already reported it; the cancel reports nothing further
+    # The reconcile deferred to the in-flight cancel, so cancelled wins the race
+    # and no stray removed event precedes it.
     msg = await ws_client.receive_json()
-    assert msg["event"]["event_type"] == "removed"
+    assert msg["event"]["event_type"] == "cancelled"
     assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+    assert msg["event"]["timer"]["ended_at"] is not None
 
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == "0"
@@ -592,3 +626,90 @@ async def test_timer_finished_when_deadline_passes(
     msg = await ws_client.receive_json()
     assert msg["event"]["event_type"] == "removed"
     assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
+
+
+async def test_timer_finished_at_startup(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a timer already ringing when the entity is created is reported finished."""
+    # The running timer's 07:10 deadline is already in the past at setup.
+    freezer.move_to("2023-10-01 07:11:00+00:00")
+    await setup_integration(hass, mock_config_entry)
+
+    # A ringing timer is not counted as active
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
+
+    running = next(
+        timer
+        for timer in await _get_timers(hass)
+        if timer["timer_id"] == TEST_TIMER_RUNNING_ID
+    )
+    assert running["status"] == "finished"
+    assert running["ended_at"] is not None
+
+
+async def test_timer_add_time_noop_when_finished(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test adjusting time on a ringing (finished) timer does nothing."""
+    await setup_integration(hass, mock_config_entry)
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # The running timer fires: still pushed as running past its deadline
+    freezer.move_to("2023-10-01 07:11:00+00:00")
+    await event_handler(deepcopy(TEST_TIMERS))
+
+    await hass.services.async_call(
+        TIMER_LIST_DOMAIN,
+        TimerListService.ADD_TIME,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID,
+            ATTR_DURATION: {"seconds": 30},
+        },
+        blocking=True,
+    )
+
+    mock_amazon_devices_client.change_timer.assert_not_awaited()
+
+
+async def test_timer_finished_re_emits_after_rearm(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a re-armed timer finishing again emits a second finished event."""
+    await setup_integration(hass, mock_config_entry)
+
+    entity = async_get_timer_list_entity(hass, ENTITY_ID)
+    assert entity is not None
+    events: list[TimerListEventType] = []
+    entity.async_subscribe_updates(lambda event: events.append(event.event_type))
+
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
+    # The running timer fires past its deadline
+    freezer.move_to("2023-10-01 07:11:00+00:00")
+    await event_handler(deepcopy(TEST_TIMERS))
+
+    # The same id is re-armed with a new future deadline, so it is active again
+    freezer.move_to("2023-10-01 07:12:00+00:00")
+    rearmed = deepcopy(TEST_TIMERS)
+    rearmed[TEST_DEVICE_1_SN][0].finishes_at = datetime(2023, 10, 1, 7, 15, tzinfo=UTC)
+    await event_handler(deepcopy(rearmed))
+
+    # Its new deadline passes: finished must fire again, not stay suppressed by
+    # the marker left over from the first finish.
+    freezer.move_to("2023-10-01 07:16:00+00:00")
+    await event_handler(deepcopy(rearmed))
+
+    assert events.count(TimerListEventType.FINISHED) == 2

@@ -117,12 +117,18 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             EntityDescription(key="timers", translation_key="timers"),
         )
         TimerListEntity.__init__(self)
-        self._timers: dict[str, TimerItem] = {
-            item.timer_id: item for item in self._current_items(dt_util.utcnow())
-        }
         self._pending_add_time: dict[str, timedelta] = {}
+        self._pending_cancel: set[str] = set()
         self._cancelled: set[str] = set()
         self._finished: set[str] = set()
+        # Normalize the initial snapshot the same way a push is reconciled so a
+        # timer already ringing at startup is reported finished, not active.
+        now = dt_util.utcnow()
+        self._timers: dict[str, TimerItem] = {}
+        for item in self._current_items(now):
+            if self._mark_finished_if_elapsed(item, now, None):
+                self._finished.add(item.timer_id)
+            self._timers[item.timer_id] = item
 
     def _current_items(self, now: datetime) -> list[TimerItem]:
         """Return the device's timers as timer list items."""
@@ -130,6 +136,26 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             _as_timer_item(timer, now)
             for timer in self.coordinator.timers.get(self._serial_num, [])
         ]
+
+    @staticmethod
+    def _mark_finished_if_elapsed(
+        item: TimerItem, now: datetime, previous_ended_at: datetime | None
+    ) -> bool:
+        """Mark a timer finished when it is pushed as running past its deadline.
+
+        Amazon keeps pushing a fired timer as running while it rings, so an
+        elapsed deadline is how a finish is observed. Returns whether the item
+        is finished afterwards.
+        """
+        if (
+            item.status == TimerStatus.ACTIVE
+            and item.finishes_at is not None
+            and item.finishes_at <= now
+        ):
+            item.status = TimerStatus.FINISHED
+            item.finishes_at = None
+            item.ended_at = previous_ended_at if previous_ended_at is not None else now
+        return item.status == TimerStatus.FINISHED
 
     @property
     @override
@@ -183,7 +209,11 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         """
         if not duration:
             return
-        self._get_timer(timer_id)
+        if self._get_timer(timer_id).status not in (
+            TimerStatus.ACTIVE,
+            TimerStatus.PAUSED,
+        ):
+            return
         self._pending_add_time[timer_id] = duration
         try:
             await self._mutate(
@@ -202,15 +232,22 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         cancellation is emitted here rather than waiting for the reconcile,
         which would otherwise only see it disappear and report it as removed.
         """
+        if timer_id in self._cancelled:
+            # Already cancelled and not yet dropped by the device sync; the
+            # contract wants a repeat cancel to do nothing rather than raise.
+            return
         timer = self._get_timer(timer_id)
         if timer.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
             return
-        async with alexa_api_call(self.coordinator):
-            await self.coordinator.api.delete_timer(timer_id)
-        cancelled = self._timers.pop(timer_id, None)
-        if cancelled is None:
-            # A push removed it mid-request and already reported it as removed.
-            return
+        # A confirmation push can drop the timer before delete_timer returns;
+        # hold the id so the reconcile defers its removal and this cancel wins.
+        self._pending_cancel.add(timer_id)
+        try:
+            async with alexa_api_call(self.coordinator):
+                await self.coordinator.api.delete_timer(timer_id)
+        finally:
+            self._pending_cancel.discard(timer_id)
+        cancelled = self._timers.pop(timer_id)
         # The coordinator cache still lists it until the next timer sync; hold
         # the id so an unrelated push cannot resurrect it as a new timer.
         self._cancelled.add(timer_id)
@@ -239,27 +276,19 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             }
 
         for timer_id in self._timers.keys() - current.keys():
+            if timer_id in self._pending_cancel:
+                # A cancel is in flight for this id; let it emit CANCELLED
+                # rather than racing it with a REMOVED here.
+                continue
             self._finished.discard(timer_id)
             self._notify(TimerListEventType.REMOVED, self._timers.pop(timer_id))
 
         for timer_id, item in current.items():
             previous = self._timers.get(timer_id)
 
-            # A timer that reaches its deadline keeps being pushed as running
-            # while it rings, so a past deadline is how a finish is observed.
-            # Mirror it as finished until it is dismissed and disappears.
-            if (
-                item.status == TimerStatus.ACTIVE
-                and item.finishes_at is not None
-                and item.finishes_at <= now
-            ):
-                item.status = TimerStatus.FINISHED
-                item.finishes_at = None
-                item.ended_at = (
-                    previous.ended_at
-                    if previous is not None and previous.ended_at is not None
-                    else now
-                )
+            self._mark_finished_if_elapsed(
+                item, now, previous.ended_at if previous is not None else None
+            )
 
             if previous is not None:
                 # The progress total only ever grows
@@ -275,6 +304,10 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
                     self._finished.add(timer_id)
                     self._notify(TimerListEventType.FINISHED, item)
                 continue
+
+            # A re-armed timer (same id, future deadline again) is active once
+            # more, so forget the marker or its next finish would be suppressed.
+            self._finished.discard(timer_id)
 
             if previous is None:
                 self._notify(TimerListEventType.CREATED, item)
