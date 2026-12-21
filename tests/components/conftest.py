@@ -1387,11 +1387,11 @@ async def _check_service_registration_translation(
 async def _check_system_health_info_translations(
     hass: HomeAssistant,
     domain: str,
-    info: Mapping[str, Any],
+    keys: tuple[str, ...],
     translation_errors: dict[str, str],
     ignore_translations_for_mock_domains: set[str],
 ) -> None:
-    for key in info:
+    for key in keys:
         await _validate_translation(
             hass,
             translation_errors,
@@ -1600,7 +1600,7 @@ async def check_translations(
                 _check_system_health_info_translations(
                     hass,
                     integration_domain,
-                    info,
+                    tuple(info),
                     translation_errors,
                     ignored_domains,
                 )
