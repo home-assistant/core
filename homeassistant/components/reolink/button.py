@@ -18,7 +18,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import SUPPORT_PTZ_SPEED
 from .entity import (
     ReolinkChannelCoordinatorEntity,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
 )
@@ -30,11 +30,10 @@ PARALLEL_UPDATES = 0
 @dataclass(frozen=True, kw_only=True)
 class ReolinkButtonEntityDescription(
     ButtonEntityDescription,
-    ReolinkEntityDescription,
+    ReolinkChannelEntityDescription,
 ):
     """A class that describes button entities for a camera channel."""
 
-    supported: Callable[[Host, int, int | None], bool] = lambda api, ch, sub: True
     enabled_default: Callable[[Host, int, int | None], bool] | None = None
     method: Callable[[Host, int, int | None], Any]
     ptz_cmd: str | None = None
@@ -54,6 +53,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_stop",
         translation_key="ptz_stop",
+        lens_entity=True,
         enabled_default=lambda api, ch, sub: api.supported(ch, "pan_tilt", sub),
         supported=lambda api, ch, sub: api.supported(ch, "ptz_stop", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -63,6 +63,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_left",
         translation_key="ptz_left",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "pan", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
             ch, sub, command=PtzEnum.left.value
@@ -72,6 +73,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_right",
         translation_key="ptz_right",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "pan", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
             ch, sub, command=PtzEnum.right.value
@@ -81,6 +83,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_up",
         translation_key="ptz_up",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "tilt", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
             ch, sub, command=PtzEnum.up.value
@@ -90,6 +93,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_down",
         translation_key="ptz_down",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "tilt", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
             ch, sub, command=PtzEnum.down.value
@@ -99,6 +103,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_zoom_in",
         translation_key="ptz_zoom_in",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "zoom_basic", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -109,6 +114,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_zoom_out",
         translation_key="ptz_zoom_out",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "zoom_basic", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -119,6 +125,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_left_up",
         translation_key="ptz_left_up",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_diagonal", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -129,6 +136,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_left_down",
         translation_key="ptz_left_down",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_diagonal", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -139,6 +147,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_right_up",
         translation_key="ptz_right_up",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_diagonal", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -149,6 +158,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_right_down",
         translation_key="ptz_right_down",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_diagonal", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -159,6 +169,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_auto",
         translation_key="ptz_auto",
+        lens_entity=True,
         entity_registry_enabled_default=False,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_auto", sub),
         method=lambda api, ch, sub: api.set_ptz_command(
@@ -169,6 +180,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="ptz_calibrate",
         translation_key="ptz_calibrate",
+        lens_entity=True,
         entity_category=EntityCategory.CONFIG,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_callibrate", sub),
         method=lambda api, ch, sub: api.ptz_callibrate(ch, sub),
@@ -176,6 +188,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="guard_go_to",
         translation_key="guard_go_to",
+        lens_entity=True,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_guard", sub),
         method=lambda api, ch, sub: api.set_ptz_guard(
             ch, sub, command=GuardEnum.goto.value
@@ -184,6 +197,7 @@ BUTTON_ENTITIES = (
     ReolinkButtonEntityDescription(
         key="guard_set",
         translation_key="guard_set",
+        lens_entity=True,
         entity_category=EntityCategory.CONFIG,
         supported=lambda api, ch, sub: api.supported(ch, "ptz_guard", sub),
         method=lambda api, ch, sub: api.set_ptz_guard(

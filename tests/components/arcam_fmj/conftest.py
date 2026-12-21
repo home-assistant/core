@@ -1,11 +1,13 @@
 """Tests for the arcam_fmj component."""
 
 from asyncio import CancelledError, Queue
-from collections.abc import AsyncGenerator, Generator
+from collections import defaultdict
+from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
-from arcam.fmj.client import Client, ResponsePacket
+from arcam.fmj.client import Client
+from arcam.fmj.commands import CommandCodes
 from arcam.fmj.state import State
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -36,7 +38,7 @@ def client_fixture() -> Generator[Mock]:
     client.port = MOCK_PORT
 
     queue = Queue[BaseException | None]()
-    listeners = set()
+    state_listeners: dict[int, set[Callable[[CommandCodes], None]]] = defaultdict(set)
 
     async def _start():
         client.connected = True
@@ -47,18 +49,19 @@ def client_fixture() -> Generator[Mock]:
         if isinstance(result, BaseException):
             raise result
 
-    @contextmanager
-    def _listen(listener):
-        listeners.add(listener)
-        yield client
-        listeners.remove(listener)
+    def _state_listen(zn: int):
+        @contextmanager
+        def _listen(listener):
+            state_listeners[zn].add(listener)
+            yield
+            state_listeners[zn].remove(listener)
+
+        return _listen
 
     @callback
     def _notify_data_updated(zn=1):
-        packet = Mock(ResponsePacket)
-        packet.zn = zn
-        for listener in listeners:
-            listener(packet)
+        for listener in list(state_listeners[zn]):
+            listener(CommandCodes.POWER)
 
     @callback
     def _notify_connection(exception: Exception | None = None):
@@ -66,7 +69,7 @@ def client_fixture() -> Generator[Mock]:
 
     client.start.side_effect = _start
     client.process.side_effect = _process
-    client.listen.side_effect = _listen
+    client.state_listen = _state_listen
     client.notify_data_updated = _notify_data_updated
     client.notify_connection = _notify_connection
 
@@ -81,6 +84,7 @@ def state_1_fixture(client: Mock) -> State:
     state = Mock(State)
     state.client = client
     state.zn = 1
+    state.listen.side_effect = client.state_listen(1)
     state.get_power.return_value = True
     state.get_volume.return_value = 0.0
     state.get_source.return_value = None
@@ -91,6 +95,8 @@ def state_1_fixture(client: Mock) -> State:
     state.get_mute.return_value = None
     state.get_decode_modes.return_value = []
     state.get_decode_mode.return_value = None
+    state.get_rds_information.return_value = None
+    state.get_tuner_frequency_khz.return_value = None
     state.__aenter__ = AsyncMock()
     state.__aexit__ = AsyncMock()
     return state
@@ -102,6 +108,7 @@ def state_2_fixture(client: Mock) -> State:
     state = Mock(State)
     state.client = client
     state.zn = 2
+    state.listen.side_effect = client.state_listen(2)
     state.get_power.return_value = True
     state.get_volume.return_value = 0.0
     state.get_source.return_value = None
@@ -112,6 +119,8 @@ def state_2_fixture(client: Mock) -> State:
     state.get_mute.return_value = None
     state.get_decode_modes.return_value = []
     state.get_decode_mode.return_value = None
+    state.get_rds_information.return_value = None
+    state.get_tuner_frequency_khz.return_value = None
     state.__aenter__ = AsyncMock()
     state.__aexit__ = AsyncMock()
     return state
