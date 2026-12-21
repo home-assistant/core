@@ -72,6 +72,8 @@ class OpenHardwareMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{host}:{port}")
             self._abort_if_unique_id_configured()
             if not (errors := await _async_validate(self.hass, host, port)):
+                # A concurrent flow may have created the entry during validation
+                self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=host, data={CONF_HOST: host, CONF_PORT: port}
                 )

@@ -199,6 +199,36 @@ async def test_user_already_configured(
     mock_get_data.assert_not_awaited()
 
 
+async def test_user_concurrent(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test we abort if a concurrent flow creates the entry during validation."""
+    ohm_data = await _async_load_ohm_data(hass)
+
+    async def _create_entry_during_validation():
+        """Register the entry to simulate a concurrent flow finishing."""
+        mock_config_entry.add_to_hass(hass)
+        return ohm_data
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(side_effect=_create_entry_during_validation),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_HOST: "localhost", CONF_PORT: 8085},
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
 async def test_import(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
