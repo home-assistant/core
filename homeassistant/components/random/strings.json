@@ -1,7 +1,7 @@
 {
   "config": {
     "error": {
-      "unit_of_measurement_invalid": "The unit of measurement is not valid for the selected device class."
+      "unit_of_measurement_invalid": "Select a unit of measurement that matches the selected device class."
     },
     "step": {
       "binary_sensor": {

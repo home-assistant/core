@@ -114,12 +114,13 @@ async def test_config_flow(
     [
         (SensorDeviceClass.POWER, UnitOfEnergy.WATT_HOUR, UnitOfPower.WATT),
         (SensorDeviceClass.ILLUMINANCE, UnitOfEnergy.WATT_HOUR, LIGHT_LUX),
+        (SensorDeviceClass.POWER, None, UnitOfPower.WATT),
     ],
 )
 async def test_wrong_uom(
     hass: HomeAssistant,
     device_class: SensorDeviceClass,
-    unit_of_measurement: str,
+    unit_of_measurement: str | None,
     valid_unit: str,
 ) -> None:
     """Test entering a wrong unit of measurement."""
@@ -142,7 +143,11 @@ async def test_wrong_uom(
         {
             "name": "My random entity",
             "device_class": device_class,
-            "unit_of_measurement": unit_of_measurement,
+            **(
+                {"unit_of_measurement": unit_of_measurement}
+                if unit_of_measurement is not None
+                else {}
+            ),
         },
     )
     assert result["type"] is FlowResultType.FORM
