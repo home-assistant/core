@@ -215,6 +215,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Plug Mini (EU)": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
     ),
+    "Plug Mini (IT)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
+    ),
     "Smart Radiator Thermostat": SwitchbotCloudDeviceConfig(
         False, entity_config=(Platform.CLIMATE, Platform.SENSOR)
     ),

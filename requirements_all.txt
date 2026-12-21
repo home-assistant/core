@@ -552,7 +552,7 @@ airgradient==0.11.0
 airly==1.1.0
 
 # homeassistant.components.airos
-airos==0.7.0
+airos==0.8.2
 
 # homeassistant.components.airpatrol
 airpatrol==0.1.0
@@ -2165,7 +2165,7 @@ pyairvisual==2023.08.1
 pyanglianwater==3.3.3
 
 # homeassistant.components.aprilaire
-pyaprilaire==0.10.1
+pyaprilaire==0.11.0
 
 # homeassistant.components.aqvify
 pyaqvify==0.0.12
@@ -2943,7 +2943,7 @@ pytile==2024.12.0
 pytomorrowio==0.3.6
 
 # homeassistant.components.touchline
-pytouchline_extended==1.4.0
+pytouchline_extended==1.5.0
 
 # homeassistant.components.touchline_sl
 pytouchlinesl==0.6.2
@@ -3500,7 +3500,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.8.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.12.3
+victron-mqtt==2026.12.10
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14
