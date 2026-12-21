@@ -9,7 +9,7 @@ from pathlib import Path
 import threading
 from unittest.mock import MagicMock, patch
 
-from aiohttp import DummyCookieJar, hdrs, web
+from aiohttp import DummyCookieJar, encode_basic_auth, hdrs, web
 from aiohttp.test_utils import TestServer
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -95,7 +95,7 @@ async def _headers(request: web.Request) -> web.Response:
 
 
 async def _basic(request: web.Request) -> web.Response:
-    if request.headers.get(hdrs.AUTHORIZATION) != "Basic dXNlcjpzZWNyZXQ=":
+    if request.headers.get(hdrs.AUTHORIZATION) != encode_basic_auth(USERNAME, PASSWORD):
         return web.Response(status=401)
     return web.Response(body=BODY)
 
