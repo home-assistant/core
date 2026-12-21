@@ -20,7 +20,6 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant, State
-from homeassistant.exceptions import ServiceValidationError
 
 from .conftest import mock_unit, setup_units
 
@@ -209,7 +208,11 @@ async def test_restores_cooling_after_restart(
 
 @pytest.mark.parametrize(
     ("hvac_mode", "command"),
-    [(HVACMode.OFF, "turn_off"), (HVACMode.HEAT, "turn_on")],
+    [
+        (HVACMode.OFF, "turn_off"),
+        (HVACMode.HEAT, "turn_on"),
+        (HVACMode.COOL, "turn_on"),
+    ],
 )
 async def test_set_hvac_mode(
     hass: HomeAssistant,
@@ -218,8 +221,8 @@ async def test_set_hvac_mode(
     hvac_mode: HVACMode,
     command: str,
 ) -> None:
-    """Test off switches the thermostat off, and its own mode switches it on."""
-    thermostat = _thermostat(0, control_on=False)
+    """Test off switches the thermostat off, heat or cool switches it on."""
+    thermostat = _thermostat(0, control_on=False, working_mode=2)
     await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
 
     await hass.services.async_call(
@@ -229,29 +232,6 @@ async def test_set_hvac_mode(
         blocking=True,
     )
     getattr(thermostat, command).assert_awaited_once_with()
-
-
-async def test_set_other_hvac_mode(
-    hass: HomeAssistant,
-    mock_get_units: MagicMock,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    """Test heat is refused on a thermostat set to cool."""
-    thermostat = _thermostat(0, working_mode=2)
-    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
-
-    with pytest.raises(ServiceValidationError) as exc_info:
-        await hass.services.async_call(
-            CLIMATE_DOMAIN,
-            ClimateService.SET_HVAC_MODE,
-            {
-                TargetKey.ENTITY_ID: ENTITY_ID,
-                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
-            },
-            blocking=True,
-        )
-    assert exc_info.value.translation_key == "hvac_mode_on_thermostat"
-    thermostat.turn_on.assert_not_called()
 
 
 @pytest.mark.parametrize(

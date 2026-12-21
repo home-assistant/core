@@ -13,12 +13,10 @@ from homeassistant.components.climate import (
 )
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from . import DuotecnoConfigEntry
-from .const import DOMAIN
 from .entity import DuotecnoEntity, api_call
 
 # What the thermostat is doing right now (SensUnit state).
@@ -164,23 +162,5 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
         """Switch the thermostat on or off; heat or cool follows the unit."""
         if hvac_mode == HVACMode.OFF:
             await self._unit.turn_off()
-            return
-        if hvac_mode != self._last_active_mode:
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="hvac_mode_on_thermostat",
-                translation_placeholders={"hvac_mode": self._last_active_mode},
-            )
-        await self._unit.turn_on()
-
-    @api_call
-    @override
-    async def async_turn_on(self) -> None:
-        """Switch the thermostat on in the mode it is set to."""
-        await self._unit.turn_on()
-
-    @api_call
-    @override
-    async def async_turn_off(self) -> None:
-        """Switch the thermostat off."""
-        await self._unit.turn_off()
+        else:
+            await self._unit.turn_on()
