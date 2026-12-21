@@ -307,7 +307,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HuaweiLteConfigEntry) ->
     router = Router(hass, entry, connection, url)
 
     # Do initial data update
-    await hass.async_add_executor_job(router.update)
+    try:
+        await hass.async_add_executor_job(router.update)
+    except Timeout as ex:
+        await hass.async_add_executor_job(router.cleanup)
+        raise ConfigEntryNotReady from ex
 
     # Check that we found required information
     router_info = router.data.get(KEY_DEVICE_INFORMATION)
