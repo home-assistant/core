@@ -1,6 +1,7 @@
 """Tests for the Marketplace repairs."""
 
 import asyncio
+import os
 from typing import Any
 from unittest.mock import patch
 
@@ -17,11 +18,19 @@ from homeassistant.components.marketplace.const import DOMAIN, STORAGE_VERSION
 from homeassistant.components.marketplace.critical import (
     async_create_critical_repository_issue,
 )
+from homeassistant.components.marketplace.duplicates import (
+    async_check_duplicate_installs,
+)
 from homeassistant.components.marketplace.exceptions import (
+    GitHubAnonymousRateLimitError,
     MarketplaceError,
     NotModifiedError,
+    RepositoryBusyError,
 )
 from homeassistant.components.marketplace.repairs import async_create_fix_flow
+from homeassistant.components.marketplace.repositories.integration import (
+    IntegrationRepository,
+)
 from homeassistant.components.marketplace.utils.storage import (
     async_load_from_storage,
     async_save_to_storage,
@@ -460,3 +469,166 @@ async def test_critical_repository_waits_for_its_install(
         await critical
 
     uninstall.assert_called_once()
+
+
+FORK_ID = "9001"
+
+
+def _install_twice(marketplace: MarketplaceManager) -> tuple[Any, Any]:
+    """Store two installed repositories for the domain of the integration."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.installed = True
+    fork = IntegrationRepository(marketplace, "fork/integration-basic")
+    fork.data.id = FORK_ID
+    fork.data.domain = repository.data.domain
+    fork.data.installed = True
+    fork.data.installed_version = "2.0.0"
+    marketplace.repositories.register(fork)
+    async_check_duplicate_installs(marketplace)
+    return repository, fork
+
+
+async def test_duplicate_installs_create_an_issue(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test two installed repositories for one domain are left to the user."""
+    async_check_duplicate_installs(marketplace)
+    assert not [
+        issue_id
+        for _, issue_id in issue_registry.issues
+        if issue_id.startswith("duplicate_install_")
+    ]
+
+    repository, fork = _install_twice(marketplace)
+    domain = repository.data.domain
+
+    issue = issue_registry.async_get_issue(DOMAIN, f"duplicate_install_{domain}")
+    assert issue is not None
+    assert issue.is_fixable
+    assert issue.data == {"domain": domain}
+    assert issue.translation_placeholders == {
+        "domain": domain,
+        "repositories": f"fork/integration-basic, {REPOSITORY_INTEGRATION}",
+    }
+
+    # Solved another way, the issue goes with the next check
+    fork.data.installed = False
+    async_check_duplicate_installs(marketplace)
+    assert issue_registry.async_get_issue(DOMAIN, f"duplicate_install_{domain}") is None
+
+
+async def test_duplicate_install_fix_flow(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the kept repository is installed again and the others forgotten.
+
+    The config entry of the domain stays, the files it runs after the restart
+    are those of the kept repository.
+    """
+    assert await async_setup_component(hass, "repairs", {})
+    restarts = async_mock_service(hass, "homeassistant", "restart")
+    repository, fork = _install_twice(marketplace)
+    domain = repository.data.domain
+    issue_id = f"duplicate_install_{domain}"
+    entry = MockConfigEntry(domain=domain)
+    entry.add_to_hass(hass)
+    manifest = hass.config.path("custom_components", domain, "manifest.json")
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    assert data["step_id"] == "select"
+    assert [
+        option["value"]
+        for option in data["data_schema"][0]["selector"]["select"]["options"]
+    ] == [FORK_ID, REPOSITORY_INTEGRATION_ID]
+
+    # The loader ran the code of the domain, a restart is what replaces it
+    with patch.object(IntegrationRepository, "_known_to_the_loader", return_value=True):
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], {"repository": REPOSITORY_INTEGRATION_ID}
+        )
+
+    assert data["step_id"] == "restart"
+    assert data["description_placeholders"] == {
+        "domain": domain,
+        "repository": REPOSITORY_INTEGRATION,
+    }
+    assert await hass.async_add_executor_job(os.path.isfile, manifest)
+    assert repository.data.installed is True
+    assert repository.data.installed_version is not None
+    assert fork.data.installed is False
+    assert fork.data.installed_version is None
+    assert hass.config_entries.async_get_entry(entry.entry_id) is entry
+    assert not restarts
+
+    data = await process_repair_fix_flow(client, data["flow_id"])
+    assert data["type"] == "create_entry"
+    assert len(restarts) == 1
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(MarketplaceError("no network"), "install_failed", id="failed"),
+        pytest.param(GitHubAnonymousRateLimitError(), "rate_limited", id="rate_limit"),
+        pytest.param(RepositoryBusyError("a/b"), "busy", id="busy"),
+    ],
+)
+async def test_duplicate_install_fix_flow_changes_nothing_when_the_install_fails(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+    exception: MarketplaceError,
+    error: str,
+) -> None:
+    """Test a failed install leaves every repository installed, to try again."""
+    assert await async_setup_component(hass, "repairs", {})
+    repository, fork = _install_twice(marketplace)
+    issue_id = f"duplicate_install_{repository.data.domain}"
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    with patch.object(
+        IntegrationRepository, "async_install_repository", side_effect=exception
+    ) as install:
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], {"repository": FORK_ID}
+        )
+
+    # The version stored as installed first, then the newest one
+    assert [call.kwargs for call in install.call_args_list] == (
+        [{"ref": "2.0.0"}, {}] if error == "install_failed" else [{"ref": "2.0.0"}]
+    )
+    assert data["step_id"] == "select"
+    assert data["errors"] == {"base": error}
+    assert repository.data.installed is True
+    assert fork.data.installed is True
+    assert fork.data.installed_version == "2.0.0"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+
+async def test_duplicate_install_fix_flow_when_already_resolved(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the flow has nothing to do once one repository is left."""
+    assert await async_setup_component(hass, "repairs", {})
+    repository, fork = _install_twice(marketplace)
+    issue_id = f"duplicate_install_{repository.data.domain}"
+    fork.data.installed = False
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "already_resolved"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

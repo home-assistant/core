@@ -1168,7 +1168,15 @@ class Repository:
             )
         self.data.installed = False
         await self._async_post_uninstall()
+        await self.async_forget_install()
 
+    async def async_forget_install(self) -> None:
+        """Forget the install, what is on disk stays as it is.
+
+        The end of an uninstall. On its own, it is for a repository whose
+        folder is the one another repository installed to.
+        """
+        self.data.installed = False
         self.data.installed_version = None
         self.data.installed_commit = None
         self._clear_readme_cache()

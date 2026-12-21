@@ -1,0 +1,137 @@
+"""Integrations that more than one installed repository holds, and their repair."""
+
+from typing import TYPE_CHECKING
+
+from homeassistant.core import callback
+from homeassistant.helpers import issue_registry as ir
+
+from .const import DOMAIN
+from .enums import RepositoryCategory
+from .exceptions import (
+    GitHubAnonymousRateLimitError,
+    MarketplaceError,
+    RepositoryBusyError,
+)
+
+if TYPE_CHECKING:
+    from .base import MarketplaceManager
+    from .repositories.base import Repository
+
+DUPLICATE_ISSUE_PREFIX = "duplicate_install_"
+
+
+def duplicate_installs(marketplace: MarketplaceManager) -> dict[str, list[Repository]]:
+    """Return the installed integrations sharing a domain, by that domain."""
+    by_domain: dict[str, list[Repository]] = {}
+    for repository in marketplace.repositories.list_installed:
+        if (
+            repository.data.category == RepositoryCategory.INTEGRATION
+            and repository.data.domain
+        ):
+            by_domain.setdefault(repository.data.domain, []).append(repository)
+    return {
+        domain: repositories
+        for domain, repositories in by_domain.items()
+        if len(repositories) > 1
+    }
+
+
+@callback
+def async_check_duplicate_installs(marketplace: MarketplaceManager) -> None:
+    """Ask the user which repository to keep, for each domain with several.
+
+    An install refuses a domain another installed repository has, what is
+    found here was stored before, for example in what the Marketplace took
+    over. Only one of them can have its files in the folder of the domain,
+    and the Marketplace can not tell which one.
+    """
+    hass = marketplace.hass
+    duplicates = duplicate_installs(marketplace)
+    for domain, repositories in duplicates.items():
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{DUPLICATE_ISSUE_PREFIX}{domain}",
+            is_fixable=True,
+            issue_domain=domain,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="duplicate_install",
+            translation_placeholders={
+                "domain": domain,
+                "repositories": ", ".join(
+                    sorted(repository.data.full_name for repository in repositories)
+                ),
+            },
+            data={"domain": domain},
+        )
+
+    # One that was solved another way, for example by uninstalling
+    for issue_domain, issue_id in list(ir.async_get(hass).issues):
+        if (
+            issue_domain == DOMAIN
+            and issue_id.startswith(DUPLICATE_ISSUE_PREFIX)
+            and issue_id.removeprefix(DUPLICATE_ISSUE_PREFIX) not in duplicates
+        ):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+async def async_resolve_duplicate_install(
+    marketplace: MarketplaceManager, domain: str, keep_id: str
+) -> Repository:
+    """Leave one repository installed for the domain, with its files on disk.
+
+    The files on disk can be those of any of the repositories, so the one to
+    keep is installed again. The others are only forgotten, the folder is the
+    one the kept repository just wrote. Config entries of the domain stay,
+    they run the files of the kept repository after a restart.
+    """
+    installs = duplicate_installs(marketplace).get(domain, [])
+    keep = next(
+        (repository for repository in installs if repository.data.id == keep_id), None
+    )
+    if keep is None:
+        raise MarketplaceError(
+            translation_domain=DOMAIN,
+            translation_key="repository_not_installed",
+            translation_placeholders={"repository": keep_id},
+        )
+    for repository in installs:
+        if repository.installing:
+            raise RepositoryBusyError(repository.data.full_name)
+
+    others = [repository for repository in installs if repository is not keep]
+    # The install refuses a domain another installed repository has. They are
+    # only forgotten for good once the files of the kept one are written.
+    for other in others:
+        other.data.installed = False
+    try:
+        await _async_install_again(keep)
+    except BaseException:
+        for other in others:
+            other.data.installed = True
+        await marketplace.data.async_write()
+        raise
+
+    for other in others:
+        await other.async_forget_install()
+    await marketplace.data.async_write()
+    return keep
+
+
+async def _async_install_again(repository: Repository) -> None:
+    """Install the version stored as installed, the newest when it is gone."""
+    version = repository.data.installed_version
+    try:
+        await repository.async_install_repository(ref=version)
+    except GitHubAnonymousRateLimitError, RepositoryBusyError:
+        raise
+    except MarketplaceError as exception:
+        if version is None:
+            raise
+        repository.logger.info(
+            "%s Could not install %s again, installing the newest version: %s",
+            repository.string,
+            version,
+            exception,
+        )
+        await repository.async_install_repository()

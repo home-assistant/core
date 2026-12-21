@@ -6,11 +6,31 @@ import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
+from .base import async_get_marketplace
 from .const import CONF_PROFILE, DOMAIN
 from .critical import CRITICAL_ISSUE_PREFIX, async_acknowledge_critical_repository
+from .duplicates import (
+    DUPLICATE_ISSUE_PREFIX,
+    async_resolve_duplicate_install,
+    duplicate_installs,
+)
+from .exceptions import (
+    GitHubAnonymousRateLimitError,
+    MarketplaceError,
+    RepositoryBusyError,
+)
 from .profiles import PROFILE_ISSUE_PREFIX, async_create_profile_suggestion, get_profile
+
+CONF_REPOSITORY = "repository"
 
 
 class RestartRequiredFixFlow(RepairsFlow):
@@ -127,6 +147,98 @@ class DownloadProfileFixFlow(RepairsFlow):
         return self.async_abort(reason="issue_ignored")
 
 
+class DuplicateInstallFixFlow(RepairsFlow):
+    """Pick the repository that stays installed for an integration."""
+
+    def __init__(self, domain: str) -> None:
+        """Initialize the fix flow."""
+        self.domain = domain
+        self.kept = ""
+
+    async def async_step_init(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Handle the first step of a fix flow."""
+        return await self.async_step_select()
+
+    async def async_step_select(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Pick the repository to keep, and install it again."""
+        try:
+            marketplace = async_get_marketplace(self.hass)
+        except HomeAssistantError:
+            return self.async_abort(reason="not_loaded")
+
+        installs = duplicate_installs(marketplace).get(self.domain)
+        if not installs:
+            # Solved another way meanwhile, or by this flow before a restart
+            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
+            return self.async_abort(
+                reason="already_resolved",
+                description_placeholders={"domain": self.domain},
+            )
+
+        errors: dict[str, str] = {}
+        placeholders = {"domain": self.domain, "error": ""}
+        if user_input is not None:
+            try:
+                kept = await async_resolve_duplicate_install(
+                    marketplace, self.domain, user_input[CONF_REPOSITORY]
+                )
+            except GitHubAnonymousRateLimitError:
+                errors["base"] = "rate_limited"
+            except RepositoryBusyError:
+                errors["base"] = "busy"
+            except MarketplaceError as exception:
+                errors["base"] = "install_failed"
+                placeholders["error"] = str(exception)
+            else:
+                self.kept = kept.data.full_name
+                if kept.pending_restart:
+                    return await self.async_step_restart()
+                return self.async_create_entry(title="", data={})
+
+        return self.async_show_form(
+            step_id="select",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(CONF_REPOSITORY): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(
+                                    value=repository.data.id,
+                                    label=repository.data.full_name,
+                                )
+                                for repository in sorted(
+                                    installs, key=lambda repo: repo.data.full_name
+                                )
+                            ],
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_restart(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Restart, the code of the domain that is loaded is from before."""
+        placeholders = {"domain": self.domain, "repository": self.kept}
+        if user_input is not None:
+            await self.hass.services.async_call("homeassistant", "restart")
+            return self.async_create_entry(title="", data={})
+
+        return self.async_show_form(
+            step_id="restart",
+            data_schema=probatio.Schema({}),
+            description_placeholders=placeholders,
+        )
+
+
 async def async_create_fix_flow(
     hass: HomeAssistant,
     issue_id: str,
@@ -141,4 +253,6 @@ async def async_create_fix_flow(
         return CriticalRepositoryFixFlow(str(data["repository"]), str(data["reason"]))
     if issue_id.startswith(PROFILE_ISSUE_PREFIX) and data:
         return DownloadProfileFixFlow(str(data["entry_id"]), str(data["profile"]))
+    if issue_id.startswith(DUPLICATE_ISSUE_PREFIX) and data:
+        return DuplicateInstallFixFlow(str(data["domain"]))
     return None

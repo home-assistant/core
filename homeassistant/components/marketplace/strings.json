@@ -182,7 +182,7 @@
       "message": "There is no manifest.json at {path}."
     },
     "integration_owned": {
-      "message": "The {domain} directory belongs to {owner}."
+      "message": "The {domain} directory belongs to {owner}. If both repositories are installed, select the one to keep in the repair issue for {domain} under Settings > System > Repairs."
     },
     "invalid_category": {
       "message": "Repositories cannot be added to the {category} category."
@@ -344,6 +344,37 @@
         }
       },
       "title": "{repository} was removed because it is marked as critical"
+    },
+    "duplicate_install": {
+      "fix_flow": {
+        "abort": {
+          "already_resolved": "Only one repository is installed for `{domain}` now. There is nothing left to fix.",
+          "not_loaded": "[%key:component::marketplace::exceptions::not_loaded::message%]"
+        },
+        "error": {
+          "busy": "An install of one of these repositories is running. Try again when it is done.",
+          "install_failed": "The repository could not be installed, nothing was changed: {error}",
+          "rate_limited": "GitHub does not accept more requests right now, nothing was changed. Try again later."
+        },
+        "step": {
+          "restart": {
+            "description": "{repository} is now the only repository installed for `{domain}`, and its files are in place. Restart Home Assistant to load them.",
+            "submit": "[%key:common::action::restart%]",
+            "title": "Restart required for {domain}"
+          },
+          "select": {
+            "data": {
+              "repository": "Repository to keep"
+            },
+            "data_description": {
+              "repository": "The repository that stays installed for this integration."
+            },
+            "description": "More than one repository is installed for the `{domain}` integration. Only one of them can have its files in `custom_components/{domain}`, and until this is fixed, the Marketplace can not update them.\n\nSelect the repository to keep. The Marketplace installs it again, so its files are the ones in place, and no longer counts the others as installed. The devices, entities and settings of `{domain}` stay as they are.",
+            "title": "Select the repository for {domain}"
+          }
+        }
+      },
+      "title": "More than one repository is installed for {domain}"
     },
     "download_profile": {
       "fix_flow": {
