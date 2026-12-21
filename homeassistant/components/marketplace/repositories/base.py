@@ -1466,14 +1466,16 @@ class Repository:
             content_backup = Backup(
                 marketplace=self.marketplace, local_path=backup_path
             )
-            try:
-                await self.marketplace.hass.async_add_executor_job(
-                    content_backup.create
-                )
-            except MarketplaceError:
-                # Nothing was written yet, only the persistent directory goes back
-                await self.marketplace.hass.async_add_executor_job(_restore_backups)
-                raise
+
+            def _create_backup() -> None:
+                try:
+                    content_backup.create()
+                except MarketplaceError:
+                    # Nothing was written yet, only the persistent directory goes back
+                    _restore_backups()
+                    raise
+
+            await self.marketplace.hass.async_add_executor_job(_create_backup)
             backup = content_backup
 
         LOGGER.debug("%s Local path is set to %s", self.string, self.content.path.local)
