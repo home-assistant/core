@@ -89,9 +89,6 @@
     }
   },
   "services": {
-    "set_aux_heat": {
-      "service": "mdi:radiator"
-    },
     "set_fan_mode": {
       "service": "mdi:fan"
     },

@@ -45,7 +45,6 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "advanced_sleep": "mdi:sleep",
               "auto": "mdi:fan-auto",
               "eco": "mdi:leaf",
               "normal": "mdi:fan",

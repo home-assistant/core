@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, selector
 from homeassistant.helpers.automation import get_absolute_description_key
+from homeassistant.helpers.field_visibility import VISIBLE_SCHEMA
 from homeassistant.helpers.selector import TargetSelector
 from homeassistant.loader import Integration, async_get_integrations
 from homeassistant.util.hass_dict import HassKey
@@ -29,6 +30,7 @@ CONDITION_DESCRIPTION_CACHE: HassKey[dict[str, dict[str, Any] | None]] = HassKey
 _FIELD_DESCRIPTION_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_SELECTOR): selector.validate_selector,
+        probatio.Optional("visible"): VISIBLE_SCHEMA,
     },
     extra=probatio.ALLOW_EXTRA,
 )
