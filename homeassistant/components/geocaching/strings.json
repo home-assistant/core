@@ -33,7 +33,7 @@
       },
       "entry_type": "Tracked cache",
       "error": {
-        "already_configured": "This cache is already configured.",
+        "already_configured": "[%key:component::geocaching::config_subentries::tracked_cache::abort::already_configured%]",
         "cache_not_found": "This geocache does not exist or is not accessible.",
         "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
         "invalid_cache_code": "Enter a valid geocache code."
