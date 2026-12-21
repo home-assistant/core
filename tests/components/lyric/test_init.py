@@ -11,7 +11,7 @@ import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
-    async_load_json_object_fixture,
+    load_json_object_fixture,
 )
 
 from homeassistant.components.climate import HVACMode
@@ -30,12 +30,6 @@ from .conftest import build_mock_lyric, location_json, lyric_exception, thermost
 LCC_ENTITY_ID = "climate.hallway_thermostat"
 LCC_MAC_ID = "AABBCC000011"
 LOCATION_ID = 1
-
-
-def _clear_locations(lyric: MagicMock) -> None:
-    """Clear locations in place, matching aiolyric's empty HTTP 200 behavior."""
-    lyric.locations = []
-    lyric.locations_dict = {}
 
 
 def _set_locations(lyric: MagicMock, locations: list[LyricLocation]) -> None:
@@ -149,7 +143,7 @@ async def test_setup_retry_on_empty_locations(
 ) -> None:
     """An empty locations list on first refresh should mark the entry as not ready."""
     lyric = build_mock_lyric([])
-    lyric.get_locations = AsyncMock(side_effect=lambda: _clear_locations(lyric))
+    lyric.get_locations = AsyncMock(side_effect=lambda: _set_locations(lyric, []))
 
     mock_config_entry.add_to_hass(hass)
     with patch("homeassistant.components.lyric.Lyric", return_value=lyric):
@@ -167,157 +161,62 @@ def climate_only() -> Generator[None]:
 
 
 @pytest.mark.usefixtures("setup_credentials", "climate_only")
-async def test_entities_unavailable_on_empty_locations(
+@pytest.mark.parametrize(
+    ("replacement_locations", "key_error_fragments"),
+    [
+        pytest.param(
+            [],
+            [f"KeyError: {LOCATION_ID}", f"KeyError: '{LCC_MAC_ID}'"],
+            id="empty-list",
+        ),
+        pytest.param(
+            [
+                LyricLocation(
+                    MagicMock(),
+                    location_json(
+                        2,
+                        [load_json_object_fixture("thermostat_tcc.json", DOMAIN)],
+                    ),
+                )
+            ],
+            [f"KeyError: {LOCATION_ID}"],
+            id="omitted-location",
+        ),
+        pytest.param(
+            [
+                LyricLocation(
+                    MagicMock(),
+                    location_json(
+                        LOCATION_ID,
+                        [load_json_object_fixture("thermostat_tcc.json", DOMAIN)],
+                    ),
+                )
+            ],
+            [f"KeyError: '{LCC_MAC_ID}'"],
+            id="omitted-device",
+        ),
+    ],
+)
+async def test_entities_unavailable_and_recover_when_location_data_missing(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_lyric_thermostats: MagicMock,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    replacement_locations: list[LyricLocation],
+    key_error_fragments: list[str],
 ) -> None:
-    """Empty locations after setup should make entities unavailable without KeyError."""
+    """Missing location data should make entities unavailable without KeyError, then recover."""
     await setup_integration(hass, mock_config_entry)
 
     state = hass.states.get(LCC_ENTITY_ID)
     assert state is not None
     assert state.state == HVACMode.HEAT
 
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _clear_locations(mock_lyric_thermostats)
-    )
-
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get(LCC_ENTITY_ID)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    assert f"KeyError: {LOCATION_ID}" not in caplog.text
-    assert f"KeyError: '{LCC_MAC_ID}'" not in caplog.text
-
-
-@pytest.mark.usefixtures("setup_credentials", "climate_only")
-async def test_entities_recover_when_locations_return(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_lyric_thermostats: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Entities should become available again when locations return after being empty."""
-    await setup_integration(hass, mock_config_entry)
-
     original_locations = list(mock_lyric_thermostats.locations)
-
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _clear_locations(mock_lyric_thermostats)
-    )
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert hass.states.get(LCC_ENTITY_ID).state == STATE_UNAVAILABLE
-
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _set_locations(mock_lyric_thermostats, original_locations)
-    )
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert hass.states.get(LCC_ENTITY_ID).state == HVACMode.HEAT
-
-
-@pytest.mark.usefixtures("setup_credentials", "climate_only")
-async def test_entities_unavailable_when_location_omitted(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_lyric_thermostats: MagicMock,
-    freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Omitting a known location ID should make its entities unavailable without KeyError."""
-    await setup_integration(hass, mock_config_entry)
-
-    other_location = LyricLocation(
-        MagicMock(),
-        location_json(
-            2,
-            [await async_load_json_object_fixture(hass, "thermostat_tcc.json", DOMAIN)],
-        ),
-    )
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _set_locations(mock_lyric_thermostats, [other_location])
-    )
-
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    state = hass.states.get(LCC_ENTITY_ID)
-    assert state is not None
-    assert state.state == STATE_UNAVAILABLE
-    assert f"KeyError: {LOCATION_ID}" not in caplog.text
-
-
-@pytest.mark.usefixtures("setup_credentials", "climate_only")
-async def test_entities_recover_when_omitted_location_returns(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_lyric_thermostats: MagicMock,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Entities should recover when a previously omitted location ID returns."""
-    await setup_integration(hass, mock_config_entry)
-
-    original_locations = list(mock_lyric_thermostats.locations)
-    other_location = LyricLocation(
-        MagicMock(),
-        location_json(
-            2,
-            [await async_load_json_object_fixture(hass, "thermostat_tcc.json", DOMAIN)],
-        ),
-    )
-
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _set_locations(mock_lyric_thermostats, [other_location])
-    )
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert hass.states.get(LCC_ENTITY_ID).state == STATE_UNAVAILABLE
-
-    mock_lyric_thermostats.get_locations = AsyncMock(
-        side_effect=lambda: _set_locations(mock_lyric_thermostats, original_locations)
-    )
-    freezer.tick(timedelta(minutes=5))
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert hass.states.get(LCC_ENTITY_ID).state == HVACMode.HEAT
-
-
-@pytest.mark.usefixtures("setup_credentials", "climate_only")
-async def test_entities_unavailable_when_device_omitted(
-    hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_lyric_thermostats: MagicMock,
-    freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Omitting a known device from a location should make its entities unavailable."""
-    await setup_integration(hass, mock_config_entry)
-
-    location_without_device = LyricLocation(
-        MagicMock(),
-        location_json(
-            LOCATION_ID,
-            [await async_load_json_object_fixture(hass, "thermostat_tcc.json", DOMAIN)],
-        ),
-    )
     mock_lyric_thermostats.get_locations = AsyncMock(
         side_effect=lambda: _set_locations(
-            mock_lyric_thermostats, [location_without_device]
+            mock_lyric_thermostats, replacement_locations
         )
     )
 
@@ -328,4 +227,14 @@ async def test_entities_unavailable_when_device_omitted(
     state = hass.states.get(LCC_ENTITY_ID)
     assert state is not None
     assert state.state == STATE_UNAVAILABLE
-    assert f"KeyError: '{LCC_MAC_ID}'" not in caplog.text
+    for fragment in key_error_fragments:
+        assert fragment not in caplog.text
+
+    mock_lyric_thermostats.get_locations = AsyncMock(
+        side_effect=lambda: _set_locations(mock_lyric_thermostats, original_locations)
+    )
+    freezer.tick(timedelta(minutes=5))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert hass.states.get(LCC_ENTITY_ID).state == HVACMode.HEAT

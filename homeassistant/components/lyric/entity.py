@@ -47,10 +47,7 @@ class LyricEntity(CoordinatorEntity[LyricDataUpdateCoordinator]):
         return (
             super().available
             and self._location.location_id in self.coordinator.data.locations_dict
-            and self._mac_id
-            in self.coordinator.data.locations_dict[
-                self._location.location_id
-            ].devices_dict
+            and self._mac_id in self.location.devices_dict
         )
 
     @property
