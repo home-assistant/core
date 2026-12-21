@@ -235,6 +235,8 @@ async def test_moved_integration_fix_flow(
 
     assert data["type"] == "create_entry"
     mock_install.assert_awaited_once_with(ref=VERSION, confirm_replace_built_in=True)
+    # The dispatcher runs the mock listener in the executor
+    await hass.async_block_till_done()
     installed.assert_called_once_with(repository)
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
 
