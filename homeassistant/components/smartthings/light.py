@@ -195,9 +195,7 @@ class SmartThingsLight(SmartThingsEntity, LightEntity, RestoreEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
         # Switch/transition
-        if LightServiceArgument.TRANSITION in kwargs and self.supports_capability(
-            Capability.SWITCH_LEVEL
-        ):
+        if LightServiceArgument.TRANSITION in kwargs:
             await self.async_set_level(0, int(kwargs[LightServiceArgument.TRANSITION]))
         else:
             await self.execute_device_command(
