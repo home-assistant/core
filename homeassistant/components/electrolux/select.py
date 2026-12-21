@@ -163,6 +163,7 @@ OVEN_PROGRAM_TO_HA_OPTION: dict[str, str] = {
     "TWO_TIMER_PROGRAM_SOUS_VIDE_NORMAL": "precision_steam",
     "PRO_STEAM": "pro_steam",
     "GUIDED_AIRFRYPLUS": "guided_airfryplus",
+    "GUIDED_AIRFRY_PLUS": "guided_airfryplus",
     "GUIDED_BAKE_BREAD": "guided_bake_bread",
     "GUIDED_BAKE_CAKE_MULTIPLE": "guided_bake_cake_multiple",
     "GUIDED_BAKE_CAKE_SINGLE": "guided_bake_cake_single",
