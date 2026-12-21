@@ -867,7 +867,7 @@
       "current_value": 4.0,
       "target_value": 4.0,
       "last_value": 4.0,
-      "unit": "n%2Fa",
+      "unit": "n/a",
       "step_value": 1.0,
       "editable": 1,
       "type": 99,
