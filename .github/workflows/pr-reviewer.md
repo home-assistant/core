@@ -68,6 +68,8 @@ tools:
     - sed
     - "git diff:*"
     - "git show:*"
+    # ha-moved-integration-verify unpacks a ZIP release asset to read it
+    - unzip
 skills:
   - .claude/skills/ha-pr-reviewer
   - .claude/skills/ha-review
