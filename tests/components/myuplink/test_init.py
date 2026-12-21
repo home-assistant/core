@@ -563,7 +563,7 @@ async def test_deprecated_setting_sensor_issue(
         Platform.SWITCH, DOMAIN, SG_READY_UNIQUE_ID
     )
     issue = issue_registry.async_get_issue(
-        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
     )
     assert issue is not None
     assert issue.breaks_in_ha_version == "2027.7.0"
@@ -574,25 +574,43 @@ async def test_deprecated_setting_sensor_issue(
         "automation.sg_ready_without_an_id" in issue.translation_placeholders["items"]
     )
 
+    # Renaming the replacement updates the repair
+    entity_registry.async_update_entity(switch_id, new_entity_id="switch.renamed")
+    await hass.async_block_till_done()
+    issue = issue_registry.async_get_issue(
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
+    )
+    assert issue is not None
+    assert issue.translation_placeholders["replacement_entity_id"] == "switch.renamed"
+
+    # Renaming the sensor clears it, as nothing uses the new entity ID
+    old_entity_id = sensor.entity_id
+    entity_registry.async_update_entity(old_entity_id, new_entity_id="sensor.renamed")
+    await hass.async_block_till_done()
+    assert not issue_registry.issues
+    entity_registry.async_update_entity("sensor.renamed", new_entity_id=old_entity_id)
+    await hass.async_block_till_done()
+    assert issue_registry.issues
+
     # Following the repair's advice clears it without a reload
     entity_registry.async_update_entity(
         sensor.entity_id, disabled_by=er.RegistryEntryDisabler.USER
     )
     await hass.async_block_till_done()
     assert not issue_registry.async_get_issue(
-        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
     )
 
     # So does removing the sensor
     entity_registry.async_update_entity(sensor.entity_id, disabled_by=None)
     await hass.async_block_till_done()
     assert issue_registry.async_get_issue(
-        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
     )
     entity_registry.async_remove(sensor.entity_id)
     await hass.async_block_till_done()
     assert not issue_registry.async_get_issue(
-        DOMAIN, f"deprecated_setting_sensor_{sensor.entity_id}"
+        DOMAIN, f"deprecated_setting_sensor_{SG_READY_UNIQUE_ID}"
     )
 
 
@@ -673,6 +691,75 @@ async def test_number_with_empty_limits(
     assert state
     assert state.attributes["min"] == -30000
     assert state.attributes["max"] == 30000
+
+
+@pytest.mark.parametrize(
+    ("load_device_points_jv_file", "expected_issues"),
+    [
+        pytest.param(
+            orjson.dumps(
+                [
+                    _s320_point(
+                        "40940",
+                        "Degree minutes",
+                        parameterUnit="DM",
+                        minValue=-3000.0,
+                        maxValue=0.0,
+                    )
+                ]
+            ).decode(),
+            1,
+            id="zero_limit",
+        ),
+        pytest.param(
+            orjson.dumps(
+                [_s320_point("40940", "Degree minutes", parameterUnit="DM")]
+            ).decode(),
+            0,
+            id="no_limits",
+        ),
+    ],
+)
+async def test_degree_minutes_sensor_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    expected_issues: int,
+) -> None:
+    """Test degree minutes, which had a number as well as a sensor all along.
+
+    Only the sensor of a setting with a limit of 0 is going away.
+    """
+    unique_id = "robin-r-1234-20240201-123456-aa-bb-cc-dd-ee-ff-40940"
+    sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        unique_id,
+        config_entry=mock_config_entry,
+        suggested_object_id="degree_minutes",
+    )
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "Degree minutes watch",
+                "triggers": {"trigger": "state", "entity_id": sensor.entity_id},
+                "actions": [],
+            }
+        },
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(sensor.entity_id)
+    assert state
+    assert state.state == "0.0"
+    assert entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)
+    assert len(issue_registry.issues) == expected_issues
 
 
 @pytest.mark.parametrize("load_device_points_jv_file", [SG_READY_POINTS])

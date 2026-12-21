@@ -31,7 +31,6 @@ from .api import AsyncConfigEntryAuth
 from .const import DOMAIN, OAUTH2_SCOPES
 from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
 from .helpers import find_matching_platform, was_sensor_before_zero_limits
-from .number import get_description as get_number_description
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -123,12 +122,9 @@ async def async_setup_entry(
     def _async_entity_registry_updated(
         event: Event[er.EventEntityRegistryUpdatedData],
     ) -> None:
-        if event.data["action"] == "remove":
-            ir.async_delete_issue(
-                hass, DOMAIN, f"deprecated_setting_sensor_{event.data['entity_id']}"
-            )
-        elif (
-            event.data["action"] == "update" and "disabled_by" in event.data["changes"]
+        if event.data["action"] == "remove" or (
+            event.data["action"] == "update"
+            and event.data["changes"].keys() & {"disabled_by", "entity_id"}
         ):
             _async_check_deprecated_setting_sensors(hass, config_entry)
 
@@ -210,22 +206,22 @@ def _async_check_deprecated_setting_sensors(
     entity_registry = er.async_get(hass)
     for device_id, point_data in config_entry.runtime_data.data.points.items():
         for point_id, device_point in point_data.items():
-            description = get_number_description(device_point)
-            if not was_sensor_before_zero_limits(device_point, description):
+            if not was_sensor_before_zero_limits(device_point):
                 continue
             unique_id = f"{device_id}-{point_id}"
+            issue_id = f"deprecated_setting_sensor_{unique_id}"
             if not (
                 entity_id := entity_registry.async_get_entity_id(
                     Platform.SENSOR, DOMAIN, unique_id
                 )
             ):
+                ir.async_delete_issue(hass, DOMAIN, issue_id)
                 continue
-            issue_id = f"deprecated_setting_sensor_{entity_id}"
             entity_entry = entity_registry.async_get(entity_id)
             automations = automations_with_entity(hass, entity_id)
             scripts = scripts_with_entity(hass, entity_id)
             replacement_entity_id = entity_registry.async_get_entity_id(
-                find_matching_platform(device_point, description), DOMAIN, unique_id
+                find_matching_platform(device_point), DOMAIN, unique_id
             )
             if (
                 entity_entry is None

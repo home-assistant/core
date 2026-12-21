@@ -36,7 +36,6 @@ from .helpers import (
     transform_model_series,
     was_sensor_before_zero_limits,
 )
-from .number import get_description as get_number_description
 
 DEVICE_POINT_UNIT_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
     "°C": SensorEntityDescription(
@@ -284,7 +283,7 @@ async def async_setup_entry(
                 if find_matching_platform(device_point) == Platform.SENSOR:
                     entities.extend(_point_sensors(device_id, point_id, device_point))
                 elif was_sensor_before_zero_limits(
-                    device_point, get_number_description(device_point)
+                    device_point
                 ) and entity_registry.async_get_entity_id(
                     Platform.SENSOR, DOMAIN, f"{device_id}-{point_id}"
                 ):
