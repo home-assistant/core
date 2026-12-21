@@ -273,8 +273,8 @@ async def test_storage_collection_missing_items(
     assert coll.async_items() == []
     assert changes == []
     assert (
-        "Storage collection test-data has no 'items', starting empty; "
-        "the stored data will be overwritten on the next change" in caplog.text
+        "Storage collection test-data has no 'items', skipping stored items; "
+        "saving the collection will overwrite the stored data" in caplog.text
     )
 
 
