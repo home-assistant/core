@@ -1,19 +1,21 @@
 """Tests for the schema based data entry flows."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import ExitStack
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import probatio
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
     MockModule,
+    mock_config_flow,
     mock_integration,
     mock_platform,
 )
 
-from homeassistant import config_entries, data_entry_flow
+from homeassistant import data_entry_flow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -23,6 +25,7 @@ from homeassistant.helpers.schema_config_entry_flow import (
     SchemaFlowError,
     SchemaFlowFormStep,
     SchemaFlowMenuStep,
+    SchemaFlowStep,
     SchemaOptionsFlowHandler,
     wrapped_entity_config_entry_title,
 )
@@ -40,6 +43,31 @@ class MockSchemaConfigFlowHandler(SchemaConfigFlowHandler):
     def async_config_entry_title(self, options: Mapping[str, Any]) -> str:
         """Return config entry title."""
         return "title"
+
+
+@pytest.fixture
+def register_flow(hass: HomeAssistant) -> Generator[Callable[..., None]]:
+    """Return a function which registers a schema flow handler for the test domain."""
+    with ExitStack() as stack:
+
+        def _register(
+            config_flow: Mapping[str, SchemaFlowStep] | None = None,
+            options_flow: Mapping[str, SchemaFlowStep] | None = None,
+            options_flow_reloads: bool = False,
+        ) -> None:
+            flow = type(
+                "TestFlow",
+                (MockSchemaConfigFlowHandler,),
+                {
+                    "config_flow": config_flow or {},
+                    "options_flow": options_flow,
+                    "options_flow_reloads": options_flow_reloads,
+                },
+            )
+            mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
+            stack.enter_context(mock_config_flow(TEST_DOMAIN, flow))
+
+        yield _register
 
 
 @pytest.fixture(name="manager")
@@ -108,7 +136,9 @@ async def test_name(hass: HomeAssistant, entity_registry: er.EntityRegistry) -> 
     assert wrapped_entity_config_entry_title(hass, entry.id) == "Custom Name"
 
 
-async def test_menu_step(hass: HomeAssistant) -> None:
+async def test_menu_step(
+    hass: HomeAssistant, register_flow: Callable[..., None]
+) -> None:
     """Test menu step."""
 
     MENU_1 = ["option1", "option2"]
@@ -129,46 +159,43 @@ async def test_menu_step(hass: HomeAssistant) -> None:
         "option4": SchemaFlowFormStep(probatio.Schema({})),
     }
 
-    class TestConfigFlow(MockSchemaConfigFlowHandler, domain=TEST_DOMAIN):
-        """Handle a config or options flow for Derivative."""
+    register_flow(config_flow=CONFIG_FLOW)
 
-        config_flow = CONFIG_FLOW
+    result = await hass.config_entries.flow.async_init(
+        TEST_DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "user"
 
-    mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
-    with patch.dict(config_entries.HANDLERS, {TEST_DOMAIN: TestConfigFlow}):
-        result = await hass.config_entries.flow.async_init(
-            TEST_DOMAIN, context={"source": "user"}
-        )
-        assert result["type"] is FlowResultType.MENU
-        assert result["step_id"] == "user"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "option1"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "option1"
 
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {"next_step_id": "option1"},
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "option1"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "menu2"
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.MENU
-        assert result["step_id"] == "menu2"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "option3"},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "option3"
 
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {"next_step_id": "option3"},
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "option3"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "option4"
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "option4"
-
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.CREATE_ENTRY
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_schema_none(hass: HomeAssistant) -> None:
+async def test_schema_none(
+    hass: HomeAssistant, register_flow: Callable[..., None]
+) -> None:
     """Test SchemaFlowFormStep with schema set to None."""
 
     CONFIG_FLOW: dict[str, SchemaFlowFormStep | SchemaFlowMenuStep] = {
@@ -178,28 +205,25 @@ async def test_schema_none(hass: HomeAssistant) -> None:
         "option3": SchemaFlowFormStep(probatio.Schema({})),
     }
 
-    class TestConfigFlow(MockSchemaConfigFlowHandler, domain=TEST_DOMAIN):
-        """Handle a config or options flow for Derivative."""
+    register_flow(config_flow=CONFIG_FLOW)
 
-        config_flow = CONFIG_FLOW
+    result = await hass.config_entries.flow.async_init(
+        TEST_DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "option1"
 
-    mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
-    with patch.dict(config_entries.HANDLERS, {TEST_DOMAIN: TestConfigFlow}):
-        result = await hass.config_entries.flow.async_init(
-            TEST_DOMAIN, context={"source": "user"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "option1"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "option3"
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "option3"
-
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.CREATE_ENTRY
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_last_step(hass: HomeAssistant) -> None:
+async def test_last_step(
+    hass: HomeAssistant, register_flow: Callable[..., None]
+) -> None:
     """Test SchemaFlowFormStep with schema set to None."""
 
     async def _step2_next_step(_: dict[str, Any]) -> str:
@@ -212,35 +236,32 @@ async def test_last_step(hass: HomeAssistant) -> None:
         "step3": SchemaFlowFormStep(probatio.Schema({}), next_step=None),
     }
 
-    class TestConfigFlow(MockSchemaConfigFlowHandler, domain=TEST_DOMAIN):
-        """Handle a config or options flow for Derivative."""
+    register_flow(config_flow=CONFIG_FLOW)
 
-        config_flow = CONFIG_FLOW
+    result = await hass.config_entries.flow.async_init(
+        TEST_DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "step1"
+    assert result["last_step"] is False
 
-    mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
-    with patch.dict(config_entries.HANDLERS, {TEST_DOMAIN: TestConfigFlow}):
-        result = await hass.config_entries.flow.async_init(
-            TEST_DOMAIN, context={"source": "user"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "step1"
-        assert result["last_step"] is False
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "step2"
+    assert result["last_step"] is None
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "step2"
-        assert result["last_step"] is None
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "step3"
+    assert result["last_step"] is True
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "step3"
-        assert result["last_step"] is True
-
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.CREATE_ENTRY
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_next_step_function(hass: HomeAssistant) -> None:
+async def test_next_step_function(
+    hass: HomeAssistant, register_flow: Callable[..., None]
+) -> None:
     """Test SchemaFlowFormStep with a next_step function."""
 
     async def _step1_next_step(_: dict[str, Any]) -> str:
@@ -255,29 +276,26 @@ async def test_next_step_function(hass: HomeAssistant) -> None:
         "step2": SchemaFlowFormStep(probatio.Schema({}), next_step=_step2_next_step),
     }
 
-    class TestConfigFlow(MockSchemaConfigFlowHandler, domain=TEST_DOMAIN):
-        """Handle a config or options flow for Derivative."""
+    register_flow(config_flow=CONFIG_FLOW)
 
-        config_flow = CONFIG_FLOW
+    result = await hass.config_entries.flow.async_init(
+        TEST_DOMAIN, context={"source": "user"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "step1"
 
-    mock_platform(hass, f"{TEST_DOMAIN}.config_flow")
-    with patch.dict(config_entries.HANDLERS, {TEST_DOMAIN: TestConfigFlow}):
-        result = await hass.config_entries.flow.async_init(
-            TEST_DOMAIN, context={"source": "user"}
-        )
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "step1"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "step2"
 
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "step2"
-
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-        assert result["type"] is FlowResultType.CREATE_ENTRY
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
 async def test_suggested_values(
-    hass: HomeAssistant, manager: data_entry_flow.FlowManager
+    hass: HomeAssistant,
+    register_flow: Callable[..., None],
+    manager: data_entry_flow.FlowManager,
 ) -> None:
     """Test suggested_values handling in SchemaFlowFormStep."""
     manager.hass = hass
@@ -312,12 +330,9 @@ async def test_suggested_values(
         ),
     }
 
-    class TestFlow(MockSchemaConfigFlowHandler, domain="test"):
-        config_flow = {}
-        options_flow = OPTIONS_FLOW
+    register_flow(options_flow=OPTIONS_FLOW)
 
     mock_integration(hass, MockModule("test"))
-    mock_platform(hass, "test.config_flow", None)
     config_entry = MockConfigEntry(
         data={},
         domain="test",
@@ -391,7 +406,9 @@ async def test_suggested_values(
 
 
 async def test_description_placeholders(
-    hass: HomeAssistant, manager: data_entry_flow.FlowManager
+    hass: HomeAssistant,
+    register_flow: Callable[..., None],
+    manager: data_entry_flow.FlowManager,
 ) -> None:
     """Test description_placeholders handling in SchemaFlowFormStep."""
     manager.hass = hass
@@ -413,12 +430,9 @@ async def test_description_placeholders(
         ),
     }
 
-    class TestFlow(MockSchemaConfigFlowHandler, domain="test"):
-        config_flow = {}
-        options_flow = OPTIONS_FLOW
+    register_flow(options_flow=OPTIONS_FLOW)
 
     mock_integration(hass, MockModule("test"))
-    mock_platform(hass, "test.config_flow", None)
     config_entry = MockConfigEntry(data={}, domain="test")
     config_entry.add_to_hass(hass)
 
@@ -429,7 +443,9 @@ async def test_description_placeholders(
     assert result["description_placeholders"] == {"option1": "a dynamic string"}
 
 
-async def test_options_flow_state(hass: HomeAssistant) -> None:
+async def test_options_flow_state(
+    hass: HomeAssistant, register_flow: Callable[..., None]
+) -> None:
     """Test flow_state handling in SchemaFlowFormStep."""
 
     OPTIONS_SCHEMA = probatio.Schema(
@@ -464,12 +480,9 @@ async def test_options_flow_state(hass: HomeAssistant) -> None:
         ),
     }
 
-    class TestFlow(MockSchemaConfigFlowHandler, domain="test"):
-        config_flow = {}
-        options_flow = OPTIONS_FLOW
+    register_flow(options_flow=OPTIONS_FLOW)
 
     mock_integration(hass, MockModule("test"))
-    mock_platform(hass, "test.config_flow", None)
     config_entry = MockConfigEntry(
         data={},
         domain="test",
@@ -512,7 +525,9 @@ async def test_options_flow_state(hass: HomeAssistant) -> None:
 
 
 async def test_options_flow_omit_optional_keys(
-    hass: HomeAssistant, manager: data_entry_flow.FlowManager
+    hass: HomeAssistant,
+    register_flow: Callable[..., None],
+    manager: data_entry_flow.FlowManager,
 ) -> None:
     """Test handling of optional keys in options flow."""
     manager.hass = hass
@@ -530,12 +545,9 @@ async def test_options_flow_omit_optional_keys(
         "init": SchemaFlowFormStep(OPTIONS_SCHEMA)
     }
 
-    class TestFlow(MockSchemaConfigFlowHandler, domain="test"):
-        config_flow = {}
-        options_flow = OPTIONS_FLOW
+    register_flow(options_flow=OPTIONS_FLOW)
 
     mock_integration(hass, MockModule("test"))
-    mock_platform(hass, "test.config_flow", None)
     config_entry = MockConfigEntry(
         data={},
         domain="test",
@@ -575,6 +587,7 @@ async def test_options_flow_omit_optional_keys(
 )
 async def test_options_flow_with_automatic_reload(
     hass: HomeAssistant,
+    register_flow: Callable[..., None],
     manager: data_entry_flow.FlowManager,
     new_options: dict[str, str],
     expected_loads: int,
@@ -589,10 +602,7 @@ async def test_options_flow_with_automatic_reload(
         "init": SchemaFlowFormStep(OPTIONS_SCHEMA)
     }
 
-    class TestFlow(MockSchemaConfigFlowHandler, domain="test"):
-        config_flow = {}
-        options_flow = OPTIONS_FLOW
-        options_flow_reloads = True
+    register_flow(options_flow=OPTIONS_FLOW, options_flow_reloads=True)
 
     load_entry_mock = AsyncMock(return_value=None)
     unload_entry_mock = AsyncMock(return_value=None)
@@ -604,7 +614,6 @@ async def test_options_flow_with_automatic_reload(
             async_unload_entry=unload_entry_mock,
         ),
     )
-    mock_platform(hass, "test.config_flow", None)
     config_entry = MockConfigEntry(
         data={},
         domain="test",

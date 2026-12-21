@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+import logging
 from unittest.mock import AsyncMock
 
 from aiohpprinter import HpPrinterData
@@ -115,6 +116,67 @@ async def test_entities_unavailable(
 
     assert (state := hass.states.get(STATUS))
     assert state.state == "in_power_save"
+
+
+@pytest.mark.parametrize(
+    ("unusable_data", "message"),
+    [
+        pytest.param(
+            lambda data: replace(data, device=None),
+            f"Error communicating with the HP printer at {HOST}",
+            id="no_device",
+        ),
+        pytest.param(
+            lambda data: replace(
+                data, device=replace(data.device, serial_number="OTHER_SERIAL")
+            ),
+            f"Could not verify that the device at {HOST} is the configured HP printer",
+            id="other_printer",
+        ),
+    ],
+)
+async def test_update_failed_message(
+    hass: HomeAssistant,
+    mock_hp_printer: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    mock_data: HpPrinterData,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+    unusable_data: Callable[[HpPrinterData], HpPrinterData],
+    message: str,
+) -> None:
+    """Test a failed identity request is not reported as another printer."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_hp_printer.update.return_value = unusable_data(mock_data)
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert message in caplog.text
+
+
+async def test_offline_logged_at_info(
+    hass: HomeAssistant,
+    mock_hp_printer: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a powered off printer is logged at info level, not as an error."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_hp_printer.update.return_value = HpPrinterData(online=False)
+    freezer.tick(UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert [
+        record.levelno
+        for record in caplog.records
+        if record.name.startswith("homeassistant.components.hp_printer")
+        and record.levelno > logging.DEBUG
+    ] == [logging.INFO]
 
 
 @pytest.mark.usefixtures("mock_hp_printer")

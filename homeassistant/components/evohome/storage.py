@@ -1,5 +1,6 @@
 """Support for (EMEA/EU-based) Honeywell TCC systems."""
 
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any, NotRequired, TypedDict, override
 
@@ -8,7 +9,9 @@ from evohomeasync.auth import (
     SZ_SESSION_ID_EXPIRES,
     AbstractSessionManager,
 )
-from evohomeasync2.auth import AbstractTokenManager
+from evohomeasync.schemas import TccFailureCode
+from evohomeasync2.auth import CREDS_USER_PASSWORD, AbstractTokenManager
+from evohomeasync2.schemas.const import OAUTH_GRANT_TYPE, TccOAuthError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
@@ -33,13 +36,34 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
         self,
         hass: HomeAssistant,
         *args: Any,
+        use_cache: bool = True,
         **kwargs: Any,
     ) -> None:
-        """Initialise the token manager."""
+        """Initialise the token manager.
+
+        Without the cache, the credentials are always used to log in (as a config flow
+        must check them), and the new tokens are saved only by save_cache_to_store().
+        """
         super().__init__(*args, **kwargs)
 
         self._store: Store[_TokenStoreT] = Store(hass, STORAGE_VER, STORAGE_KEY)
-        self._store_initialized = False  # True once cache loaded first time
+        # True once the cache is loaded, or if it isn't used
+        self._store_initialized = not use_cache
+        self._use_cache = use_cache
+
+    @override
+    def _is_bad_credentials(self, data: Mapping[str, str], code: str | None) -> bool:
+        """Return True if a failed request (v1 or v2) was refused for the credentials.
+
+        Without this, only the v2 check would apply (it is first in the MRO).
+        """
+
+        if (
+            code == TccOAuthError.INVALID_GRANT
+            and data.get(OAUTH_GRANT_TYPE) == CREDS_USER_PASSWORD[OAUTH_GRANT_TYPE]
+        ):
+            return True
+        return code == TccFailureCode.EMAIL_OR_PASSWORD_INCORRECT
 
     @override
     async def get_access_token(self) -> str:
@@ -93,12 +117,14 @@ class TokenManager(AbstractTokenManager, AbstractSessionManager):
     @override
     async def save_access_token(self) -> None:  # an abstractmethod
         """Save the access token (and expiry dtm, refresh token) to the cache."""
-        await self.save_cache_to_store()
+        if self._use_cache:
+            await self.save_cache_to_store()
 
     @override
     async def save_session_id(self) -> None:  # an abstractmethod
         """Save the session id (and expiry dtm) to the cache."""
-        await self.save_cache_to_store()
+        if self._use_cache:
+            await self.save_cache_to_store()
 
     async def save_cache_to_store(self) -> None:
         """Save the access token (and session id, if any) to the cache.

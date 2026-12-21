@@ -3,16 +3,27 @@
 import asyncio
 from collections import defaultdict
 import contextlib
+from ipaddress import ip_address
 import logging
+import os
 from typing import Any
 
+from aiohasupervisor import SupervisorError
 from awesomeversion import AwesomeVersion
+from yarl import URL
 from zwave_js_server.client import Client as ZwaveClient
-from zwave_js_server.const import CommandClass, RemoveNodeReason
+from zwave_js_server.const import (
+    MAX_SERVER_SCHEMA_VERSION,
+    CommandClass,
+    RemoveNodeReason,
+)
 from zwave_js_server.exceptions import (
     BaseZwaveJSServerError,
     InvalidServerVersion,
     NotConnected,
+)
+from zwave_js_server.model.controller.inclusion_and_provisioning import (
+    ProvisioningEntry,
 )
 from zwave_js_server.model.driver import Driver
 from zwave_js_server.model.endpoint import Endpoint
@@ -26,13 +37,21 @@ from zwave_js_server.model.notification import (
 )
 from zwave_js_server.model.value import Value, ValueNotification
 
-from homeassistant.components.hassio import AddonError, AddonManager, AddonState
+from homeassistant.components.hassio import (
+    AddonError,
+    AddonManager,
+    AddonState,
+    get_supervisor_client,
+    hostname_from_addon_slug,
+)
 from homeassistant.components.persistent_notification import async_create
+from homeassistant.components.usb import (
+    get_serial_by_id,
+    has_unique_serial_number,
+    usb_device_from_path,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_DEVICE_ID,
-    ATTR_DOMAIN,
-    ATTR_ENTITY_ID,
     CONF_URL,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_LOGGING_CHANGED,
@@ -52,12 +71,14 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.issue_registry import (
     IssueSeverity,
     async_create_issue,
     async_delete_issue,
 )
 from homeassistant.helpers.typing import ConfigType, Undefined
+from homeassistant.util.network import is_loopback
 
 from .addon import get_addon_manager
 from .api import async_register_api
@@ -67,8 +88,11 @@ from .const import (
     ATTR_COMMAND_CLASS_NAME,
     ATTR_DATA_TYPE,
     ATTR_DATA_TYPE_LABEL,
+    ATTR_DEVICE_ID,
     ATTR_DIRECTION,
+    ATTR_DOMAIN,
     ATTR_ENDPOINT,
+    ATTR_ENTITY_ID,
     ATTR_EVENT,
     ATTR_EVENT_DATA,
     ATTR_EVENT_LABEL,
@@ -139,7 +163,6 @@ from .helpers import (
     get_unique_id,
     get_valueless_base_unique_id,
 )
-from .migrate import async_migrate_discovered_value
 from .models import PlatformZwaveDiscoveryInfo, ZwaveJSConfigEntry, ZwaveJSData
 from .services import async_setup_services
 
@@ -176,6 +199,70 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+async def _async_is_local_server(hass: HomeAssistant, url: str) -> bool:
+    """Return whether the server is known to run on this machine.
+
+    That is the case for a Supervisor app and for a loopback address.
+    """
+    if (host := URL(url).host) is None:
+        return False
+    if host == "localhost":
+        return True
+    with contextlib.suppress(ValueError):
+        return is_loopback(ip_address(host))
+    if not is_hassio(hass):
+        return False
+    apps = await get_supervisor_client(hass).addons.list()
+    return any(host == hostname_from_addon_slug(app.slug) for app in apps)
+
+
+def _local_adapter_path(port: str, local_server: bool) -> str | None:
+    """Return the by-id path of the local USB adapter at a reported port."""
+    # Identical adapters without a unique serial number can't be told apart, so
+    # the port may name an adapter on the server's machine instead of this one
+    device = usb_device_from_path(port)
+    if device is None or not has_unique_serial_number(device):
+        return None
+    if port.startswith("/dev/serial/by-id/"):
+        return port
+    # A device node names the same adapter only on the machine of the server
+    if not local_server:
+        return None
+    by_id = get_serial_by_id(os.path.realpath(port))
+    return by_id if by_id.startswith("/dev/serial/by-id/") else None
+
+
+async def _async_store_serial_port(
+    hass: HomeAssistant, entry: ZwaveJSConfigEntry, driver: Driver
+) -> None:
+    """Store the serial port a server not managed by the app reports.
+
+    The port is stored as its by-id path, and only when it is a local USB adapter
+    with a unique serial number: the server may run on another machine, or see
+    devices under other paths in a container. A device node is only trusted when
+    the server is known to run on this machine. A stored port is cleared when the
+    server reports one that does not qualify.
+    """
+    if entry.data.get(CONF_USE_ADDON) or (port := driver.serial_port) is None:
+        return
+    usb_path: str | None = None
+    # A URL names no local device
+    if port.startswith("/"):
+        local_server = False
+        if not port.startswith("/dev/serial/by-id/"):
+            try:
+                local_server = await _async_is_local_server(hass, entry.data[CONF_URL])
+            except SupervisorError:
+                return
+        usb_path = await hass.async_add_executor_job(
+            _local_adapter_path, port, local_server
+        )
+    if usb_path != entry.data.get(CONF_USB_PATH):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_USB_PATH: usb_path}
+        )
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> None:
     """Migrate old config entry."""
     if entry.version == 1 and entry.minor_version < 2:
@@ -206,29 +293,59 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     )
 
     invalid_server_version_issue_id = f"invalid_server_version.{entry.entry_id}"
+    server_version_too_new_issue_id = f"server_version_too_new.{entry.entry_id}"
     # connect and throw error if connection failed
     try:
         async with asyncio.timeout(CONNECT_TIMEOUT):
             await client.connect()
     except InvalidServerVersion as err:
-        if use_addon:
-            addon_manager = _get_addon_manager(hass)
-            addon_manager.async_schedule_update_addon(catch_error=True)
-        else:
+        if (
+            client.version is not None
+            and client.version.min_schema_version > MAX_SERVER_SCHEMA_VERSION
+        ):
+            # The server is too new for the client library. Updating the
+            # app can't help, so only Home Assistant can be updated.
+            translation_placeholders = {"server_version": err.server_version}
+            async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
             async_create_issue(
                 hass,
                 DOMAIN,
-                invalid_server_version_issue_id,
+                server_version_too_new_issue_id,
                 config_entry_id=entry.entry_id,
                 is_fixable=False,
                 severity=IssueSeverity.ERROR,
-                translation_key="invalid_server_version",
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
             )
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="server_version_too_new",
+                translation_placeholders=translation_placeholders,
+            ) from err
+        async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
+        if use_addon:
+            addon_manager = _get_addon_manager(hass)
+            addon_manager.async_schedule_update_addon(catch_error=True)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="addon_invalid_server_version",
+                translation_placeholders={"server_version": err.server_version},
+            ) from err
+        async_create_issue(
+            hass,
+            DOMAIN,
+            invalid_server_version_issue_id,
+            config_entry_id=entry.entry_id,
+            is_fixable=False,
+            severity=IssueSeverity.ERROR,
+            translation_key="invalid_server_version",
+        )
         raise ConfigEntryNotReady(f"Invalid server version: {err}") from err
     except (TimeoutError, BaseZwaveJSServerError) as err:
         raise ConfigEntryNotReady(f"Failed to connect: {err}") from err
 
     async_delete_issue(hass, DOMAIN, invalid_server_version_issue_id)
+    async_delete_issue(hass, DOMAIN, server_version_too_new_issue_id)
     LOGGER.debug("Connected to Zwave JS Server")
 
     # Set up websocket API
@@ -291,6 +408,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZwaveJSConfigEntry) -> N
     driver = client.driver
     # When the driver is ready we know it's set on the client.
     assert driver is not None
+
+    await _async_store_serial_port(hass, entry, driver)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -374,14 +493,27 @@ class DriverEvents:
             self.hass.bus.async_listen(EVENT_LOGGING_CHANGED, handle_logging_changed)
         )
 
+        provisioning_entries = await controller.async_get_provisioning_entries()
+        provisioning_entries_by_node_id = {
+            node_id: entry
+            for entry in provisioning_entries
+            if entry.additional_properties
+            and (node_id := entry.additional_properties.get("nodeId")) is not None
+        }
+
         # run discovery on controller node
         if controller.own_node:
-            await self.controller_events.async_on_node_added(controller.own_node)
+            await self.controller_events.async_on_node_added(
+                controller.own_node,
+                provisioning_entries_by_node_id.get(controller.own_node.node_id),
+            )
 
         # run discovery on all other ready nodes
         await asyncio.gather(
             *(
-                self.controller_events.async_on_node_added(node)
+                self.controller_events.async_on_node_added(
+                    node, provisioning_entries_by_node_id.get(node.node_id)
+                )
                 for node in controller.nodes.values()
                 if node != controller.own_node
             )
@@ -397,12 +529,18 @@ class DriverEvents:
             )
         )
 
+        async def handle_node_added(node: ZwaveNode) -> None:
+            """Handle node added event."""
+            await self.controller_events.async_on_node_added(
+                node, await controller.async_get_provisioning_entry(node.node_id)
+            )
+
         # listen for new nodes being added to the mesh
         self.config_entry.async_on_unload(
             controller.on(
                 "node added",
                 lambda event: self.hass.async_create_task(
-                    self.controller_events.async_on_node_added(event["node"]),
+                    handle_node_added(event["node"]),
                     eager_start=False,
                 ),
             )
@@ -472,7 +610,7 @@ class DriverEvents:
         ]
         provisioned_devices = [
             self.dev_reg.async_get(entry.additional_properties["device_id"])
-            for entry in await controller.async_get_provisioning_entries()
+            for entry in provisioning_entries
             if entry.additional_properties
             and "device_id" in entry.additional_properties
         ]
@@ -483,6 +621,26 @@ class DriverEvents:
             for device in stored_devices:
                 if device not in known_devices and device not in provisioned_devices:
                     self.dev_reg.async_remove_device(device.id)
+
+
+def _is_rediscovered(
+    entity_entry: er.RegistryEntry, rediscovered_values: set[tuple[str, str]]
+) -> bool:
+    """Return whether an entity entry belongs to a rediscovered value.
+
+    The rediscovered values are pairs of platform and base value unique ID.
+    """
+    unique_id = entity_entry.unique_id
+    # Some platforms append a suffix to the base value unique id (a state key or
+    # property key), so match those entities by their base id too.
+    return any(
+        entity_entry.domain == platform
+        and (
+            unique_id == base_unique_id
+            or unique_id.startswith((f"{base_unique_id}.", f"{base_unique_id}_"))
+        )
+        for platform, base_unique_id in rediscovered_values
+    )
 
 
 class ControllerEvents:
@@ -500,9 +658,6 @@ class ControllerEvents:
         self.discovered_value_ids: dict[str, set[str]] = defaultdict(set)
         self.driver_events = driver_events
         self.dev_reg = driver_events.dev_reg
-        self.registered_unique_ids: dict[str, dict[Platform, set[str]]] = defaultdict(
-            lambda: defaultdict(set)
-        )
         self.node_events = NodeEvents(hass, self)
 
     @callback
@@ -510,10 +665,39 @@ class ControllerEvents:
         """Remove device from registry."""
         # note: removal of entity registry entry is handled by core
         self.dev_reg.async_remove_device(device.id)
-        self.registered_unique_ids.pop(device.id, None)
         self.discovered_value_ids.pop(device.id, None)
 
-    async def async_on_node_added(self, node: ZwaveNode) -> None:
+    @callback
+    def remove_child_device(
+        self,
+        child_device: dr.ChildDeviceEntry,
+        node_device_id: tuple[str, str],
+        device_id_ext: tuple[str, str] | None,
+    ) -> None:
+        """Remove an endpoint child device of a node from the registry.
+
+        Only the hardware based identifier of the child device is kept on the
+        removed device, so the device registry only restores it when the node's
+        hardware is the same.
+        """
+        node_prefix = f"{node_device_id[1]}-"
+        suffixes = {
+            device_id.split("-")[-1]
+            for domain, device_id in child_device.identifiers
+            if domain == DOMAIN and device_id.startswith(node_prefix)
+        }
+        if device_id_ext is not None and suffixes:
+            self.dev_reg.async_update_child_device(
+                child_device.id,
+                new_identifiers={
+                    (DOMAIN, f"{device_id_ext[1]}-{suffix}") for suffix in suffixes
+                },
+            )
+        self.remove_device(child_device)
+
+    async def async_on_node_added(
+        self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
+    ) -> None:
         """Handle node added event."""
         # Remove stale entities that may exist from a previous interview when an
         # interview is started.
@@ -528,7 +712,7 @@ class ControllerEvents:
             )
         )
 
-        await self.async_check_pre_provisioned_device(node)
+        self.async_check_pre_provisioned_device(node, provisioning_entry)
 
         if node.is_controller_node:
             # Create a controller status sensor for each device
@@ -579,7 +763,8 @@ class ControllerEvents:
 
         # we do submit the node to device registry so user has
         # some visual feedback that something is (in the process of) being added
-        await self.async_register_node_in_dev_reg(node)
+        device, replaced_device = await self.async_register_node_in_dev_reg(node)
+        self.async_remove_replaced_device(node, replaced_device, device, set())
 
     @callback
     def async_on_node_removed(self, event: dict) -> None:
@@ -604,10 +789,9 @@ class ControllerEvents:
                     "remove_entity"
                 ),
             )
-            # We keep the parent device so its user customizations are preserved; it has
-            # a hardware based identifier that distinguishes it from the replacement. Its
-            # stale child devices are reconciled in async_register_node_in_dev_reg, which
-            # also covers a node replaced while Home Assistant was stopped.
+            # The device is kept until the replacement node is ready, because only
+            # then its hardware is known. The same hardware reuses the device, while
+            # different hardware removes it (see async_remove_replaced_device).
             return
 
         if reason == RemoveNodeReason.RESET:
@@ -665,13 +849,11 @@ class ControllerEvents:
             f"{DOMAIN}.identify_controller.{dev_id[1]}",
         )
 
-    async def async_check_pre_provisioned_device(self, node: ZwaveNode) -> None:
+    @callback
+    def async_check_pre_provisioned_device(
+        self, node: ZwaveNode, provisioning_entry: ProvisioningEntry | None
+    ) -> None:
         """Check if the node was pre-provisioned and update the device registry."""
-        provisioning_entry = (
-            await self.driver_events.driver.controller.async_get_provisioning_entry(
-                node.node_id
-            )
-        )
         if (
             provisioning_entry
             and provisioning_entry.additional_properties
@@ -712,14 +894,21 @@ class ControllerEvents:
                     new_identifiers=new_identifiers,
                 )
 
-    async def async_register_node_in_dev_reg(self, node: ZwaveNode) -> dr.DeviceEntry:
-        """Register node in dev reg."""
+    async def async_register_node_in_dev_reg(
+        self, node: ZwaveNode
+    ) -> tuple[dr.DeviceEntry, dr.DeviceEntry | None]:
+        """Register node in dev reg.
+
+        Return the node's device, and the old device of the node if its hardware
+        changed.
+        """
         driver = self.driver_events.driver
         device_id = get_device_id(driver, node)
         device_id_ext = get_device_id_ext(driver, node)
         node_id_device = self.dev_reg.async_get_device_by_identifier(
             device_id, self.config_entry.entry_id
         )
+        replaced_device: dr.DeviceEntry | None = None
         via_device_id: str | None = None
         controller = driver.controller
         # Get the controller node device ID if this node is not the controller
@@ -731,15 +920,9 @@ class ControllerEvents:
             )
 
         if device_id_ext:
-            # If there is a device with this node ID but with a different hardware
-            # signature, remove the node ID based identifier from it. The hardware
-            # signature can be different for one of two reasons: 1) in the ideal
-            # scenario, the node was replaced with a different node that's a different
-            # device entirely, or 2) the device erroneously advertised the wrong
-            # hardware identifiers (this is known to happen due to poor RF conditions).
-            # While we would like to remove the old device automatically for case 1, we
-            # have no way to distinguish between these reasons so we leave it up to the
-            # user to remove the old device manually.
+            # Remove the node ID based identifier from a device with a different
+            # hardware signature before it is removed, so the device registry only
+            # restores the deleted device when the same hardware returns.
             if (
                 node_id_device
                 and len(node_id_device.identifiers) == 2
@@ -750,28 +933,19 @@ class ControllerEvents:
                 self.dev_reg.async_update_device(
                     node_id_device.id, new_identifiers=new_identifiers
                 )
+                replaced_device = node_id_device
                 # The old parent's child devices still hold node-id based identifiers
                 # that would collide with the replacement node's child devices
                 # (reparenting is rejected), so remove them to let the replacement's
-                # child devices be created. This also covers a node replaced while Home
-                # Assistant was stopped, where no node-removed event fires.
+                # child devices be created. They keep only identifiers based on the old
+                # hardware, so they are only restored with it. This also covers a node
+                # replaced while Home Assistant was stopped, where no node-removed
+                # event fires.
+                (old_device_id_ext,) = new_identifiers
                 for child_device in dr.async_entries_for_parent_device(
                     self.dev_reg, node_id_device.id
                 ):
-                    self.remove_device(child_device)
-            # If there is an orphaned device that already exists with this hardware
-            # based identifier, add the node ID based identifier to the orphaned
-            # device.
-            if (
-                hardware_device := self.dev_reg.async_get_device_by_identifier(
-                    device_id_ext, self.config_entry.entry_id
-                )
-            ) and len(hardware_device.identifiers) == 1:
-                new_identifiers = hardware_device.identifiers.copy()
-                new_identifiers.add(device_id)
-                self.dev_reg.async_update_device(
-                    hardware_device.id, new_identifiers=new_identifiers
-                )
+                    self.remove_child_device(child_device, device_id, old_device_id_ext)
             ids = {device_id, device_id_ext}
         else:
             ids = {device_id}
@@ -789,7 +963,46 @@ class ControllerEvents:
 
         async_dispatcher_send(self.hass, EVENT_DEVICE_ADDED_TO_REGISTRY, device)
 
-        return device
+        return device, replaced_device
+
+    @callback
+    def async_remove_replaced_device(
+        self,
+        node: ZwaveNode,
+        old_device: dr.DeviceEntry | None,
+        device: dr.DeviceEntry,
+        rediscovered_values: set[tuple[str, str]],
+    ) -> None:
+        """Remove the old device of a node whose hardware changed.
+
+        The node's entities and the rediscovered value entities on the old device
+        are moved to the new device first, so they keep their customizations.
+        """
+        if old_device is None:
+            return
+        driver = self.driver_events.driver
+        ent_reg = er.async_get(self.hass)
+        node_unique_id_prefix = f"{get_valueless_base_unique_id(driver, node)}."
+        # The firmware update entity and the beta firmware switch are not moved: they
+        # are only created again when the new hardware supports firmware updates, and
+        # then restored by the entity registry.
+        firmware_unique_ids = {
+            f"{node_unique_id_prefix}firmware_update",
+            f"{node_unique_id_prefix}beta_firmware",
+        }
+        for entity_entry in er.async_entries_for_device(
+            ent_reg, old_device.id, include_disabled_entities=True
+        ):
+            unique_id = entity_entry.unique_id
+            if (
+                unique_id.startswith(node_unique_id_prefix)
+                and unique_id not in firmware_unique_ids
+            ) or _is_rediscovered(entity_entry, rediscovered_values):
+                ent_reg.async_update_entity(entity_entry.entity_id, device_id=device.id)
+        self.remove_device(old_device)
+        async_delete_issue(
+            self.hass, DOMAIN, f"device_config_file_changed.{old_device.id}"
+        )
 
 
 class NodeEvents:
@@ -825,8 +1038,12 @@ class NodeEvents:
     async def async_on_node_ready(self, node: ZwaveNode) -> None:
         """Handle node ready event."""
         LOGGER.debug("Processing node %s", node)
+        driver = self.controller_events.driver_events.driver
         # register (or update) node in device registry
-        device = await self.controller_events.async_register_node_in_dev_reg(node)
+        (
+            device,
+            replaced_device,
+        ) = await self.controller_events.async_register_node_in_dev_reg(node)
 
         # Remove any old value ids if this is a reinterview.
         self.controller_events.discovered_value_ids.pop(device.id, None)
@@ -836,9 +1053,8 @@ class NodeEvents:
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
 
         # run discovery on all node values and create/update entities
-        driver = self.controller_events.driver_events.driver
         endpoint_device_ids: set[tuple[str, str]] = set()
-        rediscovered_unique_ids: set[str] = set()
+        rediscovered_values: set[tuple[str, str]] = set()
 
         # Pass 1: collect all disc_infos and compute endpoint-device placement based on
         # discovered (non-suppressed) entities. Suppressed disc_infos must not count
@@ -860,7 +1076,9 @@ class NodeEvents:
         # Pass 2: set the resolved placement on each disc_info and dispatch.
         for disc_info in real_disc_infos:
             primary_value = disc_info.primary_value
-            rediscovered_unique_ids.add(get_unique_id(driver, primary_value.value_id))
+            rediscovered_values.add(
+                (disc_info.platform, get_unique_id(driver, primary_value.value_id))
+            )
             disc_info.endpoint_device = endpoint_device_by_value_id.get(
                 primary_value.value_id
             )
@@ -868,7 +1086,13 @@ class NodeEvents:
                 endpoint_device_ids.add(
                     get_endpoint_device_id(driver, node, disc_info.endpoint_device)
                 )
-            self.async_handle_discovery_info(device, disc_info, value_updates_disc_info)
+            self.async_handle_discovery_info(disc_info, value_updates_disc_info)
+
+        # Remove the old device if the node's hardware changed. This waits for pass 2,
+        # so the rediscovered value entities can be moved to the new device first.
+        self.controller_events.async_remove_replaced_device(
+            node, replaced_device, device, rediscovered_values
+        )
 
         # Prune endpoint child devices that no longer have any entities, e.g. after a
         # re-interview removed an endpoint or its colliding values.
@@ -883,17 +1107,15 @@ class NodeEvents:
                 for entity_entry in er.async_entries_for_device(
                     self.ent_reg, child_device.id
                 ):
-                    # Some platforms append a suffix to the base value unique id (a state
-                    # key or property key), so match those entities by their base id too.
-                    entry_unique_id = entity_entry.unique_id
-                    if entry_unique_id in rediscovered_unique_ids or any(
-                        entry_unique_id.startswith((f"{unique_id}.", f"{unique_id}_"))
-                        for unique_id in rediscovered_unique_ids
-                    ):
+                    if _is_rediscovered(entity_entry, rediscovered_values):
                         self.ent_reg.async_update_entity(
                             entity_entry.entity_id, device_id=device.id
                         )
-                self.controller_events.remove_device(child_device)
+                self.controller_events.remove_child_device(
+                    child_device,
+                    get_device_id(driver, node),
+                    get_device_id_ext(driver, node),
+                )
 
         # add listeners to handle new values that get added later
         for event in (EVENT_VALUE_ADDED, EVENT_VALUE_UPDATED, EVENT_METADATA_UPDATED):
@@ -973,7 +1195,6 @@ class NodeEvents:
     @callback
     def async_handle_discovery_info(
         self,
-        device: dr.DeviceEntry,
         disc_info: PlatformZwaveDiscoveryInfo,
         value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo],
     ) -> None:
@@ -981,18 +1202,6 @@ class NodeEvents:
         if disc_info.discovery_suppressed:
             return
         platform = disc_info.platform
-        # This migration logic was added in 2021.3 to handle a breaking change to
-        # the value_id format. Some time in the future, this call (as well as the
-        # helper functions) can be removed.
-        async_migrate_discovered_value(
-            self.hass,
-            self.ent_reg,
-            self.controller_events.registered_unique_ids[device.id][platform],
-            device,
-            self.controller_events.driver_events.driver,
-            disc_info,
-        )
-
         LOGGER.debug("Discovered entity: %s", disc_info)
         async_dispatcher_send(
             self.hass,
@@ -1059,7 +1268,7 @@ class NodeEvents:
                 cached_endpoint_devices[disc_info.primary_value.value_id] = (
                     disc_info.endpoint_device
                 )
-            self.async_handle_discovery_info(device, disc_info, value_updates_disc_info)
+            self.async_handle_discovery_info(disc_info, value_updates_disc_info)
 
     @callback
     def async_on_value_notification(self, notification: ValueNotification) -> None:
@@ -1318,11 +1527,31 @@ async def async_ensure_addon_running(
     hass: HomeAssistant, entry: ZwaveJSConfigEntry
 ) -> None:
     """Ensure that Z-Wave JS add-on is installed and running."""
-    addon_manager = _get_addon_manager(hass)
+    addon_manager = get_addon_manager(hass)
     try:
         addon_info = await addon_manager.async_get_addon_info()
     except AddonError as err:
         raise ConfigEntryNotReady(err) from err
+
+    if addon_info.state is AddonState.UPDATING:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_update_in_progress",
+        )
+    if addon_info.state is AddonState.INSTALLING or (
+        # The store reports the app as not installed until the download is done.
+        addon_info.state is AddonState.NOT_INSTALLED
+        and addon_manager.task_in_progress()
+    ):
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_install_in_progress",
+        )
+    if addon_manager.task_in_progress():
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
 
     addon_has_lr = (
         addon_info.version and AwesomeVersion(addon_info.version) >= LR_ADDON_VERSION
@@ -1360,14 +1589,20 @@ async def async_ensure_addon_running(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_installed",
+        )
 
     if addon_state is AddonState.NOT_RUNNING:
         addon_manager.async_schedule_setup_addon(
             addon_config,
             catch_error=True,
         )
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_not_running",
+        )
 
     addon_options = addon_info.options
     addon_device = addon_options.get(CONF_ADDON_DEVICE)
@@ -1417,8 +1652,11 @@ async def async_ensure_addon_running(
 
 @callback
 def _get_addon_manager(hass: HomeAssistant) -> AddonManager:
-    """Ensure that Z-Wave JS add-on is updated and running."""
+    """Return the add-on manager if no add-on task is in progress."""
     addon_manager: AddonManager = get_addon_manager(hass)
     if addon_manager.task_in_progress():
-        raise ConfigEntryNotReady
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="addon_task_in_progress",
+        )
     return addon_manager

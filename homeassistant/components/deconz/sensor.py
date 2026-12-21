@@ -33,8 +33,6 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    ATTR_TEMPERATURE,
-    ATTR_VOLTAGE,
     LIGHT_LUX,
     EntityCategory,
     UnitOfDensity,
@@ -51,7 +49,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.util import dt as dt_util
 
 from . import DeconzConfigEntry
-from .const import ATTR_DARK, ATTR_ON
+from .const import ATTR_DARK, ATTR_ON, ATTR_TEMPERATURE
 from .entity import DeconzDevice
 from .hub import DeconzHub
 
@@ -71,6 +69,7 @@ ATTR_CURRENT = "current"
 ATTR_POWER = "power"
 ATTR_DAYLIGHT = "daylight"
 ATTR_EVENT_ID = "event_id"
+ATTR_VOLTAGE = "voltage"
 
 
 T = TypeVar(
