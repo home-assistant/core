@@ -44,6 +44,59 @@
       }
     }
   },
+  "device": {
+    "channel": {
+      "name": "Channel {number}"
+    },
+    "column": {
+      "name": "Column {column}"
+    },
+    "position_bottom": {
+      "name": "Bottom"
+    },
+    "position_bottom_left": {
+      "name": "Bottom left"
+    },
+    "position_bottom_middle": {
+      "name": "Bottom middle"
+    },
+    "position_bottom_right": {
+      "name": "Bottom right"
+    },
+    "position_left": {
+      "name": "Left"
+    },
+    "position_middle": {
+      "name": "Middle"
+    },
+    "position_middle_left": {
+      "name": "Middle left"
+    },
+    "position_middle_right": {
+      "name": "Middle right"
+    },
+    "position_right": {
+      "name": "Right"
+    },
+    "position_top": {
+      "name": "Top"
+    },
+    "position_top_left": {
+      "name": "Top left"
+    },
+    "position_top_middle": {
+      "name": "Top middle"
+    },
+    "position_top_right": {
+      "name": "Top right"
+    },
+    "row": {
+      "name": "Row {row}"
+    },
+    "row_column": {
+      "name": "Row {row}, column {column}"
+    }
+  },
   "entity": {
     "binary_sensor": {
       "active_hardware_faults": {
@@ -73,11 +126,17 @@
       "dishwasher_alarm_inflow": {
         "name": "Inflow alarm"
       },
+      "door": {
+        "name": "[%key:component::binary_sensor::entity_component::door::name%]"
+      },
       "end_of_service": {
         "name": "End of service"
       },
       "evse_charging_status": {
         "name": "Charging status"
+      },
+      "evse_discharging_status": {
+        "name": "Discharging status"
       },
       "evse_plug": {
         "name": "Plug state"
@@ -129,6 +188,12 @@
       }
     },
     "button": {
+      "ai_spatial_learning": {
+        "name": "Start AI spatial learning"
+      },
+      "calibrate_valve": {
+        "name": "Calibrate"
+      },
       "cancel_boost": {
         "name": "Cancel boost"
       },
@@ -220,7 +285,88 @@
     },
     "light": {
       "light": {
-        "name": "[%key:component::light::title%]"
+        "name": "[%key:component::light::title%]",
+        "state_attributes": {
+          "effect": {
+            "state": {
+              "aurora": "Aurora",
+              "autumn": "Autumn",
+              "beach": "Beach",
+              "blue_sky_white_clouds": "Blue sky and white clouds",
+              "blues": "Blues",
+              "breathe": "Breathe",
+              "candlelight": "Candlelight",
+              "candy_cane": "Candy cane",
+              "cheer": "Cheer",
+              "chinese_new_year": "Chinese New Year",
+              "christmas": "Christmas",
+              "clear_sky": "Clear sky",
+              "clouds": "Clouds",
+              "colorful": "Colorful",
+              "companion": "Companion",
+              "dawn": "Dawn",
+              "deep_space": "Deep space",
+              "dopamine": "Dopamine",
+              "dream": "Dream",
+              "dusk": "Dusk",
+              "dynamic": "Dynamic",
+              "early_spring": "Early spring",
+              "easter": "Easter",
+              "euphoria": "Euphoria",
+              "evening_glow": "Evening glow",
+              "fathers_day": "Father's Day",
+              "fireflies": "Fireflies",
+              "flower_sea": "Flower sea",
+              "focus": "Focus",
+              "forest": "Forest",
+              "four_leaf_clover": "Four-leaf clover",
+              "fourth_of_july": "4th of July",
+              "glacier": "Glacier",
+              "golden_beach": "Golden beach",
+              "halloween": "Halloween",
+              "healing": "Healing",
+              "high_summer": "High summer",
+              "highlight": "Highlight",
+              "holiday": "Holiday",
+              "joy": "Joy",
+              "lava": "Lava",
+              "manor": "Manor",
+              "mindful_breathing": "Mindful breathing",
+              "morning_fog": "Morning fog",
+              "mothers_day": "Mother's Day",
+              "natural_sunset": "Natural sunset",
+              "nebula": "Nebula",
+              "neon": "Neon",
+              "new_years_eve": "New Year's Eve",
+              "night": "Night",
+              "nighttime": "Nighttime",
+              "ocean": "Ocean",
+              "read": "Read",
+              "relax": "Relax",
+              "relax_white": "Relax (white)",
+              "ripples": "Ripples",
+              "sand_dune": "Sand dune",
+              "secret_garden": "Secret garden",
+              "security": "Security",
+              "sleep": "Sleep",
+              "stream": "Stream",
+              "sunrise": "Sunrise",
+              "sunrise_glow": "Sunrise glow",
+              "sunset": "Sunset",
+              "sunset_glow": "Sunset glow",
+              "sunset_sleep": "Sunset sleep",
+              "sweet": "Sweet",
+              "thanksgiving": "Thanksgiving",
+              "valentines_day": "Valentine's Day",
+              "wake": "Wake",
+              "warm": "Warm",
+              "welcome": "Welcome",
+              "window_covering_wake_up": "Window covering wake-up",
+              "winter_snow": "Winter snow",
+              "work": "Work"
+            }
+          }
+        }
       }
     },
     "lock": {
@@ -229,8 +375,17 @@
       }
     },
     "number": {
+      "all_buttons_led_off_white_tone": {
+        "name": "All buttons LED off white tone"
+      },
+      "all_buttons_led_on_white_tone": {
+        "name": "All buttons LED on white tone"
+      },
       "altitude": {
         "name": "Altitude above sea level"
+      },
+      "auto_off_time": {
+        "name": "Auto-off time"
       },
       "auto_relock_timer": {
         "name": "Auto-relock time"
@@ -244,14 +399,35 @@
       "detection_threshold": {
         "name": "Detection threshold"
       },
+      "dimming_range_max": {
+        "name": "Maximum dimming level"
+      },
+      "dimming_range_min": {
+        "name": "Minimum dimming level"
+      },
       "hold_time": {
         "name": "Hold time"
+      },
+      "initial_brightness": {
+        "name": "Initial brightness"
+      },
+      "led_brightness_idle": {
+        "name": "LED brightness idle"
+      },
+      "led_brightness_max": {
+        "name": "LED brightness max"
+      },
+      "led_brightness_min": {
+        "name": "LED brightness min"
       },
       "led_indicator_intensity_off": {
         "name": "LED off intensity"
       },
       "led_indicator_intensity_on": {
         "name": "LED on intensity"
+      },
+      "mounting_height": {
+        "name": "Mounting height"
       },
       "music_sync_sensitivity": {
         "name": "Music sync sensitivity"
@@ -295,6 +471,9 @@
       "temperature_setpoint": {
         "name": "Temperature setpoint"
       },
+      "transition_curvature": {
+        "name": "Transition curvature"
+      },
       "travel_time_down": {
         "name": "Travel time down"
       },
@@ -312,6 +491,91 @@
       }
     },
     "select": {
+      "all_buttons_led_off_color": {
+        "name": "All buttons LED off color",
+        "state": {
+          "2300_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2300_k%]",
+          "2700_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2700_k%]",
+          "3000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3000_k%]",
+          "3500_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3500_k%]",
+          "4000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::4000_k%]",
+          "5000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::5000_k%]",
+          "6000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::6000_k%]",
+          "7000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::7000_k%]",
+          "amber": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::amber%]",
+          "aquamarine": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::aquamarine%]",
+          "arctic_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::arctic_blue%]",
+          "azure": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::azure%]",
+          "blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::blue%]",
+          "cyan": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::cyan%]",
+          "fuchsia": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::fuchsia%]",
+          "gold": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::gold%]",
+          "green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::green%]",
+          "indigo": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::indigo%]",
+          "lime": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::lime%]",
+          "magenta": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::magenta%]",
+          "mint": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::mint%]",
+          "neon_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_blue%]",
+          "neon_green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_green%]",
+          "neon_pink": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_pink%]",
+          "neon_purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_purple%]",
+          "neon_yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_yellow%]",
+          "no_color": "No color",
+          "orange": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::orange%]",
+          "purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::purple%]",
+          "red": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::red%]",
+          "scarlet": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::scarlet%]",
+          "sky_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::sky_blue%]",
+          "turquoise": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::turquoise%]",
+          "yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::yellow%]"
+        }
+      },
+      "all_buttons_led_on_color": {
+        "name": "All buttons LED on color",
+        "state": {
+          "2300_k": "2300 K",
+          "2700_k": "2700 K",
+          "3000_k": "3000 K",
+          "3500_k": "3500 K",
+          "4000_k": "4000 K",
+          "5000_k": "5000 K",
+          "6000_k": "6000 K",
+          "7000_k": "7000 K",
+          "amber": "Amber",
+          "aquamarine": "Aquamarine",
+          "arctic_blue": "Arctic blue",
+          "azure": "Azure",
+          "blue": "Blue",
+          "cyan": "Cyan",
+          "fuchsia": "Fuchsia",
+          "gold": "Gold",
+          "green": "Green",
+          "indigo": "Indigo",
+          "lime": "Lime",
+          "magenta": "Magenta",
+          "mint": "Mint",
+          "neon_blue": "Neon blue",
+          "neon_green": "Neon green",
+          "neon_pink": "Neon pink",
+          "neon_purple": "Neon purple",
+          "neon_yellow": "Neon yellow",
+          "orange": "Orange",
+          "purple": "Purple",
+          "red": "Red",
+          "scarlet": "Scarlet",
+          "sky_blue": "Sky blue",
+          "turquoise": "Turquoise",
+          "yellow": "Yellow"
+        }
+      },
+      "approach_distance": {
+        "name": "Approach distance",
+        "state": {
+          "far": "Far",
+          "medium": "[%key:common::state::medium%]",
+          "near": "Near"
+        }
+      },
       "blind_type": {
         "name": "Blind type",
         "state": {
@@ -324,6 +588,13 @@
       },
       "device_energy_management_mode": {
         "name": "Energy management mode"
+      },
+      "direction_detection": {
+        "name": "Direction detection",
+        "state": {
+          "left_right": "Left/right",
+          "omnidirectional": "[%key:common::state::off%]"
+        }
       },
       "door_lock_operating_mode": {
         "name": "Operating mode",
@@ -344,6 +615,14 @@
           "silent": "Silent"
         }
       },
+      "invert_coordinates": {
+        "name": "Invert coordinates",
+        "state": {
+          "auto": "[%key:common::state::auto%]",
+          "disabled": "[%key:common::state::disabled%]",
+          "enabled": "[%key:common::state::enabled%]"
+        }
+      },
       "laundry_washer_number_of_rinses": {
         "name": "Number of rinses",
         "state": {
@@ -356,8 +635,135 @@
       "laundry_washer_spin_speed": {
         "name": "Spin speed"
       },
+      "led_brightness_mode": {
+        "name": "LED brightness mode",
+        "state": {
+          "auto_adjust": "Auto-adjust",
+          "fixed": "Fixed"
+        }
+      },
+      "led_off_color": {
+        "name": "LED off color",
+        "state": {
+          "2300_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2300_k%]",
+          "2700_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2700_k%]",
+          "3000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3000_k%]",
+          "3500_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3500_k%]",
+          "4000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::4000_k%]",
+          "5000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::5000_k%]",
+          "6000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::6000_k%]",
+          "7000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::7000_k%]",
+          "amber": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::amber%]",
+          "aquamarine": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::aquamarine%]",
+          "arctic_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::arctic_blue%]",
+          "azure": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::azure%]",
+          "blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::blue%]",
+          "cyan": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::cyan%]",
+          "device_default": "[%key:component::matter::entity::select::led_on_color::state::device_default%]",
+          "fuchsia": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::fuchsia%]",
+          "gold": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::gold%]",
+          "green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::green%]",
+          "indigo": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::indigo%]",
+          "lime": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::lime%]",
+          "magenta": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::magenta%]",
+          "mint": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::mint%]",
+          "neon_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_blue%]",
+          "neon_green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_green%]",
+          "neon_pink": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_pink%]",
+          "neon_purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_purple%]",
+          "neon_yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_yellow%]",
+          "no_color": "[%key:component::matter::entity::select::all_buttons_led_off_color::state::no_color%]",
+          "orange": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::orange%]",
+          "purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::purple%]",
+          "red": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::red%]",
+          "scarlet": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::scarlet%]",
+          "sky_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::sky_blue%]",
+          "turquoise": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::turquoise%]",
+          "yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::yellow%]"
+        }
+      },
+      "led_off_white_tone": {
+        "name": "LED off white tone",
+        "state": {
+          "0": "[%key:component::matter::entity::select::led_on_white_tone::state::0%]",
+          "10": "[%key:component::matter::entity::select::led_on_white_tone::state::10%]",
+          "20": "[%key:component::matter::entity::select::led_on_white_tone::state::20%]",
+          "30": "[%key:component::matter::entity::select::led_on_white_tone::state::30%]",
+          "40": "[%key:component::matter::entity::select::led_on_white_tone::state::40%]",
+          "50": "[%key:component::matter::entity::select::led_on_white_tone::state::50%]",
+          "60": "[%key:component::matter::entity::select::led_on_white_tone::state::60%]",
+          "70": "[%key:component::matter::entity::select::led_on_white_tone::state::70%]",
+          "80": "[%key:component::matter::entity::select::led_on_white_tone::state::80%]",
+          "90": "[%key:component::matter::entity::select::led_on_white_tone::state::90%]",
+          "100": "[%key:component::matter::entity::select::led_on_white_tone::state::100%]",
+          "device_default": "[%key:component::matter::entity::select::led_on_color::state::device_default%]"
+        }
+      },
+      "led_on_color": {
+        "name": "LED on color",
+        "state": {
+          "2300_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2300_k%]",
+          "2700_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::2700_k%]",
+          "3000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3000_k%]",
+          "3500_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::3500_k%]",
+          "4000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::4000_k%]",
+          "5000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::5000_k%]",
+          "6000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::6000_k%]",
+          "7000_k": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::7000_k%]",
+          "amber": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::amber%]",
+          "aquamarine": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::aquamarine%]",
+          "arctic_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::arctic_blue%]",
+          "azure": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::azure%]",
+          "blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::blue%]",
+          "cyan": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::cyan%]",
+          "device_default": "Device default",
+          "fuchsia": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::fuchsia%]",
+          "gold": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::gold%]",
+          "green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::green%]",
+          "indigo": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::indigo%]",
+          "lime": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::lime%]",
+          "magenta": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::magenta%]",
+          "mint": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::mint%]",
+          "neon_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_blue%]",
+          "neon_green": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_green%]",
+          "neon_pink": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_pink%]",
+          "neon_purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_purple%]",
+          "neon_yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::neon_yellow%]",
+          "orange": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::orange%]",
+          "purple": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::purple%]",
+          "red": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::red%]",
+          "scarlet": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::scarlet%]",
+          "sky_blue": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::sky_blue%]",
+          "turquoise": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::turquoise%]",
+          "yellow": "[%key:component::matter::entity::select::all_buttons_led_on_color::state::yellow%]"
+        }
+      },
+      "led_on_white_tone": {
+        "name": "LED on white tone",
+        "state": {
+          "0": "0%",
+          "10": "10%",
+          "20": "20%",
+          "30": "30%",
+          "40": "40%",
+          "50": "50%",
+          "60": "60%",
+          "70": "70%",
+          "80": "80%",
+          "90": "90%",
+          "100": "100%",
+          "device_default": "[%key:component::matter::entity::select::led_on_color::state::device_default%]"
+        }
+      },
       "mode": {
         "name": "Mode"
+      },
+      "mounting_location": {
+        "name": "Mounting location",
+        "state": {
+          "ceiling": "Ceiling",
+          "wall": "Wall"
+        }
       },
       "music_sync_effect": {
         "name": "Music sync effect",
@@ -435,6 +841,14 @@
           "manual": "Manual"
         }
       },
+      "wall_mounting_position": {
+        "name": "Wall mounting position",
+        "state": {
+          "left_corner": "Left corner",
+          "right_corner": "Right corner",
+          "wall": "Flat wall"
+        }
+      },
       "water_heater_mode": {
         "name": "Water heater mode"
       }
@@ -498,6 +912,9 @@
           "unspecified": "Unspecified"
         }
       },
+      "commodity_price": {
+        "name": "Current price"
+      },
       "contamination_state": {
         "name": "Contamination state",
         "state": {
@@ -510,6 +927,9 @@
       "current_phase": {
         "name": "Current phase"
       },
+      "detection_zones": {
+        "name": "Detection zones"
+      },
       "door_closed_events": {
         "name": "Door closed events"
       },
@@ -518,6 +938,12 @@
       },
       "energy_exported": {
         "name": "Energy exported"
+      },
+      "energy_periodic": {
+        "name": "Periodic energy"
+      },
+      "energy_periodic_exported": {
+        "name": "Periodic energy exported"
       },
       "esa_opt_out_state": {
         "name": "Energy optimization opt-out",
@@ -583,8 +1009,14 @@
       "evse_max_charge_current": {
         "name": "Max charge current"
       },
+      "evse_max_discharge_current": {
+        "name": "Max discharge current"
+      },
       "evse_min_charge_current": {
         "name": "Min charge current"
+      },
+      "evse_session_energy_discharged": {
+        "name": "Session energy discharged"
       },
       "evse_soc": {
         "name": "State of charge"
@@ -598,8 +1030,64 @@
       "flow": {
         "name": "Flow"
       },
+      "grid_carbon_intensity": {
+        "name": "Grid carbon intensity"
+      },
+      "grid_carbon_level": {
+        "name": "Grid carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
       "hepa_filter_condition": {
         "name": "HEPA filter condition"
+      },
+      "human_count": {
+        "name": "Human count"
+      },
+      "local_carbon_intensity": {
+        "name": "Local carbon intensity"
+      },
+      "local_carbon_level": {
+        "name": "Local carbon level",
+        "state": {
+          "high": "[%key:common::state::high%]",
+          "low": "[%key:common::state::low%]",
+          "medium": "[%key:common::state::medium%]"
+        }
+      },
+      "meter_protocol_version": {
+        "name": "Meter protocol version"
+      },
+      "meter_serial_number": {
+        "name": "Meter serial number"
+      },
+      "meter_type": {
+        "name": "Meter type",
+        "state": {
+          "generic": "Generic",
+          "private": "Private",
+          "utility": "Utility"
+        }
+      },
+      "mounting_angle": {
+        "name": "Mounting angle"
+      },
+      "mounting_orientation": {
+        "name": "Mounting orientation",
+        "state": {
+          "invalid": "Invalid",
+          "level_facing_up": "Flat, facing up",
+          "level_reverse_tilted_facing_up": "Angled up (inverted)",
+          "level_tilted_facing_up": "Angled up",
+          "reverse_tilted_facing_down": "Angled down (inverted)",
+          "side_facing_forward": "Vertical, facing forward",
+          "side_reverse_facing_forward": "Vertical, facing forward (inverted)",
+          "tilted_facing_down": "Angled down",
+          "top_facing_down": "Ceiling, facing down"
+        }
       },
       "nitrogen_dioxide": {
         "name": "[%key:component::sensor::entity_component::nitrogen_dioxide::name%]"
@@ -645,6 +1133,9 @@
       },
       "pi_heating_demand": {
         "name": "Heating demand"
+      },
+      "point_of_delivery": {
+        "name": "Point of delivery"
       },
       "pump_control_mode": {
         "name": "Control mode",
@@ -726,6 +1217,14 @@
           "medium": "[%key:common::state::medium%]"
         }
       },
+      "valve_calibration_status": {
+        "name": "Calibration status",
+        "state": {
+          "calibrated": "Calibrated",
+          "in_progress": "In progress",
+          "not_calibrated": "Not calibrated"
+        }
+      },
       "valve_position": {
         "name": "Valve position"
       },
@@ -745,6 +1244,9 @@
       "audible_alarm_enabled": {
         "name": "Audible alarm enabled"
       },
+      "auto_off": {
+        "name": "Auto-off"
+      },
       "child_lock": {
         "name": "Child lock"
       },
@@ -754,8 +1256,14 @@
       "evse_charging_switch": {
         "name": "Enable charging"
       },
+      "evse_discharging_switch": {
+        "name": "Enable discharging"
+      },
       "led_indicator": {
         "name": "LED indicator"
+      },
+      "led_proximity_dimming": {
+        "name": "LED proximity dimming"
       },
       "music_sync": {
         "name": "Music sync"
@@ -765,6 +1273,9 @@
       },
       "power": {
         "name": "Power"
+      },
+      "power_lock": {
+        "name": "Power lock"
       },
       "privacy_mode_button": {
         "name": "Privacy mode button"
@@ -780,6 +1291,12 @@
       },
       "visual_alarm_enabled": {
         "name": "Visual alarm enabled"
+      }
+    },
+    "update": {
+      "release_notes_messages": {
+        "non_main_net_update_source": "Update provided by {update_source}. Installing this update is at your own risk and you may run into unexpected problems such as the need to re-add and factory reset your device.",
+        "update_duration": "The update process can take a while, especially for battery powered devices. Please be patient and wait until the update process is fully completed. The device may restart during the update process and be unavailable for several minutes."
       }
     },
     "vacuum": {
@@ -817,11 +1334,29 @@
     "bitmap_write_not_supported": {
       "message": "The device does not support changing {name}."
     },
+    "closure_no_position_panel": {
+      "message": "No position panel found."
+    },
+    "closure_no_tilt_panel": {
+      "message": "No tilt panel found."
+    },
     "credential_type_not_supported": {
       "message": "The lock does not support credential type `{credential_type}`."
     },
+    "evse_circuit_capacity_unknown": {
+      "message": "Can't enable charging: the EVSE has no circuit capacity configured (it reports 0 A)."
+    },
+    "evse_discharge_circuit_capacity_unknown": {
+      "message": "Can't enable discharging: the EVSE has no circuit capacity configured (it reports 0 A)."
+    },
     "invalid_credential_data": {
       "message": "Invalid credential data: {reason}."
+    },
+    "invalid_effect": {
+      "message": "Invalid effect `{effect}`."
+    },
+    "lock_failed_door_open": {
+      "message": "Unable to lock the door because it is open. Close the door completely and try again."
     },
     "set_credential_failed": {
       "message": "Failed to set credential: lock returned status `{status}`."

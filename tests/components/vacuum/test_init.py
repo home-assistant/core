@@ -1,6 +1,7 @@
 """The tests for the Vacuum entity integration."""
 
 from dataclasses import asdict
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -8,24 +9,21 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     MockEntity,
     MockModule,
+    import_and_test_deprecated_constant,
+    import_and_test_deprecated_constant_enum,
     mock_integration,
     setup_test_component_platform,
 )
 
+from homeassistant.components import vacuum
 from homeassistant.components.vacuum import (
     DOMAIN,
-    SERVICE_CLEAN_AREA,
-    SERVICE_CLEAN_SPOT,
-    SERVICE_LOCATE,
-    SERVICE_PAUSE,
-    SERVICE_RETURN_TO_BASE,
-    SERVICE_SEND_COMMAND,
-    SERVICE_SET_FAN_SPEED,
-    SERVICE_START,
-    SERVICE_STOP,
     StateVacuumEntity,
     VacuumActivity,
+    VacuumEntityCapabilityAttribute,
     VacuumEntityFeature,
+    VacuumService,
+    VacuumServiceArgument,
 )
 from homeassistant.components.vacuum.services import _async_clean_area
 from homeassistant.core import Context, HomeAssistant, ServiceCall
@@ -43,11 +41,11 @@ from . import (
 @pytest.mark.parametrize(
     ("service", "expected_state"),
     [
-        (SERVICE_CLEAN_SPOT, VacuumActivity.CLEANING),
-        (SERVICE_PAUSE, VacuumActivity.PAUSED),
-        (SERVICE_RETURN_TO_BASE, VacuumActivity.RETURNING),
-        (SERVICE_START, VacuumActivity.CLEANING),
-        (SERVICE_STOP, VacuumActivity.IDLE),
+        (VacuumService.CLEAN_SPOT, VacuumActivity.CLEANING),
+        (VacuumService.PAUSE, VacuumActivity.PAUSED),
+        (VacuumService.RETURN_TO_BASE, VacuumActivity.RETURNING),
+        (VacuumService.START, VacuumActivity.CLEANING),
+        (VacuumService.STOP, VacuumActivity.IDLE),
     ],
 )
 async def test_state_services(
@@ -108,7 +106,7 @@ async def test_fan_speed(hass: HomeAssistant, config_flow_fixture: None) -> None
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SET_FAN_SPEED,
+        VacuumService.SET_FAN_SPEED,
         {"entity_id": mock_vacuum.entity_id, "fan_speed": "high"},
         blocking=True,
     )
@@ -151,7 +149,7 @@ async def test_locate(hass: HomeAssistant, config_flow_fixture: None) -> None:
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_LOCATE,
+        VacuumService.LOCATE,
         {"entity_id": mock_vacuum.entity_id},
         blocking=True,
     )
@@ -200,7 +198,7 @@ async def test_send_command(hass: HomeAssistant, config_flow_fixture: None) -> N
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_SEND_COMMAND,
+        VacuumService.SEND_COMMAND,
         {
             "entity_id": mock_vacuum.entity_id,
             "command": "add_str",
@@ -264,7 +262,7 @@ async def test_clean_area_service(
 
     await hass.services.async_call(
         DOMAIN,
-        SERVICE_CLEAN_AREA,
+        VacuumService.CLEAN_AREA,
         {"entity_id": mock_vacuum.entity_id, "cleaning_area_id": targeted_areas},
         blocking=True,
     )
@@ -296,7 +294,7 @@ async def test_clean_area_not_configured(hass: HomeAssistant) -> None:
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAN_AREA,
+            VacuumService.CLEAN_AREA,
             {"entity_id": mock_vacuum.entity_id, "cleaning_area_id": ["area_1"]},
             blocking=True,
         )
@@ -371,7 +369,7 @@ async def test_clean_area_no_segments(
     with pytest.raises(ServiceValidationError) as exc_info:
         await hass.services.async_call(
             DOMAIN,
-            SERVICE_CLEAN_AREA,
+            VacuumService.CLEAN_AREA,
             {
                 "entity_id": [mock_vacuum.entity_id, mock_vacuum_2.entity_id],
                 "cleaning_area_id": [*targeted_areas, "area_3"],
@@ -440,7 +438,7 @@ async def test_clean_area_no_registry_entry(hass: HomeAssistant) -> None:
     call = ServiceCall(
         hass,
         DOMAIN,
-        SERVICE_CLEAN_AREA,
+        VacuumService.CLEAN_AREA,
         {"cleaning_area_id": ["area_1"]},
         context=Context(),
     )
@@ -456,6 +454,12 @@ async def test_clean_area_no_registry_entry(hass: HomeAssistant) -> None:
         match="Cannot create segments issue, registry entry is not set",
     ):
         mock_vacuum.async_create_segments_issue()
+
+    with pytest.raises(
+        RuntimeError,
+        match="Cannot delete segments issue, registry entry is not set",
+    ):
+        mock_vacuum.async_delete_segments_issue()
 
 
 @pytest.mark.usefixtures("config_flow_fixture")
@@ -552,3 +556,129 @@ async def test_segments_changed_issue(
     await hass.async_block_till_done()
 
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("config_flow_fixture")
+async def test_delete_segments_changed_issue(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test deleting the segments changed issue."""
+    mock_vacuum = MockVacuumWithCleanArea(name="Testing", entity_id="vacuum.testing")
+
+    config_entry = MockConfigEntry(domain="test")
+    config_entry.add_to_hass(hass)
+
+    mock_integration(
+        hass,
+        MockModule(
+            "test",
+            async_setup_entry=help_async_setup_entry_init,
+            async_unload_entry=help_async_unload_entry,
+        ),
+    )
+    setup_test_component_platform(hass, DOMAIN, [mock_vacuum], from_config_entry=True)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    entity_entry = entity_registry.async_get(mock_vacuum.entity_id)
+    issue_id = f"segments_changed_{entity_entry.id}"
+
+    # Deleting when no issue exists is a no-op
+    mock_vacuum.async_delete_segments_issue()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    # Simulates an issue left open by an entity instance removed in a reload
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="segments_changed",
+        translation_placeholders={"entity_id": mock_vacuum.entity_id},
+    )
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    mock_vacuum.async_delete_segments_issue()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(vacuum, id="vacuum"),
+        pytest.param(vacuum.const, id="vacuum.const"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("replacement", "constant_prefix"),
+    [
+        pytest.param(VacuumServiceArgument.PARAMS, "ATTR_", id="ATTR_PARAMS"),
+        pytest.param(VacuumService.CLEAN_AREA, "SERVICE_", id="SERVICE_CLEAN_AREA"),
+        pytest.param(VacuumService.CLEAN_SPOT, "SERVICE_", id="SERVICE_CLEAN_SPOT"),
+        pytest.param(VacuumService.LOCATE, "SERVICE_", id="SERVICE_LOCATE"),
+        pytest.param(VacuumService.PAUSE, "SERVICE_", id="SERVICE_PAUSE"),
+        pytest.param(
+            VacuumService.RETURN_TO_BASE, "SERVICE_", id="SERVICE_RETURN_TO_BASE"
+        ),
+        pytest.param(VacuumService.SEND_COMMAND, "SERVICE_", id="SERVICE_SEND_COMMAND"),
+        pytest.param(
+            VacuumService.SET_FAN_SPEED, "SERVICE_", id="SERVICE_SET_FAN_SPEED"
+        ),
+        pytest.param(VacuumService.START, "SERVICE_", id="SERVICE_START"),
+        pytest.param(VacuumService.STOP, "SERVICE_", id="SERVICE_STOP"),
+    ],
+)
+def test_deprecated_constants(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+    replacement: VacuumService | VacuumServiceArgument,
+    constant_prefix: str,
+) -> None:
+    """Test deprecated constants."""
+    import_and_test_deprecated_constant_enum(
+        caplog, module, replacement, constant_prefix, "2028.2.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        pytest.param(vacuum, id="vacuum"),
+        pytest.param(vacuum.const, id="vacuum.const"),
+    ],
+)
+def test_deprecated_constants_with_several_replacements(
+    caplog: pytest.LogCaptureFixture,
+    module: ModuleType,
+) -> None:
+    """Test deprecated constants with several replacements."""
+    import_and_test_deprecated_constant(
+        caplog,
+        module,
+        "ATTR_FAN_SPEED",
+        "VacuumServiceArgument.FAN_SPEED or VacuumEntityStateAttribute.FAN_SPEED",
+        VacuumServiceArgument.FAN_SPEED,
+        "2028.2.0",
+    )
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param(VacuumServiceArgument.COMMAND, id="ATTR_COMMAND"),
+        pytest.param(
+            VacuumEntityCapabilityAttribute.FAN_SPEED_LIST, id="ATTR_FAN_SPEED_LIST"
+        ),
+    ],
+)
+def test_deprecated_root_constants(
+    caplog: pytest.LogCaptureFixture,
+    replacement: VacuumEntityCapabilityAttribute | VacuumServiceArgument,
+) -> None:
+    """Test deprecated constants defined in the package root."""
+    import_and_test_deprecated_constant_enum(
+        caplog, vacuum, replacement, "ATTR_", "2028.2.0"
+    )

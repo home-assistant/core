@@ -1,7 +1,10 @@
 """Test repairs for unifiprotect."""
 
+import threading
 from typing import Any
+from unittest.mock import patch
 
+from holidays import list_supported_countries
 import pytest
 from pytest_homeassistant.common import ANY
 from pytest_homeassistant.components.repairs import (
@@ -11,6 +14,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.workday.const import CONF_REMOVE_HOLIDAYS, DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_COUNTRY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -77,6 +81,90 @@ async def test_bad_country(
         if i["issue_id"] == "bad_country-1":
             issue = i
     assert not issue
+
+
+async def test_no_bad_country_issue_when_library_fails(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a supported country that fails to load creates no repair issue."""
+    with patch(
+        "holidays.registry.EntityLoader.get_entity",
+        side_effect=AttributeError("load_package"),
+    ):
+        entry = await init_integration(hass, TEST_CONFIG_WITH_PROVINCE)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "Selected country DE could not be loaded"
+    assert not issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+
+async def test_bad_country_issue_deleted_when_library_fails(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a supported country that fails to load removes the repair issue."""
+    entry = await init_integration(hass, TEST_CONFIG_INCORRECT_COUNTRY)
+    assert issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+    with patch(
+        "holidays.registry.EntityLoader.get_entity",
+        side_effect=AttributeError("load_package"),
+    ):
+        hass.config_entries.async_update_entry(entry, options=TEST_CONFIG_WITH_PROVINCE)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "Selected country DE could not be loaded"
+    assert not issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+
+@pytest.mark.parametrize(
+    ("config", "issue_id", "user_inputs"),
+    [
+        pytest.param(
+            TEST_CONFIG_INCORRECT_COUNTRY,
+            "bad_country-1",
+            [{"country": "DE"}, {"province": "HB"}],
+            id="country",
+        ),
+        pytest.param(
+            TEST_CONFIG_INCORRECT_PROVINCE,
+            "bad_province-1",
+            [{"province": "BW"}],
+            id="province",
+        ),
+    ],
+)
+async def test_supported_countries_loaded_outside_event_loop(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config: dict[str, Any],
+    issue_id: str,
+    user_inputs: list[dict[str, str]],
+) -> None:
+    """Test the fix flow does not load the supported countries in the event loop."""
+    assert await async_setup_component(hass, "repairs", {})
+    await init_integration(hass, config)
+    client = await hass_client()
+    thread_ids: list[int] = []
+
+    def _list_supported_countries(include_aliases: bool) -> dict[str, list[str]]:
+        thread_ids.append(threading.get_ident())
+        return list_supported_countries(include_aliases=include_aliases)
+
+    with patch(
+        "homeassistant.components.workday.repairs.list_supported_countries",
+        side_effect=_list_supported_countries,
+    ):
+        data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+        for user_input in user_inputs:
+            data = await process_repair_fix_flow(
+                client, data["flow_id"], json=user_input
+            )
+
+    assert data["type"] == "create_entry"
+    assert thread_ids
+    assert hass.loop_thread_id not in thread_ids
 
 
 async def test_bad_country_none(
@@ -562,3 +650,37 @@ async def test_bad_country_province_issue_deleted_when_fixed(
     await hass.async_block_till_done()
 
     assert issue_registry.async_get_issue(DOMAIN, f"{issue_prefix}-1") is None
+
+
+async def test_bad_named_holiday_with_language_fallback(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Test the fix validates holiday names in the language used at setup."""
+    assert await async_setup_component(hass, "repairs", {})
+    entry = await init_integration(
+        hass,
+        {
+            "country": "DE",
+            "excludes": ["sat", "sun", "holiday"],
+            "days_offset": 0,
+            "workdays": ["mon", "tue", "wed", "thu", "fri"],
+            "custom_holidays": {
+                "add_holidays": [],
+                "remove_holidays": ["Not a Holiday"],
+            },
+            # Germany has no plain English, so setup falls back to en_US
+            "country_settings": {"language": "en"},
+        },
+    )
+    client = await hass_client()
+
+    data = await start_repair_fix_flow(
+        client, DOMAIN, "bad_named_holiday-1-not_a_holiday"
+    )
+    data = await process_repair_fix_flow(
+        client, data["flow_id"], json={"remove_holidays": ["New Year's Day"]}
+    )
+
+    assert data["type"] == "create_entry"
+    assert entry.options["custom_holidays"]["remove_holidays"] == ["New Year's Day"]

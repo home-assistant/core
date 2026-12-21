@@ -61,55 +61,8 @@ DEFAULT_STT_PROMPT = (
     "The following conversation is a smart home user talking to Home Assistant."
 )
 
-UNSUPPORTED_MODELS: list[str] = [
-    "o1-mini",
-    "o1-mini-2024-09-12",
-    "o1-preview",
-    "o1-preview-2024-09-12",
-    "gpt-4o-realtime-preview",
-    "gpt-4o-realtime-preview-2024-12-17",
-    "gpt-4o-realtime-preview-2024-10-01",
-    "gpt-4o-mini-realtime-preview",
-    "gpt-4o-mini-realtime-preview-2024-12-17",
-]
-
-UNSUPPORTED_WEB_SEARCH_MODELS: list[str] = [
-    "gpt-3.5",
-    "gpt-4-turbo",
-    "gpt-4.1-nano",
-    "o1",
-    "o3-mini",
-]
-
-UNSUPPORTED_IMAGE_MODELS: list[str] = [
-    "gpt-5-mini",
-    "o3-mini",
-    "o4",
-    "o1",
-    "gpt-3.5",
-    "gpt-4-turbo",
-]
-
-UNSUPPORTED_CODE_INTERPRETER_MODELS: list[str] = [
-    "gpt-5-pro",
-    "gpt-5.2-pro",
-    "gpt-5-codex",
-    "gpt-5.1-codex",
-    "gpt-5.2-codex",
-]
-
-UNSUPPORTED_EXTENDED_CACHE_RETENTION_MODELS: list[str] = [
-    "o1",
-    "o3",
-    "o4",
-    "gpt-3.5",
-    "gpt-4-turbo",
-    "gpt-4o",
-    "gpt-4.1-mini",
-    "gpt-4.1-nano",
-    "gpt-5-mini",
-    "gpt-5-nano",
-]
+UNSUPPORTED_MODELS: list[str] = ["chat-latest"]
+UNSUPPORTED_IMAGE_MODELS: list[str] = ["gpt-5.3-codex"]
 
 RECOMMENDED_CONVERSATION_OPTIONS = {
     CONF_RECOMMENDED: True,
@@ -128,37 +81,35 @@ RECOMMENDED_TTS_OPTIONS = {
     CONF_CHAT_MODEL: "gpt-4o-mini-tts",
 }
 
-UNSUPPORTED_FLEX_SERVICE_TIERS_MODELS: list[str] = [
-    "gpt-5.3",
-    "gpt-5.2-chat",
-    "gpt-5.1-chat",
-    "gpt-5-chat",
-    "gpt-5.2-codex",
-    "gpt-5.1-codex",
-    "gpt-5-codex",
-    "gpt-5.2-pro",
-    "gpt-5-pro",
-    "gpt-4",
-    "o1",
-    "o3-pro",
-    "o3-deep-research",
-    "o4-mini-deep-research",
-    "o3-mini",
-    "codex-mini",
-]
-UNSUPPORTED_PRIORITY_SERVICE_TIERS_MODELS: list[str] = [
-    "gpt-5-nano",
-    "gpt-5.3-chat",
-    "gpt-5.2-chat",
-    "gpt-5.1-chat",
-    "gpt-5.1-codex-mini",
-    "gpt-5-chat",
-    "gpt-5.2-pro",
-    "gpt-5-pro",
-    "o1",
-    "o3-pro",
-    "o3-deep-research",
-    "o4-mini-deep-research",
-    "o3-mini",
-    "codex-mini",
+SUPPORTED_FLEX_SERVICE_TIERS_MODELS = {
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6-astra",
+    "gpt-6-sol",
+    "gpt-6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-5.6-luna",
+    "gpt-5.5",
+    "gpt-5.5-2026-04-23",
+    "gpt-5.5-pro",
+    "gpt-5.5-pro-2026-04-23",
+    "gpt-5.4",
+    "gpt-5.4-2026-03-05",
+    "gpt-5.4-pro",
+    "gpt-5.4-pro-2026-03-05",
+    "gpt-5.4-mini",
+    "gpt-5.4-mini-2026-03-17",
+    "gpt-5.4-nano",
+    "gpt-5.4-nano-2026-03-17",
+    "gpt-5.2",
+    "gpt-5.2-2025-12-11",
+    "gpt-5.1",
+    "gpt-5.1-2025-11-13",
+}
+ULTRAFAST_SERVICE_TIERS_MODELS: list[str] = [
+    "gpt-6-astra",
+    "gpt-6.1-sol",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
 ]

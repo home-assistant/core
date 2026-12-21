@@ -11,7 +11,6 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
@@ -170,7 +169,6 @@ async def test_reauth_duplicate(
     api_key: str,
 ) -> None:
     """Keep the flow open after a duplicate key and allow a retry."""
-    assert await async_setup_component(hass, DOMAIN, {})
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
@@ -302,7 +300,6 @@ async def test_reconfigure_duplicate(
     api_key: str,
 ) -> None:
     """Keep the flow open after a duplicate key and allow a retry."""
-    assert await async_setup_component(hass, DOMAIN, {})
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()

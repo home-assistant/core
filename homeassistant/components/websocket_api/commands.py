@@ -8,6 +8,7 @@ import logging
 from typing import Any, Literal, cast
 
 import probatio
+from probatio.humanize import humanize_error
 
 from homeassistant.auth.models import User
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -16,7 +17,7 @@ from homeassistant.const import (
     CONF_EXTERNAL_URL,
     EVENT_STATE_CHANGED,
     MATCH_ALL,
-    SIGNAL_BOOTSTRAP_INTEGRATIONS,
+    TargetKey,
 )
 from homeassistant.core import (
     Context,
@@ -43,13 +44,16 @@ from homeassistant.helpers import (
     template,
     trace,
 )
+from homeassistant.helpers.bootstrap_progress import (
+    BootstrapProgress,
+    async_subscribe_bootstrap_progress,
+)
 from homeassistant.helpers.condition import (
     async_from_config as async_condition_from_config,
     async_get_all_descriptions as async_get_all_condition_descriptions,
     async_subscribe_platform_events as async_subscribe_condition_platform_events,
     async_validate_condition_config,
 )
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entityfilter import (
     INCLUDE_EXCLUDE_BASE_FILTER_SCHEMA,
     convert_include_exclude_filter,
@@ -67,6 +71,7 @@ from homeassistant.helpers.json import (
     find_paths_unserializable_data,
     json_fragment,
 )
+from homeassistant.helpers.redact import async_redact_data
 from homeassistant.helpers.service import (
     async_get_all_descriptions as async_get_all_service_descriptions,
 )
@@ -87,10 +92,8 @@ from homeassistant.loader import (
     async_get_integrations,
 )
 from homeassistant.setup import (
-    BootstrapProgress,
     async_get_loaded_integrations,
     async_get_setup_timings,
-    async_subscribe_bootstrap_progress,
     async_wait_component,
 )
 from homeassistant.util import slugify
@@ -102,7 +105,7 @@ from .automation import (
     async_get_services_for_target,
     async_get_triggers_for_target,
 )
-from .connection import ActiveConnection
+from .connection import REDACT_KEYS, ActiveConnection
 from .messages import construct_event_message, construct_result_message
 
 ALL_CONDITION_DESCRIPTIONS_JSON_CACHE = "websocket_api_all_condition_descriptions_json"
@@ -136,7 +139,6 @@ def async_register_commands(
     async_reg(hass, handle_ping)
     async_reg(hass, handle_render_template)
     async_reg(hass, handle_slugify)
-    async_reg(hass, handle_subscribe_bootstrap_integrations)
     async_reg(hass, handle_subscribe_bootstrap_progress)
     async_reg(hass, handle_subscribe_condition)
     async_reg(hass, handle_subscribe_condition_platforms)
@@ -226,29 +228,6 @@ def handle_subscribe_events(
 
     connection.subscriptions[msg["id"]] = hass.bus.async_listen(
         event_type, forward_events
-    )
-
-    connection.send_result(msg["id"])
-
-
-@callback
-@decorators.websocket_command(
-    {
-        probatio.Required("type"): "subscribe_bootstrap_integrations",
-    }
-)
-def handle_subscribe_bootstrap_integrations(
-    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Handle subscribe bootstrap integrations command."""
-
-    @callback
-    def forward_bootstrap_integrations(message: dict[str, Any]) -> None:
-        """Forward bootstrap integrations to websocket."""
-        connection.send_message(messages.event_message(msg["id"], message))
-
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, SIGNAL_BOOTSTRAP_INTEGRATIONS, forward_bootstrap_integrations
     )
 
     connection.send_result(msg["id"])
@@ -411,9 +390,24 @@ async def handle_call_service(
             translation_placeholders=err.translation_placeholders,
         )
     except HomeAssistantError as err:
-        connection.logger.error(
-            "Error during service call to %s.%s: %s", msg["domain"], msg["service"], err
-        )
+        call_data = {**msg.get("service_data", {}), **msg.get("target", {})}
+        if target := {
+            key: value for key, value in call_data.items() if key in TargetKey
+        }:
+            connection.logger.error(
+                "Error during service call to %s.%s with target %s: %s",
+                msg["domain"],
+                msg["service"],
+                target,
+                err,
+            )
+        else:
+            connection.logger.error(
+                "Error during service call to %s.%s: %s",
+                msg["domain"],
+                msg["service"],
+                err,
+            )
         connection.logger.debug("", exc_info=True)
         connection.send_error(
             msg["id"],
@@ -1256,7 +1250,7 @@ async def handle_test_condition(
 @decorators.websocket_command(
     {
         probatio.Required("type"): "subscribe_condition",
-        probatio.Required("condition"): cv.CONDITION_SCHEMA,
+        probatio.Required("condition"): probatio.Any(dict, str),
     }
 )
 @decorators.async_response
@@ -1265,7 +1259,16 @@ async def handle_subscribe_condition(
 ) -> None:
     """Handle subscribe condition command."""
     try:
-        condition_config = await async_validate_condition_config(hass, msg["condition"])
+        config = cv.CONDITION_SCHEMA(msg["condition"])
+    except probatio.Invalid as err:
+        err.prepend(["condition"])
+        error = humanize_error(async_redact_data(msg, REDACT_KEYS), err)
+        _LOGGER.debug("Invalid condition subscription: %s", error)
+        connection.send_error(msg["id"], const.ERR_INVALID_FORMAT, error)
+        return
+
+    try:
+        condition_config = await async_validate_condition_config(hass, config)
         condition = await async_condition_from_config(hass, condition_config)
     except probatio.Invalid as err:
         err.prepend(["condition"])

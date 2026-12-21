@@ -8,13 +8,11 @@ from pysmlight.const import AMBI_EFFECT_LIST, AmbiEffect, Pages
 from pysmlight.models import AmbilightPayload
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_EFFECT,
-    ATTR_RGB_COLOR,
     ColorMode,
     LightEntity,
     LightEntityDescription,
     LightEntityFeature,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -126,8 +124,8 @@ class SmLightEntity(SmEntity, LightEntity):
         """Format kwargs into the specific schema for SLZB-OS and set."""
         payload = AmbilightPayload()
 
-        if ATTR_EFFECT in kwargs:
-            effect_name: str = kwargs[ATTR_EFFECT]
+        if LightServiceArgument.EFFECT in kwargs:
+            effect_name: str = kwargs[LightServiceArgument.EFFECT]
             try:
                 idx = self.entity_description.effect_list.index(effect_name)
             except ValueError as err:
@@ -141,10 +139,10 @@ class SmLightEntity(SmEntity, LightEntity):
         elif not self.is_on:
             payload.ultLedMode = AmbiEffect.WSULT_SOLID
 
-        if ATTR_BRIGHTNESS in kwargs:
-            payload.ultLedBri = kwargs[ATTR_BRIGHTNESS]
-        if ATTR_RGB_COLOR in kwargs:
-            r, g, b = kwargs[ATTR_RGB_COLOR]
+        if LightServiceArgument.BRIGHTNESS in kwargs:
+            payload.ultLedBri = kwargs[LightServiceArgument.BRIGHTNESS]
+        if LightServiceArgument.RGB_COLOR in kwargs:
+            r, g, b = kwargs[LightServiceArgument.RGB_COLOR]
             payload.ultLedColor = f"#{r:02x}{g:02x}{b:02x}"
 
         if payload == AmbilightPayload():

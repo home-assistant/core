@@ -13,6 +13,7 @@ from boschshcpy import (
     CameraFrontLightService,
     CameraLightService,
     CameraNotificationService,
+    CommunicationQualityService,
     HeatingCircuitService,
     PowerSwitchService,
     PrivacyModeService,
@@ -24,11 +25,15 @@ from boschshcpy import (
     SHCCameraOutdoorGen2,
     SHCClimateControl,
     SHCHeatingCircuit,
+    SHCInformation,
     SHCIntrusionSystem,
+    SHCLightControl,
+    SHCLightSwitch,
     SHCLightSwitchBSM,
     SHCMicromoduleBlinds,
     SHCMicromoduleDimmer,
     SHCMicromoduleRelay,
+    SHCMicromoduleShutterControl,
     SHCMotionDetector,
     SHCMotionDetector2,
     SHCOutdoorSiren,
@@ -44,6 +49,7 @@ from boschshcpy import (
     SHCThermostat,
     SHCThermostatGen2,
     SHCTwinguard,
+    SHCUniversalSwitch,
     ShutterContactService,
     ShutterControlService,
     SilentModeService,
@@ -97,6 +103,7 @@ def mock_config_entry() -> MockConfigEntry:
             CONF_HOSTNAME: "hostname",
         },
         unique_id="test-mac",
+        version=2,
     )
 
 
@@ -114,6 +121,7 @@ _EMPTY_DEVICE_BUCKETS: dict[str, Any] = {
         "micromodule_blinds",
         "micromodule_dimmers",
         "micromodule_impulse_relays",
+        "micromodule_light_controls",
         "micromodule_light_attached",
         "micromodule_relays",
         "micromodule_shutter_controls",
@@ -157,7 +165,8 @@ def mock_session(device_buckets: dict[str, Any]) -> Generator[MagicMock]:
     """Mock SHCSession, patched in for the duration of the test."""
     session = MagicMock()
     session.information.unique_id = "test-mac"
-    session.information.updateState.name = "UP_TO_DATE"
+    session.information.updateState = SHCInformation.UpdateState.NO_UPDATE_AVAILABLE
+    session.information.available_version = None
     session.information.version = "2.0"
     session.device_helper = SimpleNamespace(**device_buckets)
     session.intrusion_system = intrusion_system_device()
@@ -178,6 +187,8 @@ def battery_only_device(
     device_id: str = "hdm:HomeMaticIP:motion1",
     name: str = "Motion",
     device_services: list[Any] | None = None,
+    batterylevel: BatteryLevelService.State = BatteryLevelService.State.OK,
+    supports_batterylevel: bool = True,
 ) -> SHCBatteryDevice:
     """Build a minimal device double for the motion_detectors bucket.
 
@@ -191,7 +202,8 @@ def battery_only_device(
     device.id = device_id
     device.root_device_id = "test-mac"
     device.serial = f"serial-{device_id}"
-    device.batterylevel = BatteryLevelService.State.OK
+    device.batterylevel = batterylevel
+    device.supports_batterylevel = supports_batterylevel
     device.device_services = device_services or []
     device.manufacturer = "Bosch"
     device.device_model = "MD"
@@ -276,6 +288,10 @@ def outdoor_siren_device(
     acoustic_alarm_on: bool = False,
     visual_alarm_on: bool = False,
     tamper_activated: bool = False,
+    alarm_duration: float = 3.0,
+    flash_duration: float = 15.0,
+    alarm_delay: float = 0.0,
+    flash_delay: float = 0.0,
 ) -> SHCOutdoorSiren:
     """Build a minimal device double for the outdoor_sirens bucket."""
     device = create_autospec(SHCOutdoorSiren, instance=True, spec_set=True)
@@ -293,6 +309,10 @@ def outdoor_siren_device(
     siren_service.acoustic_alarm_on = acoustic_alarm_on
     siren_service.visual_alarm_on = visual_alarm_on
     siren_service.tamper_activated = tamper_activated
+    siren_service.alarm_duration = alarm_duration
+    siren_service.flash_duration = flash_duration
+    siren_service.alarm_delay = alarm_delay
+    siren_service.flash_delay = flash_delay
     device.siren = siren_service
     device.supports_power_supply = power_supply is not None
     device.power_supply = power_supply
@@ -305,6 +325,7 @@ def shutter_control_device(
     device_model: str = "BBL",
     level: float = 1.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
 ) -> SHCShutterControl:
     """Build a minimal device double for the shutter_controls/micromodule_shutter_controls buckets."""
     device = create_autospec(SHCShutterControl, instance=True, spec_set=True)
@@ -319,6 +340,29 @@ def shutter_control_device(
     device.status = "AVAILABLE"
     device.level = level
     device.operation_state = operation_state
+    device.calibrated = calibrated
+    return device
+
+
+def micromodule_shutter_control_device(
+    device_id: str = "hdm:ZigBee:micromoduleshutter1",
+    name: str = "Micromodule shutter",
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
+) -> SHCMicromoduleShutterControl:
+    """Build a minimal device double for the micromodule_shutter_controls bucket."""
+    device = create_autospec(SHCMicromoduleShutterControl, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_SHUTTER"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.communicationquality = communication_quality
     return device
 
 
@@ -328,6 +372,10 @@ def micromodule_blinds_device(
     level: float = 1.0,
     current_angle: float = 0.0,
     operation_state: ShutterControlService.State = ShutterControlService.State.STOPPED,
+    calibrated: bool = True,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
 ) -> SHCMicromoduleBlinds:
     """Build a minimal device double for the micromodule_blinds bucket."""
     device = create_autospec(SHCMicromoduleBlinds, instance=True, spec_set=True)
@@ -343,6 +391,8 @@ def micromodule_blinds_device(
     device.level = level
     device.current_angle = current_angle
     device.operation_state = operation_state
+    device.calibrated = calibrated
+    device.communicationquality = communication_quality
     return device
 
 
@@ -357,6 +407,7 @@ def smart_plug_device(
     state_after_power_outage: PowerSwitchConfigurationService.StateAfterPowerOutage
     | None = None,
     led_brightness: int | None = None,
+    energy_yield: float | None = None,
 ) -> SHCSmartPlug:
     """Build a minimal device double for the smart_plugs bucket."""
     device = create_autospec(SHCSmartPlug, instance=True, spec_set=True)
@@ -364,6 +415,10 @@ def smart_plug_device(
     device.id = device_id
     device.root_device_id = "test-mac"
     device.serial = f"serial-{device_id}"
+    device.supports_energy_yield = energy_yield is not None
+    device.energy_yield = energy_yield
+    device.powerconsumption = 0.0
+    device.energyconsumption = 1000.0
     device.manufacturer = "Bosch"
     device.device_model = "PSM"
     device.device_services = []
@@ -394,6 +449,10 @@ def smart_plug_compact_device(
     state_after_power_outage: PowerSwitchConfigurationService.StateAfterPowerOutage
     | None = None,
     led_brightness: int | None = None,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
+    energy_yield: float | None = None,
 ) -> SHCSmartPlugCompact:
     """Build a minimal device double for the smart_plugs_compact bucket."""
     device = create_autospec(SHCSmartPlugCompact, instance=True, spec_set=True)
@@ -401,6 +460,10 @@ def smart_plug_compact_device(
     device.id = device_id
     device.root_device_id = "test-mac"
     device.serial = f"serial-{device_id}"
+    device.supports_energy_yield = energy_yield is not None
+    device.energy_yield = energy_yield
+    device.powerconsumption = 0.0
+    device.energyconsumption = 1000.0
     device.manufacturer = "Bosch"
     device.device_model = "PLUG_COMPACT"
     device.device_services = []
@@ -417,6 +480,7 @@ def smart_plug_compact_device(
     device.led_brightness_max = 100
     device.led_brightness_step = 1
     device.state_after_power_outage = state_after_power_outage
+    device.communicationquality = communication_quality
     return device
 
 
@@ -467,6 +531,10 @@ def heating_circuit_device(
     operation_mode: HeatingCircuitService.OperationMode = HeatingCircuitService.OperationMode.AUTOMATIC,
     on: bool = False,
     setpoint_temperature_range: tuple[float, float] | None = (5.0, 30.0),
+    eco_temperature: float | None = 18.0,
+    comfort_temperature: float | None = 21.0,
+    eco_temperature_range: tuple[float, float] | None = (5.0, 30.0),
+    comfort_temperature_range: tuple[float, float] | None = (5.0, 30.0),
 ) -> SHCHeatingCircuit:
     """Build a minimal device double for the heating_circuits bucket."""
     device = create_autospec(SHCHeatingCircuit, instance=True, spec_set=True)
@@ -483,6 +551,10 @@ def heating_circuit_device(
     device.operation_mode = operation_mode
     device.on = on
     device.setpoint_temperature_range = setpoint_temperature_range
+    device.setpoint_temperature_eco = eco_temperature
+    device.setpoint_temperature_comfort = comfort_temperature
+    device.eco_temperature_range = eco_temperature_range
+    device.comfort_temperature_range = comfort_temperature_range
     return device
 
 
@@ -642,7 +714,12 @@ def micromodule_dimmer_device(
     device.edge_phase_control_mode = edge_phase_control_mode
     device.dimming_speed = dimming_speed
     device.dimmer_configuration = (
-        SimpleNamespace(min_brightness=min_brightness, max_brightness=max_brightness)
+        SimpleNamespace(
+            min_brightness=min_brightness,
+            max_brightness=max_brightness,
+            preview_max_brightness=MagicMock(),
+            preview_min_brightness=MagicMock(),
+        )
         if supports_dimmer_configuration
         else None
     )
@@ -688,6 +765,54 @@ def micromodule_relay_device(
         )
     else:
         device.impulse_length = impulse_length
+    return device
+
+
+def light_control_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1",
+    name: str = "Light Control",
+    power: float = 12.5,
+    energy: float = 3000.0,
+) -> SHCLightControl:
+    """Build a minimal device double for the micromodule_light_controls bucket."""
+    device = create_autospec(SHCLightControl, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_CONTROL"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.powerconsumption = power
+    device.energyconsumption = energy
+    return device
+
+
+def light_attached_device(
+    device_id: str = "hdm:ZigBee:lightcontrol1#2",
+    name: str = "Light channel",
+    serial: str = "serial-lightcontrol1",
+    child_lock: bool = False,
+) -> SHCLightSwitch:
+    """Build a minimal device double for the micromodule_light_attached bucket.
+
+    Channels of one Light Control II module share the module serial; the
+    channel number is the ``#<n>`` suffix of the device ID.
+    """
+    device = create_autospec(SHCLightSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = serial
+    device.manufacturer = "Bosch"
+    device.device_model = "MICROMODULE_LIGHT_ATTACHED"
+    device.device_services = []
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.child_lock = child_lock
+    device.device_service_ids = {"ChildProtection"}
     return device
 
 
@@ -770,6 +895,9 @@ def shutter_contact2_device(
     bypass: BypassService.State = BypassService.State.BYPASS_INACTIVE,
     bypass_infinite: bool = False,
     bypass_timeout: int = 5,
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
+    ),
 ) -> SHCShutterContact2:
     """Build a minimal device double for the shutter_contacts2 bucket."""
     device = create_autospec(SHCShutterContact2, instance=True, spec_set=True)
@@ -785,6 +913,7 @@ def shutter_contact2_device(
     device.bypass = bypass
     device.bypass_infinite = bypass_infinite
     device.bypass_timeout = bypass_timeout
+    device.communicationquality = communication_quality
     return device
 
 
@@ -794,8 +923,14 @@ def shutter_contact2_plus_device(
     bypass: BypassService.State = BypassService.State.BYPASS_INACTIVE,
     bypass_infinite: bool = False,
     vibration_enabled: bool = False,
+    vibrationsensor: VibrationSensorService.State = (
+        VibrationSensorService.State.NO_VIBRATION
+    ),
     sensitivity: VibrationSensorService.SensitivityState = (
         VibrationSensorService.SensitivityState.MEDIUM
+    ),
+    communication_quality: CommunicationQualityService.State = (
+        CommunicationQualityService.State.GOOD
     ),
 ) -> SHCShutterContact2Plus:
     """Build a minimal device double for a vibration-capable Door/Window Contact II Plus."""
@@ -811,8 +946,10 @@ def shutter_contact2_plus_device(
     device.status = "AVAILABLE"
     device.bypass = bypass
     device.bypass_infinite = bypass_infinite
+    device.vibrationsensor = vibrationsensor
     device.enabled = vibration_enabled
     device.sensitivity = sensitivity
+    device.communicationquality = communication_quality
     return device
 
 
@@ -824,15 +961,42 @@ class FakeLatestMotionService:
     def __init__(self) -> None:
         """Initialize the fake service's callback registry."""
         self._event_callbacks: dict[str, Any] = {}
+        self.callbacks: dict[Any, Any] = {}
 
     def register_event(self, event: str, callback: Any) -> None:
         """Register a callback for the given device id."""
         self._event_callbacks[event] = callback
 
     def subscribe_callback(self, entity: Any, callback: Any) -> None:
+        """Record the generic callback SHCEntity subscribes per service."""
+        self.callbacks[entity] = callback
+
+    def unsubscribe_callback(self, entity: Any, callback: Any = None) -> None:
+        """Drop the recorded callback."""
+        self.callbacks.pop(entity, None)
+
+
+class FakeKeypadService:
+    """Minimal double of a Keypad DeviceService's event-callback API."""
+
+    id = "Keypad"
+
+    def __init__(self) -> None:
+        """Initialize the fake service's callback registry."""
+        self._event_callbacks: dict[str, Any] = {}
+
+    def register_event(self, event: str, callback: Any) -> None:
+        """Register a callback for the given key."""
+        self._event_callbacks[event] = callback
+
+    def unregister_event(self, event: str) -> None:
+        """Remove the callback for the given key."""
+        self._event_callbacks.pop(event, None)
+
+    def subscribe_callback(self, entity: Any, callback: Any) -> None:
         """No-op: SHCEntity subscribes to every device service's generic callback."""
 
-    def unsubscribe_callback(self, entity: Any) -> None:
+    def unsubscribe_callback(self, entity: Any, callback: Any = None) -> None:
         """No-op counterpart to subscribe_callback."""
 
 
@@ -852,7 +1016,7 @@ class FakeAlarmService:
     def subscribe_callback(self, entity: Any, callback: Any) -> None:
         """No-op: SHCEntity subscribes to every device service's generic callback."""
 
-    def unsubscribe_callback(self, entity: Any) -> None:
+    def unsubscribe_callback(self, entity: Any, callback: Any = None) -> None:
         """No-op counterpart to subscribe_callback."""
 
 
@@ -869,7 +1033,7 @@ class FakeSurveillanceAlarmService:
         """Remember the callback so tests can fire it."""
         self.callbacks[entity] = callback
 
-    def unsubscribe_callback(self, entity: Any) -> None:
+    def unsubscribe_callback(self, entity: Any, callback: Any = None) -> None:
         """Forget the callback."""
         self.callbacks.pop(entity, None)
 
@@ -880,10 +1044,39 @@ def smoke_detection_system_device(
     """Build a minimal double of the smoke detection system."""
     system = MagicMock()
     system.id = "hdm:ZigBee:smokedetectionsystem"
+    system.name = "Smoke Detection System"
+    system.root_device_id = "test-mac"
+    system.serial = "serial-smokedetectionsystem"
+    system.manufacturer = "Bosch"
+    system.device_model = "SMOKE_DETECTION_SYSTEM"
+    system.deleted = False
+    system.status = "AVAILABLE"
     system.alarm = alarm
     system.device_services = [FakeSurveillanceAlarmService()]
     system.triggered_device_ids.return_value = triggered or set()
     return system
+
+
+def universal_switch_device(
+    device_id: str = "hdm:HomeMaticIP:switch1",
+    name: str = "Universal Switch",
+    keystates: tuple[str, ...] = ("LOWER_BUTTON", "UPPER_BUTTON"),
+) -> SHCUniversalSwitch:
+    """Build a minimal device double for the universal_switches bucket."""
+    device = create_autospec(SHCUniversalSwitch, instance=True, spec_set=True)
+    device.name = name
+    device.id = device_id
+    device.root_device_id = "test-mac"
+    device.serial = f"serial-{device_id}"
+    device.manufacturer = "Bosch"
+    device.device_model = "WRC2"
+    device.device_services = [FakeKeypadService()]
+    device.deleted = False
+    device.status = "AVAILABLE"
+    device.keystates = list(keystates)
+    device.eventtype = None
+    device.eventtimestamp = 0
+    return device
 
 
 def motion_detector_device(
@@ -923,6 +1116,9 @@ def motion_detector2_device(
     long_poll_interval: PollControlService.PollControlState = PollControlService.PollControlState.LONG,
     occupied: bool = False,
     was_tampered: bool = False,
+    temperature: float = 21.5,
+    supports_walk_test: bool = False,
+    supports_detection_test: bool = False,
 ) -> SHCMotionDetector2:
     """Build a minimal device double for the motion_detectors2 bucket."""
     device = create_autospec(SHCMotionDetector2, instance=True, spec_set=True)
@@ -935,6 +1131,8 @@ def motion_detector2_device(
     device.device_services = [FakeLatestMotionService()]
     device.deleted = False
     device.status = "AVAILABLE"
+    device.supports_walk_test = supports_walk_test
+    device.supports_detection_test = supports_detection_test
     device.pet_immunity_enabled = pet_immunity_enabled
     device.tamper_protection_enabled = tamper_protection_enabled
     device.supports_smart_sensitivity = supports_smart_sensitivity
@@ -943,6 +1141,7 @@ def motion_detector2_device(
     device.latestmotion = latestmotion
     device.occupied = occupied
     device.was_tampered = was_tampered
+    device.temperature = temperature
     device.get_smart_sensitivity.side_effect = lambda context: (
         {"context": context.value, "manualLevel": smart_sensitivity[context.value]}
         if smart_sensitivity

@@ -1,16 +1,18 @@
 """UniFi Network data update coordinator."""
 
 import asyncio
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from datetime import timedelta
 import json
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 import aiounifi
 from aiounifi import EndpointNotFound
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.devices import Devices
 
-from homeassistant.core import callback
+from homeassistant.core import CALLBACK_TYPE, async_noop, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -21,8 +23,10 @@ if TYPE_CHECKING:
     from .hub.hub import UnifiHub
 
 POLL_INTERVAL = timedelta(seconds=10)
+FIREWALL_POLICY_POLL_INTERVAL = timedelta(minutes=1)
 WEBSOCKET_FALLBACK_INTERVAL = timedelta(seconds=30)
 IDLE_POLL_INTERVAL = timedelta(minutes=10)
+DISCOVERY_CONTEXT = object()
 # Large sites can take a while to list all clients
 UPDATE_TIMEOUT = 30
 
@@ -52,6 +56,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         handler: HandlerT,
         *,
         disable_polling_on_endpoint_not_found: bool = False,
+        poll_interval: timedelta = POLL_INTERVAL,
     ) -> None:
         """Initialize coordinator."""
         supports_websocket = bool(handler.process_messages or handler.remove_messages)
@@ -62,11 +67,13 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
             config_entry=hub.config.entry,
             update_interval=WEBSOCKET_FALLBACK_INTERVAL
             if supports_websocket
-            else POLL_INTERVAL,
+            else poll_interval,
         )
         self._handler = handler
         self._supports_websocket = supports_websocket
         self._connection = hub.connection
+        self._poll_interval = poll_interval
+        self._websocket = hub.websocket
         self._disable_polling_on_endpoint_not_found = (
             disable_polling_on_endpoint_not_found
         )
@@ -74,6 +81,14 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         self._initial_refresh = True
         self._update_generation = 0
         self._resync_task: asyncio.Task[None] | None = None
+        self.update_lock = asyncio.Lock()
+        """Held while a polled handler refetches its objects.
+
+        A write that sends a whole object built from the cached copy holds it
+        too, so a fetch sent before the write can't answer after it and put
+        back the object the write replaced. Websocket handlers don't take it:
+        their resync must not wait behind an older fetch still in flight.
+        """
 
         hub.config.entry.async_on_unload(handler.subscribe(self._async_handle_update))
         hub.config.entry.async_on_unload(
@@ -92,6 +107,42 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         """Return whether the handler receives websocket updates."""
         return self._supports_websocket
 
+    @callback
+    def async_start_discovery(self) -> Callable[[], None]:
+        """Keep a slow poll running to discover objects without enabled entities."""
+        return self.async_add_listener(async_noop, context=DISCOVERY_CONTEXT)
+
+    @callback
+    @override
+    def async_add_listener(
+        self, update_callback: CALLBACK_TYPE, context: Any = None
+    ) -> Callable[[], None]:
+        """Adjust polling when the first or last entity listener changes."""
+        had_entities = self._has_entity_listeners()
+        remove_listener = super().async_add_listener(update_callback, context)
+        if (
+            not had_entities
+            and self._has_entity_listeners()
+            and len(self._listeners) > 1
+        ):
+            self._schedule_refresh()
+
+        @callback
+        def remove() -> None:
+            had_entities = self._has_entity_listeners()
+            remove_listener()
+            if had_entities and not self._has_entity_listeners() and self._listeners:
+                self._schedule_refresh()
+
+        return remove
+
+    @callback
+    def _has_entity_listeners(self) -> bool:
+        """Return whether a listener other than the discovery poll is present."""
+        return any(
+            context is not DISCOVERY_CONTEXT for _, context in self._listeners.values()
+        )
+
     @override
     async def _async_update_data(self) -> None:
         """Update data from the API handler."""
@@ -99,7 +150,7 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
         self._initial_refresh = False
         update_generation = self._update_generation
         try:
-            async with asyncio.timeout(UPDATE_TIMEOUT):
+            async with self._fetch_lock(), asyncio.timeout(UPDATE_TIMEOUT):
                 await self._handler.update()
         except EndpointNotFound as err:
             if (
@@ -114,11 +165,24 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                 )
             raise UpdateFailed(str(err)) from err
         except SESSION_CHECK_ERRORS as err:
+            keep_pushed_data = self._supports_websocket and (
+                self._update_generation != update_generation
+                or (
+                    isinstance(
+                        err, (TimeoutError, json.JSONDecodeError, aiounifi.RequestError)
+                    )
+                    and not initial_refresh
+                    and self.last_update_success
+                    and self._connection.available
+                    and self._websocket.ws_task is not None
+                    and not self._websocket.ws_task.done()
+                )
+            )
             self._connection.verify_session(err)
-            if (
-                self._supports_websocket
-                and self._update_generation != update_generation
-            ):
+            if keep_pushed_data:
+                self.logger.debug(
+                    "Could not fetch %s fallback data: %r", self.name, err
+                )
                 return
             raise UpdateFailed(str(err) or type(err).__name__) from err
         except aiounifi.AiounifiException as err:
@@ -128,10 +192,11 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
                 raise UpdateFailed(str(err)) from err
             self.logger.warning("Error fetching %s data: %s", self.name, err)
 
-        if not self._supports_websocket and self.update_interval is not None:
-            self.update_interval = (
-                POLL_INTERVAL if self._handler.items() else IDLE_POLL_INTERVAL
-            )
+    def _fetch_lock(self) -> AbstractAsyncContextManager[object]:
+        """Return the lock a fetch holds: update_lock for a polled handler."""
+        if self._supports_websocket:
+            return nullcontext()
+        return self.update_lock
 
     @callback
     def _async_reachable_changed(self) -> None:
@@ -148,6 +213,14 @@ class UnifiDataUpdateCoordinator[HandlerT: APIHandler](
     def _schedule_refresh(self) -> None:
         """Only poll while the session is up, a refresh in flight must not resume it."""
         if self._connection.available:
+            if self.update_interval is not None:
+                self.update_interval = (
+                    WEBSOCKET_FALLBACK_INTERVAL
+                    if self._has_entity_listeners() and self._supports_websocket
+                    else self._poll_interval
+                    if self._has_entity_listeners() and self._handler.items()
+                    else IDLE_POLL_INTERVAL
+                )
             super()._schedule_refresh()
 
     async def async_resync(self) -> None:
