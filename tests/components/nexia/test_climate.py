@@ -3,7 +3,12 @@
 from typing import Any
 from unittest.mock import call
 
-from nexia.const import HOLD_PERMANENT, OPERATION_MODE_COOL, OPERATION_MODE_HEAT
+from nexia.const import (
+    HOLD_PERMANENT,
+    OPERATION_MODE_AUTO,
+    OPERATION_MODE_COOL,
+    OPERATION_MODE_HEAT,
+)
 from nexia.home import NexiaHome
 import pytest
 
@@ -226,5 +231,36 @@ async def test_set_low_and_high_temperature_within_deadband(
     assert zone.set_heat_cool_temp.call_args.kwargs == {
         "heat_temperature": pytest.approx(expected_heat),
         "cool_temperature": pytest.approx(expected_cool),
+        "set_temperature": None,
+    }
+
+
+async def test_set_same_low_and_high_temperature_in_auto(
+    hass: HomeAssistant, patch_nexia_home: NexiaHome
+) -> None:
+    """Test the same low and high target in auto keeps the existing fix-up."""
+    await setup_integration(hass, patch_nexia_home)
+    zone = patch_nexia_home.get_thermostat_by_id(2000000).get_zone_by_id(100)
+    zone.is_in_permanent_hold.return_value = False
+    zone.get_requested_mode.return_value = OPERATION_MODE_AUTO
+    zone.get_heating_setpoint.return_value = 68
+    zone.get_cooling_setpoint.return_value = 75
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 20,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 20,
+        },
+        blocking=True,
+    )
+
+    # The heat setpoint is unchanged, so the new cool setpoint wins
+    zone.set_heat_cool_temp.assert_called_once()
+    assert zone.set_heat_cool_temp.call_args.kwargs == {
+        "heat_temperature": pytest.approx(65),
+        "cool_temperature": pytest.approx(68),
         "set_temperature": None,
     }
