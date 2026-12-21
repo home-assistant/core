@@ -1,6 +1,7 @@
 """Test repairs for unifiprotect."""
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import ANY
@@ -11,6 +12,7 @@ from pytest_homeassistant.components.repairs import (
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
 from homeassistant.components.workday.const import CONF_REMOVE_HOLIDAYS, DOMAIN
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_COUNTRY
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -77,6 +79,21 @@ async def test_bad_country(
         if i["issue_id"] == "bad_country-1":
             issue = i
     assert not issue
+
+
+async def test_no_bad_country_issue_when_library_fails(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a supported country that fails to load creates no repair issue."""
+    with patch(
+        "homeassistant.components.workday.util.country_holidays",
+        side_effect=NotImplementedError("Country DE not available"),
+    ):
+        entry = await init_integration(hass, TEST_CONFIG_WITH_PROVINCE)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "Selected country DE could not be loaded"
+    assert not issue_registry.async_get_issue(DOMAIN, "bad_country-1")
 
 
 async def test_bad_country_none(
