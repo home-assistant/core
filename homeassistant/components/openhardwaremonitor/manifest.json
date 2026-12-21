@@ -6,5 +6,6 @@
   "connectivity": ["network"],
   "documentation": "https://www.home-assistant.io/integrations/openhardwaremonitor",
   "iot_class": "local_polling",
-  "quality_scale": "legacy"
+  "quality_scale": "legacy",
+  "requirements": ["pyopenhwmon==0.4.0"]
 }

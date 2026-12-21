@@ -42,7 +42,12 @@ from homeassistant.util import dt as dt_util, slugify
 from . import SystemMonitorConfigEntry
 from .const import CONF_PROCESS, DOMAIN, NET_IO_TYPES
 from .coordinator import SystemMonitorCoordinator
-from .util import get_all_disk_mounts, get_all_network_interfaces, read_cpu_temperature
+from .util import (
+    get_all_disk_mounts,
+    get_all_network_interfaces,
+    read_cpu_temperature,
+    split_legacy_disk_resource,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,9 +121,9 @@ def get_throughput(entity: SystemMonitorSensor) -> float | None:
         counter = counters[entity.argument][IO_COUNTER[entity.entity_description.key]]
         now = time.monotonic()
         if (
-            (value := entity.value)
-            and (update_time := entity.update_time)
-            and value < counter
+            (value := entity.value) is not None
+            and (update_time := entity.update_time) is not None
+            and value <= counter
         ):
             state = round(
                 (counter - value) / 1000**2 / (now - update_time),
@@ -853,9 +858,7 @@ async def async_setup_entry(  # noqa: C901
             )
             if check_resource not in loaded_resources:
                 loaded_resources.add(check_resource)
-                split_index = resource.rfind("_")
-                _type = resource[:split_index]
-                argument = resource[split_index + 1 :]
+                _type, argument = split_legacy_disk_resource(resource)
                 _LOGGER.debug("Loading legacy %s with argument %s", _type, argument)
                 entities.append(
                     SystemMonitorSensor(

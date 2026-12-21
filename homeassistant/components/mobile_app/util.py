@@ -10,13 +10,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components import cloud, person
 from homeassistant.components.device_tracker import DOMAIN as DEVICE_TRACKER_DOMAIN
 from homeassistant.config_entries import ConfigEntryState, OperationNotAllowed
-from homeassistant.const import ATTR_DEVICE_ID, CONF_WEBHOOK_ID
+from homeassistant.const import CONF_WEBHOOK_ID
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .config_entry import MobileAppConfigEntry
 from .const import (
     ATTR_APP_DATA,
+    ATTR_DEVICE_ID,
     ATTR_DEVICE_NAME,
     ATTR_PUSH_TOKEN,
     ATTR_PUSH_URL,

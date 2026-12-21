@@ -54,14 +54,15 @@ API_PROMPT = (
     'reads and writes. Address formats: group addresses like "1/2/3", individual '
     'device addresses like "1.1.5", DPTs like "9.001". A space_id names a '
     "building, floor or room of the ETS project - not a Home Assistant area: "
-    "find it with list_spaces, resolve it with describe_space.\n"
+    "find it with knx__list_spaces, resolve it with knx__describe_space.\n"
     "Tools to create KNX entities in Home Assistant: start from "
-    "list_entity_suggestions and pass a suggestion id to create_entity, or look "
-    "up the options of a platform with get_entity_schema and the group addresses "
-    "in the ETS project. Use validate_entity to check a configuration without "
-    "creating anything. Entities can be grouped in a device made by create_device. "
-    "Entities created this way are listed by list_entities; update_entity "
-    "replaces the configuration get_entity_config returns."
+    "knx__list_entity_suggestions and pass a suggestion id to "
+    "knx__create_entity, or look up the options of a platform with "
+    "knx__get_entity_schema and the group addresses in the ETS project. Use "
+    "knx__validate_entity to check a configuration without creating anything. "
+    "Entities can be grouped in a device made by knx__create_device. Entities "
+    "created this way are listed by knx__list_entities; knx__update_entity "
+    "replaces the configuration knx__get_entity_config returns."
 )
 
 
@@ -603,7 +604,7 @@ async def _create_device(knx: KNXModule, args: Mapping[str, Any]) -> Any:
 
 
 async def _list_entities(knx: KNXModule, args: Mapping[str, Any]) -> Any:
-    """The entities created from the UI or by create_entity, with their addresses."""
+    """The entities created from the UI or by knx__create_entity, with their addresses."""
     group_addresses: dict[tuple[str, str], list[str]] = {}
     for group_address, users in knx.get_group_address_entities().items():
         for user in users:
@@ -847,14 +848,14 @@ _ENTITY_MARKERS: dict[Any, Any] = {
     probatio.Optional(
         "suggestion_id",
         description=(
-            "Id of a suggestion from list_entity_suggestions to take the platform "
+            "Id of a suggestion from knx__list_entity_suggestions to take the platform "
             "and `knx` options from."
         ),
     ): str,
     probatio.Optional(
         "entity",
         description=(
-            "Common entity options: `name`, `device_info` (from create_device; "
+            "Common entity options: `name`, `device_info` (from knx__create_device; "
             "an entity without a name is the main entity of its device) and "
             '`entity_category` ("config" or "diagnostic"). A name or a device is '
             "required; a suggestion without either uses its suggested name."
@@ -863,7 +864,7 @@ _ENTITY_MARKERS: dict[Any, Any] = {
     probatio.Optional(
         "knx",
         description=(
-            "Platform options as described by get_entity_schema. A group address "
+            "Platform options as described by knx__get_entity_schema. A group address "
             'option is an object like {"write": "1/2/3", "state": "1/2/4", '
             '"passive": [], "dpt": "9.001"} - `dpt` only where the schema lists '
             "DPTs to choose from. Options given next to a suggestion replace "
@@ -876,7 +877,7 @@ _ENTITY_MARKERS: dict[Any, Any] = {
 def _tool_specs() -> list[_ToolSpec]:
     return [
         _ToolSpec(
-            "query_telegrams",
+            "knx__query_telegrams",
             "Search telegram history",
             "Search stored KNX telegrams by time range, source/destination address, "
             "type, direction and DPT, with optional context windows around matches.",
@@ -885,7 +886,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_last_values",
+            "knx__get_last_values",
             "Last value per group address",
             "Most recent telegram for each group address, optionally filtered to given "
             "destinations.",
@@ -905,7 +906,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_store_stats",
+            "knx__get_store_stats",
             "Telegram store statistics",
             "Telegram count, covered time range, on-disk size, backend and retention.",
             probatio.Schema({}),
@@ -913,7 +914,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_store_capabilities",
+            "knx__get_store_capabilities",
             "Telegram store capabilities",
             "What the telegram-store backend supports (time range, pagination, size, …).",
             probatio.Schema({}),
@@ -921,7 +922,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "count_telegrams",
+            "knx__count_telegrams",
             "Count stored telegrams",
             "Total number of stored telegrams.",
             probatio.Schema({}),
@@ -929,7 +930,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_project_info",
+            "knx__get_project_info",
             "ETS project overview",
             "Loaded ETS project metadata and top-level entity counts.",
             probatio.Schema({}),
@@ -937,7 +938,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_group_addresses",
+            "knx__list_group_addresses",
             "List group addresses",
             "List project group addresses. Text matches address/name/description. "
             "`entity_ids` are the KNX entities using an address; it is empty for "
@@ -948,7 +949,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_group_address",
+            "knx__describe_group_address",
             "Describe a group address",
             "Resolve one group address to its communication objects and devices, "
             "to the KNX entities using it (`entity_ids`) and to the Home "
@@ -966,7 +967,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_devices",
+            "knx__list_devices",
             "List devices",
             "List project devices. Text matches individual address/name/manufacturer; "
             "space_id restricts to the devices placed in a space of the ETS project.",
@@ -975,7 +976,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_communication_objects",
+            "knx__list_communication_objects",
             "List communication objects",
             "List communication objects, optionally scoped to a device and/or a linked "
             "group address.",
@@ -984,7 +985,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_channels",
+            "knx__list_channels",
             "List device channels",
             "List device channels (e.g. one output of an actuator) with their "
             "functional blocks. Devices whose application defines no channels "
@@ -994,7 +995,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_channel",
+            "knx__describe_channel",
             "Describe a device channel",
             "Resolve one channel of a device to its communication objects and "
             "their group addresses.",
@@ -1007,7 +1008,7 @@ def _tool_specs() -> list[_ToolSpec]:
                     probatio.Required(
                         "channel_identifier",
                         description=(
-                            'Channel identifier from list_channels, e.g. "CH-1".'
+                            'Channel identifier from knx__list_channels, e.g. "CH-1".'
                         ),
                     ): str,
                 }
@@ -1019,7 +1020,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "find_similar_channels",
+            "knx__find_similar_channels",
             "Find similar channels",
             "Find channels sharing a functional block or module definition with a "
             "reference channel, and align their group objects so the group "
@@ -1055,7 +1056,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_topology",
+            "knx__get_topology",
             "Bus topology",
             "Bus topology, one entry per line: the line's area, medium type and "
             "device addresses.",
@@ -1064,7 +1065,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_functions",
+            "knx__list_functions",
             "List functions",
             "List project functions/functional blocks. Text matches "
             "identifier/name/type; space_id restricts to the functions of a space of the ETS "
@@ -1074,7 +1075,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_function",
+            "knx__describe_function",
             "Describe a function",
             "Resolve one function/functional block by identifier to its group address "
             "references and roles.",
@@ -1092,7 +1093,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_spaces",
+            "knx__list_spaces",
             "List ETS project spaces",
             "List the spaces of the building structure in the ETS project "
             "(buildings, floors, rooms, ...), each with its identifier, the names "
@@ -1103,7 +1104,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_space",
+            "knx__describe_space",
             "Describe an ETS project space",
             "Resolve one space of the ETS project by identifier, e.g. the space_id "
             "of a device or function, to its name, the spaces enclosing it and its "
@@ -1119,7 +1120,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_entity_suggestions",
+            "knx__list_entity_suggestions",
             "List entity suggestions",
             "Entities that could be created, derived from the ETS project "
             "(functional blocks of device channels, building functions) and from "
@@ -1153,7 +1154,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_entity_schema",
+            "knx__get_entity_schema",
             "Entity options of a platform",
             "The options of the `knx` part of an entity configuration of a platform: "
             "their names, whether they are required, defaults, and for group "
@@ -1170,7 +1171,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "validate_entity",
+            "knx__validate_entity",
             "Validate an entity configuration",
             "Check an entity configuration without creating the entity. Reports "
             "the options that are invalid and why.",
@@ -1179,7 +1180,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "create_entity",
+            "knx__create_entity",
             "Create an entity",
             "Create a KNX entity in Home Assistant from a suggestion, from a "
             "configuration, or from a suggestion adjusted by a configuration. "
@@ -1191,7 +1192,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _CONFIG_ADD,
         ),
         _ToolSpec(
-            "create_device",
+            "knx__create_device",
             "Create a device",
             "Create a Home Assistant device to group KNX entities in, optionally "
             "in an area. Returns the `device_info` to use in the entity options.",
@@ -1208,9 +1209,9 @@ def _tool_specs() -> list[_ToolSpec]:
             _CONFIG_ADD,
         ),
         _ToolSpec(
-            "list_entities",
+            "knx__list_entities",
             "List configured entities",
-            "KNX entities created from the UI or by create_entity, with the "
+            "KNX entities created from the UI or by knx__create_entity, with the "
             "group addresses they use and the device they belong to. Entities "
             "configured in YAML are not included.",
             probatio.Schema(
@@ -1227,9 +1228,9 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_entity_config",
+            "knx__get_entity_config",
             "Entity configuration",
-            "The stored configuration of an entity from list_entities: its "
+            "The stored configuration of an entity from knx__list_entities: its "
             "platform and the `entity` and `knx` options.",
             probatio.Schema(
                 {
@@ -1243,7 +1244,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "list_group_address_usage",
+            "knx__list_group_address_usage",
             "List group address usage",
             "Group addresses with the KNX entities using them (`entities`) and "
             "the Home Assistant entities whose state is exposed to them "
@@ -1269,7 +1270,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_entity_group_addresses",
+            "knx__describe_entity_group_addresses",
             "Describe the group addresses of an entity",
             "Resolve the group addresses of a KNX entity to the devices and "
             "channels they are linked to in the project. `channels` groups the "
@@ -1289,11 +1290,11 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "update_entity",
+            "knx__update_entity",
             "Update an entity",
-            "Replace the configuration of an entity from list_entities. Options "
+            "Replace the configuration of an entity from knx__list_entities. Options "
             "left out are reset to their defaults, so start from "
-            "get_entity_config. The platform can not be changed. Returns the "
+            "knx__get_entity_config. The platform can not be changed. Returns the "
             "invalid options if the configuration is not valid.",
             probatio.Schema(
                 {
@@ -1311,7 +1312,7 @@ def _tool_specs() -> list[_ToolSpec]:
                     probatio.Required(
                         "knx",
                         description=(
-                            "Platform options as described by get_entity_schema."
+                            "Platform options as described by knx__get_entity_schema."
                         ),
                     ): dict,
                 }
@@ -1320,9 +1321,9 @@ def _tool_specs() -> list[_ToolSpec]:
             _CONFIG_REPLACE,
         ),
         _ToolSpec(
-            "delete_entity",
+            "knx__delete_entity",
             "Delete an entity",
-            "Delete an entity from list_entities together with its configuration.",
+            "Delete an entity from knx__list_entities together with its configuration.",
             probatio.Schema(
                 {
                     probatio.Required(
@@ -1335,16 +1336,17 @@ def _tool_specs() -> list[_ToolSpec]:
             _CONFIG_REMOVE,
         ),
         _ToolSpec(
-            "delete_device",
+            "knx__delete_device",
             "Delete a device",
-            "Delete a device made by create_device or in the UI, together with "
+            "Delete a device made by knx__create_device or in the UI, together with "
             "all entities assigned to it.",
             probatio.Schema(
                 {
                     probatio.Required(
                         "device_id",
                         description=(
-                            "Device id as returned by create_device or list_entities."
+                            "Device id as returned by knx__create_device or "
+                            "knx__list_entities."
                         ),
                     ): str
                 }
@@ -1353,7 +1355,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _CONFIG_REMOVE,
         ),
         _ToolSpec(
-            "list_dpts",
+            "knx__list_dpts",
             "List data point types",
             "List known KNX data point types. Main restricts to a DPT main number; text "
             "matches the DPT number/value type/unit.",
@@ -1362,7 +1364,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "describe_dpt",
+            "knx__describe_dpt",
             "Describe a data point type",
             "Resolve a DPT number or value type name to its definition (value type, "
             "unit, numeric bounds).",
@@ -1378,7 +1380,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "encode_value",
+            "knx__encode_value",
             "Encode a value to a payload",
             "Encode a native value using a specific DPT into its raw payload bytes.",
             _schema_from_dataclass(xknx_mcp.EncodeDptPayloadInput),
@@ -1386,7 +1388,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "decode_payload",
+            "knx__decode_payload",
             "Decode a payload to a value",
             "Decode raw payload bytes (or an integer) using a specific DPT.",
             _schema_from_dataclass(xknx_mcp.DecodeDptPayloadInput),
@@ -1394,7 +1396,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "get_connection_status",
+            "knx__get_connection_status",
             "Bus connection status",
             "KNX bus connection state, connection type and local individual address.",
             probatio.Schema({}),
@@ -1402,7 +1404,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _READ_ONLY,
         ),
         _ToolSpec(
-            "read_group_value",
+            "knx__read_group_value",
             "Read a group address from the bus",
             "Read a group address live from the bus (sends a GroupValueRead and waits).",
             _schema_from_dataclass(xknx_mcp.GroupValueReadInput),
@@ -1410,7 +1412,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _BUS_PROBE,
         ),
         _ToolSpec(
-            "send_group_value_read",
+            "knx__send_group_value_read",
             "Send a read request to the bus",
             "Queue a GroupValueRead telegram to trigger a response on the bus.",
             _schema_from_dataclass(xknx_mcp.GroupAddressInput),
@@ -1418,7 +1420,7 @@ def _tool_specs() -> list[_ToolSpec]:
             _BUS_PROBE,
         ),
         _ToolSpec(
-            "send_group_value_write",
+            "knx__send_group_value_write",
             "Write a value to the bus",
             "Write a value to a group address (queues a GroupValueWrite).",
             _schema_from_dataclass(xknx_mcp.GroupValueWriteInput),

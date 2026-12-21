@@ -248,7 +248,7 @@ class LocationSubentryFlowHandler(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         description_placeholders: dict[str, str] = {}
         if user_input is not None:
-            entry = self._get_entry()
+            entry: GoogleWeatherConfigEntry = self._get_entry()
             exclude_id = (
                 None if self._is_new else self._get_reconfigure_subentry().subentry_id
             )
