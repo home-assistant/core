@@ -4,11 +4,13 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Collection, Coroutine, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from functools import partial
+import io
 import logging
 import os
 from pathlib import Path
 import tempfile
-from typing import Any, BinaryIO, Literal
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import aiohttp
@@ -248,19 +250,15 @@ async def async_download_url_to_file(
     from homeassistant.helpers.os_error when the file can't be written.
     """
     options = options or DownloadOptions()
-    directory = None if target is None else target.parent
-    path = await hass.async_add_executor_job(_create_temp_file, directory)
+    staging = await _async_create_staging_file(
+        hass, None if target is None else target.parent
+    )
     try:
-        info = await _async_download_file(hass, url, options, path)
-        if target is not None:
-            try:
-                await hass.async_add_executor_job(path.replace, target)
-            except OSError as err:
-                raise os_write_error(err, str(target)) from err
-            path = target
+        info = await _async_download_file(hass, url, options, staging, target)
     except BaseException:
-        await hass.async_add_executor_job(_remove_file, path)
+        await hass.async_add_executor_job(_discard_staging_file, staging)
         raise
+    path = staging.path if target is None else target
     try:
         yield DownloadedFile(
             url=info.url,
@@ -272,6 +270,37 @@ async def async_download_url_to_file(
     finally:
         if target is None:
             await hass.async_add_executor_job(_remove_file, path)
+
+
+@dataclass(slots=True, kw_only=True)
+class _StagingFile:
+    """A file that a download is written to."""
+
+    path: Path
+    file: io.FileIO
+    mode: int
+    """The permissions a new file gets with the umask."""
+
+
+async def _async_create_staging_file(
+    hass: HomeAssistant, directory: Path | None
+) -> _StagingFile:
+    """Create a staging file, also removed when the caller is cancelled."""
+    future = hass.async_add_executor_job(_create_staging_file, directory)
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        future.add_done_callback(partial(_async_discard_created_file, hass))
+        raise
+
+
+@callback
+def _async_discard_created_file(
+    hass: HomeAssistant, future: asyncio.Future[_StagingFile]
+) -> None:
+    """Discard a staging file that was created after its caller was cancelled."""
+    if not future.cancelled() and future.exception() is None:
+        hass.async_add_executor_job(_discard_staging_file, future.result())
 
 
 async def _async_fetch_url(
@@ -326,24 +355,26 @@ async def _async_download_bytes(
 
 
 async def _async_download_file(
-    hass: HomeAssistant, url: str, options: DownloadOptions, path: Path
+    hass: HomeAssistant,
+    url: str,
+    options: DownloadOptions,
+    staging: _StagingFile,
+    target: Path | None,
 ) -> DownloadInfo:
-    """Download a URL into a file, writing in the executor."""
-    try:
-        file = await hass.async_add_executor_job(path.open, "wb")
-    except OSError as err:
-        raise os_write_error(err, str(path)) from err
+    """Download a URL into the staging file, then move it to the target."""
 
     async def write(chunk: bytes) -> None:
         try:
-            await hass.async_add_executor_job(_write_chunk, file, chunk)
+            await hass.async_add_executor_job(_write_chunk, staging.file, chunk)
         except OSError as err:
-            raise os_write_error(err, str(path)) from err
+            raise os_write_error(err, str(staging.path)) from err
 
+    info = await _async_download(hass, url, options, write, check_allowlist=True)
     try:
-        return await _async_download(hass, url, options, write, check_allowlist=True)
-    finally:
-        await hass.async_add_executor_job(file.close)
+        await hass.async_add_executor_job(_finish_staging_file, staging, target)
+    except OSError as err:
+        raise os_write_error(err, str(target or staging.path)) from err
+    return info
 
 
 async def _async_download(
@@ -370,10 +401,17 @@ async def _async_download(
             )
             async with response:
                 return await _async_read_response(response, options, write)
+    # Not chained, as aiohttp errors can hold the whole URL
     except TimeoutError as err:
-        raise DownloadTimeoutError(hops[-1]) from err
+        _LOGGER.debug(
+            "Download from %s timed out: %s", _url_origin(hops[-1]), type(err).__name__
+        )
+        raise DownloadTimeoutError(hops[-1]) from None
     except aiohttp.ClientError as err:
-        raise DownloadConnectionError(hops[-1]) from err
+        _LOGGER.debug(
+            "Download from %s failed: %s", _url_origin(hops[-1]), type(err).__name__
+        )
+        raise DownloadConnectionError(hops[-1]) from None
 
 
 def _validate_options(options: DownloadOptions) -> None:
@@ -402,8 +440,12 @@ async def _async_request(
     """
     url = hops[0]
     session = _async_get_session(hass, options.verify_ssl)
+    # connect also covers the wait for a free connection in the pool
     timeout = aiohttp.ClientTimeout(
-        total=None, sock_connect=_CONNECT_TIMEOUT, sock_read=_READ_TIMEOUT
+        total=None,
+        connect=_CONNECT_TIMEOUT,
+        sock_connect=_CONNECT_TIMEOUT,
+        sock_read=_READ_TIMEOUT,
     )
     origin = url.origin()
     headers = CIMultiDict(options.headers or {})
@@ -460,6 +502,13 @@ async def _async_request(
             raise DownloadHttpError(url, response.status) from err
         if url.scheme not in _ALLOWED_SCHEMES or not url.host:
             raise DownloadHttpError(hops[-1], response.status)
+        if (
+            url.user is None
+            and hops[0].user is not None
+            and _is_same_origin(url, origin)
+        ):
+            # An absolute Location drops the credentials of the first URL
+            url = url.with_user(hops[0].user).with_password(hops[0].password)
         hops.append(url)
     raise DownloadTooManyRedirectsError(url, options.max_redirects)
 
@@ -551,20 +600,8 @@ def _parse_url(url: str) -> URL:
 
 
 def _is_same_origin(url: URL, origin: URL) -> bool:
-    """Return whether credentials for origin may be sent to url.
-
-    An upgrade from http to https on the same host and default ports counts as
-    the same origin.
-    """
-    if (url.scheme, url.host, url.port) == (origin.scheme, origin.host, origin.port):
-        return True
-    return (
-        origin.scheme == "http"
-        and url.scheme == "https"
-        and url.host == origin.host
-        and origin.is_default_port()
-        and url.is_default_port()
-    )
+    """Return whether credentials for origin may be sent to url."""
+    return (url.scheme, url.host, url.port) == (origin.scheme, origin.host, origin.port)
 
 
 def _url_origin(url: URL | str) -> str:
@@ -602,36 +639,65 @@ def _sanitize_file_name(name: str) -> str | None:
     return name
 
 
-def _create_temp_file(directory: Path | None) -> Path:
-    """Create an empty temporary file.
+def _create_staging_file(directory: Path | None) -> _StagingFile:
+    """Create an empty file that only the owner can read.
 
-    In a directory, the file is created with the umask like any other file,
-    as it replaces the target.
+    Without a directory, it is created in the temporary directory.
     """
     try:
-        return _create_temp_file_in(directory)
+        return _create_staging_file_in(Path(directory or tempfile.gettempdir()))
     except OSError as err:
         raise os_write_error(err, str(directory or tempfile.gettempdir())) from err
 
 
-def _create_temp_file_in(directory: Path | None) -> Path:
-    """Create an empty temporary file in directory or the temp directory."""
-    if directory is None:
-        with tempfile.NamedTemporaryFile(prefix="ha_download_", delete=False) as file:
-            return Path(file.name)
+def _create_staging_file_in(directory: Path) -> _StagingFile:
+    """Create an empty file that only the owner can read in directory."""
     while True:
         path = directory / f".ha_download_{os.urandom(8).hex()}"
         try:
-            path.open("xb").close()
+            # O_EXCL also fails on a symlink, so no other file is written to
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
         except FileExistsError:
             continue
-        return path
+        break
+    try:
+        mode = os.fstat(fd).st_mode & 0o777
+        os.fchmod(fd, 0o600)
+    except OSError:
+        os.close(fd)
+        _remove_file(path)
+        raise
+    return _StagingFile(path=path, file=io.FileIO(fd, "w"), mode=mode)
 
 
-def _write_chunk(file: BinaryIO, chunk: bytes) -> None:
-    """Write a chunk and flush it, so a write error can't wait until close."""
-    file.write(chunk)
-    file.flush()
+def _write_chunk(file: io.FileIO, chunk: bytes) -> None:
+    """Write a whole chunk to an unbuffered file."""
+    view = memoryview(chunk)
+    while view:
+        view = view[file.write(view) or 0 :]
+
+
+def _finish_staging_file(staging: _StagingFile, target: Path | None) -> None:
+    """Close the staging file and move it to the target.
+
+    The target keeps its permissions, a new target gets them from the umask.
+    """
+    if target is not None:
+        try:
+            mode = target.stat().st_mode & 0o777
+        except FileNotFoundError:
+            mode = staging.mode
+        os.fchmod(staging.file.fileno(), mode)
+    staging.file.close()
+    if target is not None:
+        staging.path.replace(target)
+
+
+def _discard_staging_file(staging: _StagingFile) -> None:
+    """Close and remove a staging file."""
+    with suppress(OSError):
+        staging.file.close()
+    _remove_file(staging.path)
 
 
 def _remove_file(path: Path) -> None:

@@ -6,6 +6,7 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import threading
 from unittest.mock import MagicMock, patch
 
 from aiohttp import DummyCookieJar, hdrs, web
@@ -618,7 +619,7 @@ def test_auth_repr_hides_password() -> None:
     [
         pytest.param("http://example.com/b", True, id="same"),
         pytest.param("http://example.com:80/b", True, id="explicit_default_port"),
-        pytest.param("https://example.com/b", True, id="https_upgrade"),
+        pytest.param("https://example.com/b", False, id="https_upgrade"),
         pytest.param("https://example.com:8443/b", False, id="https_other_port"),
         pytest.param("http://other.example.com/b", False, id="other_host"),
     ],
@@ -817,9 +818,8 @@ async def test_download_to_temp_file_fails(
     hass: HomeAssistant, server: TestServer, tmp_path: Path
 ) -> None:
     """Test that a temporary file is removed when the download fails."""
-    temp_file = tmp_path / "temp"
     with (
-        patch.object(url_download, "_create_temp_file", return_value=temp_file),
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
         pytest.raises(DownloadTooLargeError),
     ):
         async with async_download_url_to_file(
@@ -827,7 +827,7 @@ async def test_download_to_temp_file_fails(
         ):
             pass
 
-    assert not temp_file.exists()
+    assert not list(tmp_path.iterdir())
 
 
 async def test_download_to_target(
@@ -952,15 +952,15 @@ async def test_temp_dir_not_usable(
     with (
         patch.object(
             url_download.tempfile,
-            "NamedTemporaryFile",
-            side_effect=PermissionError(errno.EACCES, "Permission denied"),
+            "gettempdir",
+            return_value=str(tmp_path / "missing"),
         ),
         pytest.raises(HomeAssistantError) as exc_info,
     ):
         async with async_download_url_to_file(hass, _url(server, "/file")):
             pass
 
-    assert exc_info.value.translation_key == "os_write_permission_denied"
+    assert exc_info.value.translation_key == "os_write_dir_not_found"
 
 
 async def test_digest_auth_not_sent_to_other_origin(
@@ -1006,37 +1006,24 @@ async def test_download_to_target_is_directory(
     assert [path.name for path in tmp_path.iterdir()] == ["download"]
 
 
-async def test_download_to_file_open_error(
+async def test_download_to_file_write_error(
     hass: HomeAssistant, server: TestServer, tmp_path: Path
 ) -> None:
-    """Test a translated error when the file can't be opened."""
+    """Test a translated error when writing fails, and the file is removed."""
     with (
-        patch.object(url_download, "_create_temp_file", return_value=tmp_path),
-        patch.object(url_download, "_remove_file"),
-        pytest.raises(HomeAssistantError) as exc_info,
-    ):
-        async with async_download_url_to_file(hass, _url(server, "/file")):
-            pass
-
-    assert exc_info.value.translation_key == "os_write_error"
-
-
-async def test_download_to_file_write_error(
-    hass: HomeAssistant, server: TestServer
-) -> None:
-    """Test a translated error when writing fails."""
-    mock_file = MagicMock()
-    mock_file.flush.side_effect = OSError(errno.ENOSPC, "No space left on device")
-
-    with (
-        patch.object(Path, "open", return_value=mock_file),
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(
+            url_download,
+            "_write_chunk",
+            side_effect=OSError(errno.ENOSPC, "No space left on device"),
+        ),
         pytest.raises(HomeAssistantError) as exc_info,
     ):
         async with async_download_url_to_file(hass, _url(server, "/file")):
             pass
 
     assert exc_info.value.translation_key == "os_write_no_space"
-    mock_file.close.assert_called_once()
+    assert not list(tmp_path.iterdir())
 
 
 def test_no_content_type_not_allowed() -> None:
@@ -1044,13 +1031,142 @@ def test_no_content_type_not_allowed() -> None:
     assert not url_download._is_allowed_content_type(None, ("text/",))
 
 
-def test_create_temp_file_name_taken(tmp_path: Path) -> None:
-    """Test that a temporary file name that is taken is skipped."""
+def test_staging_file_name_taken(tmp_path: Path) -> None:
+    """Test that a staging file name that is taken is skipped."""
     (tmp_path / f".ha_download_{'00' * 8}").touch()
 
     with patch.object(
         url_download.os, "urandom", side_effect=[b"\x00" * 8, b"\x01" * 8]
     ):
-        path = url_download._create_temp_file(tmp_path)
+        staging = url_download._create_staging_file(tmp_path)
+    staging.file.close()
 
-    assert path == tmp_path / f".ha_download_{'01' * 8}"
+    assert staging.path == tmp_path / f".ha_download_{'01' * 8}"
+
+
+def test_staging_file_symlink_not_followed(tmp_path: Path) -> None:
+    """Test that a symlink at the staging file name is not written through."""
+    other = tmp_path / "other"
+    other.write_bytes(b"keep")
+    (tmp_path / f".ha_download_{'00' * 8}").symlink_to(other)
+
+    with patch.object(
+        url_download.os, "urandom", side_effect=[b"\x00" * 8, b"\x01" * 8]
+    ):
+        staging = url_download._create_staging_file(tmp_path)
+    staging.file.close()
+
+    assert staging.path == tmp_path / f".ha_download_{'01' * 8}"
+    assert other.read_bytes() == b"keep"
+
+
+def test_staging_file_chmod_fails(tmp_path: Path) -> None:
+    """Test that the staging file is removed when its mode can't be set."""
+    with (
+        patch.object(url_download.os, "fchmod", side_effect=PermissionError),
+        pytest.raises(HomeAssistantError),
+    ):
+        url_download._create_staging_file(tmp_path)
+
+    assert not list(tmp_path.iterdir())
+
+
+def test_write_chunk_partial_writes() -> None:
+    """Test that a chunk is written in full when the file writes less."""
+    written: list[bytes] = []
+
+    def write(data: memoryview) -> int:
+        written.append(bytes(data[:3]))
+        return 3
+
+    file = MagicMock()
+    file.write.side_effect = write
+
+    url_download._write_chunk(file, b"abcdefgh")
+
+    assert b"".join(written) == b"abcdefgh"
+
+
+async def test_staging_file_removed_after_cancel(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test that a staging file created after its caller was cancelled is removed."""
+    started = threading.Event()
+    release = threading.Event()
+    create_staging_file = url_download._create_staging_file
+
+    def slow_create(directory: Path | None) -> url_download._StagingFile:
+        started.set()
+        release.wait()
+        return create_staging_file(directory)
+
+    discarded = threading.Event()
+    discard_staging_file = url_download._discard_staging_file
+
+    def discard(staging: url_download._StagingFile) -> None:
+        discard_staging_file(staging)
+        discarded.set()
+
+    with (
+        patch.object(url_download, "_create_staging_file", slow_create),
+        patch.object(url_download, "_discard_staging_file", discard),
+    ):
+        task = hass.async_create_task(
+            url_download._async_create_staging_file(hass, tmp_path)
+        )
+        await hass.async_add_executor_job(started.wait)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        assert await hass.async_add_executor_job(discarded.wait, 5)
+
+    assert not list(tmp_path.iterdir())
+
+
+async def test_temp_file_private(hass: HomeAssistant, server: TestServer) -> None:
+    """Test that the temporary file can only be read by the owner."""
+    async with async_download_url_to_file(hass, _url(server, "/file")) as download:
+        assert download.path.stat().st_mode & 0o777 == 0o600
+
+
+async def test_download_to_existing_target_keeps_mode(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a replaced target keeps its permissions."""
+    target = tmp_path / "download.txt"
+    target.write_bytes(b"old")
+    target.chmod(0o640)
+
+    async with async_download_url_to_file(hass, _url(server, "/file"), target=target):
+        pass
+
+    assert target.stat().st_mode & 0o777 == 0o640
+    assert target.read_bytes() == BODY
+
+
+async def test_url_credentials_absolute_redirect(
+    hass: HomeAssistant, server: TestServer
+) -> None:
+    """Test that URL credentials are kept on an absolute same-origin redirect."""
+    url = (
+        server.make_url("/redirect")
+        .with_query(to=_url(server, "/basic"))
+        .with_user(USERNAME)
+        .with_password(PASSWORD)
+    )
+
+    result = await async_download_url(hass, str(url))
+
+    assert result.content == BODY
+
+
+async def test_error_not_chained(hass: HomeAssistant) -> None:
+    """Test that the aiohttp error, which can hold the URL, isn't chained."""
+    hass.config.allowlist_external_urls = {"http://127.0.0.1:1/"}
+
+    with pytest.raises(DownloadConnectionError) as exc_info:
+        await async_download_url(hass, "http://127.0.0.1:1/file?token=abc")
+
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
