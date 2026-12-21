@@ -40,11 +40,13 @@ from homeassistant.setup import async_setup_component
 
 from .conftest import (
     DEFAULT_CONFIG_ENTRY_ID,
+    DEFAULT_SITE,
     NETWORK_API_URL,
     NETWORK_SITE_ID,
     ConfigEntryFactoryType,
     WebsocketMessageMock,
     mock_network_api_lists,
+    network_api_envelope,
 )
 from .test_sensor import FIREWALL_POLICY
 
@@ -262,6 +264,12 @@ async def test_remove_config_entry_device_rejects_child_device(
     assert device_registry.async_get(child_device.id)
 
 
+@pytest.mark.parametrize(
+    "network_site_payload",
+    [
+        [{"id": NETWORK_SITE_ID, "internalReference": "renamed", "name": "Site"}],
+    ],
+)
 async def test_setup_entry_with_api_key(
     hass: HomeAssistant,
     network_api_config_entry_setup: MockConfigEntry,
@@ -282,6 +290,33 @@ async def test_setup_entry_with_api_key(
     )
     assert device is not None
     assert device.sw_version == "10.6.106"
+
+
+async def test_setup_entry_with_api_key_replaced_site(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+) -> None:
+    """A reused site reference must not load a different site's devices."""
+    mock_network_api_lists(
+        aioclient_mock,
+        sites=[
+            {"id": "replacement", "internalReference": DEFAULT_SITE, "name": "Site"}
+        ],
+    )
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/replacement/devices",
+        json=network_api_envelope([]),
+    )
+
+    await hass.config_entries.async_setup(network_api_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert network_api_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert network_api_config_entry.unique_id == NETWORK_SITE_ID
+    assert not any(
+        call[1].path.endswith("/devices") for call in aioclient_mock.mock_calls
+    )
 
 
 async def test_setup_entry_with_rejected_api_key_triggers_reauth(

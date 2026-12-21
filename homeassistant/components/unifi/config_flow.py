@@ -242,15 +242,13 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
 
     @callback
     def _abort_if_site_configured(self) -> None:
-        """Abort if the site is already set up in the other connection mode.
-
-        A site has one unique ID per mode: the classic API's site `_id` and
-        the Integration API's site UUID. Entities of both modes share their
-        unique IDs, so a second entry for the same site would only produce
-        duplicates. Host and short site name are the same in both modes.
-        """
+        """Prevent duplicate entities across modes, which use different site IDs."""
         self._async_abort_entries_match(
-            {CONF_HOST: self.config[CONF_HOST], CONF_SITE_ID: self.config[CONF_SITE_ID]}
+            {
+                CONF_HOST: self.config[CONF_HOST],
+                CONF_PORT: self.config[CONF_PORT],
+                CONF_SITE_ID: self.config[CONF_SITE_ID],
+            }
         )
 
     async def async_step_reauth(

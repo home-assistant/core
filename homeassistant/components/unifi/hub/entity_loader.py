@@ -30,6 +30,7 @@ from ..coordinator import (
     UnifiApiHandler,
     UnifiDataUpdateCoordinator,
     UnifiDeviceDataUpdateCoordinator,
+    UnifiNetworkDeviceDataUpdateCoordinator,
 )
 from ..entity import (
     UnifiEntity,
@@ -57,7 +58,7 @@ class UnifiEntityLoader:
         if hub.config.uses_api_key:
             devices = hub.api.network.devices
             self._data_coordinators: dict[int, UnifiDataUpdateCoordinator[Any]] = {
-                id(devices): UnifiDataUpdateCoordinator(hub, devices)
+                id(devices): UnifiNetworkDeviceDataUpdateCoordinator(hub)
             }
         else:
             self._data_coordinators = self._classic_data_coordinators()
@@ -140,7 +141,7 @@ class UnifiEntityLoader:
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
                 info = await network.get_info()
-                await network.assign_site(self.hub.config.site)
+                await network.assign_site(self.hub.config.entry.unique_id)
         except aiounifi.Unauthorized as err:
             raise ConfigEntryAuthFailed from err
         except (TimeoutError, aiounifi.AiounifiException) as err:

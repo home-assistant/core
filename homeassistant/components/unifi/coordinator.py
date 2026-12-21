@@ -12,6 +12,7 @@ from aiounifi import EndpointNotFound
 from aiounifi.interfaces.api_handlers import APIHandler, ItemEvent
 from aiounifi.interfaces.devices import Devices
 from aiounifi.network.v1.interfaces.api_handlers import APIHandler as NetworkAPIHandler
+from aiounifi.network.v1.interfaces.devices import Devices as NetworkDevices
 
 from homeassistant.core import CALLBACK_TYPE, async_noop, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -333,5 +334,33 @@ class UnifiDeviceDataUpdateCoordinator(UnifiDataUpdateCoordinator[Devices]):
                             device_entry.id, sw_version=version
                         )
                     self._device_versions[obj_id] = version
+
+        super()._async_handle_update(event, obj_id)
+
+
+class UnifiNetworkDeviceDataUpdateCoordinator(
+    UnifiDataUpdateCoordinator[NetworkDevices]
+):
+    """Synchronize Integration API device firmware metadata."""
+
+    def __init__(self, hub: UnifiHub) -> None:
+        """Initialize the network device coordinator."""
+        super().__init__(hub, hub.api.network.devices)
+
+    @callback
+    @override
+    def _async_handle_update(self, event: ItemEvent, obj_id: str) -> None:
+        """Update registry firmware metadata independently of enabled entities."""
+        if (
+            event is not ItemEvent.DELETED
+            and (version := self.handler[obj_id].firmware_version) is not None
+        ):
+            device_registry = dr.async_get(self.hass)
+            device_entry = device_registry.async_get_device_by_connection(
+                (dr.CONNECTION_NETWORK_MAC, obj_id),
+                self._connection.config_entry.entry_id,
+            )
+            if device_entry is not None and device_entry.sw_version != version:
+                device_registry.async_update_device(device_entry.id, sw_version=version)
 
         super()._async_handle_update(event, obj_id)

@@ -1326,15 +1326,29 @@ async def test_api_key_flow_works(hass: HomeAssistant, mock_discovery) -> None:
     assert result["result"].unique_id == NETWORK_SITE_ID
 
 
-@pytest.mark.usefixtures("config_entry", "mock_network_api_requests")
-async def test_api_key_flow_aborts_for_site_with_local_user(
+@pytest.mark.parametrize(
+    ("existing_port", "expected_type", "expected_reason"),
+    [
+        pytest.param(
+            DEFAULT_PORT, FlowResultType.ABORT, "already_configured", id="same_port"
+        ),
+        pytest.param(
+            DEFAULT_PORT + 1, FlowResultType.CREATE_ENTRY, None, id="different_port"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_network_api_requests")
+async def test_api_key_flow_with_local_user_site(
     hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    existing_port: int,
+    expected_type: FlowResultType,
+    expected_reason: str | None,
 ) -> None:
-    """Test the API-key flow aborts for a site already set up with a local user.
-
-    The two modes give a site different unique IDs, so the entry data has to
-    catch this: the entities of both modes would share their unique IDs.
-    """
+    """Only a local-user site on the same host and port is a duplicate."""
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, CONF_PORT: existing_port}
+    )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -1351,13 +1365,34 @@ async def test_api_key_flow_aborts_for_site_with_local_user(
         },
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["type"] is expected_type
+    assert result.get("reason") == expected_reason
 
 
-@pytest.mark.usefixtures("network_api_config_entry", "mock_default_requests")
-async def test_flow_aborts_for_site_with_api_key(hass: HomeAssistant) -> None:
-    """Test the local-user flow aborts for a site already set up with a key."""
+@pytest.mark.parametrize(
+    ("existing_port", "expected_type", "expected_reason"),
+    [
+        pytest.param(
+            DEFAULT_PORT, FlowResultType.ABORT, "already_configured", id="same_port"
+        ),
+        pytest.param(
+            DEFAULT_PORT + 1, FlowResultType.CREATE_ENTRY, None, id="different_port"
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_default_requests")
+async def test_local_user_flow_with_api_key_site(
+    hass: HomeAssistant,
+    network_api_config_entry: MockConfigEntry,
+    existing_port: int,
+    expected_type: FlowResultType,
+    expected_reason: str | None,
+) -> None:
+    """Only an API-key site on the same host and port is a duplicate."""
+    hass.config_entries.async_update_entry(
+        network_api_config_entry,
+        data={**network_api_config_entry.data, CONF_PORT: existing_port},
+    )
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
@@ -1375,8 +1410,8 @@ async def test_flow_aborts_for_site_with_api_key(hass: HomeAssistant) -> None:
         },
     )
 
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["type"] is expected_type
+    assert result.get("reason") == expected_reason
 
 
 @pytest.mark.parametrize(
@@ -1585,16 +1620,40 @@ async def test_reconfigure_api_key_flow(
     "network_site_payload",
     [[{"id": "other-site", "internalReference": "other", "name": "Other"}]],
 )
+@pytest.mark.parametrize(
+    ("source", "user_input"),
+    [
+        pytest.param(
+            config_entries.SOURCE_REAUTH,
+            {CONF_API_KEY: "other-key"},
+            id="reauth",
+        ),
+        pytest.param(
+            config_entries.SOURCE_RECONFIGURE,
+            {CONF_HOST: "1.2.3.4", CONF_API_KEY: "other-key", CONF_PORT: 1234},
+            id="reconfigure",
+        ),
+    ],
+)
 @pytest.mark.usefixtures("mock_network_api_requests")
-async def test_reconfigure_api_key_flow_unknown_site(
-    hass: HomeAssistant, network_api_config_entry: MockConfigEntry
+async def test_api_key_flow_unknown_site(
+    hass: HomeAssistant,
+    network_api_config_entry: MockConfigEntry,
+    source: str,
+    user_input: dict[str, Any],
 ) -> None:
-    """Test reconfiguration aborts when the key no longer sees the entry's site."""
-    result = await network_api_config_entry.start_reconfigure_flow(hass)
+    """Test updating the key aborts when it no longer sees the entry's site."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": source, "entry_id": network_api_config_entry.entry_id},
+    )
+    assert result["type"] is FlowResultType.FORM
+
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={CONF_HOST: "1.2.3.4", CONF_API_KEY: "other-key", CONF_PORT: 1234},
+        result["flow_id"], user_input=user_input
     )
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unknown_site_id"
+    assert network_api_config_entry.data[CONF_API_KEY] == "api-key"
+    assert network_api_config_entry.unique_id == NETWORK_SITE_ID

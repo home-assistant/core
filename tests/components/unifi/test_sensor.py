@@ -3291,6 +3291,54 @@ async def test_network_api_device_state_sensor(
 
 @pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
 @pytest.mark.parametrize(
+    "disabled_by",
+    [
+        pytest.param(None, id="enabled"),
+        pytest.param(RegistryEntryDisabler.USER, id="disabled"),
+    ],
+)
+async def test_network_api_device_firmware_metadata(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    network_api_config_entry_setup: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    disabled_by: RegistryEntryDisabler | None,
+) -> None:
+    """Firmware changes update the registry even without an enabled sensor."""
+    device_entry = device_registry.async_get_device_by_connection(
+        (dr.CONNECTION_NETWORK_MAC, NETWORK_DEVICE["macAddress"]),
+        network_api_config_entry_setup.entry_id,
+    )
+    assert device_entry.sw_version == "7.5.15"
+    entity_registry.async_update_entity("sensor.switch_state", disabled_by=disabled_by)
+    await hass.async_block_till_done()
+
+    aioclient_mock.clear_requests()
+    mock_network_api_lists(
+        aioclient_mock, devices=[{**NETWORK_DEVICE, "firmwareVersion": "7.5.16"}]
+    )
+    with patch.object(
+        device_registry,
+        "async_update_device",
+        wraps=device_registry.async_update_device,
+    ) as mock_update:
+        freezer.tick(POLL_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+        assert device_registry.async_get(device_entry.id).sw_version == "7.5.16"
+
+        freezer.tick(POLL_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_update.assert_called_once_with(device_entry.id, sw_version="7.5.16")
+
+
+@pytest.mark.parametrize("network_device_payload", [[NETWORK_DEVICE]])
+@pytest.mark.parametrize(
     "status",
     [pytest.param(503, id="unavailable"), pytest.param(429, id="rate_limited")],
 )
