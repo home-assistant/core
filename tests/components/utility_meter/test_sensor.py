@@ -333,6 +333,52 @@ async def test_tariff_select_update_does_not_duplicate_tracking(
     assert hass.states.get("sensor.total_energy_heating").state == "2"
 
 
+async def test_tariff_select_update_keeps_last_valid_state(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry
+) -> None:
+    """Test a tariff select update without tariff change keeps the last reading."""
+    source_entity_id = "sensor.energy"
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "cycle": "none",
+            "delta_values": False,
+            "name": "Energy bill",
+            "net_consumption": False,
+            "offset": 0,
+            "periodically_resetting": False,
+            "source": source_entity_id,
+            "tariffs": ["peak", "offpeak"],
+        },
+        title="Energy bill",
+        version=2,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+
+    attributes = {EntityStateAttribute.UNIT_OF_MEASUREMENT: UnitOfEnergy.KILO_WATT_HOUR}
+    for value in (2, 3, STATE_UNAVAILABLE):
+        hass.states.async_set(source_entity_id, value, attributes)
+        await hass.async_block_till_done()
+
+    # Renaming the tariff select writes its state again with the same tariff
+    entity_registry.async_update_entity("select.energy_bill", name="Tariff")
+    await hass.async_block_till_done()
+    assert hass.states.get("select.energy_bill").state == "peak"
+
+    hass.states.async_set(source_entity_id, 6, attributes)
+    await hass.async_block_till_done()
+
+    # The usage while the source was unavailable is still counted
+    assert hass.states.get("sensor.energy_bill_peak").state == "4"
+    assert hass.states.get("sensor.energy_bill_offpeak").state == "0"
+
+
 @pytest.mark.parametrize(
     ("yaml_config", "config_entry_config"),
     [

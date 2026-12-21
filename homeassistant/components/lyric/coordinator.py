@@ -65,6 +65,9 @@ class LyricDataUpdateCoordinator(DataUpdateCoordinator[Lyric]):
         try:
             async with asyncio.timeout(60):
                 await self.lyric.get_locations()
+                # Empty HTTP 200 clears locations in place without raising.
+                if not self.lyric.locations:
+                    raise UpdateFailed("No locations returned")
                 await asyncio.gather(
                     *(
                         self._get_thermostat_rooms(

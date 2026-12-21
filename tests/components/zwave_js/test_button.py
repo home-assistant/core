@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from zwave_js_server.const import CommandClass
 from zwave_js_server.model.node import Node
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
@@ -210,3 +211,127 @@ async def test_power_management_notification_idle_button(
     assert entity_entry
     assert entity_entry.entity_category is EntityCategory.CONFIG
     assert entity_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            f"{CommandClass.INDICATOR}-0-identify",
+            "button.home_energy_meter_8_identify",
+            id="indicator",
+        ),
+        pytest.param(
+            f"{CommandClass.METER}-1-reset",
+            "button.home_energy_meter_8_clamp_1_reset_accumulated_values_consumption",
+            id="meter_reset",
+        ),
+        pytest.param(
+            f"{CommandClass.METER}-1-reset-65537",
+            "button.home_energy_meter_8_clamp_1_reset_electric_consumption_kwh",
+            id="meter_reset_property_key",
+        ),
+    ],
+)
+async def test_value_button_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    aeotec_zwa046: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str,
+) -> None:
+    """Test Indicator CC and Meter CC reset buttons are discovered."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{aeotec_zwa046.node_id}-{value_id_suffix}"
+    )
+    assert (
+        entity_registry.async_get_entity_id(BUTTON_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+    entity_entry = entity_registry.async_get(entity_id)
+    assert entity_entry
+    assert entity_entry.entity_category is EntityCategory.CONFIG
+    assert entity_entry.disabled_by is None
+
+
+@pytest.mark.parametrize(
+    "value_id_suffix",
+    [
+        # The button schema requires readable=False, so readable values don't match.
+        pytest.param("Test-Switch", id="readable_writeable"),
+        pytest.param("Test-Binary Sensor", id="readable_read_only"),
+    ],
+)
+async def test_indicator_button_not_discovered(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    indicator_test: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+) -> None:
+    """Test readable Indicator CC booleans don't get a button."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{indicator_test.node_id}"
+        f"-{CommandClass.INDICATOR}-0-{value_id_suffix}"
+    )
+    assert entity_registry.async_get_entity_id(BUTTON_DOMAIN, DOMAIN, unique_id) is None
+
+
+@pytest.mark.parametrize(
+    ("value_id_suffix", "entity_id"),
+    [
+        pytest.param(
+            "Keypad state",
+            "button.touchscreen_deadbolt_idle_access_control_keypad_state",
+            id="idle_state",
+        ),
+        # The lock jammed binary sensor schema has no allow_multi, runs before
+        # the button schema and takes this value.
+        pytest.param("Lock state", None, id="consumed_by_binary_sensor"),
+    ],
+)
+async def test_notification_idle_button_discovery(
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    lock_schlage_be469: Node,
+    integration: MockConfigEntry,
+    value_id_suffix: str,
+    entity_id: str | None,
+) -> None:
+    """Test which Notification CC values get an idle button."""
+    unique_id = (
+        f"{client.driver.controller.home_id}.{lock_schlage_be469.node_id}"
+        f"-{CommandClass.NOTIFICATION}-0-Access Control-{value_id_suffix}"
+        ".notification_idle"
+    )
+    assert (
+        entity_registry.async_get_entity_id(BUTTON_DOMAIN, DOMAIN, unique_id)
+        == entity_id
+    )
+
+
+async def test_meter_reset_button(
+    hass: HomeAssistant,
+    client: MagicMock,
+    aeon_smart_switch_6: Node,
+    integration: MockConfigEntry,
+) -> None:
+    """Test pressing a Meter CC reset button."""
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.smart_switch_6_reset_accumulated_values"},
+        blocking=True,
+    )
+
+    assert client.async_send_command.call_count == 1
+    args = client.async_send_command.call_args[0][0]
+    assert args["command"] == "node.set_value"
+    assert args["nodeId"] == aeon_smart_switch_6.node_id
+    assert args["valueId"] == {
+        "commandClass": CommandClass.METER,
+        "endpoint": 0,
+        "property": "reset",
+    }
+    assert args["value"] is True

@@ -563,6 +563,7 @@ def mock_ufp_reauth_entry():
             CONF_PORT: DEFAULT_PORT,
             CONF_VERIFY_SSL: DEFAULT_VERIFY_SSL,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
@@ -581,6 +582,7 @@ def mock_ufp_reauth_entry_alt():
             CONF_PORT: 8443,
             CONF_VERIFY_SSL: True,
         },
+        version=2,
         unique_id=_async_unifi_mac_from_hass(MAC_ADDR),
     )
 
