@@ -188,3 +188,43 @@ async def test_set_same_low_and_high_temperature_again(
         "cool_temperature": pytest.approx(expected_cool),
         "set_temperature": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("current_heat", "expected_heat", "expected_cool"),
+    [
+        # 20 °C is 68 °F and 21 °C is 69.8 °F, 3 °F deadband
+        pytest.param(60, 68, 71, id="new_low_moves_high"),
+        pytest.param(68, 66.8, 69.8, id="new_high_moves_low"),
+    ],
+)
+async def test_set_low_and_high_temperature_within_deadband(
+    hass: HomeAssistant,
+    patch_nexia_home: NexiaHome,
+    current_heat: float,
+    expected_heat: float,
+    expected_cool: float,
+) -> None:
+    """Test a low and high target closer than the deadband are spread apart."""
+    await setup_integration(hass, patch_nexia_home)
+    zone = patch_nexia_home.get_thermostat_by_id(2000000).get_zone_by_id(100)
+    zone.get_heating_setpoint.return_value = current_heat
+    zone.get_cooling_setpoint.return_value = 75
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ENTITY_ID,
+            ClimateServiceArgument.TARGET_TEMP_LOW: 20,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: 21,
+        },
+        blocking=True,
+    )
+
+    zone.set_heat_cool_temp.assert_called_once()
+    assert zone.set_heat_cool_temp.call_args.kwargs == {
+        "heat_temperature": pytest.approx(expected_heat),
+        "cool_temperature": pytest.approx(expected_cool),
+        "set_temperature": None,
+    }
