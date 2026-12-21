@@ -28,6 +28,8 @@ from homeassistant.components import ffmpeg, websocket_api
 from homeassistant.components.ffmpeg import PcmFormat
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_source import (
+    URI_SCHEME as MS_URI_SCHEME,
+    Unresolvable,
     generate_media_source_id as ms_generate_media_source_id,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -320,13 +322,17 @@ async def async_get_media_source_audio(
 ) -> tuple[str, bytes]:
     """Get TTS audio as extension, data."""
     manager = hass.data[DATA_TTS_MANAGER]
-    parsed = parse_media_source_id(media_source_id)
+    # Accept the full media source URI too. The parser expects the identifier
+    # without the source prefix to find result streams.
+    parsed = parse_media_source_id(
+        media_source_id.removeprefix(f"{MS_URI_SCHEME}{DOMAIN}/")
+    )
     if "stream" in parsed:
         stream = manager.async_get_result_stream(
             parsed["stream"]  # type: ignore[typeddict-item]
         )
         if stream is None:
-            raise ValueError("Stream not found")
+            raise Unresolvable("Stream not found")
     else:
         stream = manager.async_create_result_stream(**parsed["options"])
         stream.async_set_message(parsed["message"])

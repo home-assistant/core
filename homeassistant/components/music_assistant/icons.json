@@ -10,6 +10,11 @@
         "default": "mdi:play-speed"
       }
     },
+    "select": {
+      "dsp_preset": {
+        "default": "mdi:tune-vertical"
+      }
+    },
     "sensor": {
       "sleep_timer": {
         "default": "mdi:sleep"
@@ -37,6 +42,7 @@
     "play_announcement": { "service": "mdi:bullhorn" },
     "play_media": { "service": "mdi:play" },
     "play_queue_item": { "service": "mdi:playlist-play" },
+    "remove_queue_item": { "service": "mdi:playlist-remove" },
     "search": { "service": "mdi:magnify" },
     "set_sleep_timer": { "service": "mdi:sleep" },
     "transfer_queue": { "service": "mdi:arrow-collapse-right" }

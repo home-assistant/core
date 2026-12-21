@@ -844,6 +844,26 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
                 ),
             )
 
+    @catch_musicassistant_error
+    async def _async_handle_remove_queue_item(
+        self, queue_item_id: str, username: str | None = None
+    ) -> None:
+        """Remove an item from the active queue."""
+        if (queue := self.active_queue) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_active_queue"
+            )
+        with catch_user_not_found(username):
+            await self.mass.player_queues.delete_item(
+                queue.queue_id,
+                queue_item_id,
+                user=(
+                    username
+                    if username is not None
+                    else user_from_context(self._context)
+                ),
+            )
+
     @override
     async def async_browse_media(
         self,

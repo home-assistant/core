@@ -266,13 +266,11 @@ class FritzBoxTools(DataUpdateCoordinator[UpdateCoordinatorDataType]):
         self._current_firmware = normalize_version(info.software_version)
 
         (
-            installed_firmware,
+            _,
             self._update_available,
             self._latest_firmware,
             self._release_url,
         ) = self._update_device_info()
-        if installed_firmware:
-            self._current_firmware = installed_firmware
 
         if self.fritz_status.has_wan_support:
             self.device_conn_type = self.fritz_status.connection_service
