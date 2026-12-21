@@ -1,4 +1,8 @@
 {
+  "common": {
+    "username_description": "Music Assistant username to run this action as. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
+    "username_name": "Username"
+  },
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
@@ -208,6 +212,9 @@
         "state": {
           "auto": "[%key:common::state::auto%]"
         }
+      },
+      "dsp_preset": {
+        "name": "DSP preset"
       },
       "equalizer_mode": {
         "name": "Equalizer mode",
@@ -486,8 +493,8 @@
       "description": "Clears the sleep timer of a Music Assistant player.",
       "fields": {
         "username": {
-          "description": "[%key:component::music_assistant::services::play_queue_item::fields::username::description%]",
-          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Clear sleep timer"
@@ -533,7 +540,7 @@
         },
         "username": {
           "description": "Music Assistant username used for this request. Providing the username will respect the user's configured provider filters.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Get library items",
@@ -556,7 +563,7 @@
         },
         "username": {
           "description": "Music Assistant username used to request the queue items. The request fails when this user may not access the player. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Get playerQueue details"
@@ -636,7 +643,7 @@
         },
         "username": {
           "description": "Music Assistant username used for the play media request. This affects the playlog entry and takes the user's provider filters into account. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Play media"
@@ -649,11 +656,25 @@
           "name": "Queue item ID"
         },
         "username": {
-          "description": "Music Assistant username to run this action as. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Play queue item"
+    },
+    "remove_queue_item": {
+      "description": "Removes an item from the currently active queue of a Music Assistant player.",
+      "fields": {
+        "queue_item_id": {
+          "description": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::description%]",
+          "name": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::name%]"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Remove queue item"
     },
     "search": {
       "description": "Performs a global search on the Music Assistant library and all providers.",
@@ -688,7 +709,7 @@
         },
         "username": {
           "description": "Music Assistant username used for searching. Searches respect the user's configured provider filters. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Search Music Assistant",
@@ -710,8 +731,8 @@
           "name": "Mode"
         },
         "username": {
-          "description": "[%key:component::music_assistant::services::play_queue_item::fields::username::description%]",
-          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Set sleep timer"
