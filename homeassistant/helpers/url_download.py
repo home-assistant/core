@@ -278,8 +278,6 @@ class _StagingFile:
 
     path: Path
     file: io.FileIO
-    mode: int
-    """The permissions a new file gets with the umask."""
 
 
 async def _async_create_staging_file(
@@ -365,16 +363,32 @@ async def _async_download_file(
 
     async def write(chunk: bytes) -> None:
         try:
-            await hass.async_add_executor_job(_write_chunk, staging.file, chunk)
+            await _async_run_file_job(hass, _write_chunk, staging.file, chunk)
         except OSError as err:
             raise os_write_error(err, str(staging.path)) from err
 
     info = await _async_download(hass, url, options, write, check_allowlist=True)
     try:
-        await hass.async_add_executor_job(_finish_staging_file, staging, target)
+        await _async_run_file_job(hass, _finish_staging_file, staging, target)
     except OSError as err:
         raise os_write_error(err, str(target or staging.path)) from err
     return info
+
+
+async def _async_run_file_job[*_Ts](
+    hass: HomeAssistant, target: Callable[[*_Ts], None], *args: *_Ts
+) -> None:
+    """Run a job on the staging file and let it finish also when cancelled.
+
+    Cleanup closes the file, which must not happen while a job still uses it.
+    """
+    future = hass.async_add_executor_job(target, *args)
+    try:
+        await asyncio.shield(future)
+    except asyncio.CancelledError:
+        with suppress(Exception):
+            await future
+        raise
 
 
 async def _async_download(
@@ -652,22 +666,29 @@ def _create_staging_file(directory: Path | None) -> _StagingFile:
 
 def _create_staging_file_in(directory: Path) -> _StagingFile:
     """Create an empty file that only the owner can read in directory."""
+    path, fd = _create_new_file(directory, 0o600)
+    return _StagingFile(path=path, file=io.FileIO(fd, "w"))
+
+
+def _new_file_mode(directory: Path) -> int:
+    """Return the permissions a new file in directory gets with the umask."""
+    path, fd = _create_new_file(directory, 0o666)
+    try:
+        return os.fstat(fd).st_mode & 0o777
+    finally:
+        os.close(fd)
+        _remove_file(path)
+
+
+def _create_new_file(directory: Path, mode: int) -> tuple[Path, int]:
+    """Create a new file with a random name and return it open for writing."""
     while True:
         path = directory / f".ha_download_{os.urandom(8).hex()}"
         try:
             # O_EXCL also fails on a symlink, so no other file is written to
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            return path, os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
         except FileExistsError:
             continue
-        break
-    try:
-        mode = os.fstat(fd).st_mode & 0o777
-        os.fchmod(fd, 0o600)
-    except OSError:
-        os.close(fd)
-        _remove_file(path)
-        raise
-    return _StagingFile(path=path, file=io.FileIO(fd, "w"), mode=mode)
 
 
 def _write_chunk(file: io.FileIO, chunk: bytes) -> None:
@@ -686,7 +707,7 @@ def _finish_staging_file(staging: _StagingFile, target: Path | None) -> None:
         try:
             mode = target.stat().st_mode & 0o777
         except FileNotFoundError:
-            mode = staging.mode
+            mode = _new_file_mode(target.parent)
         os.fchmod(staging.file.fileno(), mode)
     staging.file.close()
     if target is not None:

@@ -85,7 +85,11 @@ async def _ssrf_redirect_middleware(
     if not location:
         return resp
 
-    redirect_url = URL(location)
+    try:
+        redirect_url = URL(location)
+    except ValueError:
+        # Not a URL that can be followed, left to the caller to handle
+        return resp
     if not redirect_url.is_absolute():
         # Relative redirects stay on the same host - always safe
         return resp

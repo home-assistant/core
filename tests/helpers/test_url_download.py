@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 import errno
 import hashlib
+import io
 import os
 from pathlib import Path
 import threading
@@ -1060,14 +1061,44 @@ def test_staging_file_symlink_not_followed(tmp_path: Path) -> None:
     assert other.read_bytes() == b"keep"
 
 
-def test_staging_file_chmod_fails(tmp_path: Path) -> None:
-    """Test that the staging file is removed when its mode can't be set."""
-    with (
-        patch.object(url_download.os, "fchmod", side_effect=PermissionError),
-        pytest.raises(HomeAssistantError),
-    ):
-        url_download._create_staging_file(tmp_path)
+async def test_cancel_waits_for_file_job(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a cancelled download waits for a running write before cleanup."""
+    started = threading.Event()
+    release = threading.Event()
+    events: list[str] = []
+    write_chunk = url_download._write_chunk
+    discard_staging_file = url_download._discard_staging_file
 
+    def slow_write(file: io.FileIO, chunk: bytes) -> None:
+        started.set()
+        release.wait()
+        write_chunk(file, chunk)
+        events.append("written")
+
+    def discard(staging: url_download._StagingFile) -> None:
+        events.append("discarded")
+        discard_staging_file(staging)
+
+    async def download() -> None:
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    with (
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(url_download, "_write_chunk", slow_write),
+        patch.object(url_download, "_discard_staging_file", discard),
+    ):
+        task = hass.async_create_task(download())
+        await hass.async_add_executor_job(started.wait)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert events == ["written", "discarded"]
     assert not list(tmp_path.iterdir())
 
 
