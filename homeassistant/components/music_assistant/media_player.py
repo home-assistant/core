@@ -849,13 +849,13 @@ class MusicAssistantPlayer(MusicAssistantEntity, MediaPlayerEntity):
         self, queue_item_id: str, username: str | None = None
     ) -> None:
         """Remove an item from the active queue."""
-        if not self.active_queue:
+        if (queue := self.active_queue) is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="no_active_queue"
             )
         with catch_user_not_found(username):
             await self.mass.player_queues.delete_item(
-                self.active_queue.queue_id,
+                queue.queue_id,
                 queue_item_id,
                 user=(
                     username

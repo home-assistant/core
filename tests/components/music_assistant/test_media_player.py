@@ -2380,7 +2380,7 @@ async def test_websocket_search_media_acts_as_calling_user(
         ),
     ],
 )
-async def test_media_player_play_queue_item_action(
+async def test_media_player_queue_item_action(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     service: MusicAssistantService,
@@ -2418,7 +2418,7 @@ async def test_media_player_play_queue_item_action(
     "service",
     [MusicAssistantService.PLAY_QUEUE_ITEM, MusicAssistantService.REMOVE_QUEUE_ITEM],
 )
-async def test_media_player_play_queue_item_action_older_server(
+async def test_media_player_queue_item_action_older_server(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     service: MusicAssistantService,
@@ -2447,7 +2447,7 @@ async def test_media_player_play_queue_item_action_older_server(
     "service",
     [MusicAssistantService.PLAY_QUEUE_ITEM, MusicAssistantService.REMOVE_QUEUE_ITEM],
 )
-async def test_media_player_play_queue_item_action_no_active_queue(
+async def test_media_player_queue_item_action_no_active_queue(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
     service: MusicAssistantService,
