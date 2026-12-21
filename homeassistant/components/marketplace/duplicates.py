@@ -52,6 +52,8 @@ def async_check_duplicate_installs(marketplace: MarketplaceManager) -> None:
             hass,
             DOMAIN,
             f"{DUPLICATE_ISSUE_PREFIX}{domain}",
+            # It goes with the Marketplace, the fix needs it loaded
+            config_entry_id=marketplace.configuration.config_entry.entry_id,
             is_fixable=True,
             issue_domain=domain,
             severity=ir.IssueSeverity.ERROR,
@@ -95,24 +97,24 @@ async def async_resolve_duplicate_install(
             translation_key="repository_not_installed",
             translation_placeholders={"repository": keep_id},
         )
+    if domain in marketplace.domains_in_repair:
+        raise RepositoryBusyError(keep.data.full_name)
     for repository in installs:
         if repository.installing:
             raise RepositoryBusyError(repository.data.full_name)
 
-    others = [repository for repository in installs if repository is not keep]
-    # The install refuses a domain another installed repository has. They are
-    # only forgotten for good once the files of the kept one are written.
-    for other in others:
-        other.data.installed = False
+    # The install refuses a domain another installed repository has, but not
+    # while the domain is repaired. The others stay installed until the files
+    # of the kept one are written, a failed install changes nothing for them.
+    marketplace.domains_in_repair.add(domain)
     try:
         await _async_install_again(keep)
-    except BaseException:
-        for other in others:
-            other.data.installed = True
-        await marketplace.data.async_write()
-        raise
+    finally:
+        marketplace.domains_in_repair.discard(domain)
 
-    for other in others:
+    for other in installs:
+        if other is keep:
+            continue
         await other.async_forget_install()
     await marketplace.data.async_write()
     return keep

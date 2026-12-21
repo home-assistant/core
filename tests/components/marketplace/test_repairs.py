@@ -507,6 +507,7 @@ async def test_duplicate_installs_create_an_issue(
     issue = issue_registry.async_get_issue(DOMAIN, f"duplicate_install_{domain}")
     assert issue is not None
     assert issue.is_fixable
+    assert issue.config_entry_id == marketplace.configuration.config_entry.entry_id
     assert issue.data == {"domain": domain}
     assert issue.translation_placeholders == {
         "domain": domain,
@@ -632,3 +633,54 @@ async def test_duplicate_install_fix_flow_when_already_resolved(
     assert data["type"] == "abort"
     assert data["reason"] == "already_resolved"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the other repositories stay installed until the install is done.
+
+    Only the ownership check lets go of the domain while it is repaired, so
+    what is stored meanwhile and a second flow both still see the duplicates.
+    """
+    assert await async_setup_component(hass, "repairs", {})
+    repository, fork = _install_twice(marketplace)
+    domain = repository.data.domain
+    issue_id = f"duplicate_install_{domain}"
+    seen: list[tuple[bool, bool]] = []
+
+    client = await hass_client()
+    first = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    second = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    async def _install(*args: Any, **kwargs: Any) -> None:
+        """Look at the state while the install of the kept repository runs."""
+        seen.append((fork.data.installed, domain in marketplace.domains_in_repair))
+        # The check an install makes passes for the domain being repaired
+        await repository.async_pre_install()
+        data = await process_repair_fix_flow(
+            client, second["flow_id"], {"repository": FORK_ID}
+        )
+        assert data["step_id"] == "select"
+        assert data["errors"] == {"base": "busy"}
+        assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    with patch.object(
+        IntegrationRepository, "async_install_repository", side_effect=_install
+    ):
+        data = await process_repair_fix_flow(
+            client, first["flow_id"], {"repository": REPOSITORY_INTEGRATION_ID}
+        )
+
+    assert data["type"] == "create_entry"
+    assert seen == [(True, True)]
+    assert not marketplace.domains_in_repair
+    assert fork.data.installed is False
+
+    # Outside of the repair, the domain belongs to the repository that has it
+    with pytest.raises(MarketplaceError) as exc_info:
+        await fork.async_pre_install()
+    assert exc_info.value.translation_key == "integration_owned"
