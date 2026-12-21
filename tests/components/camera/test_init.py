@@ -803,10 +803,8 @@ async def test_camera_proxy_stream_first_frame_twice(
     assert response.status == HTTPStatus.OK
     assert body.startswith(b"--frameboundary\r\n")
     segments = body.split(b"--frameboundary\r\n")[1:]
-    assert not any(segment == b"\r\n" for segment in segments)
-    parts = [segment for segment in segments if b"\r\n\r\n" in segment]
     assert [
-        part.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for part in parts
+        segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n") for segment in segments
     ] == [b"first", b"first", b"second"]
 
 

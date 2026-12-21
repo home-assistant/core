@@ -108,10 +108,9 @@ async def async_get_still_stream(
             # A failed fetch returns the cached image. Resend it so Chromium
             # paints it, including a newer image from another request, but
             # stay quiet while repeated failures return the same bytes.
-            changed = img_bytes != last_image
-            if not recovering or changed:
+            if not recovering or not unchanged:
                 await write_to_mjpeg_stream(img_bytes)
-                if last_image is None or changed:
+                if not unchanged:
                     await write_to_mjpeg_stream(img_bytes)
                 last_image = img_bytes
                 recovering = True
