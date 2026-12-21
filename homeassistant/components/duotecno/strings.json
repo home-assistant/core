@@ -34,5 +34,10 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "hvac_mode_on_thermostat": {
+      "message": "Heat or cool is chosen on the thermostat itself. This thermostat is set to {hvac_mode}."
+    }
   }
 }

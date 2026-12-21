@@ -4,7 +4,10 @@ from unittest.mock import MagicMock
 
 from duotecno.unit import SensUnit
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -16,7 +19,8 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import TargetKey
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import ServiceValidationError
 
 from .conftest import mock_unit, setup_units
 
@@ -169,3 +173,82 @@ async def test_remembers_cooling_after_reload(
     )
     modes = climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES]
     assert HVACMode.COOL in modes
+
+
+async def test_restores_cooling_after_restart(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test an idle thermostat shows and offers cool from the restored data."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(ENTITY_ID, HVACMode.COOL),
+                {"can_cool": True, "last_active_mode": HVACMode.COOL},
+            )
+        ],
+    )
+    thermostat = _thermostat(0)
+    thermostat.get_working_mode.return_value = None
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+
+    climate = hass.states.get(ENTITY_ID)
+    assert climate is not None
+    assert climate.state == HVACMode.COOL
+    assert (
+        climate.attributes[ClimateEntityStateAttribute.HVAC_ACTION] == HVACAction.IDLE
+    )
+    assert climate.attributes[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        HVACMode.OFF,
+        HVACMode.HEAT,
+        HVACMode.COOL,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("hvac_mode", "command"),
+    [(HVACMode.OFF, "turn_off"), (HVACMode.HEAT, "turn_on")],
+)
+async def test_set_hvac_mode(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    hvac_mode: HVACMode,
+    command: str,
+) -> None:
+    """Test off switches the thermostat off, and its own mode switches it on."""
+    thermostat = _thermostat(0, control_on=False)
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_HVAC_MODE,
+        {TargetKey.ENTITY_ID: ENTITY_ID, ClimateServiceArgument.HVAC_MODE: hvac_mode},
+        blocking=True,
+    )
+    getattr(thermostat, command).assert_awaited_once_with()
+
+
+async def test_set_other_hvac_mode(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test heat is refused on a thermostat set to cool."""
+    thermostat = _thermostat(0, working_mode=2)
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: ENTITY_ID,
+                ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+            },
+            blocking=True,
+        )
+    assert exc_info.value.translation_key == "hvac_mode_on_thermostat"
+    thermostat.turn_on.assert_not_called()
