@@ -29,6 +29,7 @@ from .helpers import (
     assert_command_call,
     assert_commands_call,
     async_deliver_events,
+    device_removed_event,
     device_state_changed_event,
     device_unavailable_event,
     oven_local_control_event,
@@ -605,3 +606,25 @@ async def test_zone_refresh_failure_is_logged(
         await hass.async_block_till_done()
 
     assert "Planned refresh of io://1234-5678-4411/1234567#1 failed" in caplog.text
+
+
+async def test_zone_refresh_skipped_when_zone_control_removed(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a planned refresh is dropped when its device is removed meanwhile."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
+
+    await _turn_off(hass, ZONE_HEATING.entity_id)
+    await async_deliver_events(
+        hass, freezer, mock_client, [device_removed_event(ZONE_CONTROL_DEVICE_URL)]
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(PLANNED_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.execute_action_group.await_count == 0
