@@ -40,6 +40,7 @@
         "fullyChargedAt": "2024-01-15T14:30:00Z",
         "state": "CHARGING",
         "plugConnectionState": "CONNECTED",
+        "plugLockState": "LOCKED",
         "chargeType": "AC",
         "battery": {
           "remainingCruisingRangeInMeters": 513000,
