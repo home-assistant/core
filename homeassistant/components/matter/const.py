@@ -31,6 +31,11 @@ MATTER_MAX_MIREDS = 65279
 
 PREVIEW_FEATURE_MATTER_OPTIMIZE = "optimize_network_performance"
 
+ZIMI_VENDOR_ID = 5410
+# Zimi Smarter Switch products. The Smarter Power Point's certified firmware also
+# lists the proximity and off color attributes, but doesn't use them.
+ZIMI_SWITCH_PRODUCT_IDS = (0x1041, 0x1042, 0x1044, 0x1046, 0x1143)
+
 
 class MatterService(StrEnum):
     """Store keys for Matter services."""

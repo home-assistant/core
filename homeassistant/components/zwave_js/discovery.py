@@ -29,6 +29,7 @@ from .climate import DISCOVERY_SCHEMAS as CLIMATE_SCHEMAS
 from .const import (
     BASIC_TARGET_VALUE_SCHEMA,
     LOGGER,
+    SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
     SWITCH_MULTILEVEL_TARGET_VALUE_SCHEMA,
     WINDOW_COVERING_COVER_CURRENT_VALUE_SCHEMA,
@@ -131,10 +132,6 @@ class ZWaveDiscoverySchema:
     # entity (used to suppress redundant endpoint values while blocking fallthrough)
     discovery_suppressed: bool = False
 
-
-SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
-    command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
-)
 
 COLOR_SWITCH_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SWITCH_COLOR},
@@ -306,15 +303,6 @@ DISCOVERY_SCHEMAS = [
         product_id={0x0082, 0x0083, 0x0085},
         product_type={0x0003},
         primary_value=SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA,
-    ),
-    # Vision Security ZL7432 In Wall Dual Relay Switch
-    ZWaveDiscoverySchema(
-        platform=Platform.SWITCH,
-        manufacturer_id={0x0109},
-        product_id={0x1711, 0x1717},
-        product_type={0x2017},
-        primary_value=SWITCH_BINARY_CURRENT_VALUE_SCHEMA,
-        assumed_state=True,
     ),
     # ZWA-2, discover LED control as configuration, default disabled
     ## Production firmware (1.0) -> Color Switch CC
