@@ -7,6 +7,7 @@ from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components import dynalite, frontend
 from homeassistant.components.cover import DEVICE_CLASSES
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 
@@ -89,24 +90,31 @@ async def test_save_config(
 
     client = await hass_ws_client(hass)
 
-    await client.send_json(
-        {
-            "id": 24,
-            "type": "dynalite/save-config",
-            "entry_id": entry2.entry_id,
-            "config": {CONF_HOST: host3, CONF_PORT: port3},
-        }
-    )
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        await client.send_json(
+            {
+                "id": 24,
+                "type": "dynalite/save-config",
+                "entry_id": entry2.entry_id,
+                "config": {CONF_HOST: host3, CONF_PORT: port3},
+            }
+        )
 
-    msg = await client.receive_json()
-    assert msg["success"]
-    assert msg["result"] == {}
+        msg = await client.receive_json()
+        assert msg["success"]
+        assert msg["result"] == {}
+        await hass.async_block_till_done()
 
     existing_entry = hass.config_entries.async_get_entry(entry1.entry_id)
     assert existing_entry.data == {CONF_HOST: host1, CONF_PORT: port1}
     modified_entry = hass.config_entries.async_get_entry(entry2.entry_id)
     assert modified_entry.data[CONF_HOST] == host3
     assert modified_entry.data[CONF_PORT] == port3
+    assert modified_entry.state is ConfigEntryState.LOADED
+    assert modified_entry.runtime_data.host == host3
 
 
 async def test_save_config_invalid_entry(

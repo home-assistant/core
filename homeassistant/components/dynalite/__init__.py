@@ -1,6 +1,6 @@
 """Support for the Dynalite networks."""
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
@@ -29,10 +29,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Reload entry since the data has changed."""
-    LOGGER.debug("Reconfiguring entry %s", entry.data)
-    bridge = entry.runtime_data
-    bridge.reload_config(entry.data)
-    LOGGER.debug("Reconfiguring entry finished %s", entry.data)
+    LOGGER.debug("Reloading entry %s", entry.data)
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
@@ -59,6 +57,8 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: DynaliteConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
     """Allow removing a device that the bridge no longer provides."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
     return not any(
         identifier[0] == DOMAIN and identifier[1] in entry.runtime_data.device_ids
         for identifier in device_entry.identifiers

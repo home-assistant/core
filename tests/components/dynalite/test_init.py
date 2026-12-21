@@ -219,3 +219,74 @@ async def test_remove_device(
     response = await ws_client.remove_device(stale_device.id)
     assert response["success"]
     assert device_registry.async_get(stale_device.id) is None
+
+
+async def test_remove_device_after_config_change(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test that a device dropped from the config can be removed without a restart."""
+    assert await async_setup_component(hass, "config", {})
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN,
+        data={CONF_HOST: "1.2.3.4", "area": {"182": {"channel": {"1": {}}}}},
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        old_device = device_registry.async_get_device_by_identifier(
+            (dynalite.DOMAIN, "dynalite_area_182_channel_1"), entry.entry_id
+        )
+        assert old_device
+
+        hass.config_entries.async_update_entry(
+            entry, data={CONF_HOST: "1.2.3.4", "area": {"181": {"channel": {"1": {}}}}}
+        )
+        await hass.async_block_till_done()
+
+    new_device = device_registry.async_get_device_by_identifier(
+        (dynalite.DOMAIN, "dynalite_area_181_channel_1"), entry.entry_id
+    )
+    assert new_device
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(new_device.id)
+    assert not response["success"]
+    assert device_registry.async_get(new_device.id)
+
+    response = await ws_client.remove_device(old_device.id)
+    assert response["success"]
+    assert device_registry.async_get(old_device.id) is None
+
+
+async def test_remove_device_entry_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test that removing a device is refused while the entry is not loaded."""
+    assert await async_setup_component(hass, "config", {})
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(dynalite.DOMAIN, "dynalite_area_182_channel_1")},
+    )
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(device.id)
+    assert not response["success"]
+    assert device_registry.async_get(device.id)

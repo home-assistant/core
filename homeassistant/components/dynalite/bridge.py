@@ -1,6 +1,6 @@
 """Code to handle a Dynalite bridge."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 from dynalite_devices_lib.dynalite_devices import (
@@ -19,7 +19,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import ATTR_AREA, ATTR_HOST, ATTR_PACKET, ATTR_PRESET, LOGGER, PLATFORMS
-from .convert_config import convert_config
 
 type DynaliteConfigEntry = ConfigEntry[DynaliteBridge]
 
@@ -52,11 +51,6 @@ class DynaliteBridge:
         """Close the connection to the Dynalite gateway."""
         LOGGER.debug("Resetting bridge - host %s", self.host)
         await self.dynalite_devices.async_reset()
-
-    def reload_config(self, config: Mapping[str, Any]) -> None:
-        """Reconfigure a bridge when config changes."""
-        LOGGER.debug("Reloading bridge - host %s, config %s", self.host, config)
-        self.dynalite_devices.configure(convert_config(config))
 
     def update_signal(self, device: DynaliteBaseDevice | None = None) -> str:
         """Create signal to use to trigger entity update."""
