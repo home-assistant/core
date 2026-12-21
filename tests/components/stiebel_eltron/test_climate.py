@@ -9,9 +9,9 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.climate import (
-    ATTR_PRESET_MODE,
     PRESET_COMFORT,
     PRESET_ECO,
+    ClimateEntityStateAttribute,
     HVACMode,
 )
 from homeassistant.components.stiebel_eltron.climate import (
@@ -101,7 +101,7 @@ async def test_climate_entity_operating_modes(
     state = hass.states.get(CLIMATE_ENTITY_ID)
     assert state is not None
     assert state.state == expected_hvac
-    assert state.attributes[ATTR_PRESET_MODE] == expected_preset
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == expected_preset
 
 
 async def test_climate_entity_set_hvac_mode(

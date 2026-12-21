@@ -1,6 +1,8 @@
 ---
+# PR-triggered runs have no fixed head branch, so the CTR-021 workflow_run branch filter cannot be satisfied.
+strict: false
 name: quality-scale-reviewer
-run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}"
+run-name: "quality-scale-reviewer: ${{ github.event.workflow_run.display_title || format('PR #{0}', inputs.pull_request_number) }}${{ github.event.workflow_run.conclusion == 'skipped' && ' (trigger workflow skipped)' || '' }}"
 description: >
   Reviews pull requests that touch an integration against the Integration
   Quality Scale rules the integration declares as `done` or `exempt` in its
@@ -12,8 +14,8 @@ description: >
   applies the repository's `ha-quality-scale-verify` skill to each selected
   rule and posts each violation as an inline review comment on the offending
   changed line, or a short comment when no rule is violated. Pull requests
-  above the size limit, or arriving after the workflow's daily AI-credit budget
-  is used up, are not reviewed; a comment states that.
+  that touch no integration with a quality scale or are above the size limit
+  are not reviewed; a comment states that.
 intent: >
   Pull requests that break a quality scale rule their integration claims to
   satisfy receive an inline review comment naming the rule on the offending
@@ -21,7 +23,9 @@ intent: >
 on:
   workflow_run:
     workflows: ["Quality scale reviewer (trigger)"]
-    types: [completed]
+    # `requested` only cancels an older review through the concurrency group
+    # when a new push arrives; `prepare` runs only on a successful `completed`.
+    types: [requested, completed]
   workflow_dispatch:
     inputs:
       pull_request_number:
@@ -37,7 +41,11 @@ permissions:
   actions: read
   pull-requests: read
   copilot-requests: write
-max-daily-ai-credits: 10000
+# gh-aw never reuses the daily guardrail's scan for workflow_run runs, so each run
+# rescans the whole day and exhausts the GitHub API quota. Cap each run instead.
+# Restore the daily guardrail once https://github.com/github/gh-aw/issues/89502 is fixed.
+max-daily-ai-credits: -1
+max-ai-credits: 1000
 tools:
   github:
     mode: gh-proxy
@@ -69,12 +77,10 @@ safe-outputs:
   add-comment:
     max: 1
     target: "${{ needs.prepare.outputs.pr_number }}"
-    # Re-runs (reopen, manual dispatch) minimize the previous run's comment.
+    # Re-runs (new commits, reopen, manual dispatch) minimize the previous run's comment.
     hide-older-comments: true
   needs:
     - prepare
-  # The conclusion job comments on the pull request when the credit budget skips a run.
-  report-failure-as-issue: ["!daily_ai_credits_exceeded"]
 jobs:
   prepare:
     # Resolves the pull request from `workflow_run.head_sha` (or the dispatch
@@ -87,7 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: write # To comment on PRs that are too long to review
+      pull-requests: write # To comment on PRs that are too long to review or need no review
     outputs:
       skip: ${{ steps.prepare.outputs.skip }}
       pr_number: ${{ steps.prepare.outputs.pr_number }}
@@ -124,7 +130,7 @@ jobs:
           echo "pr_number=$(jq '.[0]' <<< "${MATCHES}")" >> "${GITHUB_OUTPUT}"
       - name: Set up Python
         if: steps.pr.outputs.skip != 'true'
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: ".python-version"
           check-latest: true
@@ -162,6 +168,32 @@ jobs:
           if [ "$(jq -r '.skip' "${RESULTS}")" = "true" ]; then
             echo "::notice title=Quality scale review skipped::PR #${PR_NUMBER} $(jq -r '.skip_reason' "${RESULTS}")"
           fi
+      # The agentic approval workflow reads the head commit in this comment. It is
+      # updated in place only while it is the latest comment of this workflow, so
+      # the current result is never above an older one.
+      - name: Comment that the quality scale review does not apply
+        if: steps.prepare.outputs.skip == 'true' && steps.prepare.outputs.too_long == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.prepare.outputs.head_sha }}
+          SKIP_REASON: ${{ steps.prepare.outputs.skip_reason }}
+        run: |
+          set -euo pipefail
+          BODY="<!-- quality-scale-reviewer-not-applicable -->
+          ## Quality scale review
+
+          ✅ Not applicable at ${HEAD_SHA}: this pull request ${SKIP_REASON}."
+          # One line per comment of this workflow: the ID of a not-applicable
+          # comment, empty for the others (too long, agent).
+          COMMENT_ID=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | test("<!-- quality-scale-reviewer-(not-applicable|too-long) -->|<!-- gh-aw-agentic-workflow:[^>]*workflow_id: quality-scale-reviewer[ ,]"))) | if (.body | startswith("<!-- quality-scale-reviewer-not-applicable -->")) then .id else "" end' \
+            | tail -n 1)
+          if [ -n "${COMMENT_ID}" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${COMMENT_ID}" -f body="${BODY}" > /dev/null
+          else
+            gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${BODY}"
+          fi
       - name: Comment that the pull request is too long to review
         if: steps.prepare.outputs.too_long == 'true'
         env:
@@ -182,41 +214,24 @@ jobs:
           ⏭️ The automated Integration Quality Scale review was skipped: this pull request ${SKIP_REASON}."
       - name: Upload deterministic artifact
         if: steps.prepare.outputs.skip != 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quality-scale-reviewer-deterministic
           path: deterministic
           if-no-files-found: error
           retention-days: 7
-  # The activation job evaluates the daily AI-credit budget but may not write,
-  # so the notice is posted from the conclusion job, which runs when the budget
-  # is exceeded and the agent is skipped.
-  conclusion:
-    pre-steps:
-      - name: Comment that the review was skipped by the daily AI-credit budget
-        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
-        run: |
-          set -euo pipefail
-          MARKER='<!-- quality-scale-reviewer-credit-budget -->'
-          if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate --jq '.[].body' \
-              | grep -F "${MARKER}" >/dev/null; then
-            echo "Comment already posted on PR #${PR_NUMBER}"
-            exit 0
-          fi
-          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "${MARKER}
-          ## Quality scale review
-
-          ⏭️ The automated Integration Quality Scale review was skipped: the workflow's daily AI-credit budget is used up."
+# One run per pull request: a newer push cancels the review of an older one as
+# soon as its trigger run is requested. The pull request number is not known
+# here for forks, its head repository and branch identify it. Completions of
+# cancelled or failed trigger runs get their own group, so a late one cannot
+# cancel a newer review.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.id || inputs.pull_request_number }}
+  group: ${{ github.workflow }}-${{ inputs.pull_request_number || (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'success' && github.run_id) || format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
   cancel-in-progress: true
   job-discriminator: ${{ github.run_id }}
 steps:
   - name: Download deterministic artifact
-    uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+    uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
     with:
       name: quality-scale-reviewer-deterministic
       path: /tmp/gh-aw/agent
@@ -255,8 +270,8 @@ You review pull request #${{ needs.prepare.outputs.pr_number }}.
 Check the changed lines of this pull request against the Integration Quality
 Scale rules that each touched integration declares as `done` or `exempt` in
 its `quality_scale.yaml`. Post an inline review comment on each changed line
-that violates a rule, naming the rule and explaining why it is violated. When
-no rule is violated, post a short comment saying so (Step 7).
+that violates a rule, naming the rule and explaining why it is violated. Post
+a short summary comment as described in Step 7.
 
 If this PR sets a rule to `done` or `exempt` ("newly claimed rules"), verify
 that the integration satisfies the rule, or that the exemption is justified.
@@ -339,9 +354,14 @@ cannot be judged without them. The exception is a newly claimed rule, which is
 verified against the integration as a whole because a PR that claims a rule
 must satisfy it.
 
-A Python environment is not available. For rules where running tests or scripts is
-desirable, judge statically from the code and tests instead. If the static evidence is
-insufficient for a confident verdict, do not report a finding.
+Only these shell commands are allowed: cat, find, grep, head, tail, ls, wc,
+jq, sed, `git diff`, `git show`, `gh api`, `gh pr view` and `gh pr diff`. Any
+other command, even inside a pipe or `&&` chain, denies the whole call; the
+shell itself keeps working.
+
+There is no Python and no network beyond `gh` for this repository. Where the
+skill says to run a tool (hassfest, mypy, pytest) or fetch a source (PyPI,
+other repositories), judge statically from this checkout instead.
 
 A finding is reportable only when all of the following hold:
 
@@ -354,7 +374,10 @@ A finding is reportable only when all of the following hold:
 - you can cite the exact file and line, and the rule documentation supports
   the verdict.
 
-When you are not confident a rule is violated, do not report it.
+When you are not confident a rule is violated, do not post a finding for it.
+When you cannot check a selected rule at all, for example because its evidence
+is outside this checkout, list it under "Not checked" in Step 7 instead of the
+skill's "unverified" report.
 
 ## Step 6: Post findings
 
@@ -382,18 +405,26 @@ Use this format and keep the visible part to one or two sentences:
 Post at most 15 comments and one comment per rule per file. When you must
 drop findings, keep lower tiers first: Bronze, then Silver, Gold, Platinum.
 
-## Step 7: No violations
+## Step 7: Summary comment
 
-When every selected rule passes or no rule was selected, post one comment with
-`add_comment`. Keep it to the heading and one line that names the reviewed
-commit, the domains, and the number of rules checked:
+Post one comment with `add_comment` when you posted no finding or left a
+selected rule unchecked. Use this format, also when no rule was selected:
 
 ```markdown
 ## Quality scale review
 
-✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. Checked 6 `done`/`exempt` rules for `peblar`; none are violated by the changed lines.
+✅ LGTM.
+
+Not checked: `async-dependency` (library source not available).
+
+<details><summary>Metadata</summary>
+
+commit: ${{ needs.prepare.outputs.head_sha }}
+checked: `config-flow`, `entity-unique-id`, `test-before-setup` (`peblar`)
+</details>
 ```
 
-When no rule was selected, use
-`✅ No issues found at ${{ needs.prepare.outputs.head_sha }}. No `done`/`exempt` rule for `peblar` concerns the changed lines.`
-instead. Do not post this comment when you posted a finding.
+List the rules you checked on the `checked` line, one line per domain, or
+write `checked: none` when you checked no rule. Leave out the "Not checked"
+line when you checked every selected rule. When you posted findings, use
+`❌ Findings are posted as inline comments.` instead of `✅ LGTM.`.

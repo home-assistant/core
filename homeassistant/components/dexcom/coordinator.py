@@ -5,10 +5,12 @@ import logging
 from typing import override
 
 from pydexcom import Dexcom, GlucoseReading
+from pydexcom.errors import AccountError, SessionError
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -51,9 +53,20 @@ class DexcomCoordinator(DataUpdateCoordinator[GlucoseReading | None]):
         """Fetch data from API endpoint."""
         # Used if the fetch below fails, so an outage is not polled every 30 s
         self.update_interval = _SCAN_INTERVAL
-        reading = await self.hass.async_add_executor_job(
-            self.dexcom.get_current_glucose_reading
-        )
+        try:
+            reading = await self.hass.async_add_executor_job(
+                self.dexcom.get_current_glucose_reading
+            )
+        except AccountError as error:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="account_error",
+            ) from error
+        except SessionError as error:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="session_error",
+            ) from error
         self.update_interval = self._next_interval(reading)
         return reading
 

@@ -1,5 +1,6 @@
 """Constants for the Imou tests."""
 
+from pyimouapi.bulb_light import empty_bulb_state
 from pyimouapi.const import (
     PARAM_BATTERY,
     PARAM_COLLECTION_POINT,
@@ -24,6 +25,7 @@ from homeassistant.components.imou.const import (
     CONF_API_URL,
     CONF_APP_ID,
     CONF_APP_SECRET,
+    PARAM_ALARM_PIR,
     PARAM_DOOR_CONTACT_STATUS,
     PARAM_FRAME_REVERSE,
     PARAM_HEADER_DETECT,
@@ -83,6 +85,7 @@ DEFAULT_SELECTS = {
 }
 
 DEFAULT_SWITCHES = {
+    PARAM_ALARM_PIR: {PARAM_STATE: False},
     PARAM_MOTION_DETECT: {PARAM_STATE: False},
     PARAM_HEADER_DETECT: {PARAM_STATE: True},
     PARAM_LIGHT: {PARAM_STATE: False},
@@ -124,6 +127,7 @@ def create_online_device(
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    bulb: dict[str, int | bool] | None = None,
 ) -> ImouHaDevice:
     """Build an online ImouHaDevice for tests."""
     return create_device(
@@ -136,6 +140,7 @@ def create_online_device(
         sensors=sensors,
         selects=selects,
         binary_sensors=binary_sensors,
+        bulb=bulb,
     )
 
 
@@ -169,6 +174,7 @@ def create_device(
     sensors: dict[str, dict] | None = None,
     selects: dict[str, dict] | None = None,
     binary_sensors: dict[str, dict] | None = None,
+    bulb: dict[str, int | bool] | None = None,
 ) -> ImouHaDevice:
     """Build an ImouHaDevice for tests."""
     device = ImouHaDevice(device_id, name, "Imou", "m1", "1.0")
@@ -190,7 +196,23 @@ def create_device(
         device._binary_sensors.update(
             {key: dict(value) for key, value in binary_sensors.items()}
         )
+    if bulb is not None:
+        device.bulb_light = dict(bulb)
     return device
+
+
+def light_mock_devices() -> list[ImouHaDevice]:
+    """Return a fresh color-bulb device list for tests."""
+    state = empty_bulb_state()
+    state["on"] = True
+    return [
+        create_online_device(
+            "d1",
+            "Device 1",
+            button_keys=(),
+            bulb=state,
+        ),
+    ]
 
 
 def default_mock_devices() -> list[ImouHaDevice]:

@@ -372,6 +372,50 @@
       },
       "gas_price_offtake_with_ean": {
         "name": "Gas offtake price ({ean_suffix})"
+      },
+      "supplier_injection_slot": {
+        "name": "Supplier injection slot",
+        "state": {
+          "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
+          "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
+          "offpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::offpeak%]",
+          "peak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::peak%]",
+          "superoffpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::superoffpeak%]",
+          "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
+        }
+      },
+      "supplier_injection_slot_with_ean": {
+        "name": "Supplier injection slot ({ean_suffix})",
+        "state": {
+          "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
+          "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
+          "offpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::offpeak%]",
+          "peak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::peak%]",
+          "superoffpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::superoffpeak%]",
+          "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
+        }
+      },
+      "supplier_offtake_slot": {
+        "name": "Supplier offtake slot",
+        "state": {
+          "day": "Day",
+          "exclusive_night": "Exclusive night",
+          "offpeak": "Off-peak",
+          "peak": "Peak",
+          "superoffpeak": "Super off-peak",
+          "total_hours": "Total hours"
+        }
+      },
+      "supplier_offtake_slot_with_ean": {
+        "name": "Supplier offtake slot ({ean_suffix})",
+        "state": {
+          "day": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::day%]",
+          "exclusive_night": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::exclusive_night%]",
+          "offpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::offpeak%]",
+          "peak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::peak%]",
+          "superoffpeak": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::superoffpeak%]",
+          "total_hours": "[%key:component::engie_be::entity::sensor::supplier_offtake_slot::state::total_hours%]"
+        }
       }
     }
   },
@@ -381,6 +425,12 @@
     },
     "invalid_auth": {
       "message": "Authentication with ENGIE Belgium failed. Please reauthenticate."
+    },
+    "remove_device_active_agreement": {
+      "message": "This household still has an active agreement at ENGIE. To remove it, delete the ENGIE Belgium integration."
+    },
+    "remove_device_not_loaded": {
+      "message": "ENGIE Belgium is not loaded. Try again once the integration is running."
     }
   },
   "selector": {

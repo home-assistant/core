@@ -63,6 +63,7 @@ from .const import (
     CONF_AVAILABILITY_TEMPLATE,
     CONF_PICTURE,
     DEFAULT_NAMES,
+    WEATHER_DEPRECATED_TEMPLATE_OPTIONS,
 )
 from .coordinator import TriggerUpdateCoordinator
 from .entity import AbstractTemplateEntity
@@ -153,27 +154,9 @@ LEGACY_OPTIONS = {
     CONF_ENTITY_PICTURE_TEMPLATE: CONF_PICTURE,
     CONF_AVAILABILITY_TEMPLATE: CONF_AVAILABILITY,
     CONF_FRIENDLY_NAME: CONF_NAME,
-    CONF_APPARENT_TEMPERATURE_TEMPLATE: CONF_APPARENT_TEMPERATURE,
-    CONF_ATTRIBUTION_TEMPLATE: CONF_ATTRIBUTION,
-    CONF_CLOUD_COVERAGE_TEMPLATE: CONF_CLOUD_COVERAGE,
-    CONF_CONDITION_TEMPLATE: CONF_CONDITION,
-    CONF_DEW_POINT_TEMPLATE: CONF_DEW_POINT,
-    CONF_FORECAST_DAILY_TEMPLATE: CONF_FORECAST_DAILY,
-    CONF_FORECAST_HOURLY_TEMPLATE: CONF_FORECAST_HOURLY,
-    CONF_FORECAST_TWICE_DAILY_TEMPLATE: CONF_FORECAST_TWICE_DAILY,
-    CONF_HUMIDITY_TEMPLATE: CONF_HUMIDITY,
-    CONF_OZONE_TEMPLATE: CONF_OZONE,
-    CONF_PRESSURE_TEMPLATE: CONF_PRESSURE,
-    CONF_TEMPERATURE_TEMPLATE: CONF_TEMPERATURE,
-    CONF_UV_INDEX_TEMPLATE: CONF_UV_INDEX,
-    CONF_VISIBILITY_TEMPLATE: CONF_VISIBILITY,
-    CONF_WIND_BEARING_TEMPLATE: CONF_WIND_BEARING,
-    CONF_WIND_GUST_SPEED_TEMPLATE: CONF_WIND_GUST_SPEED,
-    CONF_WIND_SPEED_TEMPLATE: CONF_WIND_SPEED,
+    **WEATHER_DEPRECATED_TEMPLATE_OPTIONS,
 }
 
-# These options that are templates all have _template. These fields will
-# enter deprecation after legacy templates are removed.
 WEATHER_COMMON_LEGACY_SCHEMA = probatio.Schema(
     {
         probatio.Optional(CONF_APPARENT_TEMPERATURE_TEMPLATE): cv.template,
@@ -680,18 +663,34 @@ class AbstractTemplateWeather(AbstractTemplateEntity, WeatherEntity, RestoreEnti
     @override
     def restore_extra_data(self, extra_data: WeatherExtraStoredData) -> None:
         """Restore the extra data."""
-        self._attr_native_apparent_temperature = extra_data.last_apparent_temperature
-        self._attr_cloud_coverage = extra_data.last_cloud_coverage
-        self._attr_native_dew_point = extra_data.last_dew_point
-        self._attr_humidity = extra_data.last_humidity
-        self._attr_ozone = extra_data.last_ozone
-        self._attr_native_pressure = extra_data.last_pressure
-        self._attr_native_temperature = extra_data.last_temperature
-        self._attr_uv_index = extra_data.last_uv_index
-        self._attr_native_visibility = extra_data.last_visibility
-        self._attr_wind_bearing = extra_data.last_wind_bearing
-        self._attr_native_wind_gust_speed = extra_data.last_wind_gust_speed
-        self._attr_native_wind_speed = extra_data.last_wind_speed
+        for option, attribute, value in (
+            (
+                CONF_APPARENT_TEMPERATURE,
+                "_attr_native_apparent_temperature",
+                extra_data.last_apparent_temperature,
+            ),
+            (
+                CONF_CLOUD_COVERAGE,
+                "_attr_cloud_coverage",
+                extra_data.last_cloud_coverage,
+            ),
+            (CONF_DEW_POINT, "_attr_native_dew_point", extra_data.last_dew_point),
+            (CONF_HUMIDITY, "_attr_humidity", extra_data.last_humidity),
+            (CONF_OZONE, "_attr_ozone", extra_data.last_ozone),
+            (CONF_PRESSURE, "_attr_native_pressure", extra_data.last_pressure),
+            (CONF_TEMPERATURE, "_attr_native_temperature", extra_data.last_temperature),
+            (CONF_UV_INDEX, "_attr_uv_index", extra_data.last_uv_index),
+            (CONF_VISIBILITY, "_attr_native_visibility", extra_data.last_visibility),
+            (CONF_WIND_BEARING, "_attr_wind_bearing", extra_data.last_wind_bearing),
+            (
+                CONF_WIND_GUST_SPEED,
+                "_attr_native_wind_gust_speed",
+                extra_data.last_wind_gust_speed,
+            ),
+            (CONF_WIND_SPEED, "_attr_native_wind_speed", extra_data.last_wind_speed),
+        ):
+            if self.option_restorable(option):
+                setattr(self, attribute, value)
 
 
 class StateWeatherEntity(TemplateEntity, AbstractTemplateWeather):

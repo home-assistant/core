@@ -19,6 +19,7 @@ from hotspring import (
     LightWheelMode,
     LightZone,
     LogoLight,
+    PowerMetrics,
     Spa,
     SpaBrand,
     SpaFailureState,
@@ -149,6 +150,7 @@ def device_fixture() -> Spa:
         temp_offset=0.0,
         vsense_cal=0.0,
     )
+    spa.power = PowerMetrics()
     return spa
 
 
@@ -165,6 +167,7 @@ def mock_hotspring(device_fixture: Spa) -> Generator[MagicMock]:
         ),
     ):
         client = hotspring_mock.return_value
+        client.get_device_info.return_value = device_fixture.info
         client.update.return_value = device_fixture
         client.spa = device_fixture
         yield client

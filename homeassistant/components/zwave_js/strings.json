@@ -118,7 +118,8 @@
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "reset_failed": "Failed to reset adapter.",
       "serial_proxy_not_supported": "Z-Wave JS can't use an ESPHome serial proxy. Use the ESPHome Z-Wave proxy instead.",
-      "usb_ports_failed": "Failed to get USB devices."
+      "usb_ports_failed": "Failed to get USB devices.",
+      "usb_supervisor_required": "This adapter can't be set up from the discovery because that needs the Home Assistant Supervisor to install and run the Z-Wave JS app. On this installation, run a Z-Wave JS server yourself ([instructions]({server_instructions})) and then [add the Z-Wave integration]({add_integration_url}) with the URL of the server. If you don't want to set up this adapter, ignore the discovery when it is shown again after a restart or when the adapter is plugged in again."
     },
     "error": {
       "addon_start_failed": "Failed to start the Z-Wave JS app. Check the configuration.",
@@ -267,6 +268,10 @@
       "start_addon": {
         "title": "Configuring app"
       },
+      "usb_supervisor_required": {
+        "description": "[%key:component::zwave_js::config::abort::usb_supervisor_required%]",
+        "title": "Supervisor required"
+      },
       "zeroconf_confirm": {
         "description": "Do you want to add the Z-Wave Server with home ID {home_id} found at {url} to Home Assistant?",
         "title": "Discovered Z-Wave Server"
@@ -384,14 +389,43 @@
       "timeout_response": {
         "name": "Timed out responses"
       }
+    },
+    "switch": {
+      "beta_firmware": {
+        "name": "Beta firmware updates"
+      }
+    },
+    "update": {
+      "release_notes_messages": {
+        "sleeping_device": "This is a battery powered sleeping device. You may need to wake it up manually for the update to begin.",
+        "sleeping_device_wakeup": "This is a battery powered sleeping device. You may need to wake it up manually for the update to begin. To wake up this device:\n\n{wakeup_instructions}"
+      }
     }
   },
   "exceptions": {
     "access_control_not_supported": {
       "message": "Access control is not supported on this device"
     },
+    "addon_install_in_progress": {
+      "message": "The Z-Wave JS app is being installed. Home Assistant will set up the integration once the app is running."
+    },
+    "addon_invalid_server_version": {
+      "message": "Z-Wave JS Server version {server_version} in the Z-Wave JS app is not compatible with this version of Home Assistant. Home Assistant will update the app if an update is available, and set up the integration once the update has finished."
+    },
+    "addon_not_installed": {
+      "message": "The Z-Wave JS app is not installed. Home Assistant is installing and starting the app, and will set up the integration once the app is running."
+    },
+    "addon_not_running": {
+      "message": "The Z-Wave JS app is not running. Home Assistant is starting the app, and will set up the integration once the app is running."
+    },
     "addon_stop_failed": {
       "message": "Failed to stop the Z-Wave JS app"
+    },
+    "addon_task_in_progress": {
+      "message": "The Z-Wave JS app is being installed, updated or started. Home Assistant will set up the integration once this has finished."
+    },
+    "addon_update_in_progress": {
+      "message": "The Z-Wave JS app is being updated. Home Assistant will set up the integration once the update has finished."
     },
     "clear_lock_usercode_failed": {
       "message": "Unable to clear lock usercode on lock {entity_id} code_slot {code_slot}: {error}"
@@ -474,6 +508,9 @@
     "no_nodes_found": {
       "message": "No Z-Wave devices found for the given targets."
     },
+    "server_version_too_new": {
+      "message": "Z-Wave JS Server version {server_version} is too new for this version of Home Assistant. Update Home Assistant to fix this."
+    },
     "set_credential_failed": {
       "message": "Failed to set credential: {error}"
     },
@@ -500,7 +537,11 @@
     },
     "deprecated_legacy_door_tilt_state": {
       "description": "The binary sensor `{entity_id}` is deprecated because it has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` is on only when the door or window is tilted.",
-      "title": "Deprecation: {entity_name}"
+      "title": "[%key:component::zwave_js::issues::deprecated_legacy_door_open_state::title%]"
+    },
+    "deprecated_mains_disconnected": {
+      "description": "The binary sensor `{entity_id}` is deprecated and will be removed in Home Assistant 2027.7. It has been replaced with the binary sensor `{replacement_entity_id}`.\n\nThe entity was found in the following automations or scripts:\n{items}\n\nPlease update the above automations or scripts to use the binary sensor `{replacement_entity_id}` and disable the binary sensor `{entity_id}` and then restart Home Assistant, to fix this issue.\n\nNote that `{replacement_entity_id}` has the opposite state: it is on when AC mains power is connected and off when it is disconnected. Invert the triggers and conditions that use `{entity_id}` when you replace it.",
+      "title": "[%key:component::zwave_js::issues::deprecated_legacy_door_open_state::title%]"
     },
     "deprecated_ping_action": {
       "description": "The `{action}` action is deprecated and will be removed in Home Assistant 2027.6. Use the **Ping** button entity of each Z-Wave device with the `button.press` action instead, and update any automations or scripts that use `{action}`.",
@@ -519,7 +560,7 @@
               "confirm": "Re-interview device",
               "ignore": "Ignore device config update"
             },
-            "title": "Device configuration file changed: {device_name}"
+            "title": "[%key:component::zwave_js::issues::device_config_file_changed::title%]"
           }
         }
       },
@@ -534,11 +575,15 @@
         "step": {
           "confirm": {
             "description": "A Z-Wave adapter of model {controller_model} was connected to the {config_entry_title} configuration entry. This adapter has a different ID ({new_unique_id}) than the previously connected adapter ({old_unique_id}).\n\nReasons for a different adapter ID could be:\n\n1. The adapter was factory reset using a 3rd party application.\n2. A backup of the adapter's non-volatile memory was restored to the adapter using a 3rd party application.\n3. A different adapter was connected to this configuration entry.\n\nIf a different adapter was connected, you should instead set up a new configuration entry for the new adapter.\n\nIf you are sure that the current adapter is the correct adapter, confirm by pressing Submit. The configuration entry will remember the new adapter ID.",
-            "title": "An unknown adapter was detected"
+            "title": "[%key:component::zwave_js::issues::migrate_unique_id::title%]"
           }
         }
       },
       "title": "An unknown adapter was detected"
+    },
+    "server_version_too_new": {
+      "description": "The Z-Wave JS Server version you are currently running ({server_version}) is too new for this version of Home Assistant. Please update Home Assistant to the latest version to fix this issue. If no update is available yet, go back to the previous version of the Z-Wave JS Server, or restore a backup of the Z-Wave JS app from before its update if you use the app.",
+      "title": "Newer version of Home Assistant needed"
     }
   },
   "selector": {
@@ -793,24 +838,24 @@
       "description": "Calls a Command Class API on a node. Some Command Classes can't be fully controlled via the `set_value` action and require direct calls to the Command Class API.",
       "fields": {
         "area_id": {
-          "description": "The area(s) to target for this action. If an area is specified, all Z-Wave devices and entities in that area will be targeted for this action.",
-          "name": "Area ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::area_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::area_id::name%]"
         },
         "command_class": {
           "description": "The ID of the command class that you want to issue a command to.",
           "name": "[%key:component::zwave_js::services::set_value::fields::command_class::name%]"
         },
         "device_id": {
-          "description": "The device(s) to target for this action.",
-          "name": "Device ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::device_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::device_id::name%]"
         },
         "endpoint": {
           "description": "The endpoint to call the API on. If an endpoint is specified, that endpoint will be targeted for all nodes associated with the target areas, devices, and/or entities. If an endpoint is not specified, the root endpoint (0) will be targeted for nodes associated with target areas and devices, and the endpoint for the primary value of each entity will be targeted.",
           "name": "[%key:component::zwave_js::services::set_config_parameter::fields::endpoint::name%]"
         },
         "entity_id": {
-          "description": "The entity ID(s) to target for this action.",
-          "name": "Entity ID(s)"
+          "description": "[%key:component::zwave_js::services::set_value::fields::entity_id::description%]",
+          "name": "[%key:component::zwave_js::services::set_value::fields::entity_id::name%]"
         },
         "method_name": {
           "description": "The name of the API method to call. Refer to the Z-Wave Command Class API documentation ({api_docs_url}) for available methods.",
@@ -1069,20 +1114,20 @@
           "name": "Active"
         },
         "credential_data": {
-          "description": "The credential data (e.g. PIN digits or password string).",
-          "name": "Credential data"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_data::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_data::name%]"
         },
         "credential_rule": {
           "description": "Credential rule for the user (single, dual, or triple).",
           "name": "Credential rule"
         },
         "credential_slot": {
-          "description": "Credential slot index. If not specified, the first available slot is used.",
-          "name": "Credential slot"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_slot::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_slot::name%]"
         },
         "credential_type": {
-          "description": "The type of credential (pin_code or password).",
-          "name": "Credential type"
+          "description": "[%key:component::zwave_js::services::set_credential::fields::credential_type::description%]",
+          "name": "[%key:component::zwave_js::services::set_credential::fields::credential_type::name%]"
         },
         "user_id": {
           "description": "User slot index. If not specified, the first available slot is used.",

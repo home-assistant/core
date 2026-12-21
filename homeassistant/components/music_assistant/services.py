@@ -1,9 +1,10 @@
 """Custom actions (previously known as services) for the Music Assistant integration."""
 
+from datetime import timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from music_assistant_models.enums import MediaType, QueueOption
+from music_assistant_models.enums import MediaType, QueueOption, SleepTimerMode
 import probatio
 
 from homeassistant.components.media_player import (
@@ -73,6 +74,10 @@ class MusicAssistantService(StrEnum):
     GET_QUEUE = "get_queue"
     SEARCH = "search"
     GET_LIBRARY = "get_library"
+    PLAY_QUEUE_ITEM = "play_queue_item"
+    SET_SLEEP_TIMER = "set_sleep_timer"
+    CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    REMOVE_QUEUE_ITEM = "remove_queue_item"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -89,6 +94,8 @@ class MusicAssistantServiceArgument(StrEnum):
     USERNAME = "username"
     MESSAGE = "message"
     TTS_ENTITY_ID = "tts_entity_id"
+    LANGUAGE = "language"
+    OPTIONS = "options"
     URL = "url"
     USE_PRE_ANNOUNCE = "use_pre_announce"
     PRE_ANNOUNCE_URL = "pre_announce_url"
@@ -104,6 +111,9 @@ class MusicAssistantServiceArgument(StrEnum):
     ORDER_BY = "order_by"
     ALBUM_TYPE = "album_type"
     ALBUM_ARTISTS_ONLY = "album_artists_only"
+    QUEUE_ITEM_ID = "queue_item_id"
+    MODE = "mode"
+    DURATION = "duration"
 
 
 @callback
@@ -204,6 +214,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
                         "spoken_announcement",
                     ): probatio.All(cv.entity_id, cv.entity_domain(TTS_DOMAIN)),
                     probatio.Optional(
+                        MusicAssistantServiceArgument.LANGUAGE
+                    ): cv.string,
+                    probatio.Optional(MusicAssistantServiceArgument.OPTIONS): dict,
+                    probatio.Optional(
                         MusicAssistantServiceArgument.USE_PRE_ANNOUNCE
                     ): cv.boolean,
                     probatio.Optional(
@@ -219,6 +233,14 @@ def async_setup_services(hass: HomeAssistant) -> None:
             ),
             probatio.AtMostOne(
                 MusicAssistantServiceArgument.URL, MusicAssistantServiceArgument.MESSAGE
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.LANGUAGE,
+                MusicAssistantServiceArgument.MESSAGE,
+            ),
+            cv.key_dependency(
+                MusicAssistantServiceArgument.OPTIONS,
+                MusicAssistantServiceArgument.MESSAGE,
             ),
         ),
         func="_async_handle_play_announcement",
@@ -254,6 +276,68 @@ def async_setup_services(hass: HomeAssistant) -> None:
         },
         func="_async_handle_get_queue",
         supports_response=SupportsResponse.ONLY,
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.PLAY_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_play_queue_item",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.SET_SLEEP_TIMER,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Optional(
+                MusicAssistantServiceArgument.MODE, default=SleepTimerMode.DURATION
+            ): probatio.All(
+                probatio.In(
+                    [
+                        SleepTimerMode.DURATION,
+                        SleepTimerMode.END_OF_ITEM,
+                        SleepTimerMode.END_OF_CHAPTER,
+                    ]
+                ),
+                probatio.Coerce(SleepTimerMode),
+            ),
+            # the server counts whole seconds and needs at least one
+            probatio.Optional(MusicAssistantServiceArgument.DURATION): probatio.All(
+                cv.time_period, probatio.Range(min=timedelta(seconds=1))
+            ),
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_set_sleep_timer",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.CLEAR_SLEEP_TIMER,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_clear_sleep_timer",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.REMOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_remove_queue_item",
     )
 
 
