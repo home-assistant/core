@@ -13,21 +13,36 @@ from aiotruenas import (
     TrueNASAuthenticationError,
     TrueNASCallError,
     TrueNASClient,
+    TrueNASConnectionClosedError,
+    TrueNASConnectionRefusedError,
     TrueNASError,
     TrueNASSystem,
+    TrueNASTimeoutError,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from .const import DOMAIN, ERRNAME_PERMISSION_DENIED
 
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(seconds=60)
+
+# Failures that mean TrueNAS cannot be reached right now, for example because it
+# is switched off or rebooting. They are logged at info level instead of error.
+UNREACHABLE_ERRORS = (
+    TrueNASConnectionClosedError,
+    TrueNASConnectionRefusedError,
+    TrueNASTimeoutError,
+)
 
 type TrueNASConfigEntry = ConfigEntry[TrueNASCoordinator]
 
@@ -89,7 +104,12 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
                 raise ConfigEntryError(
                     translation_domain=DOMAIN, translation_key="permission_denied"
                 ) from err
-            raise UpdateFailed(
+            failure = (
+                UpdateFailedUnreachable
+                if isinstance(err, UNREACHABLE_ERRORS)
+                else UpdateFailed
+            )
+            raise failure(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from err

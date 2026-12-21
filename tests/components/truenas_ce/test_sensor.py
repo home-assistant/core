@@ -8,6 +8,8 @@ from aiotruenas import (
     TrueNASAuthenticationError,
     TrueNASCallError,
     TrueNASCallTimeoutError,
+    TrueNASConnectionClosedError,
+    TrueNASConnectionRefusedError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -23,7 +25,10 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.update_coordinator import UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    UpdateFailed,
+    UpdateFailedUnreachable,
+)
 
 from . import setup_integration
 from .const import NETWORK_INTERFACES, SYSTEM_STATS, make_interface
@@ -195,7 +200,12 @@ async def test_cpu_temperature_added_later(
 @pytest.mark.parametrize(
     ("exception", "expected"),
     [
-        (TrueNASCallTimeoutError("timed out"), UpdateFailed),
+        (TrueNASCallTimeoutError("timed out"), UpdateFailedUnreachable),
+        (TrueNASConnectionRefusedError("refused"), UpdateFailedUnreachable),
+        (
+            TrueNASConnectionClosedError("closed", phase="call"),
+            UpdateFailedUnreachable,
+        ),
         (TrueNASCallError("failed", errname="EFAULT"), UpdateFailed),
         (TrueNASCallError("denied", errname="EACCES"), ConfigEntryError),
     ],
@@ -217,7 +227,7 @@ async def test_update_failure(
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state == STATE_UNAVAILABLE
-    assert isinstance(mock_config_entry.runtime_data.last_exception, expected)
+    assert type(mock_config_entry.runtime_data.last_exception) is expected
     assert not hass.config_entries.flow.async_progress()
 
     mock_truenas_system.get_system_info.side_effect = None
