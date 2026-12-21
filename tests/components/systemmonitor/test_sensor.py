@@ -32,7 +32,7 @@ async def test_ip_addresses_missing_during_initial_setup(
 ) -> None:
     """Missing initial IP address data must not abort sensor setup."""
     interfaces = mock_psutil.net_if_addrs.return_value
-    mock_psutil.net_if_addrs.side_effect = [None, interfaces]
+    mock_psutil.net_if_addrs.side_effect = [{}, interfaces]
 
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
