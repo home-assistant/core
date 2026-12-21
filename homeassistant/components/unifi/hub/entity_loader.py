@@ -149,6 +149,23 @@ class UnifiEntityLoader:
         self.hub.application_version = info["applicationVersion"]
         for coordinator in self._data_coordinators.values():
             await coordinator.async_config_entry_first_refresh()
+        self._prune_unlisted_network_devices()
+
+    @callback
+    def _prune_unlisted_network_devices(self) -> None:
+        """Remove stale devices after successfully loading the Integration API list."""
+        device_registry = dr.async_get(self.hub.hass)
+        devices = self.hub.api.network.devices
+        for device in dr.async_entries_for_config_entry(
+            device_registry, self.hub.config.entry.entry_id
+        ):
+            macs = {
+                value
+                for connection_type, value in device.connections
+                if connection_type == dr.CONNECTION_NETWORK_MAC
+            }
+            if macs and not any(mac in devices for mac in macs):
+                device_registry.async_remove_device(device.id)
 
     async def async_load_sites(self) -> None:
         """Load the sites of the console."""

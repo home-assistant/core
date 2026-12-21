@@ -1456,6 +1456,38 @@ async def test_api_key_flow_multiple_sites(hass: HomeAssistant) -> None:
     assert result["result"].unique_id == "2b0d4f3a-0000-4000-8000-000000000002"
 
 
+async def test_api_key_flow_without_sites_recovers(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """An empty site list keeps the form available for retry."""
+    mock_network_api_lists(aioclient_mock, sites=[])
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input={"next_step_id": "api_key"}
+    )
+    user_input = {
+        CONF_HOST: DEFAULT_HOST,
+        CONF_API_KEY: "api-key",
+        CONF_PORT: DEFAULT_PORT,
+    }
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "api_key"
+    assert result["errors"] == {"base": "service_unavailable"}
+
+    aioclient_mock.clear_requests()
+    mock_network_api_lists(aioclient_mock)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], user_input=user_input
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == NETWORK_SITE_ID
+
+
 @pytest.mark.parametrize(
     ("side_effect", "errors"),
     [

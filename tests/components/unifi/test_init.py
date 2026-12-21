@@ -48,7 +48,7 @@ from .conftest import (
     mock_network_api_lists,
     network_api_envelope,
 )
-from .test_sensor import FIREWALL_POLICY
+from .test_sensor import FIREWALL_POLICY, NETWORK_DEVICE
 
 
 async def test_setup_entry_fails_config_entry_not_ready(
@@ -317,6 +317,70 @@ async def test_setup_entry_with_api_key_replaced_site(
     assert not any(
         call[1].path.endswith("/devices") for call in aioclient_mock.mock_calls
     )
+
+
+@pytest.mark.parametrize(
+    ("status", "devices", "pruned", "listed_kept"),
+    [
+        pytest.param(200, [NETWORK_DEVICE], True, True, id="listed"),
+        pytest.param(200, [], True, False, id="empty"),
+        pytest.param(503, [], False, True, id="failed"),
+    ],
+)
+async def test_setup_api_key_prunes_unlisted_devices(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    network_api_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    status: int,
+    devices: list[dict[str, Any]],
+    pruned: bool,
+    listed_kept: bool,
+) -> None:
+    """Only a successful device listing removes stale devices and their entities."""
+    entry = network_api_config_entry
+    stale_mac = "00:00:00:00:00:99"
+    stale = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, stale_mac)},
+    )
+    sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        f"device_state-{stale_mac}",
+        config_entry=entry,
+        device_id=stale.id,
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    listed = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, NETWORK_DEVICE["macAddress"])},
+    )
+    service = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "service")}
+    )
+    other_entry = MockConfigEntry(domain=DOMAIN)
+    other_entry.add_to_hass(hass)
+    other_device = device_registry.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        connections={(dr.CONNECTION_NETWORK_MAC, stale_mac)},
+    )
+    aioclient_mock.get(
+        f"{NETWORK_API_URL}/v1/sites/{NETWORK_SITE_ID}/devices",
+        status=status,
+        json=network_api_envelope(devices),
+    )
+    mock_network_api_lists(aioclient_mock)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (device_registry.async_get(stale.id) is None) is pruned
+    assert (entity_registry.async_get(sensor.entity_id) is None) is pruned
+    assert (device_registry.async_get(listed.id) is not None) is listed_kept
+    assert device_registry.async_get(service.id) is not None
+    assert device_registry.async_get(other_device.id) is not None
 
 
 async def test_setup_entry_with_rejected_api_key_triggers_reauth(

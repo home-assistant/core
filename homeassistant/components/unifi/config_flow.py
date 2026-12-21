@@ -479,6 +479,8 @@ class UnifiFlowHandler(ConfigFlow, domain=DOMAIN):
         """Get the sites an API key can see, by UUID."""
         api = await get_unifi_api(self.hass, MappingProxyType(data))
         await api.network.sites.update()
+        if not api.network.sites.values():
+            raise CannotConnect
         return dict(api.network.sites.items())
 
     async def _async_update_sites(self, data: Mapping[str, Any]) -> Sites:
