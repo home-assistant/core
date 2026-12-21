@@ -1,6 +1,7 @@
 """Support for Atlantic Pass APC Zone Control."""
 
 import asyncio
+from datetime import datetime, timedelta
 from typing import NamedTuple, cast, override
 
 from pyoverkiz.enums import OverkizCommand, OverkizCommandParam, OverkizState
@@ -12,8 +13,11 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import UnitOfTemperature
-from homeassistant.core import callback
+from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 
+from ..const import LOGGER
 from ..coordinator import OverkizDataUpdateCoordinator
 from ..entity import OverkizEntity
 
@@ -32,6 +36,17 @@ STATE_TO_COMMAND: dict[OverkizState, OverkizCommand] = {
     ),
     OverkizState.IO_PASS_APC_OPERATING_MODE: OverkizCommand.SET_PASS_APC_OPERATING_MODE,
 }
+
+# After a mode change the zones report their new target temperature and profile late
+# or not at all (seen: 100 s after "drying" the zones reported their cooling targets,
+# 30 s after the zone control was back in heating, and kept them). Ask for them once,
+# a while after the last mode change.
+ZONES_REFRESH_DELAY = timedelta(seconds=60)
+ZONES_REFRESH_COMMANDS = (
+    OverkizCommand.REFRESH_ZONES_TARGET_TEMPERATURE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_HEATING_PROFILE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_COOLING_PROFILE,
+)
 
 
 class RequestedState(NamedTuple):
@@ -58,6 +73,7 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
         # Values sent to the device, oldest first, kept while their execution is running
         self._requested_states: dict[OverkizState, list[RequestedState]] = {}
         self._hvac_mode_lock = asyncio.Lock()
+        self._cancel_zones_refresh: CALLBACK_TYPE | None = None
 
         self._attr_hvac_modes = [*HVAC_MODE_TO_OVERKIZ]
 
@@ -160,3 +176,35 @@ class AtlanticPassAPCZoneControl(OverkizEntity, ClimateEntity):
                     self._requested_states.setdefault(state, []).append(
                         RequestedState(value, exec_id)
                     )
+                self._plan_zones_refresh()
+
+    def _plan_zones_refresh(self) -> None:
+        """Plan one refresh of the zones' states, a while after the last mode change."""
+        if self._cancel_zones_refresh:
+            self._cancel_zones_refresh()
+        self._cancel_zones_refresh = async_call_later(
+            self.hass, ZONES_REFRESH_DELAY, self._async_refresh_zones
+        )
+
+    async def _async_refresh_zones(self, _: datetime) -> None:
+        """Ask the zone control for the target temperatures and profiles of its zones."""
+        self._cancel_zones_refresh = None
+        commands = [
+            Command(name=command)
+            for command in ZONES_REFRESH_COMMANDS
+            if self.device.supports_command(command)
+        ]
+        if not commands:
+            return
+        try:
+            await self.executor.async_execute_commands(commands)
+        except HomeAssistantError as err:
+            LOGGER.debug("Zones refresh for %s failed: %s", self.entity_id, err)
+
+    @override
+    async def async_will_remove_from_hass(self) -> None:
+        """Cancel a planned refresh of the zones."""
+        if self._cancel_zones_refresh:
+            self._cancel_zones_refresh()
+            self._cancel_zones_refresh = None
+        await super().async_will_remove_from_hass()

@@ -25,6 +25,9 @@ from homeassistant.components.climate import (
     HVACAction,
     HVACMode,
 )
+from homeassistant.components.overkiz.climate.atlantic_pass_apc_zone_control import (
+    ZONES_REFRESH_DELAY,
+)
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -1478,6 +1481,71 @@ async def test_zone_control_set_hvac_mode(
         device_url=ZONE_CONTROL.device_url,
         commands=expected_commands,
     )
+
+
+async def test_zone_control_refreshes_zones_later(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test the zones are refreshed once, a while after the last mode change."""
+    await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    for hvac_mode in (HVACMode.HEAT, HVACMode.COOL):
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {
+                "entity_id": ZONE_CONTROL.entity_id,
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
+            blocking=True,
+        )
+    assert mock_client.execute_action_group.await_count == 2
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(ZONES_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL.device_url,
+        commands=[
+            ("refreshZonesTargetTemperature", None),
+            ("refreshZonesPassAPCHeatingProfile", None),
+            ("refreshZonesPassAPCCoolingProfile", None),
+        ],
+    )
+
+
+async def test_zone_control_refresh_cancelled_on_unload(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+) -> None:
+    """Test a planned refresh of the zones is not sent after the entry is unloaded."""
+    entry = await setup_overkiz_integration(fixture=ZONE_CONTROL.fixture)
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {
+            "entity_id": ZONE_CONTROL.entity_id,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    freezer.tick(ZONES_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.execute_action_group.await_count == 0
 
 
 async def test_zone_control_set_hvac_mode_unchanged(
