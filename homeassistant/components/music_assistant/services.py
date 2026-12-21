@@ -77,6 +77,7 @@ class MusicAssistantService(StrEnum):
     PLAY_QUEUE_ITEM = "play_queue_item"
     SET_SLEEP_TIMER = "set_sleep_timer"
     CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+    REMOVE_QUEUE_ITEM = "remove_queue_item"
 
 
 class MusicAssistantServiceArgument(StrEnum):
@@ -325,6 +326,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
             probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
         },
         func="_async_handle_clear_sleep_timer",
+    )
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        MusicAssistantService.REMOVE_QUEUE_ITEM,
+        entity_domain=MEDIA_PLAYER_DOMAIN,
+        entity_device_classes=PLAYER_ENTITY_DEVICE_CLASSES,
+        schema={
+            probatio.Required(MusicAssistantServiceArgument.QUEUE_ITEM_ID): cv.string,
+            probatio.Optional(MusicAssistantServiceArgument.USERNAME): cv.string,
+        },
+        func="_async_handle_remove_queue_item",
     )
 
 

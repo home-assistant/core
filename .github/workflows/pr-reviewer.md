@@ -31,7 +31,7 @@ permissions:
   copilot-requests: write
 engine:
   id: copilot
-  model: "claude-opus-5.5?effort=high"
+  model: "gpt-6.2-sol?effort=high"
   # A manual dispatch run and an automatic run for the same pull request are in
   # different workflow concurrency groups, so they take turns here, at the agent job.
   # The later one can start before the earlier one posts its review, so it may not see
