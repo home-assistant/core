@@ -19,6 +19,7 @@ from homeassistant.components.camera import (
     async_get_mjpeg_stream,
     async_get_stream_source,
 )
+from homeassistant.components.generic.camera import _last_fetch_failed
 from homeassistant.components.generic.const import (
     CONF_CONTENT_TYPE,
     CONF_FRAMERATE,
@@ -621,7 +622,7 @@ async def test_frame_interval_property(hass: HomeAssistant) -> None:
 async def test_stream_resends_cached_image_on_failure(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
-    """Test one cached resend per failure and a duplicated recovery frame."""
+    """Test cached resends and duplicated recovery across failure episodes."""
     options = {
         CONF_NAME: "config_test",
         CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
@@ -630,9 +631,11 @@ async def test_stream_resends_cached_image_on_failure(
 
     results = iter(
         [
-            (b"frame", False),
+            (b"frame", True),
             (b"frame", False),
             (b"frame", True),
+            (b"frame", True),
+            (b"frame", False),
             (b"frame", True),
             (b"recovered", False),
             (None, False),
@@ -641,7 +644,7 @@ async def test_stream_resends_cached_image_on_failure(
 
     async def _async_camera_image(self: Any, *args: Any, **kwargs: Any) -> bytes | None:
         image, failed = next(results)
-        self._last_fetch_failed = failed
+        _last_fetch_failed.set(failed)
         return image
 
     client = await hass_client()
@@ -660,4 +663,4 @@ async def test_stream_resends_cached_image_on_failure(
         for segment in body.split(b"--frameboundary\r\n")[1:]
         if b"\r\n\r\n" in segment
     ]
-    assert parts == [b"frame", b"frame", b"frame", b"recovered", b"recovered"]
+    assert parts == [b"frame"] * 6 + [b"recovered"] * 2

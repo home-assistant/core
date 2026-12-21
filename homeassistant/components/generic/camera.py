@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from contextvars import ContextVar
 import logging
 import time
 from typing import Any, override
@@ -48,6 +49,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_last_fetch_failed: ContextVar[bool] = ContextVar("last_fetch_failed", default=False)
 
 
 async def async_setup_entry(
@@ -120,7 +123,6 @@ class GenericCamera(Camera):
         self._last_url = None
         self._last_image = None
         self._last_update = 0.0
-        self._last_fetch_failed = False
         self._update_lock = asyncio.Lock()
 
         self._attr_device_info = DeviceInfo(
@@ -144,7 +146,7 @@ class GenericCamera(Camera):
             self.async_camera_image,
             self.content_type,
             interval,
-            fetch_failed=lambda: self._last_fetch_failed,
+            fetch_failed=_last_fetch_failed.get,
         )
 
     @override
@@ -152,21 +154,21 @@ class GenericCamera(Camera):
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return a still image response from the camera."""
-        self._last_fetch_failed = False
+        _last_fetch_failed.set(False)
         if not self._still_image_url:
             return None
         try:
             url = self._still_image_url.async_render(parse_result=False)
         # pylint: disable-next=home-assistant-action-swallowed-exception
         except TemplateError as err:
-            self._last_fetch_failed = True
+            _last_fetch_failed.set(True)
             _LOGGER.error("Error parsing template %s: %s", self._still_image_url, err)
             return self._last_image
 
         try:
             probatio.Schema(probatio.Url())(url)
         except probatio.Invalid as err:
-            self._last_fetch_failed = True
+            _last_fetch_failed.set(True)
             _LOGGER.warning("Invalid URL '%s': %s, returning last image", url, err)
             return self._last_image
 
@@ -195,11 +197,11 @@ class GenericCamera(Camera):
                 self._last_update = update_time
 
             except httpx2.TimeoutException:
-                self._last_fetch_failed = True
+                _last_fetch_failed.set(True)
                 _LOGGER.error("Timeout getting camera image from %s", self._name)
                 return self._last_image
             except (httpx2.RequestError, httpx2.HTTPStatusError) as err:
-                self._last_fetch_failed = True
+                _last_fetch_failed.set(True)
                 _LOGGER.error(
                     "Error getting new camera image from %s: %s", self._name, err
                 )
