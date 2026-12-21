@@ -46,7 +46,7 @@ from .const import DOMAIN
 from .coordinator import ElectroluxConfigEntry, ElectroluxDataUpdateCoordinator
 from .entity import ElectroluxBaseEntity
 from .entity_helper import async_setup_entities_helper
-from .util import convert_to_snake_case
+from .util import compact_option, convert_to_snake_case
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,6 +162,7 @@ OVEN_PROGRAM_TO_HA_OPTION: dict[str, str] = {
     "STEAM_HIGH": "steam_high",
     "TWO_TIMER_PROGRAM_SOUS_VIDE_NORMAL": "precision_steam",
     "PRO_STEAM": "pro_steam",
+    "GUIDED_AIRFRY": "guided_airfry",
     "GUIDED_AIRFRYPLUS": "guided_airfryplus",
     "GUIDED_AIRFRY_PLUS": "guided_airfryplus",
     "GUIDED_BAKE_BREAD": "guided_bake_bread",
@@ -776,11 +777,6 @@ async def async_setup_entry(
     )
 
 
-def _compact_option(electrolux_option: str) -> str:
-    """Return an Electrolux option without underscores."""
-    return electrolux_option.replace("_", "")
-
-
 class ElectroluxBaseSelect[T: ApplianceData, **P](
     ElectroluxBaseEntity[T], SelectEntity
 ):
@@ -820,7 +816,7 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
         # Some appliances report the current option without the underscores
         # used in their capabilities, e.g. GUIDED_SOUSVIDE for GUIDED_SOUS_VIDE
         self._compact_electrolux_to_ha_map = {
-            _compact_option(electrolux_option): ha_option
+            compact_option(electrolux_option): ha_option
             for electrolux_option, ha_option in electrolux_to_ha_map.items()
         }
         self._ha_to_electrolux_map = {
@@ -852,7 +848,7 @@ class ElectroluxBaseSelect[T: ApplianceData, **P](
             return None
         ha_option = self._electrolux_to_ha_map.get(
             electrolux_option
-        ) or self._compact_electrolux_to_ha_map.get(_compact_option(electrolux_option))
+        ) or self._compact_electrolux_to_ha_map.get(compact_option(electrolux_option))
         if ha_option is None:
             _LOGGER.warning(
                 "Unmapped Electrolux option found for %s: %s",

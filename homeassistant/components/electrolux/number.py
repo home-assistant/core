@@ -31,7 +31,11 @@ from .const import ELECTROLUX_TO_HA_TEMPERATURE_UNIT
 from .coordinator import ElectroluxConfigEntry, ElectroluxDataUpdateCoordinator
 from .entity import ElectroluxBaseEntity
 from .entity_helper import async_setup_entities_helper
-from .util import convert_to_snake_case, round_to_multiple_of_step
+from .util import (
+    convert_to_snake_case,
+    get_cavity_capability_program,
+    round_to_multiple_of_step,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,13 +110,13 @@ STRUCTURED_OVEN_TEMPERATURE_NUMBERS: tuple[
             else appliance.get_current_cavity_target_temperature_f(submodule)
         ),
         min_fn=lambda appliance, submodule: appliance.get_cavity_supported_min_temp(
-            submodule
+            submodule, get_cavity_capability_program(appliance, submodule)
         ),
         max_fn=lambda appliance, submodule: appliance.get_cavity_supported_max_temp(
-            submodule
+            submodule, get_cavity_capability_program(appliance, submodule)
         ),
         step_fn=lambda appliance, submodule: appliance.get_cavity_supported_step_temp(
-            submodule
+            submodule, get_cavity_capability_program(appliance, submodule)
         ),
         command_payload_fn=lambda value, appliance, submodule, temp_unit: (
             appliance.get_temperature_c_command(submodule, value)

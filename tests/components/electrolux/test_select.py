@@ -223,6 +223,10 @@ async def test_select_oven_program(
             [{"upperOven": {"program": "GUIDED_SOUS_VIDE"}}],
         ),
         (
+            "guided_airfry",
+            [{"upperOven": {"program": "GUIDED_AIRFRY"}}],
+        ),
+        (
             "guided_airfryplus",
             [{"upperOven": {"program": "GUIDED_AIRFRY_PLUS"}}],
         ),
