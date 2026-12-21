@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizZoneRefreshEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -21,6 +21,8 @@ class OverkizSelectDescription(SelectEntityDescription):
     """Class to describe an Overkiz select entity."""
 
     select_option: Callable[[str, Callable[..., Awaitable[None]]], Awaitable[None]]
+    # Atlantic Pass APC zone: refresh the zone's target and profile a while later
+    zone_refresh: bool = False
 
 
 def _select_option_open_closed_pedestrian(
@@ -140,6 +142,7 @@ SELECT_DESCRIPTIONS: list[OverkizSelectDescription] = [
         options=TIME_PROGRAMS,
         select_option=_select_option_active_heating_time_program,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
     OverkizSelectDescription(
         key=OverkizState.CORE_ACTIVE_COOLING_TIME_PROGRAM,
@@ -147,6 +150,7 @@ SELECT_DESCRIPTIONS: list[OverkizSelectDescription] = [
         options=TIME_PROGRAMS,
         select_option=_select_option_active_cooling_time_program,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
 ]
 
@@ -185,7 +189,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class OverkizSelect(OverkizDescriptiveEntity, SelectEntity):
+class OverkizSelect(OverkizZoneRefreshEntity, SelectEntity):
     """Representation of an Overkiz Select entity."""
 
     entity_description: OverkizSelectDescription
@@ -205,3 +209,5 @@ class OverkizSelect(OverkizDescriptiveEntity, SelectEntity):
         await self.entity_description.select_option(
             option, self.executor.async_execute_command
         )
+        if self.entity_description.zone_refresh:
+            self.plan_zone_refresh()

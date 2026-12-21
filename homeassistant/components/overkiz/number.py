@@ -21,7 +21,7 @@ from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES
 from .coordinator import OverkizDataUpdateCoordinator
 from .cover import SUPPORTED_DEVICES as SUPPORTED_COVER_DEVICES
-from .entity import OverkizDescriptiveEntity
+from .entity import OverkizZoneRefreshEntity
 
 BOOST_MODE_DURATION_DELAY = 1
 OPERATING_MODE_DELAY = 3
@@ -39,6 +39,8 @@ class OverkizNumberDescription(NumberEntityDescription):
     set_native_value: (
         Callable[[float, Callable[..., Awaitable[None]]], Awaitable[None]] | None
     ) = None
+    # Atlantic Pass APC zone: refresh the zone's target and profile a while later
+    zone_refresh: bool = False
 
 
 async def _async_set_native_value_boost_mode_duration(
@@ -232,6 +234,7 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         min_value_state_name=OverkizState.CORE_MINIMUM_HEATING_TARGET_TEMPERATURE,
         max_value_state_name=OverkizState.CORE_MAXIMUM_HEATING_TARGET_TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
     OverkizNumberDescription(
         key=OverkizState.CORE_ECO_HEATING_TARGET_TEMPERATURE,
@@ -245,6 +248,7 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         min_value_state_name=OverkizState.CORE_MINIMUM_HEATING_TARGET_TEMPERATURE,
         max_value_state_name=OverkizState.CORE_MAXIMUM_HEATING_TARGET_TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
     OverkizNumberDescription(
         key=OverkizState.CORE_COMFORT_COOLING_TARGET_TEMPERATURE,
@@ -258,6 +262,7 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         min_value_state_name=OverkizState.CORE_MINIMUM_COOLING_TARGET_TEMPERATURE,
         max_value_state_name=OverkizState.CORE_MAXIMUM_COOLING_TARGET_TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
     OverkizNumberDescription(
         key=OverkizState.CORE_ECO_COOLING_TARGET_TEMPERATURE,
@@ -271,6 +276,7 @@ NUMBER_DESCRIPTIONS: list[OverkizNumberDescription] = [
         min_value_state_name=OverkizState.CORE_MINIMUM_COOLING_TARGET_TEMPERATURE,
         max_value_state_name=OverkizState.CORE_MAXIMUM_COOLING_TARGET_TEMPERATURE,
         entity_category=EntityCategory.CONFIG,
+        zone_refresh=True,
     ),
 ]
 
@@ -325,7 +331,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
+class OverkizNumber(OverkizZoneRefreshEntity, NumberEntity):
     """Representation of an Overkiz Number."""
 
     entity_description: OverkizNumberDescription
@@ -380,3 +386,5 @@ class OverkizNumber(OverkizDescriptiveEntity, NumberEntity):
         await self.executor.async_execute_command(
             self.entity_description.command, value
         )
+        if self.entity_description.zone_refresh:
+            self.plan_zone_refresh()

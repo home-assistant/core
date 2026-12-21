@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import snapshot_platform
+from pytest_homeassistant.common import async_fire_time_changed, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.overkiz.entity import ZONE_REFRESH_DELAY
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
     SelectService,
@@ -19,7 +20,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .conftest import FixtureDevice, MockOverkizClient, SetupOverkizIntegration
-from .helpers import assert_command_call, async_deliver_events, device_unavailable_event
+from .helpers import (
+    assert_command_call,
+    assert_commands_call,
+    async_deliver_events,
+    device_unavailable_event,
+)
 
 OPEN_CLOSED_PEDESTRIAN = FixtureDevice(
     "setup/cloud_somfy_tahoma_v2_europe.json",
@@ -52,6 +58,9 @@ ZONE_COOLING_TIME_PROGRAM = FixtureDevice(
     "io://1234-5678-4411/1234567#2",
     "select.somfy_tahoma_switch_living_room_cooling_time_program",
 )
+
+# io:AtlanticPassAPCZoneControlMainComponent, refreshes the states of its zones
+ZONE_CONTROL_DEVICE_URL = "io://1234-5678-4411/1234567#1"
 
 # One representative setup per fixture file; all expose select entities.
 SNAPSHOT_FIXTURES = [
@@ -196,3 +205,67 @@ async def test_select_unavailability(
     )
 
     assert hass.states.get(OPEN_CLOSED_PEDESTRIAN.entity_id).state == STATE_UNAVAILABLE
+
+
+async def test_zone_time_program_refreshes_zone_later(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the zone control refreshes the zone once, a while after the last change."""
+    await setup_overkiz_integration(fixture=ZONE_HEATING_TIME_PROGRAM.fixture)
+
+    for option in ("2", "3"):
+        await hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: ZONE_HEATING_TIME_PROGRAM.entity_id,
+                SelectServiceArgument.OPTION: option,
+            },
+            blocking=True,
+        )
+    assert mock_client.execute_action_group.await_count == 2
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(ZONE_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert_commands_call(
+        mock_client,
+        device_url=ZONE_CONTROL_DEVICE_URL,
+        commands=[
+            ("refreshZonesTargetTemperature", None),
+            ("refreshZonesPassAPCHeatingProfile", None),
+            ("refreshZonesPassAPCCoolingProfile", None),
+        ],
+    )
+
+
+async def test_select_without_zone_refresh(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a select of another device sends no refresh."""
+    await setup_overkiz_integration(fixture=MEMORIZED_SIMPLE_VOLUME.fixture)
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: MEMORIZED_SIMPLE_VOLUME.entity_id,
+            SelectServiceArgument.OPTION: "highest",
+        },
+        blocking=True,
+    )
+    mock_client.execute_action_group.reset_mock()
+
+    freezer.tick(ZONE_REFRESH_DELAY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert mock_client.execute_action_group.await_count == 0
