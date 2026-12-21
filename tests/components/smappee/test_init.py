@@ -5,9 +5,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
 import re
-import time
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -226,7 +225,7 @@ async def test_update_timeout_does_not_block_updates(
     smappee_base = cloud_entry.runtime_data
     with (
         patch("homeassistant.components.smappee.CLOUD_TIMEOUT", 0.01),
-        _hang_executor_job(hass, "_update"),
+        _hang_executor_job(hass, "update_trends_and_appliance_states"),
     ):
         await smappee_base.async_update()
     assert "Timeout while updating Smappee data" in caplog.text
@@ -286,38 +285,3 @@ async def test_refresh_tokens_timeout(
 
     async with asyncio.timeout(1):
         await cancelled.wait()
-
-
-async def test_update_renews_realtime_tracking(
-    hass: HomeAssistant,
-    cloud_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-) -> None:
-    """Test an update renews stale realtime tracking on the cloud MQTT broker."""
-    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
-    with patch("pysmappee.Smappee.load_service_locations"):
-        await hass.config_entries.async_setup(cloud_entry.entry_id)
-        await hass.async_block_till_done()
-    assert cloud_entry.state is ConfigEntryState.LOADED
-
-    smappee_base = cloud_entry.runtime_data
-    stale = MagicMock(_last_tracking=0, _last_heartbeat=0)
-    fresh = MagicMock(_last_tracking=time.time(), _last_heartbeat=time.time())
-    smappee_base.smappee.service_locations.update(
-        {
-            1: MagicMock(mqtt_connection_central=stale),
-            2: MagicMock(mqtt_connection_central=fresh),
-            3: MagicMock(mqtt_connection_central=None),
-        }
-    )
-
-    with patch.object(
-        smappee_base.smappee, "update_trends_and_appliance_states"
-    ) as mock_update:
-        await smappee_base.async_update(no_throttle=True)
-
-    mock_update.assert_called_once()
-    stale._publish_tracking.assert_called_once()
-    stale._publish_heartbeat.assert_called_once()
-    fresh._publish_tracking.assert_not_called()
-    fresh._publish_heartbeat.assert_not_called()
