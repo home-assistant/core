@@ -28,7 +28,9 @@ rules:
   has-entity-name: todo
   runtime-data: done
   test-before-configure: done
-  test-before-setup: todo
+  test-before-setup:
+    status: todo
+    comment: An invalid API key raises ConfigEntryError instead of ConfigEntryAuthFailed.
   unique-config-entry: done
 
   # Silver
