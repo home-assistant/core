@@ -3,10 +3,12 @@
 
 import asyncio
 import logging
+import time
 
 import probatio
 from pysmappee import Smappee, helper, mqtt
 from pysmappee.api import SmappeeLocalApi
+from pysmappee.mqtt import HEARTBEAT_INTERVAL, TRACKING_INTERVAL
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -147,12 +149,32 @@ class SmappeeBase:
         """Update all Smappee trends and appliance states."""
         try:
             async with asyncio.timeout(CLOUD_TIMEOUT):
-                await self.hass.async_add_executor_job(
-                    self.smappee.update_trends_and_appliance_states
-                )
+                await self.hass.async_add_executor_job(self._update)
         except TimeoutError:
             # Without a timeout a request that never returns blocks every
             # following poll of the platform, so the entities stop updating.
             _LOGGER.warning(
                 "Timeout while updating Smappee data, retrying on next update"
             )
+
+    def _update(self) -> None:
+        """Keep the realtime values coming and update the trends."""
+        self._refresh_realtime_tracking()
+        self.smappee.update_trends_and_appliance_states()
+
+    def _refresh_realtime_tracking(self) -> None:
+        """Renew the realtime tracking on the Smappee cloud MQTT broker.
+
+        The cloud only sends realtime power values while tracking is renewed.
+        pysmappee renews it only when an MQTT message comes in, so once the
+        values stop, tracking is never renewed again and the power sensors
+        keep their last value. Renew it on every update instead.
+        """
+        now = time.time()
+        for service_location in self.smappee.service_locations.values():
+            if (connection := service_location.mqtt_connection_central) is None:
+                continue
+            if now - connection._last_tracking > TRACKING_INTERVAL:  # noqa: SLF001
+                connection._publish_tracking()  # noqa: SLF001
+            if now - connection._last_heartbeat > HEARTBEAT_INTERVAL:  # noqa: SLF001
+                connection._publish_heartbeat()  # noqa: SLF001
