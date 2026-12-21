@@ -3079,9 +3079,16 @@ async def test_add_flow_aborts_when_entry_not_loaded(hass: HomeAssistant) -> Non
     assert result["reason"] == "entry_not_loaded"
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(ClientError, id="client_error"),
+        pytest.param(TimeoutError, id="timeout"),
+    ],
+)
 @pytest.mark.usefixtures("mock_rsa_key")
 async def test_gateway_discovery_failure_leaves_host_blank(
-    hass: HomeAssistant,
+    hass: HomeAssistant, error: type[Exception]
 ) -> None:
     """A failed gateway-address discovery leaves the host field blank and proceeds."""
     entry = await _setup_account_no_subentry(hass)
@@ -3089,7 +3096,7 @@ async def test_gateway_discovery_failure_leaves_host_blank(
     with (
         patch(
             "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_gateway_address",
-            new=AsyncMock(side_effect=ClientError),
+            new=AsyncMock(side_effect=error),
         ),
         patch(
             "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
@@ -4018,6 +4025,39 @@ async def test_dhcp_discovery_adds_energy_site(
         CONF_LEGACY_GATEWAY: legacy_gateway,
     }
     mock_reload.assert_called_once_with(entry.entry_id)
+
+
+@pytest.mark.usefixtures("mock_rsa_key")
+async def test_dhcp_discovery_account_removed_during_pairing(
+    hass: HomeAssistant, mock_gateway_discovery: AsyncMock
+) -> None:
+    """Removing the account while the discovery flow is open ends it cleanly."""
+    entry = await _setup_account_no_subentry(hass)
+    mock_gateway_discovery.return_value = HOST
+    result = await _start_dhcp_flow(hass)
+
+    with (
+        patch(
+            "tesla_fleet_api.teslemetry.energysite.TeslemetryEnergySite.find_authorized_clients",
+            new=AsyncMock(
+                return_value=_own_key_clients(AuthorizedClientState.VERIFIED)
+            ),
+        ),
+        patch(
+            "homeassistant.components.teslemetry.helpers.PowerwallClient",
+            return_value=_mock_powerwall_client(),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "credentials"
+
+        await hass.config_entries.async_remove(entry.entry_id)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST, CONF_PASSWORD: PASSWORD}
+        )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "account_removed"
 
 
 @pytest.mark.parametrize(

@@ -490,7 +490,7 @@ class EnergySitePairingFlow[_ResultT: FlowResult[Any, Any]](
             self._discovered_host = (
                 await energy_site.find_gateway_address(networks) or ""
             )
-        except (ClientError, TeslaFleetError) as err:
+        except (ClientError, TeslaFleetError, TimeoutError) as err:
             LOGGER.warning("Gateway address discovery failed: %s", err)
             self._discovered_host = ""
         else:
@@ -1051,6 +1051,8 @@ class OAuth2FlowHandler(
         """Add the verified gateway to the account as an energy site subentry."""
         if TYPE_CHECKING:
             assert self._entry is not None
+        if self.hass.config_entries.async_get_entry(self._entry.entry_id) is None:
+            return self.async_abort(reason="account_removed")
         self.hass.config_entries.async_add_subentry(
             self._entry,
             ConfigSubentry(

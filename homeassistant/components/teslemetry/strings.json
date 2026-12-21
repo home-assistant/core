@@ -27,6 +27,7 @@
   },
   "config": {
     "abort": {
+      "account_removed": "The Teslemetry account was removed before local control was set up.",
       "already_configured": "[%key:common::config_flow::abort::already_configured_account%]",
       "local_control_successful": "Local control has been set up for your Powerwall system.",
       "no_matching_site": "This Powerwall system does not belong to an energy site on a loaded Teslemetry account that still needs local control.",
