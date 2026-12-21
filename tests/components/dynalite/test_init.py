@@ -155,3 +155,24 @@ async def test_unload_entry(hass: HomeAssistant) -> None:
         expected_calls = [call(entry, platform) for platform in dynalite.PLATFORMS]
         for cur_call in mock_unload.mock_calls:
             assert cur_call in expected_calls
+
+
+async def test_unload_entry_resets_bridge(hass: HomeAssistant) -> None:
+    """Test that unloading an entry closes the gateway connection."""
+    entry = MockConfigEntry(domain=dynalite.DOMAIN, data={CONF_HOST: "1.2.3.4"})
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+            return_value=True,
+        ),
+        patch(
+            "homeassistant.components.dynalite.bridge.DynaliteDevices.async_reset"
+        ) as mock_reset,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        mock_reset.assert_not_called()
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+    mock_reset.assert_awaited_once()
