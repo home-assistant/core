@@ -273,6 +273,7 @@ async def test_get_prices_invalid_input(
         pytest.param(tibber.InvalidLoginError(401), id="invalid_login"),
         pytest.param(tibber.RetryableHttpExceptionError(503), id="retryable_http"),
         pytest.param(tibber.FatalHttpExceptionError(500), id="fatal_http"),
+        pytest.param(tibber.exceptions.HttpExceptionError(503), id="http_error"),
         pytest.param(aiohttp.ClientError("connection failed"), id="client_error"),
     ],
 )
