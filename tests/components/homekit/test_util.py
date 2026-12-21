@@ -49,6 +49,7 @@ from homeassistant.components.homekit.const import (
     FEATURE_PLAY_PAUSE,
     TYPE_FAUCET,
     TYPE_HEATER_COOLER,
+    TYPE_MULTI_LIGHT,
     TYPE_OUTLET,
     TYPE_SET_TOP_BOX,
     TYPE_SHOWER,
@@ -151,6 +152,7 @@ def test_validate_entity_config() -> None:
             }
         },
         {"fan.test": {CONF_TYPE: "invalid_type"}},
+        {"light.test": {CONF_TYPE: "invalid_type"}},
         {"climate.test": {CONF_TYPE: "invalid_type"}},
         {
             "valve.test": {
@@ -260,6 +262,9 @@ def test_validate_entity_config() -> None:
     }
     assert vec({"switch.demo": {CONF_TYPE: TYPE_VALVE}}) == {
         "switch.demo": {CONF_TYPE: TYPE_VALVE, CONF_LOW_BATTERY_THRESHOLD: 20}
+    }
+    assert vec({"light.demo": {CONF_TYPE: TYPE_MULTI_LIGHT}}) == {
+        "light.demo": {CONF_TYPE: TYPE_MULTI_LIGHT, CONF_LOW_BATTERY_THRESHOLD: 20}
     }
     assert vec({"climate.demo": {CONF_TYPE: TYPE_HEATER_COOLER}}) == {
         "climate.demo": {CONF_TYPE: TYPE_HEATER_COOLER, CONF_LOW_BATTERY_THRESHOLD: 20}
