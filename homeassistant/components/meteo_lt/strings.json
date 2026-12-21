@@ -6,7 +6,7 @@
       "no_places_found": "No stations found from the API"
     },
     "error": {
-      "cannot_connect": "Failed to connect to Meteo.lt API",
+      "cannot_connect": "[%key:component::meteo_lt::config::abort::cannot_connect%]",
       "invalid_location": "Selected station is invalid",
       "unknown": "Unexpected error occurred"
     },

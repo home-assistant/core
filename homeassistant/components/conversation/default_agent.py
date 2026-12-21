@@ -690,7 +690,11 @@ class DefaultAgent(ConversationEntity):
         except intent.IntentHandleError as err:
             # Intent was valid and entities matched constraints, but an error
             # occurred during handling.
-            _LOGGER.exception("Intent handling error")
+            _LOGGER.warning(
+                "Intent handling error: %s",
+                err,
+                exc_info=_LOGGER.isEnabledFor(logging.DEBUG),
+            )
             intent_response = _make_error_result(
                 language,
                 intent.IntentResponseErrorCode.FAILED_TO_HANDLE,
@@ -1143,7 +1147,8 @@ class DefaultAgent(ConversationEntity):
                     # An empty name would match anywhere in the input.
                     continue
 
-                area_ids = name_area_ids.setdefault(input_name.lower(), set())
+                # Grouped like the intent name filter, which keeps punctuation
+                area_ids = name_area_ids.setdefault(name.strip().casefold(), set())
                 if area_id is not None:
                     area_ids.add(area_id)
                 name_tuples.append(

@@ -7,8 +7,8 @@ from typing import Any, NamedTuple, cast
 
 from homeassistant.const import STATE_OFF, STATE_ON, TargetKey
 from homeassistant.core import Context, HomeAssistant, State
+from homeassistant.helpers.state import ReproduceStateOption
 
-from . import ATTR_TRANSITION
 from .const import (
     DOMAIN,
     ColorMode,
@@ -119,9 +119,12 @@ async def _async_reproduce_state(
 
     service_data: dict[str, Any] = {TargetKey.ENTITY_ID: state.entity_id}
 
-    if reproduce_options is not None and ATTR_TRANSITION in reproduce_options:
+    if (
+        reproduce_options is not None
+        and ReproduceStateOption.TRANSITION in reproduce_options
+    ):
         service_data[LightServiceArgument.TRANSITION] = reproduce_options[
-            ATTR_TRANSITION
+            ReproduceStateOption.TRANSITION
         ]
 
     if state.state == STATE_ON:
@@ -147,7 +150,10 @@ async def _async_reproduce_state(
                         state.entity_id,
                     )
                     return
-                service_data[cm_attr.parameter] = cm_attr_state
+                # White mode takes its level from the brightness set above.
+                service_data[cm_attr.parameter] = (
+                    True if color_mode == ColorMode.WHITE else cm_attr_state
+                )
         else:
             # Fall back to Choosing the first color that is specified
             for color_attribute, color_service_arg in COLOR_GROUP:

@@ -83,6 +83,14 @@ play_announcement:
       selector:
         entity:
           domain: tts
+    language:
+      example: "ru"
+      selector:
+        text:
+    options:
+      example: platform specific
+      selector:
+        object:
     url:
       required: false
       example: "http://someremotesite.com/doorbell.mp3"
@@ -294,6 +302,85 @@ get_library:
       default: false
       selector:
         boolean:
+    username:
+      example: "john"
+      selector:
+        text:
+
+play_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    queue_item_id:
+      required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
+      selector:
+        text:
+    username:
+      example: "john"
+      selector:
+        text:
+
+set_sleep_timer:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    mode:
+      default: "duration"
+      selector:
+        select:
+          options:
+            - "duration"
+            - "end_of_item"
+            - "end_of_chapter"
+          translation_key: sleep_timer_mode
+    duration:
+      example: "00:30:00"
+      selector:
+        duration:
+    username:
+      example: "john"
+      selector:
+        text:
+
+clear_sleep_timer:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    username:
+      example: "john"
+      selector:
+        text:
+
+remove_queue_item:
+  target:
+    entity:
+      domain: media_player
+      integration: music_assistant
+      device_class: speaker
+      supported_features:
+        - media_player.MediaPlayerEntityFeature.PLAY_MEDIA
+  fields:
+    queue_item_id:
+      required: true
+      example: "5d95dc5be77e4f7eb4939f62cfef527b"
+      selector:
+        text:
     username:
       example: "john"
       selector:

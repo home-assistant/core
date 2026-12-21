@@ -22,9 +22,6 @@
       "climate_state_auto_steering_wheel_heat": {
         "default": "mdi:steering"
       },
-      "grid_services_power": {
-        "default": "mdi:transmission-tower"
-      },
       "grid_status": {
         "state": {
           "off": "mdi:transmission-tower-off",
@@ -128,6 +125,38 @@
         "default": "mdi:map-marker",
         "state": {
           "home": "mdi:home-map-marker"
+        }
+      }
+    },
+    "number": {
+      "backup_reserve_percent": {
+        "default": "mdi:battery-outline",
+        "range": {
+          "10": "mdi:battery-10",
+          "20": "mdi:battery-20",
+          "30": "mdi:battery-30",
+          "40": "mdi:battery-40",
+          "50": "mdi:battery-50",
+          "60": "mdi:battery-60",
+          "70": "mdi:battery-70",
+          "80": "mdi:battery-80",
+          "90": "mdi:battery-90",
+          "100": "mdi:battery"
+        }
+      },
+      "off_grid_vehicle_charging_reserve_percent": {
+        "default": "mdi:battery-outline",
+        "range": {
+          "10": "mdi:battery-10",
+          "20": "mdi:battery-20",
+          "30": "mdi:battery-30",
+          "40": "mdi:battery-40",
+          "50": "mdi:battery-50",
+          "60": "mdi:battery-60",
+          "70": "mdi:battery-70",
+          "80": "mdi:battery-80",
+          "90": "mdi:battery-90",
+          "100": "mdi:battery"
         }
       }
     },
@@ -289,9 +318,9 @@
         "default": "mdi:steering"
       },
       "components_disallow_charge_from_grid_with_solar_installed": {
+        "default": "mdi:solar-power",
         "state": {
-          "false": "mdi:transmission-tower",
-          "true": "mdi:solar-power"
+          "on": "mdi:transmission-tower"
         }
       },
       "vehicle_state_sentry_mode": {

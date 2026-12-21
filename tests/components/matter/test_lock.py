@@ -12,18 +12,18 @@ from matter_server.common.models import EventType, MatterNodeEvent
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.lock import ATTR_CHANGED_BY, LockEntityFeature, LockState
+from homeassistant.components.lock import (
+    LockEntityFeature,
+    LockEntityStateAttribute,
+    LockServiceArgument,
+    LockState,
+)
 from homeassistant.components.matter.const import (
     CLEAR_ALL_INDEX,
     DOMAIN,
     MatterServiceArgument,
 )
-from homeassistant.const import (
-    ATTR_CODE,
-    STATE_UNKNOWN,
-    CommonServiceArgument,
-    Platform,
-)
+from homeassistant.const import STATE_UNKNOWN, CommonServiceArgument, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -194,7 +194,7 @@ async def test_lock(
         ),
     )
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Keypad"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Keypad"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -219,7 +219,7 @@ async def test_lock_requires_pin(
         await hass.services.async_call(
             "lock",
             "lock",
-            {"entity_id": "lock.mock_door_lock", ATTR_CODE: "1234"},
+            {"entity_id": "lock.mock_door_lock", LockServiceArgument.CODE: "1234"},
             blocking=True,
         )
 
@@ -228,7 +228,7 @@ async def test_lock_requires_pin(
     await hass.services.async_call(
         "lock",
         "lock",
-        {"entity_id": "lock.mock_door_lock", ATTR_CODE: code},
+        {"entity_id": "lock.mock_door_lock", LockServiceArgument.CODE: code},
         blocking=True,
     )
     assert matter_client.send_device_command.call_count == 1
@@ -258,6 +258,56 @@ async def test_lock_requires_pin(
         command=clusters.DoorLock.Commands.LockDoor(default_code.encode()),
         timed_request_timeout_ms=10000,
     )
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
+@pytest.mark.parametrize(
+    ("door_state", "expected_exception", "expected_error", "expected_translation_key"),
+    [
+        pytest.param(
+            clusters.DoorLock.Enums.DoorStateEnum.kDoorOpen,
+            ServiceValidationError,
+            "Close the door completely",
+            "lock_failed_door_open",
+            id="door_open",
+        ),
+        pytest.param(
+            clusters.DoorLock.Enums.DoorStateEnum.kDoorClosed,
+            HomeAssistantError,
+            "Device communication failed",
+            None,
+            id="door_closed",
+        ),
+    ],
+)
+async def test_lock_failure_with_door_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    door_state: int,
+    expected_exception: type[HomeAssistantError],
+    expected_error: str,
+    expected_translation_key: str | None,
+) -> None:
+    """Test a failed lock command reports the door state and does not stay locking."""
+    # set LockState to unlocked and the door position sensor state
+    set_node_attribute(matter_node, 1, 257, 0, 2)
+    set_node_attribute(matter_node, 1, 257, 3, door_state)
+    await trigger_subscription_callback(hass, matter_client)
+
+    matter_client.send_device_command = AsyncMock(
+        side_effect=MatterError("Device communication failed")
+    )
+    with pytest.raises(expected_exception, match=expected_error) as exc_info:
+        await hass.services.async_call(
+            "lock",
+            "lock",
+            {"entity_id": "lock.mock_door_lock"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == expected_translation_key
+    assert hass.states.get("lock.mock_door_lock").state == LockState.UNLOCKED
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock_with_unbolt"])
@@ -326,6 +376,50 @@ async def test_lock_with_unbolt(
     assert state.state == LockState.OPEN
 
 
+@pytest.mark.parametrize(
+    ("node_fixture", "entity_id", "service"),
+    [
+        pytest.param("mock_door_lock", "lock.mock_door_lock", "unlock", id="unlock"),
+        pytest.param(
+            "mock_door_lock_with_unbolt",
+            "lock.mock_door_lock_with_unbolt",
+            "unlock",
+            id="unbolt",
+        ),
+        pytest.param(
+            "mock_door_lock_with_unbolt",
+            "lock.mock_door_lock_with_unbolt",
+            "open",
+            id="open",
+        ),
+    ],
+)
+async def test_lock_command_failure_resets_optimistic_state(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    entity_id: str,
+    service: str,
+) -> None:
+    """Test a failed unlock or open command does not stay unlocking or opening."""
+    # set LockState to locked
+    set_node_attribute(matter_node, 1, 257, 0, 1)
+    await trigger_subscription_callback(hass, matter_client)
+
+    matter_client.send_device_command = AsyncMock(
+        side_effect=MatterError("Device communication failed")
+    )
+    with pytest.raises(HomeAssistantError, match="Device communication failed"):
+        await hass.services.async_call(
+            "lock",
+            service,
+            {"entity_id": entity_id},
+            blocking=True,
+        )
+
+    assert hass.states.get(entity_id).state == LockState.LOCKED
+
+
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
 async def test_lock_operation_updates_changed_by(
     hass: HomeAssistant,
@@ -352,7 +446,7 @@ async def test_lock_operation_updates_changed_by(
 
     state = hass.states.get("lock.mock_door_lock")
     assert state
-    assert state.attributes[ATTR_CHANGED_BY] == "Remote"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Remote"
 
 
 # --- Entity service tests ---
@@ -670,7 +764,7 @@ async def test_on_matter_node_event_filters_non_matching_events(
     """Test that node events for different endpoints/clusters are filtered."""
     state = hass.states.get("lock.mock_door_lock")
     assert state is not None
-    original_changed_by = state.attributes.get(ATTR_CHANGED_BY)
+    original_changed_by = state.attributes.get(LockEntityStateAttribute.CHANGED_BY)
 
     # Fire event for different endpoint - should be ignored
     await trigger_subscription_callback(
@@ -692,7 +786,9 @@ async def test_on_matter_node_event_filters_non_matching_events(
 
     # changed_by should not have changed
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
     # Fire event for different cluster - should also be ignored
     await trigger_subscription_callback(
@@ -713,7 +809,9 @@ async def test_on_matter_node_event_filters_non_matching_events(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2403,7 +2501,7 @@ async def test_lock_operation_event_missing_operation_source(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2431,7 +2529,7 @@ async def test_lock_operation_event_null_data(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2459,7 +2557,7 @@ async def test_lock_operation_event_unknown_source(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes[ATTR_CHANGED_BY] == "Unknown"
+    assert state.attributes[LockEntityStateAttribute.CHANGED_BY] == "Unknown"
 
 
 @pytest.mark.parametrize("node_fixture", ["mock_door_lock"])
@@ -2470,7 +2568,7 @@ async def test_non_lock_operation_event_ignored(
 ) -> None:
     """Test non-LockOperation events on the DoorLock cluster are ignored."""
     state = hass.states.get("lock.mock_door_lock")
-    original_changed_by = state.attributes.get(ATTR_CHANGED_BY)
+    original_changed_by = state.attributes.get(LockEntityStateAttribute.CHANGED_BY)
 
     await trigger_subscription_callback(
         hass,
@@ -2490,7 +2588,9 @@ async def test_non_lock_operation_event_ignored(
     )
 
     state = hass.states.get("lock.mock_door_lock")
-    assert state.attributes.get(ATTR_CHANGED_BY) == original_changed_by
+    assert (
+        state.attributes.get(LockEntityStateAttribute.CHANGED_BY) == original_changed_by
+    )
 
 
 # --- get_lock_info edge case tests ---

@@ -55,6 +55,9 @@
       "schedule_override_active": {
         "name": "Schedule override active"
       },
+      "shutter_calibration_required": {
+        "name": "Calibration required"
+      },
       "siren_ac_dc_error": {
         "name": "AC/DC error"
       },
@@ -81,6 +84,12 @@
       }
     },
     "button": {
+      "function_test_start": {
+        "name": "Start function test"
+      },
+      "function_test_stop": {
+        "name": "Stop function test"
+      },
       "preview_max_brightness": {
         "name": "Preview max brightness"
       },

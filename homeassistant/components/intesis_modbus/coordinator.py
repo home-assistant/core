@@ -1,9 +1,10 @@
 """Data update coordinators for Intesis Modbus gateways."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Final, override
 
 from intesis_gw_modbus import ErrorState, IntesisSingleUnitGateway, WrongGatewayError
 from modbus_connection import ModbusError
@@ -12,7 +13,7 @@ from modbus_connection.model import UpdateReport
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -20,11 +21,18 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailedUnreachable,
 )
 
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_WRONG_MODEL
 
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(seconds=15)
+
+# What the gateway reports when it has nothing to say about the air conditioner.
+# While it starts up, it reads placeholders that look like a state of the unit.
+_UNREACHABLE: Final = {
+    ErrorState.COMMUNICATION_ERROR: "unit_unreachable",
+    ErrorState.INITIALISING: "gateway_initialising",
+}
 
 type IntesisConfigEntry = ConfigEntry[IntesisData]
 
@@ -35,6 +43,27 @@ class IntesisData:
 
     gateway: IntesisCoordinator
     unit: IntesisUnitCoordinator
+
+
+@callback
+def async_create_reconfigure_issue(
+    hass: HomeAssistant,
+    entry: IntesisConfigEntry,
+    issue: str,
+    placeholders: Mapping[str, str] | None = None,
+) -> None:
+    """Raise a repair issue that is fixed by reconfiguring the entry."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"{issue}_{entry.entry_id}",
+        config_entry_id=entry.entry_id,
+        is_fixable=True,
+        is_persistent=False,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=issue,
+        translation_placeholders={"name": entry.title, **(placeholders or {})},
+    )
 
 
 class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
@@ -67,6 +96,9 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
         try:
             report: UpdateReport = await self.device.async_update()
         except WrongGatewayError as err:
+            async_create_reconfigure_issue(
+                self.hass, self.config_entry, ISSUE_WRONG_MODEL
+            )
             raise ConfigEntryError(
                 translation_domain=DOMAIN, translation_key="wrong_model"
             ) from err
@@ -74,6 +106,10 @@ class IntesisCoordinator(DataUpdateCoordinator[UpdateReport]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="modbus_error"
             ) from err
+        # The gateway answered as the model of the entry
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{ISSUE_WRONG_MODEL}_{self.config_entry.entry_id}"
+        )
         self.last_report = report
         if not report.updated:
             raise UpdateFailed(
@@ -109,7 +145,8 @@ class IntesisUnitCoordinator(DataUpdateCoordinator[UpdateReport]):
     """Follow the air conditioner behind a gateway.
 
     The gateway coordinator does the polling. This one passes its report on to
-    the entities of the air conditioner, unless the gateway cannot reach it.
+    the entities of the air conditioner, unless the gateway cannot reach it or
+    is still starting up.
     """
 
     config_entry: IntesisConfigEntry
@@ -165,8 +202,8 @@ class IntesisUnitCoordinator(DataUpdateCoordinator[UpdateReport]):
                 translation_domain=DOMAIN, translation_key="gateway_unavailable"
             ) from self.gateway.last_exception
         error = self.device.error
-        if error is not None and error.state is ErrorState.COMMUNICATION_ERROR:
+        if error is not None and error.state in _UNREACHABLE:
             raise UpdateFailedUnreachable(
-                translation_domain=DOMAIN, translation_key="unit_unreachable"
+                translation_domain=DOMAIN, translation_key=_UNREACHABLE[error.state]
             )
         return self.gateway.data

@@ -7,9 +7,9 @@ import pytest
 
 from homeassistant.components.litterrobot.sensor import icon_for_gauge_level
 from homeassistant.components.sensor import (
-    ATTR_OPTIONS,
     DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, STATE_UNKNOWN, UnitOfMass
@@ -172,7 +172,7 @@ async def test_litterhopper_sensor(
     assert sensor.state == expected_state
     # a status the library can report but the sensor does not declare is invalid
     assert {status.name.lower() for status in HopperStatus} <= set(
-        sensor.attributes[ATTR_OPTIONS]
+        sensor.attributes[SensorEntityCapabilityAttribute.OPTIONS]
     )
 
 

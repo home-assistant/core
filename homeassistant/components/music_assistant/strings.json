@@ -1,4 +1,8 @@
 {
+  "common": {
+    "username_description": "Music Assistant username to run this action as. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
+    "username_name": "Username"
+  },
   "config": {
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
@@ -186,6 +190,9 @@
       "music_surround_level": {
         "name": "Surround level (music)"
       },
+      "queue_playback_speed": {
+        "name": "Playback speed"
+      },
       "sub_crossover": {
         "name": "Subwoofer crossover"
       },
@@ -205,6 +212,9 @@
         "state": {
           "auto": "[%key:common::state::auto%]"
         }
+      },
+      "dsp_preset": {
+        "name": "DSP preset"
       },
       "equalizer_mode": {
         "name": "Equalizer mode",
@@ -270,6 +280,20 @@
           "auto": "[%key:common::state::auto%]",
           "bypass": "Bypass",
           "manual": "[%key:common::state::manual%]"
+        }
+      }
+    },
+    "sensor": {
+      "sleep_timer": {
+        "name": "Sleep timer"
+      },
+      "sleep_timer_mode": {
+        "name": "Sleep timer mode",
+        "state": {
+          "duration": "After a duration",
+          "end_of_chapter": "End of the current chapter",
+          "end_of_item": "End of the current item",
+          "off": "[%key:common::state::off%]"
         }
       }
     },
@@ -348,11 +372,6 @@
       "network_name": {
         "name": "Network name"
       }
-    },
-    "time": {
-      "sleep_timer": {
-        "name": "Sleep timer"
-      }
     }
   },
   "exceptions": {
@@ -391,6 +410,12 @@
     },
     "server_too_old": {
       "message": "This action requires a newer Music Assistant server version."
+    },
+    "sleep_timer_duration_not_allowed": {
+      "message": "A duration can only be set for the duration mode."
+    },
+    "sleep_timer_duration_required": {
+      "message": "The duration mode requires a duration."
     },
     "tts_entity_not_available": {
       "message": "The text-to-speech entity {entity_id} is not available."
@@ -454,9 +479,26 @@
         "year": "Year",
         "year_desc": "Year (desc)"
       }
+    },
+    "sleep_timer_mode": {
+      "options": {
+        "duration": "After a duration",
+        "end_of_chapter": "End of the current chapter",
+        "end_of_item": "End of the current item"
+      }
     }
   },
   "services": {
+    "clear_sleep_timer": {
+      "description": "Clears the sleep timer of a Music Assistant player.",
+      "fields": {
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Clear sleep timer"
+    },
     "get_library": {
       "description": "Retrieves items from a Music Assistant library.",
       "fields": {
@@ -498,7 +540,7 @@
         },
         "username": {
           "description": "Music Assistant username used for this request. Providing the username will respect the user's configured provider filters.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Get library items",
@@ -521,7 +563,7 @@
         },
         "username": {
           "description": "Music Assistant username used to request the queue items. The request fails when this user may not access the player. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "[%key:component::music_assistant::services::get_library::fields::username::name%]"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Get playerQueue details"
@@ -533,9 +575,17 @@
           "description": "Use a forced volume level for the announcement. Omit to use player default.",
           "name": "Announce volume"
         },
+        "language": {
+          "description": "[%key:component::tts::services::say::fields::language::description%]",
+          "name": "[%key:common::config_flow::data::language%]"
+        },
         "message": {
           "description": "Text to announce, spoken by the selected text-to-speech entity. Provide either a message or a URL.",
           "name": "Message"
+        },
+        "options": {
+          "description": "[%key:component::tts::services::say::fields::options::description%]",
+          "name": "[%key:component::tts::services::say::fields::options::name%]"
         },
         "pre_announce_url": {
           "description": "URL to the pre-announcement sound.",
@@ -593,10 +643,38 @@
         },
         "username": {
           "description": "Music Assistant username used for the play media request. This affects the playlog entry and takes the user's provider filters into account. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Play media"
+    },
+    "play_queue_item": {
+      "description": "Plays an item of the currently active queue of a Music Assistant player.",
+      "fields": {
+        "queue_item_id": {
+          "description": "The ID of the queue item, as returned by the get queue action.",
+          "name": "Queue item ID"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Play queue item"
+    },
+    "remove_queue_item": {
+      "description": "Removes an item from the currently active queue of a Music Assistant player.",
+      "fields": {
+        "queue_item_id": {
+          "description": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::description%]",
+          "name": "[%key:component::music_assistant::services::play_queue_item::fields::queue_item_id::name%]"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Remove queue item"
     },
     "search": {
       "description": "Performs a global search on the Music Assistant library and all providers.",
@@ -631,7 +709,7 @@
         },
         "username": {
           "description": "Music Assistant username used for searching. Searches respect the user's configured provider filters. Defaults to the Music Assistant user linked to the Home Assistant user making the request. If there is no linked user, the request runs as the default account.",
-          "name": "Username"
+          "name": "[%key:component::music_assistant::common::username_name%]"
         }
       },
       "name": "Search Music Assistant",
@@ -641,19 +719,37 @@
         }
       }
     },
+    "set_sleep_timer": {
+      "description": "Stops playback on a Music Assistant player after a duration, or at the end of the current item or chapter.",
+      "fields": {
+        "duration": {
+          "description": "Time until playback stops. Only for the duration mode.",
+          "name": "Duration"
+        },
+        "mode": {
+          "description": "When playback stops. An item without chapters stops at its end.",
+          "name": "Mode"
+        },
+        "username": {
+          "description": "[%key:component::music_assistant::common::username_description%]",
+          "name": "[%key:component::music_assistant::common::username_name%]"
+        }
+      },
+      "name": "Set sleep timer"
+    },
     "transfer_queue": {
-      "description": "Transfers a player's queue to another player.",
+      "description": "Moves the queue of a source player to the targeted player.",
       "fields": {
         "auto_play": {
           "description": "Start playing the queue on the target player. Omit to use the default behavior.",
           "name": "Autoplay"
         },
         "source_player": {
-          "description": "The source media player which has the queue you want to transfer. When omitted, the first playing player will be used.",
+          "description": "The source media player which has the queue you want to move. When omitted, the first playing player will be used.",
           "name": "Source media player"
         }
       },
-      "name": "Transfer queue"
+      "name": "Move queue"
     }
   }
 }

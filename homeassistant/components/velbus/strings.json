@@ -1,7 +1,8 @@
 {
   "config": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "wrong_device": "The selected USB interface does not match the configured Velbus USB adapter."
     },
     "error": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
@@ -10,6 +11,9 @@
       "no_modules": "No Velbus modules found, please check your VLP file."
     },
     "step": {
+      "discovery_confirm": {
+        "description": "Do you want to set up {name}?"
+      },
       "manager": {
         "data": {
           "access_token": "[%key:common::config_flow::data::access_token%]",
@@ -45,7 +49,7 @@
           "access_token": "[%key:common::config_flow::data::access_token%]"
         },
         "data_description": {
-          "access_token": "Bearer token when Velbus Manager authentication is enabled."
+          "access_token": "[%key:component::velbus::config::step::manager::data_description::access_token%]"
         },
         "description": "The Velbus Manager rejected the access token. Provide a new token.",
         "title": "Reauthenticate Velbus Manager"
@@ -96,6 +100,38 @@
       "counter": {
         "name": "{channel_name} counter"
       }
+    },
+    "switch": {
+      "forced_down": {
+        "name": "Forced down"
+      },
+      "forced_down_channel": {
+        "name": "{channel_name} Forced down"
+      },
+      "forced_off": {
+        "name": "Forced off"
+      },
+      "forced_off_channel": {
+        "name": "{channel_name} Forced off"
+      },
+      "forced_on": {
+        "name": "Forced on"
+      },
+      "forced_on_channel": {
+        "name": "{channel_name} Forced on"
+      },
+      "forced_up": {
+        "name": "Forced up"
+      },
+      "forced_up_channel": {
+        "name": "{channel_name} Forced up"
+      },
+      "inhibit": {
+        "name": "Inhibit"
+      },
+      "inhibit_channel": {
+        "name": "{channel_name} Inhibit"
+      }
     }
   },
   "exceptions": {
@@ -121,13 +157,13 @@
       "message": "No Velbus modules found, please check your VLP file."
     },
     "scan_failed": {
-      "message": "Scan service: {error}."
+      "message": "Failed to scan the Velbus bus."
     },
     "set_memo_text_failed": {
-      "message": "Failed to set the memo text on the Velbus module: {error}."
+      "message": "Failed to set the memo text on the Velbus module."
     },
     "sync_clock_failed": {
-      "message": "Failed to sync the Velbus clock: {error}."
+      "message": "Failed to synchronize the Velbus module clocks."
     }
   },
   "issues": {

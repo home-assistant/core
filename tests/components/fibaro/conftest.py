@@ -542,7 +542,7 @@ def mock_switch() -> Mock:
     }
     value_mock = Mock()
     value_mock.has_value = True
-    value_mock.int_value.return_value = True
+    value_mock.bool_value.return_value = True
     switch.value = value_mock
     return switch
 
@@ -645,6 +645,7 @@ def mock_config_entry(hass: HomeAssistant) -> MockConfigEntry:
             CONF_PASSWORD: TEST_PASSWORD,
             CONF_IMPORT_PLUGINS: True,
         },
+        version=2,
     )
     mock_config_entry.add_to_hass(hass)
     return mock_config_entry
