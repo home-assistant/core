@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import probatio
@@ -252,6 +253,29 @@ async def test_storage_collection(hass: HomeAssistant) -> None:
             {"id": "mock_3", "name": "Mock 3"},
         ]
     }
+
+
+@pytest.mark.parametrize("raw_data", [{"unexpected": "value"}, {"items": None}])
+async def test_storage_collection_missing_items(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    raw_data: dict[str, Any],
+) -> None:
+    """Test storage collection skips loading when 'items' is missing or None."""
+    store = storage.Store(hass, 1, "test-data")
+    await store.async_save(raw_data)
+    id_manager = collection.IDManager()
+    coll = MockStorageCollection(store, id_manager)
+    changes = track_changes(coll)
+
+    await coll.async_load()
+
+    assert coll.async_items() == []
+    assert changes == []
+    assert (
+        "Storage collection test-data data is missing 'items', skipping load"
+        in caplog.text
+    )
 
 
 async def test_storage_collection_update_modifiet_at(
