@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
+from typing import Any
 from unittest.mock import AsyncMock
 
 from aiowithings import Measurement, MeasurementAttribution, MeasurementType
@@ -36,6 +37,12 @@ ACTION = "backfill_weight_statistics"
 START = datetime(2020, 1, 1, 10, tzinfo=UTC)
 
 pytestmark = pytest.mark.freeze_time("2023-10-21 12:30:00+00:00")
+
+
+@pytest.fixture
+def recorder_config() -> dict[str, Any]:
+    """Record only the weight sensor, not every sensor Withings creates."""
+    return {"include": {"entities": [ENTITY_ID, RENAMED_ENTITY_ID]}}
 
 
 @pytest.fixture
