@@ -1,6 +1,7 @@
 """Support for the Dynalite networks."""
 
 import re
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -36,8 +37,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Reload entry since the data has changed."""
-    LOGGER.debug("Reconfiguring entry %s", entry.data)
     bridge = entry.runtime_data
+    if bridge.reload_on_config_change:
+        # The library never re-adds a device it already created, so a removed
+        # device only comes back after a full reload.
+        LOGGER.debug("Reloading entry %s after a device removal", entry.data)
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
+    LOGGER.debug("Reconfiguring entry %s", entry.data)
     bridge.reload_config(entry.data)
     LOGGER.debug("Reconfiguring entry finished %s", entry.data)
 
@@ -68,10 +75,21 @@ async def async_remove_config_entry_device(
     """Allow removing a device whose area or channel is no longer configured."""
     if entry.state is not ConfigEntryState.LOADED:
         return False
-    return not any(
+    if any(
         identifier[0] == DOMAIN and _is_configured(entry, identifier[1])
         for identifier in device_entry.identifiers
-    )
+    ):
+        return False
+    entry.runtime_data.reload_on_config_change = True
+    return True
+
+
+def _as_int(value: Any) -> int | None:
+    """Return a config key as an integer, or None if it is not numeric."""
+    try:
+        return int(value)
+    except ValueError, TypeError:
+        return None
 
 
 def _is_configured(entry: DynaliteConfigEntry, unique_id: str) -> bool:
@@ -79,11 +97,11 @@ def _is_configured(entry: DynaliteConfigEntry, unique_id: str) -> bool:
     if not (match := _DEVICE_UNIQUE_ID.fullmatch(unique_id)):
         return True
     areas = {
-        str(area): conf for area, conf in (entry.data.get(CONF_AREA) or {}).items()
+        _as_int(area): conf for area, conf in (entry.data.get(CONF_AREA) or {}).items()
     }
-    if match["area"] not in areas:
+    if (area := int(match["area"])) not in areas:
         return False
     if match["channel"] is None:
         return True
-    channels = (areas[match["area"]] or {}).get(CONF_CHANNEL) or {}
-    return match["channel"] in {str(channel) for channel in channels}
+    channels = (areas[area] or {}).get(CONF_CHANNEL) or {}
+    return int(match["channel"]) in {_as_int(channel) for channel in channels}

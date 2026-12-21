@@ -33,6 +33,7 @@ class DynaliteBridge:
         self.async_add_devices: dict[str, Callable] = {}
         self.waiting_devices: dict[str, list[str]] = {}
         self.host = config[CONF_HOST]
+        self.reload_on_config_change = False
         # Configure the dynalite devices
         self.dynalite_devices = DynaliteDevices(
             new_device_func=self.add_devices_when_registered,
