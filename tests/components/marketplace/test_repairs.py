@@ -667,6 +667,13 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
         assert data["step_id"] == "select"
         assert data["errors"] == {"base": "busy"}
         assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+        # One more repository is installed for the domain during the repair
+        late.data.installed = True
+
+    late = IntegrationRepository(marketplace, "late/integration-basic")
+    late.data.id = "9002"
+    late.data.domain = domain
+    marketplace.repositories.register(late)
 
     with patch.object(
         IntegrationRepository, "async_install_repository", side_effect=_install
@@ -679,6 +686,9 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
     assert seen == [(True, True)]
     assert not marketplace.domains_in_repair
     assert fork.data.installed is False
+    # The repositories are read again after the install, none is left over
+    assert late.data.installed is False
+    assert repository.data.installed is True
 
     # Outside of the repair, the domain belongs to the repository that has it
     with pytest.raises(MarketplaceError) as exc_info:

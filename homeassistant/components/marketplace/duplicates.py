@@ -112,7 +112,10 @@ async def async_resolve_duplicate_install(
     finally:
         marketplace.domains_in_repair.discard(domain)
 
-    for other in installs:
+    # Read again, an install of one more repository can have passed the
+    # ownership check while the domain was repaired. The kept repository
+    # wrote the folder last, the check is back before another install runs.
+    for other in duplicate_installs(marketplace).get(domain, []):
         if other is keep:
             continue
         await other.async_forget_install()
