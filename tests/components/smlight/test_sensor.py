@@ -103,15 +103,15 @@ async def test_zigbee_type_sensors(
     """Test for zigbee type sensor with multiple radios."""
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.mock_title_radio_1_type")
+    state = hass.states.get("sensor.mock_title_radio_1_mode")
     assert state
     assert state.state == "coordinator"
 
-    state = hass.states.get("sensor.mock_title_radio_2_type")
+    state = hass.states.get("sensor.mock_title_radio_2_mode")
     assert state
     assert state.state == "router"
 
-    state = hass.states.get("sensor.mock_title_radio_3_type")
+    state = hass.states.get("sensor.mock_title_radio_3_mode")
     assert state
     assert state.state == "zwave_eu"
 
@@ -147,7 +147,7 @@ async def test_thread_radio_type(
     state = hass.states.get(entry.entity_id)
     assert state is not None
     assert state.state == expected_state
-    assert state.name == "Mock Title Radio 1 type"
+    assert state.name == "Mock Title Radio 1 mode"
 
 
 async def test_mixed_zwave_and_thread_radio_types(
@@ -173,7 +173,7 @@ async def test_mixed_zwave_and_thread_radio_types(
     zwave = hass.states.get(zwave_id)
     assert zwave is not None
     assert zwave.state == "zwave_eu"
-    assert zwave.name == "Mock Title Radio 1 type"
+    assert zwave.name == "Mock Title Radio 1 mode"
     entity_id = entity_registry.async_get_entity_id(
         SENSOR_DOMAIN, DOMAIN, "aa:bb:cc:dd:ee:ff_zigbee_type_1"
     )
@@ -181,7 +181,7 @@ async def test_mixed_zwave_and_thread_radio_types(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == "thread"
-    assert state.name == "Mock Title Radio 2 type"
+    assert state.name == "Mock Title Radio 2 mode"
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -291,7 +291,7 @@ async def test_single_radio_type_name_stays_stable_on_mode_change(
     )
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(entry.entity_id)
-    assert state.name == "Mock Title Radio 1 type"
+    assert state.name == "Mock Title Radio 1 mode"
     assert state.state == "thread_border_router"
 
     info.radios[0].zb_type = 0
@@ -300,7 +300,7 @@ async def test_single_radio_type_name_stays_stable_on_mode_change(
     await hass.async_block_till_done()
 
     state = hass.states.get(entry.entity_id)
-    assert state.name == "Mock Title Radio 1 type"
+    assert state.name == "Mock Title Radio 1 mode"
     assert state.state == "coordinator"
     assert entity_registry.async_get(entry.entity_id).unique_id == entry.unique_id
 

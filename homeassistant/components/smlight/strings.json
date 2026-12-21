@@ -150,7 +150,7 @@
         "name": "Radio {radio} chip temp"
       },
       "radio_type": {
-        "name": "Radio {radio} type",
+        "name": "Radio {radio} mode",
         "state": {
           "coordinator": "Zigbee coordinator",
           "router": "Zigbee router",
