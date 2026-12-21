@@ -226,16 +226,15 @@ class GazetteerFallback:
             previous_targets=self._previous_targets.get(conversation_id, ()),
         )
 
-        try:
-            result = await self.hass.async_add_executor_job(
-                partial(interpret, context_area=area.id if area else None)
-            )
-        except ValueError:
-            # The registries moved on from the snapshot mid-request. The sentence is
-            # still worth trying unplaced; shapes needing a room refuse anyway.
-            result = await self.hass.async_add_executor_job(interpret)
+        def _interpret() -> Interpretation:
+            try:
+                return interpret(context_area=area.id if area else None)
+            except ValueError:
+                # The registries moved on from the snapshot mid-request. The sentence
+                # is still worth trying unplaced; shapes needing a room refuse anyway.
+                return interpret()
 
-        return matcher, result
+        return matcher, await self.hass.async_add_executor_job(_interpret)
 
     @callback
     def async_remember(
