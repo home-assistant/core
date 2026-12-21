@@ -39,7 +39,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> No
 
     device_info = DeviceInfo(
         configuration_url="https://semsplus.goodwe.com/",
-        identifiers={(DOMAIN, inver
+        identifiers={(DOMAIN, inverter.serial_number)},
         name=entry.title,
         manufacturer="GoodWe",
         model=inverter.model_name,
