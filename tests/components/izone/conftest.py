@@ -234,7 +234,7 @@ class MockDiscovery:
         self.service = Mock(spec=DiscoveryService)
         self.service.scan.side_effect = self.scan
         self.service.discover_all.side_effect = self.discover_all
-        self.service.discover_by_uid.side_effect = self._discover_by_uid
+        self.service.discover_by_uid.side_effect = self.discover_by_uid
         self.service.discover_by_host.side_effect = self.discover_by_host
         self.create_discovery = AsyncMock(side_effect=self._create_discovery)
 
@@ -272,7 +272,8 @@ class MockDiscovery:
                 self._on_endpoint_discovered(endpoint)
         return DiscoveredEndpoints(endpoints)
 
-    async def _discover_by_uid(self, uid: str) -> ControllerEndpoint | None:
+    async def discover_by_uid(self, uid: str) -> ControllerEndpoint | None:
+        """Return a known controller, else scan for it."""
         if uid not in self._known:
             await self.scan()
         if uid in self._known:

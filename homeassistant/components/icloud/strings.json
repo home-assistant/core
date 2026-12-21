@@ -148,6 +148,36 @@
       },
       "owner": {
         "name": "Owner"
+      },
+      "storage_backup": {
+        "name": "Backup storage"
+      },
+      "storage_docs": {
+        "name": "Documents storage"
+      },
+      "storage_free": {
+        "name": "Available storage"
+      },
+      "storage_mail": {
+        "name": "Mail storage"
+      },
+      "storage_media": {
+        "name": "{name} storage"
+      },
+      "storage_messages": {
+        "name": "Messages storage"
+      },
+      "storage_percentage": {
+        "name": "Storage usage"
+      },
+      "storage_photos": {
+        "name": "Photos storage"
+      },
+      "storage_total": {
+        "name": "Total storage"
+      },
+      "storage_used": {
+        "name": "Used storage"
       }
     }
   },
@@ -157,9 +187,6 @@
     },
     "album_not_found": {
       "message": "Album not found"
-    },
-    "album_type_not_specified": {
-      "message": "Album type not specified"
     },
     "cannot_connect": {
       "message": "An error occurred while connecting to iCloud: {error}"
@@ -172,9 +199,6 @@
     },
     "incomplete_media_source_identifier": {
       "message": "Incomplete media source identifier"
-    },
-    "invalid_media_source": {
-      "message": "Invalid media source"
     },
     "invalid_view_type": {
       "message": "Invalid album view type"
@@ -196,7 +220,7 @@
     "step": {
       "init": {
         "data": {
-          "include_completed": "Include completed reminders"
+          "include_completed": "[%key:component::icloud::config::step::user::data::include_completed%]"
         }
       }
     }
