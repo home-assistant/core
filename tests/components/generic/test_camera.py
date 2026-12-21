@@ -18,8 +18,8 @@ from homeassistant.components.camera import (
     DEFAULT_CONTENT_TYPE,
     async_get_mjpeg_stream,
     async_get_stream_source,
+    get_camera_from_entity_id,
 )
-from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.components.generic.camera import _last_fetch_failed
 from homeassistant.components.generic.const import (
     CONF_CONTENT_TYPE,
@@ -633,10 +633,12 @@ async def test_stream_resends_cached_image_on_failure(
     results = iter(
         [
             (b"frame", True),
+            (b"frame", True),
             (b"frame", False),
             (b"other", False),
             (b"other", True),
-            (b"other", False),
+            (b"other", True),
+            (b"cached", True),
             (b"final", False),
             (None, False),
         ]
@@ -668,6 +670,8 @@ async def test_stream_resends_cached_image_on_failure(
         b"other",
         b"other",
         b"other",
+        b"cached",
+        b"cached",
         b"final",
         b"final",
     ]
