@@ -38,7 +38,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Reload entry since the data has changed."""
     bridge = entry.runtime_data
-    if bridge.reload_on_config_change:
+    removed = bridge.config_at_device_removal
+    if removed is not None and removed != entry.data:
         # The library never re-adds a device it already created, so a removed
         # device only comes back after a full reload.
         LOGGER.debug("Reloading entry %s after a device removal", entry.data)
@@ -80,7 +81,7 @@ async def async_remove_config_entry_device(
         for identifier in device_entry.identifiers
     ):
         return False
-    entry.runtime_data.reload_on_config_change = True
+    entry.runtime_data.config_at_device_removal = entry.data
     return True
 
 
@@ -96,12 +97,19 @@ def _is_configured(entry: DynaliteConfigEntry, unique_id: str) -> bool:
     """Return if the config still contains the area or channel of a device."""
     if not (match := _DEVICE_UNIQUE_ID.fullmatch(unique_id)):
         return True
-    areas = {
-        _as_int(area): conf for area, conf in (entry.data.get(CONF_AREA) or {}).items()
-    }
-    if (area := int(match["area"])) not in areas:
+    area = int(match["area"])
+    # The config can hold aliases of one area, such as "181" and "0181"
+    area_confs = [
+        conf or {}
+        for key, conf in (entry.data.get(CONF_AREA) or {}).items()
+        if _as_int(key) == area
+    ]
+    if not area_confs:
         return False
     if match["channel"] is None:
         return True
-    channels = (areas[area] or {}).get(CONF_CHANNEL) or {}
-    return int(match["channel"]) in {_as_int(channel) for channel in channels}
+    return int(match["channel"]) in {
+        _as_int(channel)
+        for conf in area_confs
+        for channel in conf.get(CONF_CHANNEL) or {}
+    }
