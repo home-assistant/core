@@ -179,6 +179,10 @@ class DuplicateInstallFixFlow(RepairsFlow):
                 description_placeholders={"domain": self.domain},
             )
 
+        # The same as for an update without a user, it installs what is selected
+        if not marketplace.warning_acceptances:
+            return self.async_abort(reason="warning_not_accepted")
+
         errors: dict[str, str] = {}
         placeholders = {"domain": self.domain, "error": ""}
         if user_input is not None:

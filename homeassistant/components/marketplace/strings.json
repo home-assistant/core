@@ -368,7 +368,8 @@
       "fix_flow": {
         "abort": {
           "already_resolved": "Only one repository is installed for `{domain}` now. There is nothing left to fix.",
-          "not_loaded": "[%key:component::marketplace::exceptions::not_loaded::message%]"
+          "not_loaded": "[%key:component::marketplace::exceptions::not_loaded::message%]",
+          "warning_not_accepted": "[%key:component::marketplace::exceptions::warning_not_accepted::message%]"
         },
         "error": {
           "busy": "An install of one of these repositories is running. Try again when it is done.",

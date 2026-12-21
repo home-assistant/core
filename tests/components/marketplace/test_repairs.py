@@ -574,11 +574,30 @@ async def test_duplicate_install_fix_flow(
 
 
 @pytest.mark.parametrize(
-    ("exception", "error"),
+    ("exception", "error", "refs"),
     [
-        pytest.param(MarketplaceError("no network"), "install_failed", id="failed"),
-        pytest.param(GitHubAnonymousRateLimitError(), "rate_limited", id="rate_limit"),
-        pytest.param(RepositoryBusyError("a/b"), "busy", id="busy"),
+        # The version stored as installed first, then the newest one
+        pytest.param(
+            MarketplaceError("no network"),
+            "install_failed",
+            ["2.0.0", None],
+            id="failed",
+        ),
+        # The backup it left is put back at the next start, nothing more is written
+        pytest.param(
+            MarketplaceError(
+                translation_domain=DOMAIN,
+                translation_key="backup_cleanup_failed",
+                translation_placeholders={"error": "boom"},
+            ),
+            "install_failed",
+            ["2.0.0"],
+            id="backup_cleanup_failed",
+        ),
+        pytest.param(
+            GitHubAnonymousRateLimitError(), "rate_limited", ["2.0.0"], id="rate_limit"
+        ),
+        pytest.param(RepositoryBusyError("a/b"), "busy", ["2.0.0"], id="busy"),
     ],
 )
 async def test_duplicate_install_fix_flow_changes_nothing_when_the_install_fails(
@@ -588,6 +607,7 @@ async def test_duplicate_install_fix_flow_changes_nothing_when_the_install_fails
     marketplace: MarketplaceManager,
     exception: MarketplaceError,
     error: str,
+    refs: list[str | None],
 ) -> None:
     """Test a failed install leaves every repository installed, to try again."""
     assert await async_setup_component(hass, "repairs", {})
@@ -603,12 +623,9 @@ async def test_duplicate_install_fix_flow_changes_nothing_when_the_install_fails
             client, data["flow_id"], {"repository": FORK_ID}
         )
 
-    # The version stored as installed first, then the newest one
-    assert [call.kwargs for call in install.call_args_list] == (
-        [{"ref": "2.0.0"}, {"ref": None}]
-        if error == "install_failed"
-        else [{"ref": "2.0.0"}]
-    )
+    assert [call.kwargs for call in install.call_args_list] == [
+        {"ref": ref} for ref in refs
+    ]
     assert data["step_id"] == "select"
     assert data["errors"] == {"base": error}
     assert repository.data.installed is True
@@ -730,5 +747,35 @@ async def test_duplicate_install_fix_flow_when_a_step_after_the_files_fails(
 
     install.assert_awaited_once_with(ref="2.0.0")
     assert data["step_id"] == "restart"
+    # The reminder to restart stays when the dialog is closed here
+    restart_issue = issue_registry.async_get_issue(
+        DOMAIN, f"restart_required_{FORK_ID}_{fork.ref}"
+    )
+    assert restart_issue is not None
+    assert restart_issue.is_fixable
     assert fork.data.installed is True
     assert repository.data.installed is False
+
+
+@pytest.mark.parametrize("warning_accepted", [None])
+async def test_duplicate_install_fix_flow_needs_the_warning_accepted(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test the flow installs nothing before a user accepted the warning."""
+    assert await async_setup_component(hass, "repairs", {})
+    repository, fork = _install_twice(marketplace)
+    issue_id = f"duplicate_install_{repository.data.domain}"
+
+    client = await hass_client()
+    with patch.object(IntegrationRepository, "async_install_repository") as install:
+        data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+
+    assert data["type"] == "abort"
+    assert data["reason"] == "warning_not_accepted"
+    install.assert_not_called()
+    assert repository.data.installed is True
+    assert fork.data.installed is True
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None

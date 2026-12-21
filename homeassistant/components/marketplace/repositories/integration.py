@@ -11,6 +11,7 @@ from awesomeversion.exceptions import AwesomeVersionException
 import probatio
 
 from homeassistant import components
+from homeassistant.core import callback
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
 from homeassistant.helpers.translation import async_invalidate_translations
 from homeassistant.loader import (
@@ -205,19 +206,24 @@ class IntegrationRepository(Repository):
             )
 
         if self.pending_restart:
-            self.logger.debug("%s Creating restart_required issue", self.string)
-            async_create_issue(
-                hass=self.marketplace.hass,
-                domain=DOMAIN,
-                issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
-                is_fixable=True,
-                issue_domain=self.data.domain or DOMAIN,
-                severity=IssueSeverity.WARNING,
-                translation_key=self.restart_issue_translation_key,
-                translation_placeholders={
-                    "name": self.display_name,
-                },
-            )
+            self.async_create_restart_issue()
+
+    @callback
+    def async_create_restart_issue(self) -> None:
+        """Ask for the restart that loads the installed files."""
+        self.logger.debug("%s Creating restart_required issue", self.string)
+        async_create_issue(
+            hass=self.marketplace.hass,
+            domain=DOMAIN,
+            issue_id=f"{RESTART_ISSUE_PREFIX}{self.data.id}_{self.ref}",
+            is_fixable=True,
+            issue_domain=self.data.domain or DOMAIN,
+            severity=IssueSeverity.WARNING,
+            translation_key=self.restart_issue_translation_key,
+            translation_placeholders={
+                "name": self.display_name,
+            },
+        )
 
     def _known_to_the_loader(self) -> bool:
         """Return if this run already resolved the domain, its own or a built-in."""

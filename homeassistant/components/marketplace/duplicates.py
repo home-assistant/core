@@ -6,28 +6,26 @@ from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
-from .enums import RepositoryCategory
 from .exceptions import (
     GitHubAnonymousRateLimitError,
     MarketplaceError,
     RepositoryBusyError,
 )
+from .repositories.integration import IntegrationRepository
 
 if TYPE_CHECKING:
     from .base import MarketplaceManager
-    from .repositories.base import Repository
 
 DUPLICATE_ISSUE_PREFIX = "duplicate_install_"
 
 
-def duplicate_installs(marketplace: MarketplaceManager) -> dict[str, list[Repository]]:
+def duplicate_installs(
+    marketplace: MarketplaceManager,
+) -> dict[str, list[IntegrationRepository]]:
     """Return the installed integrations sharing a domain, by that domain."""
-    by_domain: dict[str, list[Repository]] = {}
+    by_domain: dict[str, list[IntegrationRepository]] = {}
     for repository in marketplace.repositories.list_installed:
-        if (
-            repository.data.category == RepositoryCategory.INTEGRATION
-            and repository.data.domain
-        ):
+        if isinstance(repository, IntegrationRepository) and repository.data.domain:
             by_domain.setdefault(repository.data.domain, []).append(repository)
     return {
         domain: repositories
@@ -79,7 +77,7 @@ def async_check_duplicate_installs(marketplace: MarketplaceManager) -> None:
 
 async def async_resolve_duplicate_install(
     marketplace: MarketplaceManager, domain: str, keep_id: str
-) -> Repository:
+) -> IntegrationRepository:
     """Leave one repository installed for the domain, with its files on disk.
 
     The files on disk can be those of any of the repositories, so the one to
@@ -123,7 +121,7 @@ async def async_resolve_duplicate_install(
     return keep
 
 
-async def _async_install_again(repository: Repository) -> None:
+async def _async_install_again(repository: IntegrationRepository) -> None:
     """Install the version stored as installed, the newest when it is gone."""
     version = repository.data.installed_version
     try:
@@ -131,7 +129,9 @@ async def _async_install_again(repository: Repository) -> None:
     except GitHubAnonymousRateLimitError, RepositoryBusyError:
         raise
     except MarketplaceError as exception:
-        if version is None:
+        # The backup that could not be removed is put back at the next start,
+        # over what another install would write
+        if version is None or exception.translation_key == "backup_cleanup_failed":
             raise
         repository.logger.info(
             "%s Could not install %s again, installing the newest version: %s",
@@ -142,7 +142,9 @@ async def _async_install_again(repository: Repository) -> None:
         await _async_install(repository, None)
 
 
-async def _async_install(repository: Repository, version: str | None) -> None:
+async def _async_install(
+    repository: IntegrationRepository, version: str | None
+) -> None:
     """Install, a step that fails after the files are written is not a failure.
 
     The files and what the Marketplace knows of them are in place by then,
@@ -158,4 +160,6 @@ async def _async_install(repository: Repository, version: str | None) -> None:
             repository.string,
             exception,
         )
+        # The step that failed can be the one that asks for the restart
         repository.pending_restart = True
+        repository.async_create_restart_issue()
