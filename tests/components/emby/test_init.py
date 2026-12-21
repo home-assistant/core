@@ -6,10 +6,13 @@ from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from homeassistant.components.emby.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 from . import setup_integration
+from .const import SERVER_ID
 
 
 async def test_setup_and_unload(
@@ -36,6 +39,25 @@ async def test_setup_and_unload(
 
     assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
     mock_emby_server.stop.assert_awaited_once_with()
+
+
+async def test_server_device_without_name(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+    mock_emby_server: MagicMock,
+) -> None:
+    """Test the server device is named after the entry when Emby reports no name."""
+    mock_emby_server.get_server_info.return_value = {"Id": SERVER_ID}
+
+    await setup_integration(hass, mock_config_entry)
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SERVER_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.name == mock_config_entry.title
+    assert device.sw_version is None
 
 
 async def test_stop_on_shutdown(
