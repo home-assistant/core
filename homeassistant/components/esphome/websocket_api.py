@@ -367,7 +367,7 @@ def _wizard_entity_filter(entity_filter: WizardEntityFilter) -> dict[str, Any]:
             continue
         try:
             resolved.update(ENTITY_FILTER_SELECTOR_CONFIG_SCHEMA({key: value}))
-        except (probatio.Invalid, ImportError) as err:
+        except (probatio.Invalid, ImportError, TypeError) as err:
             _LOGGER.debug("Ignoring the %s of a wizard filter: %s", key, err)
     return resolved
 

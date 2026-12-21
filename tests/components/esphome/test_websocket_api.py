@@ -1094,6 +1094,14 @@ async def test_get_device_wizard_inputs_resolve_features_off_event_loop(
             {"domain": ["weather"]},
             id="unknown_feature",
         ),
+        pytest.param(
+            {
+                "domain": ["light"],
+                "supported_features": ["light.ColorMode.ONOFF"],
+            },
+            {"domain": ["light"]},
+            id="non_integer_feature",
+        ),
         pytest.param({"domain": [1]}, {}, id="invalid_domain"),
         pytest.param(
             {
