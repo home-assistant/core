@@ -1,19 +1,21 @@
 """Constants for Lovelace."""
 
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING
 
 import probatio
 
-from homeassistant.const import (
-    CONF_ICON,
-    CONF_MODE,
-    CONF_TYPE,
-    CONF_URL,
-    EVENT_LOVELACE_UPDATED,  # noqa: F401
-)
+from homeassistant.const import CONF_ICON, CONF_MODE, CONF_TYPE, CONF_URL
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.deprecation import (
+    DeprecatedConstant,
+    DeprecatedConstantEnum,
+    all_with_deprecated_constants,
+    check_if_deprecated_constant,
+    dir_with_deprecated_constants,
+)
 from homeassistant.helpers.typing import VolDictType
 from homeassistant.util.hass_dict import HassKey
 
@@ -52,8 +54,6 @@ RESOURCE_UPDATE_FIELDS: VolDictType = {
     probatio.Optional(CONF_RESOURCE_TYPE_WS): probatio.In(RESOURCE_TYPES),
     probatio.Optional(CONF_URL): cv.string,
 }
-
-SERVICE_RELOAD_RESOURCES = "reload_resources"
 
 
 class LovelaceService(StrEnum):
@@ -100,3 +100,17 @@ STORAGE_DASHBOARD_UPDATE_FIELDS = DASHBOARD_BASE_UPDATE_FIELDS
 
 class ConfigNotFound(HomeAssistantError):
     """When no config available."""
+
+
+_DEPRECATED_EVENT_LOVELACE_UPDATED = DeprecatedConstant(
+    "lovelace_updated", "homeassistant.const.EVENT_LOVELACE_UPDATED", "2028.2.0"
+)
+_DEPRECATED_SERVICE_RELOAD_RESOURCES = DeprecatedConstantEnum(
+    LovelaceService.RELOAD_RESOURCES, "2028.2.0"
+)
+
+__getattr__ = partial(check_if_deprecated_constant, module_globals=globals())
+__dir__ = partial(
+    dir_with_deprecated_constants, module_globals_keys=[*globals().keys()]
+)
+__all__ = all_with_deprecated_constants(globals())

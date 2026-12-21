@@ -398,6 +398,12 @@ def hubs_fixture():
     return load_fixture("plex/hubs.xml")
 
 
+@pytest.fixture(name="hubs_search", scope="package")
+def hubs_search_fixture():
+    """Load hub search resource payload and return it."""
+    return load_fixture("plex/hubs_search.xml")
+
+
 @pytest.fixture(name="hubs_music_library", scope="package")
 def hubs_music_library_fixture():
     """Load music library hubs resource payload and return it."""

@@ -57,6 +57,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.EVENT,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -158,6 +159,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_readings,
         timedelta(seconds=SCAN_INTERVAL),
+        link=unit,
     )
     settings = SofarDataUpdateCoordinator(
         hass,
@@ -166,6 +168,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_settings,
         timedelta(seconds=SETTINGS_SCAN_INTERVAL),
+        link=None,
     )
     packs = SofarDataUpdateCoordinator(
         hass,
@@ -174,6 +177,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SofarConfigEntry) -> Non
         device,
         device.async_update_packs,
         timedelta(seconds=PACKS_SCAN_INTERVAL),
+        link=None,
     )
     try:
         await readings.async_config_entry_first_refresh()
