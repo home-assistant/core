@@ -8,6 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.dynalite import const as dynalite
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -181,12 +182,27 @@ async def test_unload_entry_resets_bridge(hass: HomeAssistant) -> None:
     mock_reset.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    ("unique_id", "removable"),
+    [
+        pytest.param("dynalite_area_181_channel_1", False, id="configured_channel"),
+        pytest.param("dynalite_area_181_channel_2", True, id="unconfigured_channel"),
+        pytest.param("dynalite_area_182_channel_1", True, id="unconfigured_area"),
+        pytest.param("dynalite_area_181_preset_1", False, id="configured_preset"),
+        pytest.param("dynalite_area_182_preset_1", True, id="unconfigured_preset"),
+        pytest.param("dynalite_area_181_room_switch", False, id="room_switch"),
+        pytest.param("dynalite_area_182_time_cover", True, id="time_cover"),
+        pytest.param("unknown_device", False, id="unknown_unique_id"),
+    ],
+)
 async def test_remove_device(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
     hass_ws_client: WebSocketGenerator,
+    unique_id: str,
+    removable: bool,
 ) -> None:
-    """Test that only devices the bridge no longer provides can be removed."""
+    """Test that only devices no longer in the config can be removed."""
     assert await async_setup_component(hass, "config", {})
     entry = MockConfigEntry(
         domain=dynalite.DOMAIN,
@@ -201,24 +217,15 @@ async def test_remove_device(
         await hass.async_block_till_done()
     assert entry.supports_remove_device
 
-    configured_device = device_registry.async_get_device_by_identifier(
-        (dynalite.DOMAIN, "dynalite_area_181_channel_1"), entry.entry_id
-    )
-    assert configured_device
-    stale_device = device_registry.async_get_or_create(
+    device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        identifiers={(dynalite.DOMAIN, "dynalite_area_182_channel_1")},
+        identifiers={(dynalite.DOMAIN, unique_id)},
     )
 
     ws_client = await hass_ws_client(hass)
-    response = await ws_client.remove_device(configured_device.id)
-    assert not response["success"]
-    assert response["error"]["code"] == "home_assistant_error"
-    assert device_registry.async_get(configured_device.id)
-
-    response = await ws_client.remove_device(stale_device.id)
-    assert response["success"]
-    assert device_registry.async_get(stale_device.id) is None
+    response = await ws_client.remove_device(device.id)
+    assert response["success"] is removable
+    assert (device_registry.async_get(device.id) is None) is removable
 
 
 async def test_remove_device_after_config_change(
@@ -230,7 +237,13 @@ async def test_remove_device_after_config_change(
     assert await async_setup_component(hass, "config", {})
     entry = MockConfigEntry(
         domain=dynalite.DOMAIN,
-        data={CONF_HOST: "1.2.3.4", "area": {"182": {"channel": {"1": {}}}}},
+        data={
+            CONF_HOST: "1.2.3.4",
+            "area": {
+                "4": {"channel": {"1": {}, "3": {}}},
+                "182": {"channel": {"1": {}}},
+            },
+        },
     )
     entry.add_to_hass(hass)
     with patch(
@@ -239,29 +252,39 @@ async def test_remove_device_after_config_change(
     ):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        old_device = device_registry.async_get_device_by_identifier(
-            (dynalite.DOMAIN, "dynalite_area_182_channel_1"), entry.entry_id
-        )
-        assert old_device
 
-        hass.config_entries.async_update_entry(
-            entry, data={CONF_HOST: "1.2.3.4", "area": {"181": {"channel": {"1": {}}}}}
+    def get_device(unique_id: str) -> dr.DeviceEntry:
+        device = device_registry.async_get_device_by_identifier(
+            (dynalite.DOMAIN, unique_id), entry.entry_id
         )
-        await hass.async_block_till_done()
+        assert device
+        return device
 
-    new_device = device_registry.async_get_device_by_identifier(
-        (dynalite.DOMAIN, "dynalite_area_181_channel_1"), entry.entry_id
+    old_area = get_device("dynalite_area_182_channel_1")
+    old_channel = get_device("dynalite_area_4_channel_1")
+
+    hass.config_entries.async_update_entry(
+        entry,
+        data={
+            CONF_HOST: "1.2.3.4",
+            "area": {"4": {"channel": {"3": {}}}, "181": {"channel": {"1": {}}}},
+        },
     )
-    assert new_device
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    new_area = get_device("dynalite_area_181_channel_1")
+    kept_channel = get_device("dynalite_area_4_channel_3")
 
     ws_client = await hass_ws_client(hass)
-    response = await ws_client.remove_device(new_device.id)
-    assert not response["success"]
-    assert device_registry.async_get(new_device.id)
+    for device in (new_area, kept_channel):
+        response = await ws_client.remove_device(device.id)
+        assert not response["success"]
+        assert device_registry.async_get(device.id)
 
-    response = await ws_client.remove_device(old_device.id)
-    assert response["success"]
-    assert device_registry.async_get(old_device.id) is None
+    for device in (old_area, old_channel):
+        response = await ws_client.remove_device(device.id)
+        assert response["success"]
+        assert device_registry.async_get(device.id) is None
 
 
 async def test_remove_device_entry_not_loaded(

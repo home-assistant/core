@@ -1,5 +1,7 @@
 """Support for the Dynalite networks."""
 
+import re
+
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -8,7 +10,7 @@ from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .bridge import DynaliteBridge
-from .const import DOMAIN, LOGGER, PLATFORMS
+from .const import CONF_AREA, CONF_CHANNEL, DOMAIN, LOGGER, PLATFORMS
 from .convert_config import convert_config
 from .panel import async_register_dynalite_frontend
 from .services import async_setup_services
@@ -16,6 +18,11 @@ from .services import async_setup_services
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type DynaliteConfigEntry = ConfigEntry[DynaliteBridge]
+
+_DEVICE_UNIQUE_ID = re.compile(
+    r"dynalite_area_(?P<area>\d+)"
+    r"(?:_channel_(?P<channel>\d+)|_preset_\d+|_room_switch|_time_cover)"
+)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -29,8 +36,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_entry_changed(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
     """Reload entry since the data has changed."""
-    LOGGER.debug("Reloading entry %s", entry.data)
-    await hass.config_entries.async_reload(entry.entry_id)
+    LOGGER.debug("Reconfiguring entry %s", entry.data)
+    bridge = entry.runtime_data
+    bridge.reload_config(entry.data)
+    LOGGER.debug("Reconfiguring entry finished %s", entry.data)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) -> None:
@@ -56,10 +65,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) ->
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: DynaliteConfigEntry, device_entry: AnyDeviceEntry
 ) -> bool:
-    """Allow removing a device that the bridge no longer provides."""
+    """Allow removing a device whose area or channel is no longer configured."""
     if entry.state is not ConfigEntryState.LOADED:
         return False
     return not any(
-        identifier[0] == DOMAIN and identifier[1] in entry.runtime_data.device_ids
+        identifier[0] == DOMAIN and _is_configured(entry, identifier[1])
         for identifier in device_entry.identifiers
     )
+
+
+def _is_configured(entry: DynaliteConfigEntry, unique_id: str) -> bool:
+    """Return if the config still contains the area or channel of a device."""
+    if not (match := _DEVICE_UNIQUE_ID.fullmatch(unique_id)):
+        return True
+    areas = {
+        str(area): conf for area, conf in (entry.data.get(CONF_AREA) or {}).items()
+    }
+    if match["area"] not in areas:
+        return False
+    if match["channel"] is None:
+        return True
+    channels = (areas[match["area"]] or {}).get(CONF_CHANNEL) or {}
+    return match["channel"] in {str(channel) for channel in channels}
