@@ -264,7 +264,11 @@ def _match_request_host_port(url: yarl.URL) -> bool:
     except NoURLAvailableError:
         return False
 
-    return url.host == req_host and _get_url_port(url) == req_port
+    return (
+        req_host is not None
+        and req_host.lower() in (url.host, url.raw_host)
+        and _get_url_port(url) == req_port
+    )
 
 
 def _get_internal_url(

@@ -885,6 +885,54 @@ async def test_get_url_host_matching_respects_port(
         )
 
 
+@pytest.mark.parametrize(
+    ("external_url", "host_header", "request_url"),
+    [
+        pytest.param(
+            "https://homeassistant.exämple.test",
+            "homeassistant.xn--exmple-cua.test",
+            "https://homeassistant.xn--exmple-cua.test/.well-known/oauth-authorization-server",
+            id="unicode_config_punycode_header",
+        ),
+        pytest.param(
+            "https://homeassistant.xn--exmple-cua.test",
+            "homeassistant.xn--exmple-cua.test",
+            "https://homeassistant.xn--exmple-cua.test/.well-known/oauth-authorization-server",
+            id="punycode_config_punycode_header",
+        ),
+        pytest.param(
+            "https://homeassistant.exämple.test",
+            "HOMEASSISTANT.XN--EXMPLE-CUA.TEST",
+            "https://homeassistant.xn--exmple-cua.test/.well-known/oauth-authorization-server",
+            id="unicode_config_uppercase_punycode_header",
+        ),
+    ],
+)
+async def test_get_url_host_matching_idn(
+    hass: HomeAssistant,
+    external_url: str,
+    host_header: str,
+    request_url: str,
+) -> None:
+    """Test that get_url matches IDN hosts against punycode Host headers."""
+    await async_process_ha_core_config(
+        hass,
+        {
+            "external_url": external_url,
+        },
+    )
+    with patch("homeassistant.helpers.http.current_request") as mock_request_context:
+        mock_request = Mock()
+        mock_request.headers = {hdrs.HOST: host_header}
+        mock_request.url = URL(request_url)
+        mock_request_context.get.return_value = mock_request
+
+        assert (
+            get_url(hass, require_current_request=True)
+            == "https://homeassistant.xn--exmple-cua.test"
+        )
+
+
 async def test_get_request_host_port_with_port(hass: HomeAssistant) -> None:
     """Test getting the host and port of the current web request from the request context."""
     with pytest.raises(NoURLAvailableError):
