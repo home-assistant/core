@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, THREAD_TYPES, ZWAVE_TYPES
+from .const import DOMAIN
 from .coordinator import SmConfigEntry, SmDataUpdateCoordinator
 from .entity import SmEntity
 
@@ -129,11 +129,7 @@ class SmButton(SmEntity, ButtonEntity):
         button = f"_{idx}" if idx else ""
         self._attr_unique_id = f"{coordinator.unique_id}-{description.key}{button}"
 
-        radios = coordinator.data.info.radios
-        if (
-            len(radios) > 1
-            or (radios and radios[0].zb_type in (*THREAD_TYPES, *ZWAVE_TYPES))
-        ) and description.key in {
+        if description.key in {
             "zigbee_restart",
             "zigbee_flash_mode",
             "reconnect_zigbee_router",
@@ -144,14 +140,6 @@ class SmButton(SmEntity, ButtonEntity):
                 "reconnect_zigbee_router": "radio_router_reconnect",
             }[description.key]
             self._attr_translation_placeholders = {"radio": str(idx + 1)}
-        elif (
-            idx < len(coordinator.data.info.radios)
-            and coordinator.data.info.radios[idx].zb_type in ZWAVE_TYPES
-        ):
-            if description.key == "zigbee_restart":
-                self._attr_translation_key = "z_wave_restart"
-            elif description.key == "zigbee_flash_mode":
-                self._attr_translation_key = "z_wave_flash_mode"
 
     @override
     async def async_press(self) -> None:

@@ -51,7 +51,12 @@ async def test_disabled_by_default_sensors(
     """Test the disabled by default SMLIGHT sensors."""
     await setup_integration(hass, mock_config_entry)
 
-    for sensor in ("core_uptime", "filesystem_usage", "ram_usage", "zigbee_uptime"):
+    for sensor in (
+        "core_uptime",
+        "filesystem_usage",
+        "ram_usage",
+        "radio_1_socket_uptime",
+    ):
         assert not hass.states.get(f"sensor.mock_title_{sensor}")
 
         assert (entry := entity_registry.async_get(f"sensor.mock_title_{sensor}"))
@@ -72,7 +77,7 @@ async def test_zigbee_uptime_disconnected(
     mock_smlight_client.get_sensors.return_value = Sensors(socket_uptime=0)
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.mock_title_zigbee_uptime")
+    state = hass.states.get("sensor.mock_title_radio_1_socket_uptime")
     assert state.state == STATE_UNKNOWN
 
 
@@ -85,7 +90,7 @@ async def test_zigbee2_temp_sensor(
     mock_smlight_client.get_sensors.return_value = Sensors(zb_temp2=20.45)
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("sensor.mock_title_zigbee_chip_temp_2")
+    state = hass.states.get("sensor.mock_title_radio_2_chip_temp")
     assert state
     assert state.state == "20.45"
 
@@ -298,3 +303,42 @@ async def test_single_radio_type_name_stays_stable_on_mode_change(
     assert state.name == "Mock Title Radio 1 type"
     assert state.state == "coordinator"
     assert entity_registry.async_get(entry.entity_id).unique_id == entry.unique_id
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_single_radio_sensor_names_stay_stable_on_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep old IDs and neutral temperature and socket-uptime names."""
+    info = Info(MAC="AA:BB:CC:DD:EE:FF", radios=[Radio(chip_index=0, zb_type=0)])
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = info
+    mock_smlight_client.get_sensors.return_value = Sensors(zb_temp=42, socket_uptime=60)
+    temp = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff_zigbee_temperature",
+        suggested_object_id="existing_zigbee_temperature",
+    )
+    uptime = entity_registry.async_get_or_create(
+        SENSOR_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff_socket_uptime",
+        suggested_object_id="existing_zigbee_uptime",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(temp.entity_id).name == "Mock Title Radio 1 chip temp"
+    assert hass.states.get(uptime.entity_id).name == "Mock Title Radio 1 socket uptime"
+
+    info.radios[0].zb_type = 2
+    coordinator = mock_config_entry.runtime_data.data
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(temp.entity_id).name == "Mock Title Radio 1 chip temp"
+    assert hass.states.get(uptime.entity_id).name == "Mock Title Radio 1 socket uptime"
+    assert entity_registry.async_get(temp.entity_id).unique_id == temp.unique_id
+    assert entity_registry.async_get(uptime.entity_id).unique_id == uptime.unique_id

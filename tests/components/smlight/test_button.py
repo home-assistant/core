@@ -30,24 +30,25 @@ MOCK_ROUTER = Info(MAC="AA:BB:CC:DD:EE:FF", radios=[Radio(zb_type=1)])
 
 
 @pytest.mark.parametrize(
-    ("entity_id", "method"),
+    ("key", "entity_id", "method"),
     [
-        ("core_restart", "reboot"),
-        ("zigbee_flash_mode", "zb_bootloader"),
-        ("zigbee_restart", "zb_restart"),
-        ("reconnect_zigbee_router", "zb_router"),
+        ("core_restart", "core_restart", "reboot"),
+        ("zigbee_flash_mode", "radio_1_flash_mode", "zb_bootloader"),
+        ("zigbee_restart", "radio_1_restart", "zb_restart"),
+        ("reconnect_zigbee_router", "radio_1_reconnect_router", "zb_router"),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_buttons(
     hass: HomeAssistant,
+    key: str,
     entity_id: str,
     entity_registry: er.EntityRegistry,
     method: str,
     mock_config_entry: MockConfigEntry,
     mock_smlight_client: MagicMock,
 ) -> None:
-    """Test creation of button entities."""
+    """Test creation and command routing of button entities."""
     mock_smlight_client.get_info.side_effect = None
     mock_smlight_client.get_info.return_value = MOCK_ROUTER
     await setup_integration(hass, mock_config_entry)
@@ -58,22 +59,21 @@ async def test_buttons(
 
     entry = entity_registry.async_get(f"button.mock_title_{entity_id}")
     assert entry is not None
-    assert entry.unique_id == f"aa:bb:cc:dd:ee:ff-{entity_id}"
+    assert entry.unique_id == f"aa:bb:cc:dd:ee:ff-{key}"
 
     mock_method = getattr(mock_smlight_client.cmds, method)
-
     await hass.services.async_call(
         BUTTON_DOMAIN,
         ButtonService.PRESS,
         {TargetKey.ENTITY_ID: f"button.mock_title_{entity_id}"},
         blocking=True,
     )
-
-    assert len(mock_method.mock_calls) == 1
-    mock_method.assert_called()
+    mock_method.assert_called_once()
 
 
-@pytest.mark.parametrize("entity_id", ["zigbee_flash_mode", "reconnect_zigbee_router"])
+@pytest.mark.parametrize(
+    "entity_id", ["radio_1_flash_mode", "radio_1_reconnect_router"]
+)
 async def test_disabled_by_default_buttons(
     hass: HomeAssistant,
     entity_id: str,
@@ -81,15 +81,13 @@ async def test_disabled_by_default_buttons(
     mock_config_entry: MockConfigEntry,
     mock_smlight_client: MagicMock,
 ) -> None:
-    """Test the disabled by default buttons."""
+    """Test the disabled by default SMLIGHT buttons."""
     mock_smlight_client.get_info.side_effect = None
     mock_smlight_client.get_info.return_value = MOCK_ROUTER
     await setup_integration(hass, mock_config_entry)
 
-    assert not hass.states.get(f"button.mock_{entity_id}")
-
+    assert not hass.states.get(f"button.mock_title_{entity_id}")
     assert (entry := entity_registry.async_get(f"button.mock_title_{entity_id}"))
-    assert entry.disabled
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
@@ -142,7 +140,7 @@ async def test_remove_router_reconnect(
 
     await hass.async_block_till_done()
 
-    entity = entity_registry.async_get("button.mock_title_reconnect_zigbee_router")
+    entity = entity_registry.async_get("button.mock_title_radio_1_reconnect_router")
     assert entity is None
 
 
@@ -321,3 +319,41 @@ async def test_single_non_zigbee_radio_buttons(
     await setup_integration(hass, mock_config_entry)
     assert hass.states.get(restart.entity_id).name == "Mock Title Radio 1 restart"
     assert hass.states.get("button.mock_title_radio_1_flash_mode") is not None
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_single_radio_controls_keep_names_after_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep old IDs and protocol-neutral labels after a mode change."""
+    info = Info(MAC="AA:BB:CC:DD:EE:FF", radios=[Radio(chip_index=0, zb_type=0)])
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = info
+    restart = entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff-zigbee_restart",
+        suggested_object_id="existing_zigbee_restart",
+    )
+    flash = entity_registry.async_get_or_create(
+        BUTTON_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff-zigbee_flash_mode",
+        suggested_object_id="existing_zigbee_flash",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(restart.entity_id).name == "Mock Title Radio 1 restart"
+    assert hass.states.get(flash.entity_id).name == "Mock Title Radio 1 flash mode"
+
+    info.radios[0].zb_type = 2
+    coordinator = mock_config_entry.runtime_data.data
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(restart.entity_id).name == "Mock Title Radio 1 restart"
+    assert hass.states.get(flash.entity_id).name == "Mock Title Radio 1 flash mode"
+    assert entity_registry.async_get(restart.entity_id).unique_id == restart.unique_id
+    assert entity_registry.async_get(flash.entity_id).unique_id == flash.unique_id
