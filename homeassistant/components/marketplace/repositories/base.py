@@ -594,6 +594,8 @@ class Repository:
         self.logger = LOGGER
         # Two installs of one repository would write over each other's files
         self._install_lock = Lock()
+        # A failed version pick restores what it found, so picks run one by one
+        self.version_lock = Lock()
         # What the files downloaded one by one may still add up to
         self._download_budget = MAX_DOWNLOAD_SIZE
         self._replace_built_in_confirmed = False

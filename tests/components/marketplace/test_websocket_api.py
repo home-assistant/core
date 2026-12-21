@@ -637,6 +637,63 @@ async def test_repository_version_refresh_failure(
     assert marketplace._stop_checking_selected_tags in marketplace.recurring_tasks
 
 
+async def test_repository_version_picks_run_one_by_one(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a failed version pick does not put back what a later pick replaced."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.published_tags = ["1.5.0", "2.0.0"]
+    repository.data.selected_tag = "1.0.0"
+    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
+
+    refreshing: list[str | None] = []
+    first_refreshing = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def update_repository(*, force: bool = False) -> None:
+        refreshing.append(repository.data.selected_tag)
+        if len(refreshing) == 1:
+            first_refreshing.set()
+            await release_first.wait()
+            raise MarketplaceError("Nope")
+
+    client = await hass_ws_client(hass)
+    with patch.object(repository, "update_repository", update_repository):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            }
+        )
+        await first_refreshing.wait()
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "2.0.0",
+            }
+        )
+        # Answered after the second pick was handed over
+        await client.send_json_auto_id({"type": "ping"})
+        assert (await client.receive_json())["type"] == "pong"
+        await hass.async_block_till_done()
+        # The second pick waits for the refresh of the first
+        assert refreshing == ["1.5.0"]
+
+        release_first.set()
+        first = await client.receive_json()
+        second = await client.receive_json()
+
+    assert first["error"]["code"] == "error"
+    assert second["success"]
+    assert refreshing == ["1.5.0", "2.0.0"]
+    assert repository.data.selected_tag == "2.0.0"
+    assert repository.data.unchecked_selected_tag is None
+
+
 async def test_repositories_list(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,

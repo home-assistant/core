@@ -215,45 +215,46 @@ async def marketplace_repository_version(
         send_repository_not_found(connection, msg["id"], msg["repository"])
         return
 
-    try:
-        version = await repository.async_ensure_repository_version(msg["version"])
-    except VersionNotInRepositoryError as exception:
-        _send_version_not_in_repository(connection, msg["id"], exception)
-        return
-    except GitHubAnonymousRateLimitError:
-        _send_rate_limited(connection, msg["id"])
-        return
-    except MarketplaceError as exception:
-        _send_refresh_failed(connection, msg["id"], repository, exception)
-        return
+    async with repository.version_lock:
+        try:
+            version = await repository.async_ensure_repository_version(msg["version"])
+        except VersionNotInRepositoryError as exception:
+            _send_version_not_in_repository(connection, msg["id"], exception)
+            return
+        except GitHubAnonymousRateLimitError:
+            _send_rate_limited(connection, msg["id"])
+            return
+        except MarketplaceError as exception:
+            _send_refresh_failed(connection, msg["id"], repository, exception)
+            return
 
-    selected_tag = repository.data.selected_tag
-    unchecked_selected_tag = repository.data.unchecked_selected_tag
-    if version == repository.data.default_branch:
-        repository.data.selected_tag = None
-    else:
-        repository.data.selected_tag = version
-    # Picked again, a selection stored before checking is not wanted anymore.
-    # Forgotten before refreshing, its check can not take the place of this one.
-    repository.data.unchecked_selected_tag = None
+        selected_tag = repository.data.selected_tag
+        unchecked_selected_tag = repository.data.unchecked_selected_tag
+        if version == repository.data.default_branch:
+            repository.data.selected_tag = None
+        else:
+            repository.data.selected_tag = version
+        # Picked again, a selection stored before checking is not wanted anymore.
+        # Forgotten before refreshing, its check can not take the place of this one.
+        repository.data.unchecked_selected_tag = None
 
-    def restore_selections() -> None:
-        repository.data.selected_tag = selected_tag
-        repository.data.unchecked_selected_tag = unchecked_selected_tag
-        # The check can have stopped meanwhile, none was left
-        if unchecked_selected_tag is not None:
-            marketplace.async_schedule_unchecked_selected_tags_check()
+        def restore_selections() -> None:
+            repository.data.selected_tag = selected_tag
+            repository.data.unchecked_selected_tag = unchecked_selected_tag
+            # The check can have stopped meanwhile, none was left
+            if unchecked_selected_tag is not None:
+                marketplace.async_schedule_unchecked_selected_tags_check()
 
-    try:
-        await repository.update_repository(force=True)
-    except GitHubAnonymousRateLimitError:
-        restore_selections()
-        _send_rate_limited(connection, msg["id"])
-        return
-    except MarketplaceError as exception:
-        restore_selections()
-        _send_refresh_failed(connection, msg["id"], repository, exception)
-        return
+        try:
+            await repository.update_repository(force=True)
+        except GitHubAnonymousRateLimitError:
+            restore_selections()
+            _send_rate_limited(connection, msg["id"])
+            return
+        except MarketplaceError as exception:
+            restore_selections()
+            _send_refresh_failed(connection, msg["id"], repository, exception)
+            return
 
     await marketplace.data.async_write()
     connection.send_message(websocket_api.result_message(msg["id"]))
