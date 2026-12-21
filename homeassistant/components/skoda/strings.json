@@ -151,11 +151,20 @@
     }
   },
   "exceptions": {
+    "access_forbidden": {
+      "message": "[%key:component::skoda::config::error::access_forbidden%]"
+    },
+    "cannot_connect": {
+      "message": "[%key:component::skoda::config::error::cannot_connect%]"
+    },
     "command_failed": {
       "message": "Failed to send the command to the vehicle."
     },
     "command_not_supported": {
       "message": "The vehicle does not support this command."
+    },
+    "invalid_auth": {
+      "message": "[%key:component::skoda::config::error::invalid_auth%]"
     },
     "invalid_hvac_mode": {
       "message": "HVAC mode {hvac_mode} is not supported. Supported modes are: {hvac_modes}."
@@ -168,6 +177,18 @@
     },
     "render_unavailable": {
       "message": "The vehicle render is currently unavailable."
+    },
+    "update_failed": {
+      "message": "Error communicating with the Škoda API."
+    },
+    "update_rate_limit_exceeded": {
+      "message": "[%key:component::skoda::config::error::rate_limit_exceeded%]"
+    },
+    "update_timeout": {
+      "message": "[%key:component::skoda::config::error::timeout_connect%]"
+    },
+    "vehicle_not_found": {
+      "message": "[%key:component::skoda::config::error::vehicle_not_found%]"
     },
     "vehicle_not_responding": {
       "message": "The vehicle did not respond in time. Try again later."

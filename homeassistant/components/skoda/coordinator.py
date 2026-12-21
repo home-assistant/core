@@ -2,12 +2,18 @@
 
 from dataclasses import dataclass
 from datetime import timedelta
+from http import HTTPStatus
 import logging
 from typing import TYPE_CHECKING, override
 
 from skoda_public_api.api_layer.exceptions import (
     OpenApiAuthenticationError,
     OpenApiError,
+    OpenApiForbiddenError,
+    OpenApiRateLimitError,
+    OpenApiServerError,
+    OpenApiTimeoutError,
+    OpenApiVehicleNotFoundError,
 )
 from skoda_public_api.api_layer.open_api_client import OpenAPIClient
 
@@ -24,6 +30,24 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL = timedelta(minutes=5)
+
+_UPDATE_ERRORS: dict[type[OpenApiError], str] = {
+    OpenApiForbiddenError: "access_forbidden",
+    OpenApiRateLimitError: "update_rate_limit_exceeded",
+    OpenApiServerError: "cannot_connect",
+    OpenApiTimeoutError: "update_timeout",
+    OpenApiVehicleNotFoundError: "vehicle_not_found",
+}
+
+
+def _update_error_key(err: OpenApiError) -> str:
+    """Return the translation key for a failed update.
+
+    The text of the error itself is not used, as it can contain the VIN.
+    """
+    if err.status_code == HTTPStatus.GATEWAY_TIMEOUT:
+        return "vehicle_not_responding"
+    return _UPDATE_ERRORS.get(type(err), "update_failed")
 
 
 @dataclass
@@ -54,7 +78,7 @@ class SkodaUpdateCoordinator(DataUpdateCoordinator[SkodaState]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN}_{vin}",
+            name=f"{DOMAIN}_{vin[-4:]}",
             update_interval=UPDATE_INTERVAL,
         )
 
@@ -70,11 +94,13 @@ class SkodaUpdateCoordinator(DataUpdateCoordinator[SkodaState]):
             )
         except OpenApiAuthenticationError as err:
             raise ConfigEntryAuthFailed(
-                f"Authentication failed for VIN {self.vin}. API key may be invalid or expired: {err}"
+                translation_domain=DOMAIN,
+                translation_key="invalid_auth",
             ) from err
         except OpenApiError as err:
             raise UpdateFailed(
-                f"Error communicating with Škoda API for VIN {self.vin}: {err}"
+                translation_domain=DOMAIN,
+                translation_key=_update_error_key(err),
             ) from err
 
 
