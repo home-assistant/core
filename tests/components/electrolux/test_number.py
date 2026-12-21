@@ -9,9 +9,8 @@ from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_MIN,
     DOMAIN as NUMBER_DOMAIN,
+    NumberEntityCapabilityAttribute,
     NumberService,
     NumberServiceArgument,
 )
@@ -195,5 +194,5 @@ async def test_fixed_temperature_program(
 
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[ATTR_MIN] == fixed_temperature
-    assert state.attributes[ATTR_MAX] == fixed_temperature
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == fixed_temperature
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == fixed_temperature
