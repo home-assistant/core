@@ -2466,7 +2466,7 @@ pykwb==0.0.8
 pylacrosse==0.4
 
 # homeassistant.components.lamarzocco
-pylamarzocco==2.6.1
+pylamarzocco==2.6.2
 
 # homeassistant.components.lastfm
 pylast==7.2.0
@@ -3223,7 +3223,7 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.34.0
+sofar-modbus==0.35.0
 
 # homeassistant.components.solaredge
 solaredge-web==0.5.2
