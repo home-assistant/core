@@ -177,9 +177,8 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
             + WIRELESS_CONNECTION
             + WIRELESS_DISCONNECTION
         ),
-        heartbeat_start_fn=lambda hub, obj_id: min(
-            dt_util.utcnow(),
-            dt_util.utc_from_timestamp(hub.api.clients[obj_id].last_seen),
+        heartbeat_start_fn=lambda hub, obj_id: dt_util.utc_from_timestamp(
+            hub.api.clients[obj_id].last_seen
         ),
         heartbeat_timedelta_fn=lambda hub, _: hub.config.option_detection_time,
         is_connected_fn=async_client_is_connected_fn,
@@ -227,6 +226,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
     _event_is_on: set[EventKey]
     _ignore_events: bool
     _is_connected: bool
+    _capped_sighting: tuple[datetime, datetime] | None = None
 
     @callback
     @override
@@ -242,18 +242,28 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         )
         self._event_is_on = description.event_is_on or set()
         self._ignore_events = False
-        self._is_connected = description.is_connected_fn(self.hub, self._obj_id)
-        if self.is_connected:
+        self._is_connected = False
+        if description.is_connected_fn(self.hub, self._obj_id):
             self._update_heartbeat()
 
     def _update_heartbeat(self) -> None:
         """Schedule expiry from the last sighting, not the client data refresh."""
         description = self.entity_description
-        self.hub.update_heartbeat(
-            self.unique_id,
-            description.heartbeat_start_fn(self.hub, self._obj_id)
-            + description.heartbeat_timedelta_fn(self.hub, self._obj_id),
-        )
+        start = description.heartbeat_start_fn(self.hub, self._obj_id)
+        now = dt_util.utcnow()
+        # Keep the original cap even after the local clock catches up.
+        if self._capped_sighting and start == self._capped_sighting[0]:
+            start = self._capped_sighting[1]
+        elif start > now:
+            self._capped_sighting = (start, now)
+            start = now
+        else:
+            self._capped_sighting = None
+
+        expires = start + description.heartbeat_timedelta_fn(self.hub, self._obj_id)
+        if expires >= now:
+            self._is_connected = True
+            self.hub.update_heartbeat(self.unique_id, expires)
 
     @property
     @override
@@ -315,9 +325,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
             hub.remove_heartbeat(self.unique_id)
             return
 
-        obj_id = self._obj_id
-        if is_connected := description.is_connected_fn(hub, obj_id):
-            self._is_connected = is_connected
+        if description.is_connected_fn(hub, self._obj_id):
             self._update_heartbeat()
 
     @callback
@@ -328,6 +336,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         if event.mac != obj_id or self._ignore_events:
             return
 
+        self._capped_sighting = None
         hub = self.hub
         if event.key in self._event_is_on:
             hub.remove_heartbeat(self.unique_id)
