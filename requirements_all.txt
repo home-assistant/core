@@ -38,6 +38,7 @@ PSNAWP==3.1.0
 # homeassistant.components.image_upload
 # homeassistant.components.matrix
 # homeassistant.components.proxy
+# homeassistant.components.qrcode
 # homeassistant.components.seven_segments
 # homeassistant.components.sighthound
 Pillow==13.0.0
@@ -195,7 +196,7 @@ aioairzone-cloud==0.7.5
 aioairzone==1.2.2
 
 # homeassistant.components.alexa_devices
-aioamazondevices==18.2.1
+aioamazondevices==18.3.1
 
 # homeassistant.components.ambient_network
 # homeassistant.components.ambient_station
@@ -508,6 +509,9 @@ aiotractive==2.1.2
 # homeassistant.components.trimlight
 aiotrimlight==0.4.0
 
+# homeassistant.components.ubus
+aioubus==0.5.0
+
 # homeassistant.components.unifi
 aiounifi==105
 
@@ -548,7 +552,7 @@ airgradient==0.11.0
 airly==1.1.0
 
 # homeassistant.components.airos
-airos==0.7.0
+airos==0.8.2
 
 # homeassistant.components.airpatrol
 airpatrol==0.1.0
@@ -629,7 +633,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==1.21.4
+asusrouter==2.0.0
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -771,7 +775,7 @@ bluetti-modbus==0.80.0
 bond-async==0.2.1
 
 # homeassistant.components.bosch_alarm
-bosch-alarm-mode2==0.4.12
+bosch-alarm-mode2==0.4.13
 
 # homeassistant.components.bosch_smart_camera
 bosch-shc-camera-client==0.8.3
@@ -939,7 +943,7 @@ dsmr-parser==1.12.0
 dwdwfsapi==1.2.1
 
 # homeassistant.components.dynalite
-dynalite-devices==0.1.47
+dynalite-devices==0.1.49
 
 # homeassistant.components.dynalite
 dynalite-panel==0.0.4
@@ -1310,7 +1314,7 @@ ha-xthings-cloud==1.1.0
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==9.0.0
+habluetooth==10.0.1
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
@@ -1592,7 +1596,7 @@ librouteros==4.2.2
 libsoundtouch==0.8
 
 # homeassistant.components.lifx
-lifx-async==8.0.1
+lifx-async==8.1.5
 
 # homeassistant.components.steamvr_base_station
 lighthouse-ble==0.2.0
@@ -1703,7 +1707,7 @@ micloud==0.5
 microBeesPy==0.3.5
 
 # homeassistant.components.midea
-midea-local==15.5.0
+midea-local==15.6.0
 
 # homeassistant.components.mill
 mill-local==0.8.1
@@ -1890,7 +1894,7 @@ onedrive-personal-sdk==0.2.1
 onvif-zeep-async==4.3.0
 
 # homeassistant.components.onvif
-onvif_parsers==3.3.1
+onvif_parsers==3.5.0
 
 # homeassistant.components.opengarage
 open-garage==0.3.1
@@ -1923,9 +1927,6 @@ openwebifpy==4.3.1
 
 # homeassistant.components.luci
 openwrt-luci-rpc==1.1.17
-
-# homeassistant.components.ubus
-openwrt-ubus-rpc==0.0.3
 
 # homeassistant.components.opower
 opower==0.25.0
@@ -2112,7 +2113,7 @@ pyDuotecno==2026.12.4
 pyElectra==2.5.0
 
 # homeassistant.components.emby
-pyEmby==1.11
+pyEmby==1.12
 
 # homeassistant.components.hikvision
 pyHik==0.5.1
@@ -2465,7 +2466,7 @@ pykwb==0.0.8
 pylacrosse==0.4
 
 # homeassistant.components.lamarzocco
-pylamarzocco==2.6.1
+pylamarzocco==2.6.2
 
 # homeassistant.components.lastfm
 pylast==7.2.0
@@ -2942,7 +2943,7 @@ pytile==2024.12.0
 pytomorrowio==0.3.6
 
 # homeassistant.components.touchline
-pytouchline_extended==1.4.0
+pytouchline_extended==1.5.0
 
 # homeassistant.components.touchline_sl
 pytouchlinesl==0.6.2
@@ -3014,6 +3015,9 @@ pyxeoma==1.4.2
 # homeassistant.components.yardian
 pyyardian==1.4.2
 
+# homeassistant.components.qrcode
+pyzbar==0.1.9
+
 # homeassistant.components.zerproc
 pyzerproc==0.4.8
 
@@ -3066,7 +3070,7 @@ renault-api==0.6.4
 renson-endura-delta==1.7.2
 
 # homeassistant.components.reolink
-reolink-aio==0.23.4
+reolink-aio==0.24.0
 
 # homeassistant.components.radio_frequency
 rf-protocols==4.3.0
@@ -3219,10 +3223,10 @@ snapcast==2.3.8
 soco==0.32.6
 
 # homeassistant.components.sofar
-sofar-modbus==0.34.0
+sofar-modbus==0.35.0
 
 # homeassistant.components.solaredge
-solaredge-web==0.5.1
+solaredge-web==0.5.2
 
 # homeassistant.components.solaredge_modbus
 solaredged==0.5.0
@@ -3496,7 +3500,7 @@ viaggiatreno_ha==0.2.4
 victron-ble-ha-parser==0.8.0
 
 # homeassistant.components.victron_gx
-victron-mqtt==2026.12.3
+victron-mqtt==2026.12.10
 
 # homeassistant.components.victron_remote_monitoring
 victron-vrm==0.1.14

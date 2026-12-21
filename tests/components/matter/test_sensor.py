@@ -5,23 +5,38 @@ from unittest.mock import MagicMock
 
 from chip.clusters import Objects as clusters
 from chip.clusters.ClusterObjects import ClusterAttributeDescriptor
+from freezegun.api import FrozenDateTimeFactory
 from matter_server.client.models.node import MatterNode
+from matter_server.common.custom_clusters import IkeaValveCalibrationCluster
 import pytest
+from pytest_homeassistant.common import (
+    async_mock_restore_state_shutdown_restart,
+    mock_restore_cache_with_extra_data,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.matter.sensor import AIR_QUALITY_MAP
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityCapabilityAttribute,
+    SensorEntityStateAttribute,
+    SensorStateClass,
+)
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     EntityCategory,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.restore_state import STORAGE_KEY as RESTORE_STATE_KEY
+from homeassistant.util import dt as dt_util
 
 from .common import (
     EVSE_V2X_ATTRIBUTES,
     set_node_attribute,
+    setup_integration_with_node_fixture,
     snapshot_matter_entities,
     trigger_subscription_callback,
 )
@@ -1142,6 +1157,41 @@ async def test_aqara_thermostat_w500_setpoint_change_amount_null_at_startup(
     assert state.state == "2.0"
 
 
+@pytest.mark.parametrize("node_fixture", ["ikea_liljebagge_radiator_thermostat"])
+async def test_ikea_valve_calibration_status_sensor(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+) -> None:
+    """Test the IKEA ValveCalibration status sensor."""
+    entity_id = "sensor.liljebagge_radiator_thermostat_calibration_status"
+    cluster_id = IkeaValveCalibrationCluster.id
+    attribute_id = IkeaValveCalibrationCluster.Attributes.CalibrationStatus.attribute_id
+
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "calibrated"
+
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 1)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "in_progress"
+
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 0)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "not_calibrated"
+
+    # Unknown values are not mapped
+    set_node_attribute(matter_node, 1, cluster_id, attribute_id, 7)
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == STATE_UNKNOWN
+
+
 @pytest.mark.parametrize("node_fixture", ["eve_thermo_v5"])
 async def test_eve_thermo_v5_setpoint_change_not_discovered(
     hass: HomeAssistant,
@@ -1783,6 +1833,641 @@ async def test_electrical_grid_conditions_null_at_startup(
     assert hass.states.get(GRID_CARBON_LEVEL).state == "high"
     assert hass.states.get(LOCAL_CARBON_INTENSITY).state == "30"
     assert hass.states.get(LOCAL_CARBON_LEVEL).state == "low"
+
+
+PERIODIC_ENERGY_ENTITY_ID = "sensor.mock_periodicenergymeter_periodic_energy"
+# Matter epoch seconds of 2025-01-01T00:00:00 UTC
+MATTER_EPOCH_2025_01_01 = 789004800
+# The fixture's period, in system time, reported at 2025-01-01T14:00:00
+PERIODIC_ENERGY_REPORT = {"0": 6767, "3": 508013602, "4": 508913257}
+
+
+def _matter_epoch(hours: int, minutes: int, seconds: int = 0) -> int:
+    """Return Matter epoch seconds of a time on 2025-01-01 (UTC)."""
+    return MATTER_EPOCH_2025_01_01 + hours * 3600 + minutes * 60 + seconds
+
+
+@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
+@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
+@pytest.mark.parametrize(
+    "steps",
+    [
+        pytest.param(
+            [("14:00:30", PERIODIC_ENERGY_REPORT, "0.006767", "13:45:00.345")],
+            id="same-period-again",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:00:30",
+                    {
+                        "0": 6767,
+                        "1": _matter_epoch(13, 45, 0),
+                        "3": 508013602,
+                        "4": 508913257,
+                    },
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+            ],
+            id="timestamp-added-to-same-period",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:00:20",
+                    {
+                        "0": 6767,
+                        "1": _matter_epoch(13, 45, 0),
+                        "3": 508013602,
+                        "4": 508913257,
+                    },
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+                ("14:00:30", PERIODIC_ENERGY_REPORT, "0.006767", "13:45:00.345"),
+                (
+                    "14:00:40",
+                    {"0": 6767, "1": _matter_epoch(13, 45, 0)},
+                    "0.006767",
+                    "13:45:00.345",
+                ),
+            ],
+            id="same-period-with-different-start-fields",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:16",
+                    {
+                        "0": 2000,
+                        "1": _matter_epoch(14, 0, 10),
+                        "2": _matter_epoch(14, 15, 10),
+                    },
+                    "0.002",
+                    "14:00:10",
+                ),
+                (
+                    "14:16:10",
+                    {
+                        "0": 2000,
+                        "1": _matter_epoch(14, 0, 10),
+                        "2": _matter_epoch(14, 15, 10),
+                        "3": 0,
+                        "4": 900000,
+                    },
+                    "0.002",
+                    "14:00:10",
+                ),
+                ("14:16:20", {"0": 2000, "3": 0, "4": 900000}, "0.002", "14:00:10"),
+            ],
+            id="same-period-with-zero-system-time",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:16",
+                    {"0": 2000, "1": 0, "3": 508920000, "4": 509820000},
+                    "0.002",
+                    "14:01:00",
+                ),
+            ],
+            id="zero-timestamp-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:05",
+                    {"0": 1000, "3": 508920000, "4": 509213257},
+                    "0.001",
+                    "14:00:06.743",
+                ),
+                (
+                    "14:15:10",
+                    {"0": 5000, "3": 508920000, "4": 509820000},
+                    "0.005",
+                    "14:00:06.743",
+                ),
+            ],
+            id="new-period-in-progress",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:16",
+                    {
+                        "0": 4000,
+                        "1": _matter_epoch(14, 0, 10),
+                        "2": _matter_epoch(14, 15, 10),
+                    },
+                    "0.004",
+                    "14:00:10",
+                ),
+                (
+                    "14:16:30",
+                    {
+                        "0": 4500,
+                        "1": _matter_epoch(14, 0, 10),
+                        "2": _matter_epoch(14, 15, 10),
+                    },
+                    "0.0045",
+                    "14:00:10",
+                ),
+            ],
+            id="utc",
+        ),
+        pytest.param(
+            [
+                # UTC learned during the period: start in system time, end in both
+                (
+                    "14:15:10",
+                    {
+                        "0": 5000,
+                        "3": 508920000,
+                        "2": _matter_epoch(14, 15, 6),
+                        "4": 509820000,
+                    },
+                    "0.005",
+                    "14:00:06",
+                ),
+                (
+                    "14:30:20",
+                    {
+                        "0": 4000,
+                        "1": _matter_epoch(14, 15, 8),
+                        "2": _matter_epoch(14, 30, 8),
+                    },
+                    "0.004",
+                    "14:15:08",
+                ),
+            ],
+            id="system-time-then-utc",
+        ),
+        pytest.param(
+            [("14:16", {"0": 2000, "3": 1000, "4": 901000}, "0.002", "14:01:00")],
+            id="device-rebooted",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:20:05",
+                    {"0": 3100, "1": _matter_epoch(14, 5), "2": _matter_epoch(14, 20)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:25:05",
+                    {"0": 3200, "1": _matter_epoch(14, 10), "2": _matter_epoch(14, 25)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {"0": 2900, "1": _matter_epoch(14, 15), "2": _matter_epoch(14, 30)},
+                    "0.0029",
+                    "14:15:00",
+                ),
+            ],
+            id="overlapping-periods-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:10:05",
+                    {"0": 1000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 10)},
+                    "0.001",
+                    "14:00:00",
+                ),
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:27:05",
+                    {"0": 500, "1": _matter_epoch(14, 12), "2": _matter_epoch(14, 27)},
+                    "0.003",
+                    "14:00:00",
+                ),
+            ],
+            id="overlap-with-latest-end-of-counted-period",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:20:05",
+                    {"0": 1000, "1": _matter_epoch(14, 5)},
+                    "0.001",
+                    "14:05:00",
+                ),
+            ],
+            id="overlap-needs-both-timestamps",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {
+                        "0": 3000,
+                        "1": _matter_epoch(14, 0),
+                        "2": _matter_epoch(14, 15, 1),
+                    },
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {
+                        "0": 2900,
+                        "1": _matter_epoch(14, 15),
+                        "2": _matter_epoch(14, 30, 1),
+                    },
+                    "0.0029",
+                    "14:15:00",
+                ),
+                (
+                    "14:45:05",
+                    {
+                        "0": 3100,
+                        "1": _matter_epoch(14, 30),
+                        "2": _matter_epoch(14, 45, 1),
+                    },
+                    "0.0031",
+                    "14:30:00",
+                ),
+            ],
+            id="end-stamped-late-is-not-an-overlap",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(23, 0)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:30:05",
+                    {"0": 2900, "1": _matter_epoch(14, 15), "2": _matter_epoch(14, 30)},
+                    "0.0029",
+                    "14:15:00",
+                ),
+            ],
+            id="future-end-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:10:05",
+                    {"0": 1000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 10)},
+                    "0.001",
+                    "14:00:00",
+                ),
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(23, 0)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:25:05",
+                    {"0": 500, "1": _matter_epoch(14, 10), "2": _matter_epoch(14, 25)},
+                    "0.0005",
+                    "14:10:00",
+                ),
+            ],
+            id="future-end-of-same-period-ignored",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:29:05",
+                    {"0": 2900, "1": _matter_epoch(14, 14), "2": _matter_epoch(14, 29)},
+                    "0.0029",
+                    "14:14:00",
+                ),
+            ],
+            id="overlap-within-tolerance-counted",
+        ),
+        pytest.param(
+            [
+                (
+                    "14:15:05",
+                    {"0": 3000, "1": _matter_epoch(14, 0), "2": _matter_epoch(14, 15)},
+                    "0.003",
+                    "14:00:00",
+                ),
+                (
+                    "14:29:05",
+                    {
+                        "0": 2900,
+                        "1": _matter_epoch(14, 13, 59),
+                        "2": _matter_epoch(14, 28, 59),
+                    },
+                    "0.003",
+                    "14:00:00",
+                ),
+            ],
+            id="overlap-beyond-tolerance-ignored",
+        ),
+        pytest.param(
+            [
+                ("14:16", None, STATE_UNKNOWN, "13:45:00.345"),
+                ("14:16", {"0": 1000, "4": 901000}, STATE_UNKNOWN, "13:45:00.345"),
+            ],
+            id="null-or-no-start",
+        ),
+    ],
+)
+async def test_periodic_energy_sensor(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    matter_node: MatterNode,
+    freezer: FrozenDateTimeFactory,
+    steps: list[tuple[str, dict[str, int] | None, str, str]],
+) -> None:
+    """Test energy from a device that reports periodic energy only."""
+    for moment, value, expected_state, expected_last_reset in steps:
+        freezer.move_to(f"2025-01-01T{moment}+00:00")
+        set_node_attribute(matter_node, 1, 145, 3, value)
+        await trigger_subscription_callback(hass, matter_client)
+        state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+        assert state
+        assert state.state == expected_state
+        assert dt_util.parse_datetime(
+            state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        ) == (dt_util.parse_datetime(f"2025-01-01T{expected_last_reset}+00:00"))
+
+
+@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {
+            "1/145/1": {"0": 100000, "4": 508913257},
+            "1/145/65532": 13,
+            "1/145/65531": [0, 1, 3, 65528, 65529, 65531, 65532, 65533],
+        }
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_periodic_energy_not_discovered_with_cumulative(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test that cumulative energy is used when a device reports both."""
+    energy_entities = [
+        entry
+        for entry in entity_registry.entities.values()
+        if entry.original_device_class == SensorDeviceClass.ENERGY
+    ]
+    assert len(energy_entities) == 1
+    state = hass.states.get(energy_entities[0].entity_id)
+    assert state
+    assert (
+        state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
+        == SensorStateClass.TOTAL_INCREASING
+    )
+
+
+@pytest.mark.freeze_time("2025-01-01T14:10:00+00:00")
+@pytest.mark.parametrize(
+    ("stored", "expected_last_reset"),
+    [
+        pytest.param(
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [None, 508013602],
+                "last_reset": "2025-01-01T13:45:00.345000+00:00",
+            },
+            "2025-01-01T13:45:00.345000+00:00",
+            id="counted-period",
+        ),
+        pytest.param({}, "2025-01-01T13:55:00.345000+00:00", id="no-stored-data"),
+        pytest.param(
+            {"period_start": [None, 508013602]},
+            "2025-01-01T13:55:00.345000+00:00",
+            id="invalid-stored-data",
+        ),
+        pytest.param(
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [None, "508013602"],
+                "last_reset": "2025-01-01T13:45:00.345000+00:00",
+            },
+            "2025-01-01T13:55:00.345000+00:00",
+            id="malformed-period-start",
+        ),
+        pytest.param(
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
+                "period_start": None,
+                "last_reset": None,
+            },
+            "2025-01-01T13:55:00.345000+00:00",
+            id="no-counted-period",
+        ),
+    ],
+)
+async def test_periodic_energy_restore(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    stored: dict[str, Any],
+    expected_last_reset: str,
+) -> None:
+    """Test that a restart keeps the cycle of the counted period.
+
+    The node data is 10 minutes old, so an estimate from it would be late.
+    """
+    mock_restore_cache_with_extra_data(
+        hass, [(State(PERIODIC_ENERGY_ENTITY_ID, "0.006767"), stored)]
+    )
+    matter_node = await setup_integration_with_node_fixture(
+        hass, "mock_periodic_energy_meter", matter_client
+    )
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.state == "0.006767"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET] == expected_last_reset
+    )
+
+    set_node_attribute(
+        matter_node, 1, 145, 3, {"0": 2000, "3": 509830000, "4": 510730000}
+    )
+    await trigger_subscription_callback(hass, matter_client)
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.state == "0.002"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2025-01-01T13:55:00+00:00"
+    )
+
+
+@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
+async def test_periodic_energy_restore_rejects_invalid_end(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    matter_client: MagicMock,
+) -> None:
+    """Test that a stored period end that is not an integer is not restored."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(PERIODIC_ENERGY_ENTITY_ID, "0.006767"),
+                {
+                    "native_value": 6767,
+                    "native_unit_of_measurement": "mWh",
+                    "period_start": [None, 508013602],
+                    "period_end": True,
+                    "last_reset": "2025-01-01T13:45:00.345000+00:00",
+                },
+            )
+        ],
+    )
+    await setup_integration_with_node_fixture(
+        hass, "mock_periodic_energy_meter", matter_client
+    )
+    await async_mock_restore_state_shutdown_restart(hass)
+
+    (saved,) = [
+        stored
+        for stored in hass_storage[RESTORE_STATE_KEY]["data"]
+        if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
+    ]
+    assert saved["extra_data"]["period_start"] == [None, 508013602]
+    assert saved["extra_data"]["period_end"] is None
+
+
+@pytest.mark.freeze_time("2025-01-01T14:20:05+00:00")
+async def test_periodic_energy_overlap_after_restore(
+    hass: HomeAssistant,
+    matter_client: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a period overlapping the restored counted period is ignored."""
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(PERIODIC_ENERGY_ENTITY_ID, "0.003"),
+                {
+                    "native_value": 3000,
+                    "native_unit_of_measurement": "mWh",
+                    "period_start": [_matter_epoch(14, 0), None],
+                    "period_end": _matter_epoch(14, 15),
+                    "last_reset": "2025-01-01T14:00:00+00:00",
+                },
+            )
+        ],
+    )
+    await setup_integration_with_node_fixture(
+        hass,
+        "mock_periodic_energy_meter",
+        matter_client,
+        {
+            "1/145/3": {
+                "0": 3100,
+                "1": _matter_epoch(14, 5),
+                "2": _matter_epoch(14, 20),
+            }
+        },
+    )
+    state = hass.states.get(PERIODIC_ENERGY_ENTITY_ID)
+    assert state
+    assert state.state == "0.003"
+    assert (
+        state.attributes[SensorEntityStateAttribute.LAST_RESET]
+        == "2025-01-01T14:00:00+00:00"
+    )
+    assert "its period overlaps the one counted last" in caplog.text
+
+
+@pytest.mark.freeze_time("2025-01-01T14:00:00+00:00")
+@pytest.mark.parametrize("node_fixture", ["mock_periodic_energy_meter"])
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        pytest.param(
+            {},
+            {
+                "native_value": 6767,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [None, 508013602],
+                "period_end": None,
+                "last_reset": "2025-01-01T13:45:00.345000+00:00",
+            },
+            id="counted-period",
+        ),
+        pytest.param(
+            {
+                "1/145/3": {
+                    "0": 3000,
+                    "1": _matter_epoch(13, 45),
+                    "2": _matter_epoch(14, 0),
+                }
+            },
+            {
+                "native_value": 3000,
+                "native_unit_of_measurement": "mWh",
+                "period_start": [_matter_epoch(13, 45), None],
+                "period_end": _matter_epoch(14, 0),
+                "last_reset": "2025-01-01T13:45:00+00:00",
+            },
+            id="counted-utc-period",
+        ),
+        pytest.param(
+            {"1/145/3": None},
+            {
+                "native_value": None,
+                "native_unit_of_measurement": "mWh",
+                "period_start": None,
+                "period_end": None,
+                "last_reset": None,
+            },
+            id="no-period-yet",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("matter_node")
+async def test_periodic_energy_restore_state_saved(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    expected: dict[str, Any],
+) -> None:
+    """Test the data saved at shutdown, which is the data that is restored."""
+    await async_mock_restore_state_shutdown_restart(hass)
+
+    (saved,) = [
+        stored
+        for stored in hass_storage[RESTORE_STATE_KEY]["data"]
+        if stored["state"]["entity_id"] == PERIODIC_ENERGY_ENTITY_ID
+    ]
+    assert saved["extra_data"] == expected
 
 
 @pytest.mark.parametrize("node_fixture", ["aqara_presence_fp400"])
