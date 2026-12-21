@@ -16,11 +16,12 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
     async_get_persistent_notifications,
 )
-from pytest_homeassistant.typing import WebSocketGenerator
 from zwave_js_server.client import Client
 from zwave_js_server.const import (
     MAX_SERVER_SCHEMA_VERSION,
     MIN_SERVER_SCHEMA_VERSION,
+    CommandClass,
+    RemoveNodeReason,
     SecurityClass,
 )
 from zwave_js_server.event import Event
@@ -38,9 +39,11 @@ from homeassistant.components.usb import USBDevice
 from homeassistant.components.zwave_js import DOMAIN
 from homeassistant.components.zwave_js.addon import get_addon_manager
 from homeassistant.components.zwave_js.helpers import (
+    async_get_node_from_device_id,
     get_device_id,
     get_device_id_ext,
     get_endpoint_device_id,
+    get_endpoint_device_id_ext,
 )
 from homeassistant.components.zwave_js.sensor import NewZWaveNumericSensor
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
@@ -2159,6 +2162,10 @@ async def test_endpoint_child_device(
         )
         assert child_device
         assert isinstance(child_device, dr.ChildDeviceEntry)
+        assert child_device.identifiers == {
+            get_endpoint_device_id(driver, node, node.endpoints[endpoint]),
+            get_endpoint_device_id_ext(driver, node, node.endpoints[endpoint]),
+        }
         assert child_device.parent_device_id == node_device.id
         assert child_device.name == label
         child_devices[endpoint] = child_device
@@ -2349,6 +2356,25 @@ async def test_endpoint_child_device_pruned_on_reinterview(
     # The live state is still present — the ready handler re-discovered the value on the
     # parent node device.
     assert hass.states.get(entity_id) is not None
+
+    # A different hardware with all the values doesn't get the pruned child device.
+    other_hardware_state = deepcopy(climate_heatit_z_trm3_state)
+    other_hardware_state["name"] = ""
+    other_hardware_state["location"] = ""
+    other_hardware_state["manufacturerId"] = (
+        climate_heatit_z_trm3_state["manufacturerId"] + 1
+    )
+    await _replace_node(
+        hass, client, removed_state=new_state, state=other_hardware_state
+    )
+
+    new_node = driver.controller.nodes[node.node_id]
+    new_room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        get_endpoint_device_id(driver, new_node, new_node.endpoints[2]),
+        integration.entry_id,
+    )
+    assert new_room_sensor_device
+    assert new_room_sensor_device.id != room_sensor_device.id
 
 
 async def test_endpoint_child_device_regrouped_on_reinterview(
@@ -2840,17 +2866,120 @@ async def test_replace_same_node(
     assert hass.states.get(AIR_TEMPERATURE_SENSOR)
 
 
+def _not_ready_node_added_event(node_id: int) -> Event:
+    """Return the node added event of a replacement node that isn't ready yet."""
+    return Event(
+        type="node added",
+        data={
+            "source": "controller",
+            "event": "node added",
+            "node": {
+                "nodeId": node_id,
+                "index": 0,
+                "status": 4,
+                "ready": False,
+                "isSecure": False,
+                "interviewAttempts": 1,
+                "endpoints": [{"nodeId": node_id, "index": 0, "deviceClass": None}],
+                "values": [],
+                "deviceClass": None,
+                "commandClasses": [],
+                "interviewStage": "None",
+                "statistics": {
+                    "commandsTX": 0,
+                    "commandsRX": 0,
+                    "commandsDroppedRX": 0,
+                    "commandsDroppedTX": 0,
+                    "timeoutResponse": 0,
+                },
+                "isControllerNode": False,
+            },
+            "result": {},
+        },
+    )
+
+
+async def _replace_node(
+    hass: HomeAssistant,
+    client: MagicMock,
+    removed_state: NodeDataType,
+    state: NodeDataType,
+    reason: RemoveNodeReason = RemoveNodeReason.REPLACED,
+) -> None:
+    """Replace a node with a node that has the state and becomes ready."""
+    node_id = state["nodeId"]
+    client.driver.receive_event(
+        Event(
+            type="node removed",
+            data={
+                "source": "controller",
+                "event": "node removed",
+                "reason": reason,
+                "node": removed_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+    # When the node is replaced, a non-ready node added event is emitted first.
+    client.driver.receive_event(_not_ready_node_added_event(node_id))
+    await hass.async_block_till_done()
+    client.driver.receive_event(
+        Event(
+            type="ready",
+            data={
+                "source": "node",
+                "event": "ready",
+                "nodeId": node_id,
+                "nodeState": state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+
+def _assert_multisensor_6_node_entities_on_device(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    device: dr.DeviceEntry,
+) -> None:
+    """Assert the node entities of the multisensor 6 node are on the device."""
+    # The statistics sensors are disabled by default, so only their entries are moved.
+    statistics_entry = entity_registry.async_get(
+        "sensor.multisensor_6_successful_commands_rx"
+    )
+    assert statistics_entry
+    assert statistics_entry.device_id == device.id
+    for entity_id in (
+        "sensor.multisensor_6_node_status",
+        "button.multisensor_6_ping",
+    ):
+        entity_entry = entity_registry.async_get(entity_id)
+        assert entity_entry
+        assert entity_entry.device_id == device.id
+        entity_state = hass.states.get(entity_id)
+        assert entity_state
+        assert entity_state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "reason", [RemoveNodeReason.REPLACED, RemoveNodeReason.PROXY_REPLACED]
+)
 async def test_replace_different_node(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
     multisensor_6: Node,
     multisensor_6_state: NodeDataType,
     hank_binary_switch_state: NodeDataType,
     client: MagicMock,
     integration: MockConfigEntry,
-    hass_ws_client: WebSocketGenerator,
+    reason: RemoveNodeReason,
 ) -> None:
-    """Test when a node is replaced with a different node."""
+    """Test when a node is replaced with a different node.
+
+    The old device is removed and a new device is created. The old device comes back
+    when the original node returns.
+    """
     node_id = multisensor_6.node_id
     state = deepcopy(hank_binary_switch_state)
     state["nodeId"] = node_id
@@ -2879,206 +3008,507 @@ async def test_replace_different_node(
 
     assert hass.states.get(AIR_TEMPERATURE_SENSOR)
 
-    # Remove existing node
-    event = Event(
-        type="node removed",
-        data={
-            "source": "controller",
-            "event": "node removed",
-            "reason": 3,
-            "node": multisensor_6_state,
-        },
-    )
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
-
-    # Device should still be there after the node was removed
-    device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, multisensor_6_device_id_ext), integration.entry_id
-    )
-    assert device
-    assert len(device.identifiers) == 2
-
-    # When the node is replaced, a non-ready node added event is emitted
-    event = Event(
-        type="node added",
-        data={
-            "source": "controller",
-            "event": "node added",
-            "node": {
-                "nodeId": multisensor_6.node_id,
-                "index": 0,
-                "status": 4,
-                "ready": False,
-                "isSecure": False,
-                "interviewAttempts": 1,
-                "endpoints": [
-                    {"nodeId": multisensor_6.node_id, "index": 0, "deviceClass": None}
-                ],
-                "values": [],
-                "deviceClass": None,
-                "commandClasses": [],
-                "interviewStage": "None",
-                "statistics": {
-                    "commandsTX": 0,
-                    "commandsRX": 0,
-                    "commandsDroppedRX": 0,
-                    "commandsDroppedTX": 0,
-                    "timeoutResponse": 0,
-                },
-                "isControllerNode": False,
-            },
-            "result": {},
-        },
+    await _replace_node(
+        hass,
+        client,
+        removed_state=multisensor_6_state,
+        state=state,
+        reason=reason,
     )
 
-    # Device is still not removed
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
-
-    device = device_registry.async_get(dev_id)
-    assert device
-
-    event = Event(
-        type="ready",
-        data={
-            "source": "node",
-            "event": "ready",
-            "nodeId": node_id,
-            "nodeState": state,
-        },
+    # The old multisensor device is removed and a new hank device has the node ID
+    # based identifier.
+    assert device_registry.async_get(dev_id) is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, multisensor_6_device_id_ext), integration.entry_id
+        )
+        is None
     )
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
-
-    # node ID based device identifier should be moved from the old multisensor device
-    # to the new hank device and both the old and new devices should exist.
     new_device = device_registry.async_get_device_by_identifier(
         (DOMAIN, device_id), integration.entry_id
     )
     assert new_device
-    hank_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, hank_device_id_ext), integration.entry_id
-    )
-    assert hank_device
-    assert hank_device == new_device
-    assert hank_device.identifiers == {
+    assert new_device.identifiers == {
         (DOMAIN, device_id),
         (DOMAIN, hank_device_id_ext),
     }
-    multisensor_6_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, multisensor_6_device_id_ext), integration.entry_id
-    )
-    assert multisensor_6_device
-    assert multisensor_6_device != new_device
-    assert multisensor_6_device.identifiers == {(DOMAIN, multisensor_6_device_id_ext)}
-
     assert new_device.manufacturer == "HANK Electronics Ltd."
     assert new_device.model == "HKZW-SO01"
 
-    # We keep the old entities in case there are customizations that a user wants to
-    # keep. They can always delete the device and that will remove the entities as well.
-    assert hass.states.get(AIR_TEMPERATURE_SENSOR)
+    # The entities only the old node had are removed with the old device.
+    assert hass.states.get(AIR_TEMPERATURE_SENSOR) is None
+    assert entity_registry.async_get(AIR_TEMPERATURE_SENSOR) is None
     assert hass.states.get("switch.smart_plug_with_two_usb_ports")
 
-    # Try to add back the first node to see if the device IDs are correct
+    # The node entities are moved to the new device.
+    _assert_multisensor_6_node_entities_on_device(hass, entity_registry, new_device)
 
-    # Remove existing node
-    event = Event(
-        type="node removed",
-        data={
-            "source": "controller",
-            "event": "node removed",
-            "reason": 3,
-            "node": state,
-        },
+    # Replace the hank node with the original multisensor node.
+    await _replace_node(
+        hass,
+        client,
+        removed_state=state,
+        state=multisensor_6_state,
+        reason=reason,
     )
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
 
-    # Device should still be there after the node was removed
+    # The original multisensor device is restored and the hank device is removed.
     device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, hank_device_id_ext), integration.entry_id
-    )
-    assert device
-    assert len(device.identifiers) == 2
-
-    # When the node is replaced, a non-ready node added event is emitted
-    event = Event(
-        type="node added",
-        data={
-            "source": "controller",
-            "event": "node added",
-            "node": {
-                "nodeId": multisensor_6.node_id,
-                "index": 0,
-                "status": 4,
-                "ready": False,
-                "isSecure": False,
-                "interviewAttempts": 1,
-                "endpoints": [
-                    {"nodeId": multisensor_6.node_id, "index": 0, "deviceClass": None}
-                ],
-                "values": [],
-                "deviceClass": None,
-                "commandClasses": [],
-                "interviewStage": "None",
-                "statistics": {
-                    "commandsTX": 0,
-                    "commandsRX": 0,
-                    "commandsDroppedRX": 0,
-                    "commandsDroppedTX": 0,
-                    "timeoutResponse": 0,
-                },
-                "isControllerNode": False,
-            },
-            "result": {},
-        },
-    )
-
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
-
-    # Mark node as ready
-    event = Event(
-        type="ready",
-        data={
-            "source": "node",
-            "event": "ready",
-            "nodeId": node_id,
-            "nodeState": multisensor_6_state,
-        },
-    )
-    client.driver.receive_event(event)
-    await hass.async_block_till_done()
-
-    assert await async_setup_component(hass, "config", {})
-
-    # node ID based device identifier should be moved from the new hank device
-    # to the old multisensor device and both the old and new devices should exist.
-    old_device = device_registry.async_get_device_by_identifier(
         (DOMAIN, device_id), integration.entry_id
     )
-    assert old_device
-    hank_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, hank_device_id_ext), integration.entry_id
-    )
-    assert hank_device
-    assert hank_device != old_device
-    assert hank_device.identifiers == {(DOMAIN, hank_device_id_ext)}
-    multisensor_6_device = device_registry.async_get_device_by_identifier(
-        (DOMAIN, multisensor_6_device_id_ext), integration.entry_id
-    )
-    assert multisensor_6_device
-    assert multisensor_6_device == old_device
-    assert multisensor_6_device.identifiers == {
+    assert device
+    assert device.id == dev_id
+    assert device.identifiers == {
         (DOMAIN, device_id),
         (DOMAIN, multisensor_6_device_id_ext),
     }
+    assert device_registry.async_get(new_device.id) is None
+    assert (
+        device_registry.async_get_device_by_identifier(
+            (DOMAIN, hank_device_id_ext), integration.entry_id
+        )
+        is None
+    )
+    assert hass.states.get(AIR_TEMPERATURE_SENSOR)
+
+
+async def test_replace_different_node_device_customizations(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    hank_binary_switch_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test device customizations only come back with the original node."""
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    dev_id = device.id
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(
+        dev_id, name_by_user="Custom name", area_id=area.id
+    )
+    state = deepcopy(hank_binary_switch_state)
+    state["nodeId"] = multisensor_6.node_id
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    # The new device doesn't inherit the customizations of the old device.
+    new_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert new_device
+    assert new_device.id != dev_id
+    assert new_device.name_by_user is None
+    assert new_device.area_id is None
+
+    await _replace_node(hass, client, removed_state=state, state=multisensor_6_state)
+
+    # The original device is restored with its customizations.
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id == dev_id
+    assert device.name_by_user == "Custom name"
+    assert device.area_id == area.id
+
+
+async def test_replace_node_different_hardware_value_entities(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test value entities shared with the new hardware keep their customizations."""
+    old_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert old_device
+    entity_registry.async_update_entity(AIR_TEMPERATURE_SENSOR, name="Custom name")
+    state = deepcopy(multisensor_6_state)
+    state["manufacturerId"] = multisensor_6_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    assert device_registry.async_get(old_device.id) is None
+    new_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert new_device
+    assert new_device.identifiers == {
+        get_device_id(client.driver, multisensor_6),
+        (
+            DOMAIN,
+            f"{client.driver.controller.home_id}-{multisensor_6.node_id}-"
+            f"{state['manufacturerId']}:{state['productType']}:{state['productId']}",
+        ),
+    }
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert entity_entry.device_id == new_device.id
+    assert entity_entry.name == "Custom name"
+    entity_state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert entity_state
+    assert entity_state.state != STATE_UNAVAILABLE
+
+
+async def test_replace_node_different_hardware_value_other_platform(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a value entity of another platform than the rediscovered one is removed."""
+    old_device = device_registry.async_get_device_by_identifier(
+        get_device_id(client.driver, multisensor_6), integration.entry_id
+    )
+    assert old_device
+    air_temperature_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert air_temperature_entry
+    # An entry of the same value on another platform, as if the old hardware
+    # discovered the value as a fan.
+    fan_entry = entity_registry.async_get_or_create(
+        Platform.FAN,
+        DOMAIN,
+        air_temperature_entry.unique_id,
+        config_entry=integration,
+        device_id=old_device.id,
+    )
+    state = deepcopy(multisensor_6_state)
+    state["manufacturerId"] = multisensor_6_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    assert device_registry.async_get(old_device.id) is None
+    assert entity_registry.async_get(fan_entry.entity_id) is None
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert entity_entry.device_id != old_device.id
+
+
+async def test_replace_node_adopts_hardware_only_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    hank_binary_switch_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a device left with only a hardware identifier gets the node back."""
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    old_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert old_device
+    state = deepcopy(hank_binary_switch_state)
+    state["nodeId"] = multisensor_6.node_id
+    hank_device_id_ext = (
+        DOMAIN,
+        f"{node_device_id[1]}-{state['manufacturerId']}:"
+        f"{state['productType']}:{state['productId']}",
+    )
+    leftover_device = device_registry.async_get_or_create(
+        config_entry_id=integration.entry_id,
+        identifiers={hank_device_id_ext},
+    )
+    device_registry.async_update_device(leftover_device.id, name_by_user="Hank")
+
+    await _replace_node(hass, client, removed_state=multisensor_6_state, state=state)
+
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id == leftover_device.id
+    assert device.identifiers == {node_device_id, hank_device_id_ext}
+    assert device.name_by_user == "Hank"
+    assert device_registry.async_get(old_device.id) is None
+
+
+async def test_node_hardware_change_on_ready(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a ready event reporting other hardware without a replace event."""
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    old_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert old_device
+    old_issue_id = f"device_config_file_changed.{old_device.id}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        old_issue_id,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_config_file_changed",
+        translation_placeholders={"device_name": "Multisensor 6"},
+    )
+    state = deepcopy(multisensor_6_state)
+    state["manufacturerId"] = multisensor_6_state["manufacturerId"] + 1
+
+    client.driver.receive_event(
+        Event(
+            type="ready",
+            data={
+                "source": "node",
+                "event": "ready",
+                "nodeId": multisensor_6.node_id,
+                "nodeState": state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(old_device.id) is None
+    # The repair issue of the old device is removed with it.
+    assert issue_registry.async_get_issue(DOMAIN, old_issue_id) is None
+    new_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert new_device
+    assert new_device.identifiers == {
+        node_device_id,
+        get_device_id_ext(client.driver, multisensor_6),
+    }
+    _assert_multisensor_6_node_entities_on_device(hass, entity_registry, new_device)
+    entity_entry = entity_registry.async_get(AIR_TEMPERATURE_SENSOR)
+    assert entity_entry
+    assert entity_entry.device_id == new_device.id
+    entity_state = hass.states.get(AIR_TEMPERATURE_SENSOR)
+    assert entity_state
+    assert entity_state.state != STATE_UNAVAILABLE
+
+
+@pytest.mark.usefixtures("climate_heatit_z_trm3", "integration")
+async def test_replace_node_without_firmware_update_support(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3_state: NodeDataType,
+) -> None:
+    """Test the firmware entities are removed with the old device.
+
+    The new hardware doesn't support firmware updates, so the firmware update entity
+    and the beta firmware switch aren't created for it.
+    """
+    firmware_update_entity_id = "update.floor_thermostat_firmware"
+    beta_firmware_switch_entity_id = "switch.floor_thermostat_beta_firmware_updates"
+    assert entity_registry.async_get(firmware_update_entity_id)
+    assert entity_registry.async_get(beta_firmware_switch_entity_id)
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(climate_heatit_z_trm3_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    state = deepcopy(removed_state)
+    state["manufacturerId"] = climate_heatit_z_trm3_state["manufacturerId"] + 1
+    # The node's command classes are those of the root endpoint.
+    removed_command_class = state["endpoints"][0]["commandClasses"].pop(14)
+    assert removed_command_class["id"] == CommandClass.FIRMWARE_UPDATE_MD
+
+    await _replace_node(hass, client, removed_state=removed_state, state=state)
+
+    assert entity_registry.async_get(firmware_update_entity_id) is None
+    assert hass.states.get(firmware_update_entity_id) is None
+    assert entity_registry.async_get(beta_firmware_switch_entity_id) is None
+    assert hass.states.get(beta_firmware_switch_entity_id) is None
+
+
+async def test_replace_node_with_firmware_update_support(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3: Node,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test the firmware entities are restored on the new device.
+
+    The new hardware supports firmware updates, so the firmware update entity and the
+    beta firmware switch are created again and keep their customizations.
+    """
+    custom_firmware_update_entity_id = "update.custom_firmware"
+    custom_beta_firmware_switch_entity_id = "switch.custom_beta_firmware"
+    entity_registry.async_update_entity(
+        "update.floor_thermostat_firmware",
+        new_entity_id=custom_firmware_update_entity_id,
+        name="Custom firmware",
+    )
+    entity_registry.async_update_entity(
+        "switch.floor_thermostat_beta_firmware_updates",
+        new_entity_id=custom_beta_firmware_switch_entity_id,
+        name="Custom beta firmware",
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(climate_heatit_z_trm3_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    state = deepcopy(removed_state)
+    state["manufacturerId"] = climate_heatit_z_trm3_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=removed_state, state=state)
+
+    device_id_ext = get_device_id_ext(
+        client.driver, client.driver.controller.nodes[climate_heatit_z_trm3.node_id]
+    )
+    assert device_id_ext
+    new_device = device_registry.async_get_device_by_identifier(
+        device_id_ext, integration.entry_id
+    )
+    assert new_device
+    firmware_update_entry = entity_registry.async_get(custom_firmware_update_entity_id)
+    assert firmware_update_entry
+    assert firmware_update_entry.name == "Custom firmware"
+    assert firmware_update_entry.device_id == new_device.id
+    assert hass.states.get(custom_firmware_update_entity_id)
+    beta_firmware_switch_entry = entity_registry.async_get(
+        custom_beta_firmware_switch_entity_id
+    )
+    assert beta_firmware_switch_entry
+    assert beta_firmware_switch_entry.name == "Custom beta firmware"
+    assert beta_firmware_switch_entry.device_id == new_device.id
+
+
+async def test_node_hardware_change_at_setup(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a node reporting other hardware at setup gets a new device.
+
+    The original device comes back when the node reports its original hardware again.
+    """
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    dev_id = device.id
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(
+        dev_id, name_by_user="Custom name", area_id=area.id
+    )
+    custom_entity_id = "sensor.custom_air_temperature"
+    entity_registry.async_update_entity(
+        AIR_TEMPERATURE_SENSOR, new_entity_id=custom_entity_id, name="Custom entity"
+    )
+    manufacturer_id = multisensor_6.manufacturer_id
+    assert manufacturer_id is not None
+
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    multisensor_6.data["manufacturerId"] = manufacturer_id + 1
+    assert await hass.config_entries.async_setup(integration.entry_id)
+    await hass.async_block_till_done()
+
+    # The old device is removed and a new device without customizations is created.
+    assert device_registry.async_get(dev_id) is None
+    new_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert new_device
+    assert new_device.identifiers == {
+        node_device_id,
+        get_device_id_ext(client.driver, multisensor_6),
+    }
+    assert new_device.name_by_user is None
+    assert new_device.area_id is None
+    _assert_multisensor_6_node_entities_on_device(hass, entity_registry, new_device)
+    # The rediscovered value entity keeps its entity ID and name.
+    entity_entry = entity_registry.async_get(custom_entity_id)
+    assert entity_entry
+    assert entity_entry.device_id == new_device.id
+    assert entity_entry.name == "Custom entity"
+    assert hass.states.get(custom_entity_id)
+
+    # A reload leaves the new device alone.
+    assert await hass.config_entries.async_reload(integration.entry_id)
+    await hass.async_block_till_done()
+    assert device_registry.async_get(new_device.id)
+
+    # The node reports the original hardware again.
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    multisensor_6.data["manufacturerId"] = manufacturer_id
+    assert await hass.config_entries.async_setup(integration.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id == dev_id
+    assert device.name_by_user == "Custom name"
+    assert device.area_id == area.id
+    assert device_registry.async_get(new_device.id) is None
+    assert async_get_node_from_device_id(hass, dev_id) is multisensor_6
+
+
+async def test_node_hardware_change_at_setup_not_ready(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    multisensor_6: Node,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a node that isn't ready reporting other hardware at setup."""
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    manufacturer_id = multisensor_6.manufacturer_id
+    assert manufacturer_id is not None
+
+    assert await hass.config_entries.async_unload(integration.entry_id)
+    multisensor_6.data["manufacturerId"] = manufacturer_id + 1
+    multisensor_6.data["ready"] = False
+    assert await hass.config_entries.async_setup(integration.entry_id)
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(device.id) is None
+    new_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert new_device
+    assert new_device.identifiers == {
+        node_device_id,
+        get_device_id_ext(client.driver, multisensor_6),
+    }
+    _assert_multisensor_6_node_entities_on_device(hass, entity_registry, new_device)
+    # Value entities are only discovered when the node is ready, so they are removed
+    # with the old device. The entity registry restores them when they are discovered.
+    assert entity_registry.async_get(AIR_TEMPERATURE_SENSOR) is None
 
 
 async def test_replace_node_with_children(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
@@ -3091,17 +3521,26 @@ async def test_replace_node_with_children(
     The old child devices use node-id based identifiers that would collide with the
     replacement node's child devices (reparenting is rejected). They are removed during
     node registration so the replacement's child devices and their entities can be
-    created under the new parent device.
+    created under the new parent device. The old parent device is removed too, and the
+    new child devices don't inherit the customizations of the old ones.
     """
     node = climate_heatit_z_trm3
     node_id = node.node_id
     driver = client.driver
     air_temperature_entity_id = "sensor.floor_thermostat_room_sensor_air_temperature"
 
+    old_node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), integration.entry_id
+    )
+    assert old_node_device
     old_room_sensor_device = device_registry.async_get_child_device_by_identifier(
         get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
     )
     assert old_room_sensor_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_child_device(
+        old_room_sensor_device.id, name_by_user="Custom name", area_id=area.id
+    )
     assert entity_registry.async_get(air_temperature_entity_id)
 
     # The event models require string name/location (the fixture leaves them null).
@@ -3172,19 +3611,28 @@ async def test_replace_node_with_children(
     )
     await hass.async_block_till_done()
 
-    # The old child's node-based identifier was freed during registration, so the
-    # replacement's endpoint 2 child device is created under the new parent device
-    # (restored from the removed old child, keeping the same device id) and carries the
+    # The old child was removed during registration with only its identifier based on
+    # the old hardware, so the replacement's endpoint 2 child device is a new device
+    # without the old customizations under the new parent device, and carries the
     # rediscovered air temperature entity.
     new_node_device = device_registry.async_get_device_by_identifier(
         get_device_id(driver, node), integration.entry_id
     )
     assert new_node_device
+    assert new_node_device.id != old_node_device.id
+    assert device_registry.async_get(old_node_device.id) is None
     new_room_sensor_device = device_registry.async_get_child_device_by_identifier(
         get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
     )
     assert new_room_sensor_device
-    assert new_room_sensor_device.id == old_room_sensor_device.id
+    assert new_room_sensor_device.id != old_room_sensor_device.id
+    assert new_room_sensor_device.name_by_user is None
+    assert new_room_sensor_device.area_id is None
+    new_node = driver.controller.nodes[node_id]
+    assert new_room_sensor_device.identifiers == {
+        get_endpoint_device_id(driver, new_node, new_node.endpoints[2]),
+        get_endpoint_device_id_ext(driver, new_node, new_node.endpoints[2]),
+    }
     assert new_room_sensor_device.parent_device_id == new_node_device.id
     entry = entity_registry.async_get(air_temperature_entity_id)
     assert entry is not None
@@ -3193,6 +3641,7 @@ async def test_replace_node_with_children(
 
 async def test_replace_node_with_children_while_stopped(
     hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
     client: MagicMock,
@@ -3205,17 +3654,25 @@ async def test_replace_node_with_children_while_stopped(
     No node-removed event fires for an offline replacement, so the stale child devices
     must be reconciled during node registration on the ready event. Otherwise they keep
     their node-based identifiers and the replacement's child devices (and entities) are
-    rejected.
+    rejected. The old parent device is removed on the ready event too.
     """
     node = climate_heatit_z_trm3
     node_id = node.node_id
     driver = client.driver
     air_temperature_entity_id = "sensor.floor_thermostat_room_sensor_air_temperature"
 
+    old_node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), integration.entry_id
+    )
+    assert old_node_device
     old_room_sensor_device = device_registry.async_get_child_device_by_identifier(
         get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
     )
     assert old_room_sensor_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_child_device(
+        old_room_sensor_device.id, name_by_user="Custom name", area_id=area.id
+    )
 
     # Different hardware signature, same node id. Only a ready event fires, as on startup
     # after an offline replacement (no node removed / node added events).
@@ -3237,22 +3694,154 @@ async def test_replace_node_with_children_while_stopped(
     )
     await hass.async_block_till_done()
 
-    # The stale child was reconciled during registration, so the replacement's endpoint 2
-    # child device is created under the new parent device (restored from the removed old
-    # child, keeping the same device id) and carries the rediscovered entity.
+    # The stale child was removed during registration with only its identifier based on
+    # the old hardware, so the replacement's endpoint 2 child device is a new device
+    # without the old customizations under the new parent device, and carries the
+    # rediscovered entity.
     new_node_device = device_registry.async_get_device_by_identifier(
         get_device_id(driver, node), integration.entry_id
     )
     assert new_node_device
+    assert new_node_device.id != old_node_device.id
+    assert device_registry.async_get(old_node_device.id) is None
     new_room_sensor_device = device_registry.async_get_child_device_by_identifier(
         get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
     )
     assert new_room_sensor_device
-    assert new_room_sensor_device.id == old_room_sensor_device.id
+    assert new_room_sensor_device.id != old_room_sensor_device.id
+    assert new_room_sensor_device.name_by_user is None
+    assert new_room_sensor_device.area_id is None
+    new_node = driver.controller.nodes[node_id]
+    assert new_room_sensor_device.identifiers == {
+        get_endpoint_device_id(driver, new_node, new_node.endpoints[2]),
+        get_endpoint_device_id_ext(driver, new_node, new_node.endpoints[2]),
+    }
     assert new_room_sensor_device.parent_device_id == new_node_device.id
     entry = entity_registry.async_get(air_temperature_entity_id)
     assert entry is not None
     assert entry.device_id == new_room_sensor_device.id
+
+
+async def test_replace_node_with_children_restores_original_hardware(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3: Node,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test child devices come back with their customizations with the original node."""
+    node = climate_heatit_z_trm3
+    driver = client.driver
+    old_node_device = device_registry.async_get_device_by_identifier(
+        get_device_id(driver, node), integration.entry_id
+    )
+    assert old_node_device
+    old_room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
+    )
+    assert old_room_sensor_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_child_device(
+        old_room_sensor_device.id, name_by_user="Custom name", area_id=area.id
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    original_state = deepcopy(climate_heatit_z_trm3_state)
+    original_state["name"] = ""
+    original_state["location"] = ""
+    state = deepcopy(original_state)
+    state["manufacturerId"] = climate_heatit_z_trm3_state["manufacturerId"] + 1
+
+    await _replace_node(hass, client, removed_state=original_state, state=state)
+    await _replace_node(hass, client, removed_state=state, state=original_state)
+
+    room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        get_endpoint_device_id(driver, node, node.endpoints[2]), integration.entry_id
+    )
+    assert room_sensor_device
+    assert room_sensor_device.id == old_room_sensor_device.id
+    assert room_sensor_device.name_by_user == "Custom name"
+    assert room_sensor_device.area_id == area.id
+    assert room_sensor_device.parent_device_id == old_node_device.id
+
+
+async def test_replace_node_with_children_without_hardware_identifier(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    client: MagicMock,
+    climate_heatit_z_trm3: Node,
+    climate_heatit_z_trm3_state: NodeDataType,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a child device with only the node based identifier.
+
+    A child device created by an earlier version only has the node based identifier.
+    It is removed with an identifier based on the old hardware, so only that hardware
+    gets it back.
+    """
+    node = climate_heatit_z_trm3
+    driver = client.driver
+    endpoint_device_id = get_endpoint_device_id(driver, node, node.endpoints[2])
+    old_endpoint_device_id_ext = get_endpoint_device_id_ext(
+        driver, node, node.endpoints[2]
+    )
+    old_room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        endpoint_device_id, integration.entry_id
+    )
+    assert old_room_sensor_device
+    device_registry.async_update_child_device(
+        old_room_sensor_device.id, new_identifiers={endpoint_device_id}
+    )
+    original_state = deepcopy(climate_heatit_z_trm3_state)
+    original_state["name"] = ""
+    original_state["location"] = ""
+    state = deepcopy(original_state)
+    state["manufacturerId"] = climate_heatit_z_trm3_state["manufacturerId"] + 1
+
+    client.driver.receive_event(
+        Event(
+            type="ready",
+            data={
+                "source": "node",
+                "event": "ready",
+                "nodeId": node.node_id,
+                "nodeState": state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert device_registry.async_get(old_room_sensor_device.id) is None
+    room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        endpoint_device_id, integration.entry_id
+    )
+    assert room_sensor_device
+    assert room_sensor_device.id != old_room_sensor_device.id
+
+    # The original hardware returns and gets the old child device back.
+    client.driver.receive_event(
+        Event(
+            type="ready",
+            data={
+                "source": "node",
+                "event": "ready",
+                "nodeId": node.node_id,
+                "nodeState": original_state,
+            },
+        )
+    )
+    await hass.async_block_till_done()
+
+    room_sensor_device = device_registry.async_get_child_device_by_identifier(
+        endpoint_device_id, integration.entry_id
+    )
+    assert room_sensor_device
+    assert room_sensor_device.id == old_room_sensor_device.id
+    assert room_sensor_device.identifiers == {
+        endpoint_device_id,
+        old_endpoint_device_id_ext,
+    }
 
 
 async def test_node_model_change(

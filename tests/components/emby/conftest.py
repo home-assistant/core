@@ -9,7 +9,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.emby.const import DOMAIN
 
-from .const import SERVER_ID, SERVER_INFO, SERVER_NAME, USER_INPUT
+from .const import ENTRY_ID, SERVER_ID, SERVER_INFO, SERVER_NAME, USER_INPUT
 
 TV_DEVICE_ID = "a1b2c3.Emby Theater"
 PHONE_DEVICE_ID = "d4e5f6.Emby for Android"
@@ -32,7 +32,7 @@ def mock_config_entry() -> MockConfigEntry:
         title=SERVER_NAME,
         data=USER_INPUT,
         unique_id=SERVER_ID,
-        entry_id="01KCEMBY0000000000000000AB",
+        entry_id=ENTRY_ID,
     )
 
 

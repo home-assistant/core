@@ -2128,6 +2128,13 @@ INVALID_TEMPLATE_ERROR = (
     "invalid template (TemplateSyntaxError: unexpected end of template, "
     "expected 'end of print statement'.)"
 )
+WATER_HEATER_REQUIRED = {
+    "operation_list": "{{ ['off', 'eco'] }}",
+    "set_operation_mode": [],
+}
+CLIMATE_HVAC_MODE_INPUT = {
+    "hvac_mode_options": {"hvac_modes": "{{ ['off', 'heat'] }}", "set_hvac_mode": []}
+}
 REQUIRED_OPTION_ERROR = (
     "Required option: '{0}' is missing for option '{1}'. "
     "Remove '{1}' from your config or add '{0}'."
@@ -2210,6 +2217,55 @@ REQUIRED_OPTION_ERROR = (
             "",
             {"volume_down": []},
             {"volume_down": REQUIRED_OPTION_ERROR.format("volume_up", "volume_down")},
+        ),
+        (
+            "climate",
+            "",
+            {
+                **CLIMATE_HVAC_MODE_INPUT,
+                "temperature_options": {"target_temperature": "{{ 20 }}"},
+            },
+            {
+                "target_temperature": REQUIRED_OPTION_ERROR.format(
+                    "set_temperature", "target_temperature"
+                )
+            },
+        ),
+        (
+            "water_heater",
+            "",
+            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
+            {
+                "target_temperature": REQUIRED_OPTION_ERROR.format(
+                    "set_temperature", "target_temperature"
+                )
+            },
+        ),
+        (
+            "water_heater",
+            "",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {"away_mode": "{{ 'on' }}"},
+            },
+            {
+                "away_mode": REQUIRED_OPTION_ERROR.format(
+                    "turn_away_mode_on", "away_mode"
+                )
+            },
+        ),
+        (
+            "water_heater",
+            "",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {"turn_away_mode_on": []},
+            },
+            {
+                "turn_away_mode_on": REQUIRED_OPTION_ERROR.format(
+                    "turn_away_mode_off", "turn_away_mode_on"
+                )
+            },
         ),
         (
             "sensor",
@@ -2427,6 +2483,13 @@ LIGHT_ACTIONS = {"turn_on": [], "turn_off": []}
             {"set_fan_speed": []},
             id="fan_speeds_without_set_fan_speed",
         ),
+        pytest.param(
+            "water_heater",
+            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
+            "set_temperature_required",
+            {"set_temperature": []},
+            id="water_heater_target_temperature_without_action",
+        ),
     ],
 )
 async def test_config_flow_required_options(
@@ -2462,6 +2525,134 @@ async def test_config_flow_required_options(
         "template_type": template_type,
         **user_input,
         **missing_option,
+    }
+
+
+@pytest.mark.parametrize(
+    ("template_type", "user_input", "error", "fixed_input", "options"),
+    [
+        pytest.param(
+            "climate",
+            {
+                **CLIMATE_HVAC_MODE_INPUT,
+                "temperature_options": {"target_temperature": "{{ 20 }}"},
+            },
+            "set_temperature_required",
+            {
+                **CLIMATE_HVAC_MODE_INPUT,
+                "temperature_options": {
+                    "target_temperature": "{{ 20 }}",
+                    "set_temperature": [],
+                },
+            },
+            {
+                "hvac_modes": "{{ ['off', 'heat'] }}",
+                "set_hvac_mode": [],
+                "target_temperature": "{{ 20 }}",
+                "set_temperature": [],
+            },
+            id="climate_target_temperature_without_action",
+        ),
+        pytest.param(
+            "water_heater",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {"away_mode": "{{ 'on' }}"},
+            },
+            "away_mode_actions_required",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {
+                    "away_mode": "{{ 'on' }}",
+                    "turn_away_mode_on": [],
+                    "turn_away_mode_off": [],
+                },
+            },
+            {
+                **WATER_HEATER_REQUIRED,
+                "away_mode": "{{ 'on' }}",
+                "turn_away_mode_on": [],
+                "turn_away_mode_off": [],
+            },
+            id="water_heater_away_mode_without_actions",
+        ),
+        pytest.param(
+            "water_heater",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {"turn_away_mode_on": []},
+            },
+            "away_mode_actions_required",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {
+                    "turn_away_mode_on": [],
+                    "turn_away_mode_off": [],
+                },
+            },
+            {
+                **WATER_HEATER_REQUIRED,
+                "turn_away_mode_on": [],
+                "turn_away_mode_off": [],
+            },
+            id="water_heater_away_mode_on_only",
+        ),
+        pytest.param(
+            "water_heater",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {"turn_away_mode_off": []},
+            },
+            "away_mode_actions_required",
+            {
+                **WATER_HEATER_REQUIRED,
+                "additional_options": {
+                    "turn_away_mode_on": [],
+                    "turn_away_mode_off": [],
+                },
+            },
+            {
+                **WATER_HEATER_REQUIRED,
+                "turn_away_mode_on": [],
+                "turn_away_mode_off": [],
+            },
+            id="water_heater_away_mode_off_only",
+        ),
+    ],
+)
+async def test_config_flow_required_options_in_sections(
+    hass: HomeAssistant,
+    template_type: str,
+    user_input: dict[str, Any],
+    error: str,
+    fixed_input: dict[str, Any],
+    options: dict[str, Any],
+) -> None:
+    """Test options in sections are rejected without the option they require."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": template_type},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", **user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", **fixed_input},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": template_type,
+        **options,
     }
 
 

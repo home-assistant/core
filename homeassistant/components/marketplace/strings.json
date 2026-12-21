@@ -319,6 +319,21 @@
     "version_not_in_repository": {
       "message": "{version} is not a branch, tag or commit of {repository}."
     },
+    "version_repository_manifest_invalid": {
+      "message": "The hacs.json file of version {version} of {repository} is not a valid JSON object."
+    },
+    "version_repository_manifest_status": {
+      "message": "The hacs.json file of version {version} of {repository} could not be downloaded, {url} answered with status {status}."
+    },
+    "version_repository_manifest_timeout": {
+      "message": "The hacs.json file of version {version} of {repository} could not be downloaded, {url} did not answer in time."
+    },
+    "version_repository_manifest_too_large": {
+      "message": "The hacs.json file of version {version} of {repository} could not be downloaded, {url} is larger than the {limit} byte limit."
+    },
+    "version_repository_manifest_unreachable": {
+      "message": "The hacs.json file of version {version} of {repository} could not be downloaded, {url} could not be reached."
+    },
     "version_unknown": {
       "message": "It is not known which version to install."
     },
