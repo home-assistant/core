@@ -698,8 +698,10 @@ class SensorGroup(GroupEntity, SensorEntity):
                 )
             )
             or (
-                # Test no device class and all uom's are same
-                device_class is None
+                # Test no device class or a device class without a unit table,
+                # like monetary, and all uom's are same
+                device_class not in UNIT_CONVERTERS
+                and device_class not in DEVICE_CLASS_UNITS
                 and all(x == unit_of_measurements[0] for x in unit_of_measurements)
             )
         ):
@@ -750,7 +752,7 @@ class SensorGroup(GroupEntity, SensorEntity):
         """Return valid units.
 
         If device class is set and compatible unit of measurements.
-        If device class is not set, use one unit of measurement.
+        If device class is not set or has no unit table, use one unit of measurement.
         Only calculate valid units if there are no valid units set.
         """
         if (valid_units := self._valid_units) and not self._ignore_non_numeric:
@@ -759,13 +761,14 @@ class SensorGroup(GroupEntity, SensorEntity):
             return valid_units
 
         native_uom = self.native_unit_of_measurement
+        self._can_convert = False
         if (device_class := self.device_class) in UNIT_CONVERTERS and native_uom:
             self._can_convert = True
             return UNIT_CONVERTERS[device_class].VALID_UNITS
         if device_class and (device_class) in DEVICE_CLASS_UNITS and native_uom:
             valid_uoms: set = DEVICE_CLASS_UNITS[device_class]
             return valid_uoms
-        if device_class is None and native_uom:
+        if native_uom:
             return {native_uom}
         return set()
 
