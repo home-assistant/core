@@ -272,6 +272,14 @@ async def test_flow_raise_already_configured(hass: HomeAssistant) -> None:
 
 GET_UNIFI_API = "homeassistant.components.unifi.config_flow.get_unifi_api"
 SITES_UPDATE = "aiounifi.interfaces.sites.Sites.update"
+API_KEY_UPDATE_ERRORS = [
+    pytest.param(
+        AuthenticationRequired,
+        {CONF_API_KEY: "faulty_credentials"},
+        id="authentication_required",
+    ),
+    pytest.param(CannotConnect, {"base": "service_unavailable"}, id="cannot_connect"),
+]
 
 
 @pytest.mark.parametrize(
@@ -1488,13 +1496,7 @@ async def test_api_key_flow_without_sites_recovers(
     assert result["result"].unique_id == NETWORK_SITE_ID
 
 
-@pytest.mark.parametrize(
-    ("side_effect", "errors"),
-    [
-        (AuthenticationRequired, {CONF_API_KEY: "faulty_credentials"}),
-        (CannotConnect, {"base": "service_unavailable"}),
-    ],
-)
+@pytest.mark.parametrize(("side_effect", "errors"), API_KEY_UPDATE_ERRORS)
 @pytest.mark.usefixtures("mock_network_api_requests")
 async def test_api_key_flow_fails_and_recovers(
     hass: HomeAssistant, side_effect: type[Exception], errors: dict[str, str]
@@ -1592,19 +1594,31 @@ async def test_api_key_flow_site_request_fails(
         pytest.param("api-key", id="unchanged"),
     ],
 )
+@pytest.mark.parametrize(("side_effect", "errors"), API_KEY_UPDATE_ERRORS)
 @pytest.mark.usefixtures("mock_network_api_requests")
 async def test_reauth_api_key_flow(
     hass: HomeAssistant,
     network_api_config_entry_setup: MockConfigEntry,
     api_key: str,
+    side_effect: type[Exception],
+    errors: dict[str, str],
 ) -> None:
-    """Test reauthentication of an entry set up with an API key asks for a key."""
+    """Test API key reauthentication recovers from errors."""
     config_entry = network_api_config_entry_setup
 
     result = await config_entry.start_reauth_flow(hass)
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_api_key"
+
+    with patch(GET_UNIFI_API, side_effect=side_effect):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_API_KEY: api_key}
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_api_key"
+    assert result["errors"] == errors
 
     with patch.object(hass.config_entries, "async_schedule_reload") as mock_reload:
         result = await hass.config_entries.flow.async_configure(
@@ -1619,11 +1633,15 @@ async def test_reauth_api_key_flow(
     assert config_entry.data[CONF_HOST] == "1.2.3.4"
 
 
+@pytest.mark.parametrize(("side_effect", "errors"), API_KEY_UPDATE_ERRORS)
 @pytest.mark.usefixtures("mock_network_api_requests")
 async def test_reconfigure_api_key_flow(
-    hass: HomeAssistant, network_api_config_entry_setup: MockConfigEntry
+    hass: HomeAssistant,
+    network_api_config_entry_setup: MockConfigEntry,
+    side_effect: type[Exception],
+    errors: dict[str, str],
 ) -> None:
-    """Test reconfiguration of an entry set up with an API key."""
+    """Test API key reconfiguration recovers from errors."""
     config_entry = network_api_config_entry_setup
 
     result = await config_entry.start_reconfigure_flow(hass)
@@ -1631,14 +1649,23 @@ async def test_reconfigure_api_key_flow(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reconfigure_api_key"
 
+    user_input = {
+        CONF_HOST: "1.2.3.4",
+        CONF_API_KEY: "new-key",
+        CONF_PORT: 1234,
+        CONF_VERIFY_SSL: True,
+    }
+    with patch(GET_UNIFI_API, side_effect=side_effect):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=user_input
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_api_key"
+    assert result["errors"] == errors
+
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        user_input={
-            CONF_HOST: "1.2.3.4",
-            CONF_API_KEY: "new-key",
-            CONF_PORT: 1234,
-            CONF_VERIFY_SSL: True,
-        },
+        result["flow_id"], user_input=user_input
     )
 
     assert result["type"] is FlowResultType.ABORT
