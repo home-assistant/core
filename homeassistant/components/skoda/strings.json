@@ -185,7 +185,7 @@
       "message": "[%key:component::skoda::config::error::rate_limit_exceeded%]"
     },
     "update_timeout": {
-      "message": "[%key:component::skoda::config::error::timeout_connect%]"
+      "message": "The request to the Škoda API timed out."
     },
     "vehicle_not_found": {
       "message": "[%key:component::skoda::config::error::vehicle_not_found%]"

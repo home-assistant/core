@@ -78,7 +78,7 @@ async def test_setup_and_unload(
             OpenApiTimeoutError(ERROR_TEXT),
             ConfigEntryState.SETUP_RETRY,
             "update_timeout",
-            "Connection to the vehicle timed out",
+            "The request to the Škoda API timed out",
             id="timeout",
         ),
         pytest.param(
