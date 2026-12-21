@@ -21,7 +21,10 @@ from homeassistant.loader import (
 )
 
 from .base import MarketplaceConfigEntry
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_REPOSITORY_INSTALLED
+
+if TYPE_CHECKING:
+    from .repositories.base import Repository
 
 MOVED_ISSUE_PREFIX = "moved_integration_"
 
@@ -38,7 +41,11 @@ async def async_update_moved_integration_issues(
 def async_track_moved_integration_entries(
     hass: HomeAssistant, entry_id: str
 ) -> CALLBACK_TYPE:
-    """Stop offering the move once the last config entry of a domain is removed."""
+    """Stop offering the move once it is no longer needed.
+
+    That is when the last config entry of a domain is removed, or when the
+    custom integration is installed.
+    """
 
     @callback
     # The entries of every integration, not only the one of the Marketplace
@@ -49,9 +56,30 @@ def async_track_moved_integration_entries(
                 _async_update_issue(hass, entry_id, entry.domain), eager_start=True
             )
 
-    return async_dispatcher_connect(
-        hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed
+    @callback
+    def _async_repository_installed(repository: Repository) -> None:
+        full_name = repository.data.full_name.lower()
+        for domain, moved in MOVED_INTEGRATIONS.items():
+            if moved.repository.lower() == full_name:
+                hass.async_create_task(
+                    _async_update_issue(hass, entry_id, domain), eager_start=True
+                )
+
+    unsubscribes = (
+        async_dispatcher_connect(
+            hass, SIGNAL_CONFIG_ENTRY_CHANGED, _async_entry_changed
+        ),
+        async_dispatcher_connect(
+            hass, SIGNAL_REPOSITORY_INSTALLED, _async_repository_installed
+        ),
     )
+
+    @callback
+    def _async_unsubscribe() -> None:
+        for unsubscribe in unsubscribes:
+            unsubscribe()
+
+    return _async_unsubscribe
 
 
 async def _async_update_issue(hass: HomeAssistant, entry_id: str, domain: str) -> None:

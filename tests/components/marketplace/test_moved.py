@@ -28,7 +28,10 @@ from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.loader import (
     MOVED_INTEGRATIONS,
     IntegrationNotFound,
@@ -193,6 +196,32 @@ async def test_moved_integration_issue_follows_entries(
     await hass.async_block_till_done()
 
     assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
+@pytest.mark.usefixtures("moved_issue")
+@pytest.mark.parametrize(
+    ("full_name", "has_issue"),
+    [
+        pytest.param("test/test", False, id="moved_repository"),
+        pytest.param("other/other", True, id="other_repository"),
+    ],
+)
+async def test_moved_integration_issue_follows_installs(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    repository: Repository,
+    full_name: str,
+    has_issue: bool,
+) -> None:
+    """Test the issue goes when the custom integration is installed elsewhere."""
+    assert issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is not None
+    repository.data.installed = True
+    repository.data.full_name = full_name
+
+    async_dispatcher_send(hass, SIGNAL_REPOSITORY_INSTALLED, repository)
+    await hass.async_block_till_done()
+
+    assert (issue_registry.async_get_issue(DOMAIN, ISSUE_ID) is not None) is has_issue
 
 
 @pytest.mark.usefixtures("moved_entry")
