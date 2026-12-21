@@ -18,9 +18,8 @@ from homeassistant.components.homeassistant_upgrade_check.release_notes import (
     INDEX_FORMAT,
 )
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
 )
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
@@ -58,7 +57,10 @@ async def test_digest_follows_core_update(
     hass.states.async_set(
         MOCK_CORE_UPDATE,
         STATE_ON,
-        {ATTR_INSTALLED_VERSION: "2026.7.2", ATTR_LATEST_VERSION: "2026.8.1"},
+        {
+            UpdateEntityStateAttribute.INSTALLED_VERSION: "2026.7.2",
+            UpdateEntityStateAttribute.LATEST_VERSION: "2026.8.1",
+        },
     )
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": DIGEST})
@@ -80,7 +82,10 @@ async def test_digest_no_pending_update(
     hass.states.async_set(
         MOCK_CORE_UPDATE,
         STATE_OFF,
-        {ATTR_INSTALLED_VERSION: "2026.11.0", ATTR_LATEST_VERSION: "2026.11.0"},
+        {
+            UpdateEntityStateAttribute.INSTALLED_VERSION: "2026.11.0",
+            UpdateEntityStateAttribute.LATEST_VERSION: "2026.11.0",
+        },
     )
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": DIGEST})
@@ -127,7 +132,10 @@ async def test_digest_supervisor_core_update(
     hass.states.async_set(
         core_update.entity_id,
         STATE_ON,
-        {ATTR_INSTALLED_VERSION: "2026.10.3", ATTR_LATEST_VERSION: "2026.11.0"},
+        {
+            UpdateEntityStateAttribute.INSTALLED_VERSION: "2026.10.3",
+            UpdateEntityStateAttribute.LATEST_VERSION: "2026.11.0",
+        },
     )
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
@@ -291,7 +299,10 @@ async def test_digest_target_release_not_published(
     hass.states.async_set(
         MOCK_CORE_UPDATE,
         STATE_ON,
-        {ATTR_INSTALLED_VERSION: RUNNING, ATTR_LATEST_VERSION: "2027.1.0"},
+        {
+            UpdateEntityStateAttribute.INSTALLED_VERSION: RUNNING,
+            UpdateEntityStateAttribute.LATEST_VERSION: "2027.1.0",
+        },
     )
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": DIGEST})

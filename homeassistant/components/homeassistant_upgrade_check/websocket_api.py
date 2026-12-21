@@ -6,9 +6,8 @@ import probatio
 
 from homeassistant.components import websocket_api
 from homeassistant.components.update import (
-    ATTR_INSTALLED_VERSION,
-    ATTR_LATEST_VERSION,
     DOMAIN as UPDATE_DOMAIN,
+    UpdateEntityStateAttribute,
 )
 from homeassistant.const import STATE_ON, __version__
 from homeassistant.core import HomeAssistant, State, callback
@@ -192,8 +191,8 @@ async def websocket_digest(
     """Return the release-note items that affect the pending core update."""
     running, target, entity_id = __version__, None, None
     if (core_update := _core_update(hass)) and core_update.state == STATE_ON:
-        running = core_update.attributes[ATTR_INSTALLED_VERSION]
-        target = core_update.attributes[ATTR_LATEST_VERSION]
+        running = core_update.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        target = core_update.attributes[UpdateEntityStateAttribute.LATEST_VERSION]
         entity_id = core_update.entity_id
     try:
         releases = (

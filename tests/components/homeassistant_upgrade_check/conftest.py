@@ -13,7 +13,7 @@ from homeassistant.components.homeassistant_upgrade_check.feed import (
     POST_URL,
     POSTS_URL,
 )
-from homeassistant.components.update import ATTR_INSTALLED_VERSION, ATTR_LATEST_VERSION
+from homeassistant.components.update import UpdateEntityStateAttribute
 from homeassistant.config_entries import SOURCE_IGNORE
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
@@ -79,5 +79,8 @@ async def setup_integration(hass: HomeAssistant) -> None:
     hass.states.async_set(
         MOCK_CORE_UPDATE,
         STATE_ON,
-        {ATTR_INSTALLED_VERSION: RUNNING, ATTR_LATEST_VERSION: TARGET},
+        {
+            UpdateEntityStateAttribute.INSTALLED_VERSION: RUNNING,
+            UpdateEntityStateAttribute.LATEST_VERSION: TARGET,
+        },
     )
