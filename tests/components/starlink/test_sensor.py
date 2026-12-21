@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -10,14 +10,17 @@ from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     async_mock_restore_state_shutdown_restart,
+    snapshot_platform,
 )
 from starlink_grpc import GrpcError
+from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import PERCENTAGE, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import PERCENTAGE, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import JsonArrayType
 
-from . import STATUS_DATA_FIXTURE
+from . import STATUS_DATA_FIXTURE, setup_integration
 
 ENTITY_ID = "sensor.starlink_signal_quality"
 
@@ -120,3 +123,18 @@ async def test_accumulation_not_changed_by_failed_poll(
     state = hass.states.get(entity_id)
     assert state is not None
     assert float(state.state) == pytest.approx(2 * usage_per_poll)
+
+
+@pytest.mark.freeze_time("2026-06-01 12:00:00+00:00")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_all_entities(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test all sensor entities."""
+    with patch("homeassistant.components.starlink.PLATFORMS", [Platform.SENSOR]):
+        await setup_integration(hass, mock_config_entry)
+
+    await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)

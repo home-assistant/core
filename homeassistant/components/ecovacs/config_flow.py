@@ -53,7 +53,7 @@ def _validate_url(
     field_name: str,
     schema_list: set[str],
 ) -> dict[str, str]:
-    """Validate an URL and return error dictionary."""
+    """Validate a URL and return error dictionary."""
     if urlparse(value).scheme not in schema_list:
         return {field_name: f"invalid_url_schema_{field_name}"}
     try:

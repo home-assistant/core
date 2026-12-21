@@ -19,15 +19,6 @@
       "domestic_hot_water_pump": {
         "default": "mdi:pump"
       },
-      "filter_hours": {
-        "default": "mdi:counter"
-      },
-      "filter_overdue_hours": {
-        "default": "mdi:counter"
-      },
-      "filter_remaining_hours": {
-        "default": "mdi:counter"
-      },
       "frost_protection": {
         "default": "mdi:snowflake"
       },
@@ -45,12 +36,6 @@
       },
       "solar_pump": {
         "default": "mdi:pump"
-      },
-      "supply_fan_hours": {
-        "default": "mdi:counter"
-      },
-      "supply_fan_speed": {
-        "default": "mdi:rotate-right"
       },
       "valve": {
         "default": "mdi:pipe-valve"
@@ -167,6 +152,15 @@
       "ess_state_of_charge": {
         "default": "mdi:home-battery"
       },
+      "filter_hours": {
+        "default": "mdi:counter"
+      },
+      "filter_overdue_hours": {
+        "default": "mdi:counter"
+      },
+      "filter_remaining_hours": {
+        "default": "mdi:counter"
+      },
       "heating_rod_hours": {
         "default": "mdi:counter"
       },
@@ -184,6 +178,12 @@
       },
       "photovoltaic_energy_production_today": {
         "default": "mdi:solar-power"
+      },
+      "supply_fan_hours": {
+        "default": "mdi:counter"
+      },
+      "supply_fan_speed": {
+        "default": "mdi:rotate-right"
       },
       "valve_position": {
         "default": "mdi:pipe-valve"

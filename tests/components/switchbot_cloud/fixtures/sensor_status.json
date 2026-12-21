@@ -142,6 +142,18 @@
     "version": "V3.1-6.3"
   },
   {
+    "deviceId": "AABBCCDDEE01",
+    "deviceType": "Plug Mini (IT)",
+    "hubDeviceId": "000000000000",
+    "switchStatus": 1,
+    "voltage": 230.5,
+    "power": 10,
+    "electricCurrent": 40,
+    "usedElectricity": 60000,
+    "version": "V3.1-6.3",
+    "onlineStatus": "online"
+  },
+  {
     "deviceId": "D4B6F8A0C2E9",
     "deviceType": "Hub 2",
     "hubDeviceId": "BBBBBBBBBB",

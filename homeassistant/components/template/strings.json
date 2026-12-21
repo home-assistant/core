@@ -561,32 +561,16 @@
       },
       "update": {
         "data": {
-          "backup": "Backup",
           "device_class": "[%key:component::template::common::device_class%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "in_progress": "[%key:component::update::entity_component::_::state_attributes::in_progress::name%]",
-          "install": "Actions on install",
           "installed_version": "[%key:component::update::entity_component::_::state_attributes::installed_version::name%]",
           "latest_version": "[%key:component::update::entity_component::_::state_attributes::latest_version::name%]",
-          "name": "[%key:common::config_flow::data::name%]",
-          "release_summary": "[%key:component::update::entity_component::_::state_attributes::release_summary::name%]",
-          "release_url": "[%key:component::update::entity_component::_::state_attributes::release_url::name%]",
-          "specific_version": "Specific version",
-          "title": "[%key:component::update::entity_component::_::state_attributes::title::name%]",
-          "update_percentage": "Update percentage"
+          "name": "[%key:common::config_flow::data::name%]"
         },
         "data_description": {
-          "backup": "Enable or disable the `automatic backup before update` option in the update repair. When disabled, the `backup` variable will always provide `False` during the `install` action and it will not accept the `backup` option.",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "in_progress": "Defines a template to get the in-progress state.",
-          "install": "Defines actions to run when the update is installed. Receives variables `specific_version` and `backup` when enabled.",
           "installed_version": "Defines a template to get the installed version.",
-          "latest_version": "Defines a template to get the latest version.",
-          "release_summary": "Defines a template to get the release summary.",
-          "release_url": "Defines a template to get the release URL.",
-          "specific_version": "Enable or disable using the `version` variable with the `install` action. When disabled, the `specific_version` variable will always provide `None` in the `install` actions",
-          "title": "Defines a template to get the update title.",
-          "update_percentage": "Defines a template to get the update completion percentage."
+          "latest_version": "Defines a template to get the latest version."
         },
         "sections": {
           "additional_options": {
@@ -597,6 +581,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "install_options": {
+            "data": {
+              "backup": "Backup",
+              "in_progress": "[%key:component::update::entity_component::_::state_attributes::in_progress::name%]",
+              "install": "Actions on install",
+              "specific_version": "Specific version",
+              "update_percentage": "Update percentage"
+            },
+            "data_description": {
+              "backup": "Enable or disable the `automatic backup before update` option in the update repair. When disabled, the `backup` variable will always provide `False` during the `install` action and it will not accept the `backup` option.",
+              "in_progress": "Defines a template to get the in-progress state.",
+              "install": "Defines actions to run when the update is installed. Receives variables `specific_version` and `backup` when enabled.",
+              "specific_version": "Enable or disable using the `version` variable with the `install` action. When disabled, the `specific_version` variable will always provide `None` in the `install` actions",
+              "update_percentage": "Defines a template to get the update completion percentage."
+            },
+            "name": "Install"
+          },
+          "release_options": {
+            "data": {
+              "release_summary": "[%key:component::update::entity_component::_::state_attributes::release_summary::name%]",
+              "release_url": "[%key:component::update::entity_component::_::state_attributes::release_url::name%]",
+              "title": "[%key:component::update::entity_component::_::state_attributes::title::name%]"
+            },
+            "data_description": {
+              "release_summary": "Defines a template to get the release summary.",
+              "release_url": "Defines a template to get the release URL.",
+              "title": "Defines a template to get the update title."
+            },
+            "name": "Release info"
           }
         },
         "title": "Template update"
@@ -1406,32 +1420,16 @@
       },
       "update": {
         "data": {
-          "backup": "[%key:component::template::config::step::update::data::backup%]",
           "device_class": "[%key:component::template::common::device_class%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "in_progress": "[%key:component::update::entity_component::_::state_attributes::in_progress::name%]",
-          "install": "[%key:component::template::config::step::update::data::install%]",
           "installed_version": "[%key:component::update::entity_component::_::state_attributes::installed_version::name%]",
           "latest_version": "[%key:component::update::entity_component::_::state_attributes::latest_version::name%]",
-          "name": "[%key:common::config_flow::data::name%]",
-          "release_summary": "[%key:component::update::entity_component::_::state_attributes::release_summary::name%]",
-          "release_url": "[%key:component::update::entity_component::_::state_attributes::release_url::name%]",
-          "specific_version": "[%key:component::template::config::step::update::data::specific_version%]",
-          "title": "[%key:component::update::entity_component::_::state_attributes::title::name%]",
-          "update_percentage": "[%key:component::template::config::step::update::data::update_percentage%]"
+          "name": "[%key:common::config_flow::data::name%]"
         },
         "data_description": {
-          "backup": "[%key:component::template::config::step::update::data_description::backup%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "in_progress": "[%key:component::template::config::step::update::data_description::in_progress%]",
-          "install": "[%key:component::template::config::step::update::data_description::install%]",
           "installed_version": "[%key:component::template::config::step::update::data_description::installed_version%]",
-          "latest_version": "[%key:component::template::config::step::update::data_description::latest_version%]",
-          "release_summary": "[%key:component::template::config::step::update::data_description::release_summary%]",
-          "release_url": "[%key:component::template::config::step::update::data_description::release_url%]",
-          "specific_version": "[%key:component::template::config::step::update::data_description::specific_version%]",
-          "title": "[%key:component::template::config::step::update::data_description::title%]",
-          "update_percentage": "[%key:component::template::config::step::update::data_description::update_percentage%]"
+          "latest_version": "[%key:component::template::config::step::update::data_description::latest_version%]"
         },
         "sections": {
           "additional_options": {
@@ -1442,6 +1440,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "install_options": {
+            "data": {
+              "backup": "[%key:component::template::config::step::update::sections::install_options::data::backup%]",
+              "in_progress": "[%key:component::update::entity_component::_::state_attributes::in_progress::name%]",
+              "install": "[%key:component::template::config::step::update::sections::install_options::data::install%]",
+              "specific_version": "[%key:component::template::config::step::update::sections::install_options::data::specific_version%]",
+              "update_percentage": "[%key:component::template::config::step::update::sections::install_options::data::update_percentage%]"
+            },
+            "data_description": {
+              "backup": "[%key:component::template::config::step::update::sections::install_options::data_description::backup%]",
+              "in_progress": "[%key:component::template::config::step::update::sections::install_options::data_description::in_progress%]",
+              "install": "[%key:component::template::config::step::update::sections::install_options::data_description::install%]",
+              "specific_version": "[%key:component::template::config::step::update::sections::install_options::data_description::specific_version%]",
+              "update_percentage": "[%key:component::template::config::step::update::sections::install_options::data_description::update_percentage%]"
+            },
+            "name": "[%key:component::template::config::step::update::sections::install_options::name%]"
+          },
+          "release_options": {
+            "data": {
+              "release_summary": "[%key:component::update::entity_component::_::state_attributes::release_summary::name%]",
+              "release_url": "[%key:component::update::entity_component::_::state_attributes::release_url::name%]",
+              "title": "[%key:component::update::entity_component::_::state_attributes::title::name%]"
+            },
+            "data_description": {
+              "release_summary": "[%key:component::template::config::step::update::sections::release_options::data_description::release_summary%]",
+              "release_url": "[%key:component::template::config::step::update::sections::release_options::data_description::release_url%]",
+              "title": "[%key:component::template::config::step::update::sections::release_options::data_description::title%]"
+            },
+            "name": "[%key:component::template::config::step::update::sections::release_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::update::title%]"
