@@ -1,8 +1,10 @@
 """Test repairs for unifiprotect."""
 
+import threading
 from typing import Any
 from unittest.mock import patch
 
+from holidays import list_supported_countries
 import pytest
 from pytest_homeassistant.common import ANY
 from pytest_homeassistant.components.repairs import (
@@ -94,6 +96,55 @@ async def test_no_bad_country_issue_when_library_fails(
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert entry.reason == "Selected country DE could not be loaded"
     assert not issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+
+@pytest.mark.parametrize(
+    ("config", "issue_id", "user_inputs"),
+    [
+        pytest.param(
+            TEST_CONFIG_INCORRECT_COUNTRY,
+            "bad_country-1",
+            [{"country": "DE"}, {"province": "HB"}],
+            id="country",
+        ),
+        pytest.param(
+            TEST_CONFIG_INCORRECT_PROVINCE,
+            "bad_province-1",
+            [{"province": "BW"}],
+            id="province",
+        ),
+    ],
+)
+async def test_supported_countries_loaded_outside_event_loop(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    config: dict[str, Any],
+    issue_id: str,
+    user_inputs: list[dict[str, str]],
+) -> None:
+    """Test the fix flow does not load the supported countries in the event loop."""
+    assert await async_setup_component(hass, "repairs", {})
+    await init_integration(hass, config)
+    client = await hass_client()
+    thread_ids: list[int] = []
+
+    def _list_supported_countries(include_aliases: bool) -> dict[str, list[str]]:
+        thread_ids.append(threading.get_ident())
+        return list_supported_countries(include_aliases=include_aliases)
+
+    with patch(
+        "homeassistant.components.workday.repairs.list_supported_countries",
+        side_effect=_list_supported_countries,
+    ):
+        data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+        for user_input in user_inputs:
+            data = await process_repair_fix_flow(
+                client, data["flow_id"], json=user_input
+            )
+
+    assert data["type"] == "create_entry"
+    assert thread_ids
+    assert hass.loop_thread_id not in thread_ids
 
 
 async def test_bad_country_none(
