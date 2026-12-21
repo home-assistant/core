@@ -70,8 +70,11 @@ async def test_setup_retry_on_initial_update_timeout(hass: HomeAssistant) -> Non
     entry.add_to_hass(hass)
     client = magic_client()
     client.lan.host_info.side_effect = ReadTimeout
+    connection = MagicMock()
     with (
-        patch("homeassistant.components.huawei_lte.Connection", MagicMock()),
+        patch(
+            "homeassistant.components.huawei_lte.Connection", return_value=connection
+        ),
         patch("homeassistant.components.huawei_lte.Client", return_value=client),
     ):
         await hass.config_entries.async_setup(entry.entry_id)
@@ -79,3 +82,4 @@ async def test_setup_retry_on_initial_update_timeout(hass: HomeAssistant) -> Non
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
     client.user.logout.assert_called_once()
+    connection.requests_session.close.assert_called_once()
