@@ -111,8 +111,9 @@ async def async_get_still_stream(
                 await write_to_mjpeg_stream(img_bytes)
                 if last_image is None:
                     await write_to_mjpeg_stream(img_bytes)
+                last_image = img_bytes
                 recovering = True
-        elif not unchanged or recovering:
+        elif not unchanged:
             await write_to_mjpeg_stream(img_bytes)
             # Chromium paints the n-1 part. Duplicate the first frame so it
             # shows at all, and the first frame after failed fetches so the

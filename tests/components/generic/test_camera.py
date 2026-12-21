@@ -19,6 +19,7 @@ from homeassistant.components.camera import (
     async_get_mjpeg_stream,
     async_get_stream_source,
 )
+from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.components.generic.camera import _last_fetch_failed
 from homeassistant.components.generic.const import (
     CONF_CONTENT_TYPE,
@@ -633,11 +634,10 @@ async def test_stream_resends_cached_image_on_failure(
         [
             (b"frame", True),
             (b"frame", False),
-            (b"frame", True),
-            (b"frame", True),
-            (b"frame", False),
-            (b"frame", True),
-            (b"recovered", False),
+            (b"other", False),
+            (b"other", True),
+            (b"other", False),
+            (b"final", False),
             (None, False),
         ]
     )
@@ -661,6 +661,41 @@ async def test_stream_resends_cached_image_on_failure(
     parts = [
         segment.split(b"\r\n\r\n", 1)[1].removesuffix(b"\r\n")
         for segment in body.split(b"--frameboundary\r\n")[1:]
-        if b"\r\n\r\n" in segment
     ]
-    assert parts == [b"frame"] * 6 + [b"recovered"] * 2
+    assert parts == [
+        b"frame",
+        b"frame",
+        b"other",
+        b"other",
+        b"other",
+        b"final",
+        b"final",
+    ]
+
+
+@respx.mock
+async def test_camera_image_failure_flag(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    fakeimgbytes_png: bytes,
+) -> None:
+    """Test real fetch failures set the flag and successful fetches clear it."""
+    options = {
+        CONF_NAME: "config_test",
+        CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+        CONF_FRAMERATE: 20,
+    }
+    await help_setup_mock_config_entry(hass, options)
+    camera = get_camera_from_entity_id(hass, "camera.config_test")
+
+    respx.get("http://example.com/still.jpg").side_effect = [
+        httpx2.TimeoutException,
+        httpx2.Response(200, content=fakeimgbytes_png),
+    ]
+
+    assert await camera.async_camera_image() is None
+    assert _last_fetch_failed.get() is True
+
+    freezer.tick(timedelta(seconds=0.1))
+    assert await camera.async_camera_image() == fakeimgbytes_png
+    assert _last_fetch_failed.get() is False
