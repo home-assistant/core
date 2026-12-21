@@ -220,7 +220,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
     _event_is_on: set[EventKey]
     _ignore_events: bool
     _is_connected: bool
-    _capped_sighting: tuple[datetime, datetime] | None = None
+    _latest_raw_sighting: datetime | None = None
     _latest_sighting: datetime | None = None
 
     @callback
@@ -246,22 +246,16 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         description = self.entity_description
         start = description.heartbeat_start_fn(self.hub, self._obj_id)
         now = dt_util.utcnow()
-        # Keep the original cap even after the local clock catches up.
-        if self._capped_sighting and (
-            start == self._capped_sighting[0] or now < start < self._capped_sighting[0]
-        ):
-            start = self._capped_sighting[1]
-        elif start > now:
-            self._capped_sighting = (start, now)
-            start = now
-        elif self._capped_sighting and start > self._capped_sighting[0]:
-            self._capped_sighting = None
+        # Compare controller timestamps before capping clock skew so replayed
+        # records cannot extend the deadline once the local clock catches up.
+        if self._latest_raw_sighting is None or start > self._latest_raw_sighting:
+            self._latest_raw_sighting = start
+            start = min(start, now)
+            if self._latest_sighting is None or start > self._latest_sighting:
+                self._latest_sighting = start
 
-        # Out-of-order gateway records must not shorten an active heartbeat.
-        if self._latest_sighting is not None and start < self._latest_sighting:
-            start = self._latest_sighting
-        else:
-            self._latest_sighting = start
+        assert self._latest_sighting is not None
+        start = self._latest_sighting
 
         expires = start + description.heartbeat_timedelta_fn(self.hub, self._obj_id)
         self._is_connected = expires >= now
@@ -343,14 +337,16 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
 
         hub = self.hub
         now = dt_util.utcnow()
-        hub.update_heartbeat(
-            self.unique_id,
-            now + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
-        )
         if event.key in self._event_is_on:
+            hub.remove_heartbeat(self.unique_id)
             self._latest_sighting = now
             self._is_connected = True
             self.async_write_ha_state()
+        else:
+            hub.update_heartbeat(
+                self.unique_id,
+                now + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
+            )
 
     @override
     async def async_added_to_hass(self) -> None:

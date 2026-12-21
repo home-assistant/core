@@ -815,6 +815,36 @@ async def test_client_without_access_point_after_outage(
 
 
 @pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_replayed_future_sighting_after_expiry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_message: WebsocketMessageMock,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Replaying the first of two future sightings must not restore presence."""
+    future = dt_util.utcnow() + timedelta(minutes=1)
+    client = WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()}
+    client_payload.append(client)
+    await config_entry_factory()
+
+    freezer.tick(timedelta(seconds=10))
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client | {"last_seen": (future + timedelta(seconds=10)).timestamp()},
+    )
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME + 1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+    mock_websocket_message(message=MessageKey.CLIENT, data=client)
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
 @pytest.mark.parametrize("refresh", ["none", "stale", "new"])
 async def test_future_client_sighting_after_reconnect(
     hass: HomeAssistant,
@@ -824,7 +854,7 @@ async def test_future_client_sighting_after_reconnect(
     config_entry_factory: ConfigEntryFactoryType,
     client_payload: list[dict[str, Any]],
 ) -> None:
-    """A connection event starts a new session with its own expiry."""
+    """A connection event stays home until client records resume or it disconnects."""
     future = dt_util.utcnow() + timedelta(minutes=1)
     client = WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()}
     client_payload.append(client)
@@ -880,6 +910,9 @@ async def test_future_client_sighting_after_reconnect(
     freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 60 + 1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
+    if refresh == "none":
+        assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+        return
     if refresh == "new":
         assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
         freezer.tick(timedelta(minutes=1))
