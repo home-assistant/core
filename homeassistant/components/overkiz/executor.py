@@ -78,10 +78,13 @@ class OverkizExecutor:
     ) -> None:
         """Send the planned refresh commands the device supports."""
         self.coordinator.planned_refreshes.pop(self.device_url, None)
+        # The device may have been removed while the refresh was waiting
+        if (device := self.coordinator.data.get(self.device_url)) is None:
+            return
         supported = [
             Command(name=command)
             for command in commands
-            if self.device.supports_command(command)
+            if device.supports_command(command)
         ]
         if not supported:
             return
