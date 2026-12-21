@@ -20,6 +20,7 @@ from homeassistant.components.template.config_flow import (
 from homeassistant.components.template.vacuum import (
     DEPRECATED_HELPER_INCOMPLETE_FAN_SPEED_ISSUE_ID,
 )
+from homeassistant.components.update import UpdateEntityFeature
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -425,9 +426,23 @@ NUMBER_OPTIONS = {
             "off",
             {"one": "2.0", "two": "1.0"},
             {},
-            {"latest_version": "{{ '2.0' }}"},
-            {"latest_version": "{{ '2.0' }}"},
-            {},
+            {
+                "latest_version": "{{ '2.0' }}",
+                "install_options": {"install": [], "backup": True},
+                "release_options": {"title": "{{ 'Firmware' }}"},
+            },
+            {
+                "latest_version": "{{ '2.0' }}",
+                "install": [],
+                "backup": True,
+                "title": "{{ 'Firmware' }}",
+            },
+            {
+                "title": "Firmware",
+                "supported_features": (
+                    UpdateEntityFeature.INSTALL | UpdateEntityFeature.BACKUP
+                ),
+            },
         ),
         (
             "media_player",
@@ -1583,6 +1598,76 @@ LIGHT_OPTIONS = {
 def _get_schema_key(data_schema: probatio.Schema, key: str) -> probatio.Marker | None:
     """Return the marker of a key in a schema."""
     return next((marker for marker in data_schema.schema if marker == key), None)
+
+
+async def test_options_update_sections(hass: HomeAssistant) -> None:
+    """Test the update options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "update",
+            "installed_version": "{{ '1.0' }}",
+            "latest_version": "{{ '2.0' }}",
+            "install": [],
+            "backup": True,
+            "title": "{{ 'Firmware' }}",
+            "release_url": "{{ 'https://example.com' }}",
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("update.my_template")
+    assert state.attributes["title"] == "Firmware"
+    assert state.attributes["release_url"] == "https://example.com"
+    assert state.attributes["supported_features"] == (
+        UpdateEntityFeature.INSTALL | UpdateEntityFeature.BACKUP
+    )
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert schema["install_options"].options == {"collapsed": True}
+    assert schema["release_options"].options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(schema["install_options"].schema.schema, "backup")
+        is True
+    )
+    assert (
+        get_schema_suggested_value(schema["release_options"].schema.schema, "title")
+        == "{{ 'Firmware' }}"
+    )
+
+    # The title is changed, the release URL and the install options are cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "installed_version": "{{ '1.0' }}",
+            "latest_version": "{{ '2.0' }}",
+            "install_options": {},
+            "release_options": {"title": "{{ 'Software' }}"},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "update",
+        "installed_version": "{{ '1.0' }}",
+        "latest_version": "{{ '2.0' }}",
+        "title": "{{ 'Software' }}",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("update.my_template")
+    assert state.attributes["title"] == "Software"
+    assert state.attributes["release_url"] is None
+    assert state.attributes["supported_features"] == 0
 
 
 async def test_config_flow_light_temperature_kelvin(hass: HomeAssistant) -> None:
