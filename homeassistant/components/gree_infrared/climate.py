@@ -75,13 +75,10 @@ _VALID_H_SWING_VALUES = tuple(int(v) for v in GreeYap1fHorizontalSwing)
 def _hvac_mode_changes(state: GreeAcState, hvac_mode: HVACMode) -> dict[str, Any]:
     """Return the frame fields an HVAC mode sets, including mode-gated resets."""
     if hvac_mode is HVACMode.OFF:
-        changes: dict[str, Any] = {"power": False}
-        if state.sleep:
-            changes["sleep"] = False
-        return changes
+        return {"power": False, "sleep": False}
     lib_mode = HA_MODE_TO_LIB[hvac_mode]
-    changes = {"power": True, "mode": lib_mode}
-    if state.sleep and (
+    changes: dict[str, Any] = {"power": True, "mode": lib_mode}
+    if (
         not state.power
         or lib_mode != state.mode
         or hvac_mode in SLEEP_BLOCKED_HVAC_MODES
@@ -243,8 +240,7 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
         )
 
         last_state = await self.async_get_last_state()
-        swing_v = self._runtime_data.ac_state.swing_v
-        swing_h = self._runtime_data.ac_state.swing_h
+        state_updates: dict[str, Any] = {}
         restored_fields: set[str] = set()
         if last_state is not None and last_state.state not in (
             STATE_UNAVAILABLE,
@@ -263,16 +259,16 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
                     ClimateEntityStateAttribute.SWING_MODE
                 )
             ) in self._attr_swing_modes:
-                swing_v = swing_mode == SWING_ON
                 self._attr_swing_mode = swing_mode
+                state_updates["swing_v"] = swing_mode == SWING_ON
                 restored_fields.add("swing_v")
             if (
                 swing_h_mode := last_state.attributes.get(
                     ClimateEntityStateAttribute.SWING_HORIZONTAL_MODE
                 )
             ) in self._attr_swing_horizontal_modes:
-                swing_h = swing_h_mode == SWING_ON
                 self._attr_swing_horizontal_mode = swing_h_mode
+                state_updates["swing_h"] = swing_h_mode == SWING_ON
                 restored_fields.add("swing_h")
             if (
                 climate_data := await self.async_get_last_climate_data(
@@ -288,6 +284,7 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
         if current_mode is not None and current_mode is not HVACMode.OFF:
             last_active_hvac_mode = current_mode
 
+        raw_extra: dict[str, Any] = {}
         restored_extra: _GreeAcExtraStoredData | None = None
         if (last_extra_data := await self.async_get_last_extra_data()) is not None:
             raw_extra = last_extra_data.as_dict()
@@ -309,66 +306,55 @@ class GreeAcClimateEntity(GreeIrEmitterEntity, RestoreClimate):
             ):
                 last_active_hvac_mode = HVACMode(restored_mode)
 
+        if self._runtime_data.has_live_state:
+            self._sync_from_runtime_data()
+            return
+
+        if restored_extra is not None:
+            is_yap1f = self._runtime_data.is_yap1f
+            if "sleep" in raw_extra:
+                state_updates["sleep"] = (
+                    False
+                    if self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES
+                    else restored_extra.sleep
+                )
+            if "anion" in raw_extra:
+                state_updates["anion"] = restored_extra.anion
+            if "fresh_air" in raw_extra:
+                state_updates["fresh_air"] = GreeAcFreshAir(restored_extra.fresh_air)
+            if "is_fahrenheit" in raw_extra:
+                state_updates["is_fahrenheit"] = (
+                    restored_extra.is_fahrenheit if is_yap1f else False
+                )
+            if "received_fahrenheit_temperature" in raw_extra:
+                state_updates["received_fahrenheit_temperature"] = (
+                    restored_extra.received_fahrenheit_temperature if is_yap1f else None
+                )
+            if "swing_v_position" in raw_extra:
+                state_updates["swing_v_position"] = (
+                    GreeYap1fVerticalSwing(restored_extra.swing_v_position)
+                    if is_yap1f and restored_extra.swing_v_position is not None
+                    else None
+                )
+            if "swing_h_position" in raw_extra:
+                state_updates["swing_h_position"] = (
+                    GreeYap1fHorizontalSwing(restored_extra.swing_h_position)
+                    if is_yap1f
+                    else GreeYap1fHorizontalSwing.STOP
+                )
+
+        if self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES:
+            state_updates["sleep"] = False
+
+        restored_fields.update(state_updates)
         state = replace(
             self._runtime_data.ac_state,
             power=self._attr_hvac_mode is not HVACMode.OFF,
             mode=HA_MODE_TO_LIB[last_active_hvac_mode],
             temperature=int(self._attr_native_target_temperature or MIN_TEMP),
             fan=_HA_FAN_TO_LIB[self._attr_fan_mode or FAN_AUTO],
-            swing_v=swing_v,
-            swing_h=swing_h,
+            **state_updates,
         )
-
-        if restored_extra is not None:
-            state = replace(
-                state,
-                sleep=(
-                    False
-                    if self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES
-                    else restored_extra.sleep
-                ),
-                anion=restored_extra.anion,
-                fresh_air=GreeAcFreshAir(restored_extra.fresh_air),
-                is_fahrenheit=(
-                    restored_extra.is_fahrenheit
-                    if self._runtime_data.is_yap1f
-                    else False
-                ),
-                received_fahrenheit_temperature=(
-                    restored_extra.received_fahrenheit_temperature
-                    if self._runtime_data.is_yap1f
-                    else None
-                ),
-                swing_v_position=(
-                    GreeYap1fVerticalSwing(restored_extra.swing_v_position)
-                    if self._runtime_data.is_yap1f
-                    and restored_extra.swing_v_position is not None
-                    else None
-                ),
-                swing_h_position=(
-                    GreeYap1fHorizontalSwing(restored_extra.swing_h_position)
-                    if self._runtime_data.is_yap1f
-                    else GreeYap1fHorizontalSwing.STOP
-                ),
-            )
-            restored_fields.update(
-                {
-                    "sleep",
-                    "anion",
-                    "fresh_air",
-                    "is_fahrenheit",
-                    "received_fahrenheit_temperature",
-                    "swing_v_position",
-                    "swing_h_position",
-                }
-            )
-        elif self._attr_hvac_mode in SLEEP_BLOCKED_HVAC_MODES:
-            state = replace(state, sleep=False)
-            restored_fields.add("sleep")
-
-        if self._runtime_data.has_live_state:
-            self._sync_from_runtime_data()
-            return
 
         self._runtime_data.restored_climate_fields.update(restored_fields)
         self._runtime_data.ac_state = state

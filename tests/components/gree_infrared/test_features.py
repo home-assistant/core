@@ -1106,3 +1106,157 @@ async def test_live_state_beats_stale_select_and_switch_caches_on_late_restore(
     assert state.anion is True
     assert _state_value(hass, _entity_id(hass, "select", "fresh_air")) == "level_1"
     assert _state_value(hass, _entity_id(hass, "switch", "health")) == "on"
+
+
+@pytest.mark.parametrize("has_receiver", [True])
+@pytest.mark.parametrize(
+    "extra_entry_data",
+    [
+        {
+            CONF_HVAC_MODES: [HVACMode.AUTO, HVACMode.COOL, HVACMode.DRY],
+            CONF_MODEL: MODEL_YAP1F,
+        }
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_mode_transition_resets_sleep_even_if_remote_enables_sleep_in_flight(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_infrared_emitter_entity: MockInfraredEmitterEntity,
+    mock_infrared_receiver_entity: MockInfraredReceiverEntity,
+) -> None:
+    """Mode transitions reset sleep even when an in-flight remote frame enables sleep."""
+    await _turn_on_mode(hass, HVACMode.COOL)
+    assert mock_config_entry.runtime_data.ac_state.sleep is False
+
+    orig_send = mock_infrared_emitter_entity.async_send_command
+    cool_sleep_timings = GreeYap1fCommand(
+        power=True,
+        mode=GreeAcMode.COOL,
+        temperature=16,
+        sleep=True,
+    ).get_raw_timings()
+
+    async def _send_with_in_flight_sleep(cmd: Any) -> None:
+        mock_infrared_receiver_entity._handle_received_signal(
+            InfraredReceivedSignal(timings=cool_sleep_timings)
+        )
+        await orig_send(cmd)
+
+    with patch.object(
+        mock_infrared_emitter_entity,
+        "async_send_command",
+        side_effect=_send_with_in_flight_sleep,
+    ):
+        await _turn_on_mode(hass, HVACMode.AUTO)
+
+    assert mock_config_entry.runtime_data.ac_state.mode is GreeAcMode.AUTO
+    assert mock_config_entry.runtime_data.ac_state.sleep is False
+
+    await _turn_on_mode(hass, HVACMode.COOL)
+    with patch.object(
+        mock_infrared_emitter_entity,
+        "async_send_command",
+        side_effect=_send_with_in_flight_sleep,
+    ):
+        await hass.services.async_call(
+            "climate",
+            "turn_off",
+            {ATTR_ENTITY_ID: _CLIMATE},
+            blocking=True,
+        )
+
+    assert mock_config_entry.runtime_data.ac_state.power is False
+    assert mock_config_entry.runtime_data.ac_state.sleep is False
+
+
+@pytest.mark.usefixtures(
+    "mock_infrared_emitter_entity", "mock_infrared_receiver_entity"
+)
+@pytest.mark.parametrize(
+    ("extra_entry_data", "restored_mode", "expected_sleep"),
+    [
+        (
+            {
+                CONF_HVAC_MODES: [HVACMode.AUTO, HVACMode.COOL, HVACMode.DRY],
+                CONF_MODEL: MODEL_YAP1F,
+            },
+            HVACMode.COOL,
+            True,
+        ),
+        (
+            {
+                CONF_HVAC_MODES: [HVACMode.AUTO, HVACMode.COOL, HVACMode.DRY],
+                CONF_MODEL: MODEL_YAP1F,
+            },
+            HVACMode.AUTO,
+            False,
+        ),
+    ],
+)
+async def test_older_climate_cache_without_option_fields_preserves_select_and_switch_restore(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    restored_mode: HVACMode,
+    expected_sleep: bool,
+) -> None:
+    """Missing optional keys in older climate cache do not shadow switch/select state."""
+    entity_registry.async_get_or_create(
+        Platform.SELECT,
+        DOMAIN,
+        f"{ENTRY_ID}_fresh_air",
+        suggested_object_id="gree_ac_fresh_air",
+    )
+    entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        f"{ENTRY_ID}_health",
+        suggested_object_id="gree_ac_health",
+    )
+    entity_registry.async_get_or_create(
+        Platform.SWITCH,
+        DOMAIN,
+        f"{ENTRY_ID}_sleep",
+        suggested_object_id="gree_ac_sleep",
+    )
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(
+                    _CLIMATE,
+                    restored_mode,
+                    {
+                        "temperature": 24,
+                        "fan_mode": "auto",
+                        "swing_mode": "off",
+                        "swing_horizontal_mode": "off",
+                    },
+                ),
+                {
+                    **_STORED_CLIMATE_DATA,
+                    "last_active_hvac_mode": HVACMode.COOL.value,
+                },
+            ),
+            (State("select.gree_ac_fresh_air", "level_1"), {}),
+            (State("switch.gree_ac_health", "on"), {}),
+            (State("switch.gree_ac_sleep", "on"), {}),
+        ],
+    )
+    mock_config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = mock_config_entry.runtime_data.ac_state
+    assert state.fresh_air is GreeAcFreshAir.LEVEL_1
+    assert state.anion is True
+    assert state.sleep is expected_sleep
+    assert _state_value(hass, _entity_id(hass, "select", "fresh_air")) == "level_1"
+    assert _state_value(hass, _entity_id(hass, "switch", "health")) == "on"
+    if restored_mode is HVACMode.AUTO:
+        assert (
+            _state_value(hass, _entity_id(hass, "switch", "sleep")) == STATE_UNAVAILABLE
+        )
+    else:
+        assert _state_value(hass, _entity_id(hass, "switch", "sleep")) == "on"

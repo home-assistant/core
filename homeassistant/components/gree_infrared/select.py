@@ -266,7 +266,7 @@ class GreeAcSelect(GreeIrEmitterEntity, SelectEntity, RestoreEntity):
                 for field, value in changes.items()
                 if field not in self._runtime_data.restored_climate_fields
             }
-            if filtered_changes:
+            if filtered_changes and not self._runtime_data.has_live_state:
                 self._runtime_data.ac_state = replace(
                     self._runtime_data.ac_state, **filtered_changes
                 )
