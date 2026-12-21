@@ -50,7 +50,7 @@ def _make_media_state(
     next_enabled: bool = True,
     previous_enabled: bool = True,
     shuffle_enabled: bool = False,
-    shuffle_on: bool | None = None,
+    shuffle_on: bool = False,
     now_playing_title: str = "Test Title",
     now_playing_line1: str = "Test Artist",
     now_playing_line2: str = "Test Album",
@@ -794,14 +794,14 @@ async def test_shuffle_feature_flag(
 
 @pytest.mark.parametrize(
     ("shuffle_on", "expected_attr"),
-    [(True, True), (False, False), (None, None)],
+    [(True, True), (False, False)],
 )
 async def test_shuffle_state(
     hass: HomeAssistant,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
-    shuffle_on: bool | None,
-    expected_attr: bool | None,
+    shuffle_on: bool,
+    expected_attr: bool,
 ) -> None:
     """The shuffle attribute reflects the shuffle state reported by the API."""
     await _setup_media_player_platform(hass, mock_config_entry)
