@@ -395,7 +395,7 @@ async def test_multi_light_write_to_unavailable_member(
     """Test a write to an unavailable member shows its last values again."""
     attrs = {
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS],
-        LightEntityStateAttribute.BRIGHTNESS: 255,
+        LightEntityStateAttribute.BRIGHTNESS: 153,
     }
     hass.states.async_set("light.front", STATE_ON, attrs)
     hass.states.async_set("light.back", STATE_ON, attrs)
@@ -437,7 +437,7 @@ async def test_multi_light_write_to_unavailable_member(
     await hass.async_block_till_done()
     await _wait_for_light_coalesce(hass)
     assert call_turn_on == []
-    assert (front.char_on.value, front.char_brightness.value) == (0, 100)
+    assert (front.char_on.value, front.char_brightness.value) == (0, 60)
 
 
 async def test_light_failed_write_restores_last_values(
@@ -449,7 +449,7 @@ async def test_light_failed_write_restores_last_values(
         LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: [ColorMode.BRIGHTNESS]
     }
     hass.states.async_set(
-        entity_id, STATE_ON, {**color_modes, LightEntityStateAttribute.BRIGHTNESS: 255}
+        entity_id, STATE_ON, {**color_modes, LightEntityStateAttribute.BRIGHTNESS: 153}
     )
     await hass.async_block_till_done()
     acc = Light(hass, hk_driver, "Light", entity_id, 1, None)
@@ -476,7 +476,7 @@ async def test_light_failed_write_restores_last_values(
     )
     await _wait_for_light_coalesce(hass)
     assert call_turn_on[-1].data[LightServiceArgument.BRIGHTNESS_PCT] == 20
-    assert (acc.char_on.value, acc.char_brightness.value) == (0, 100)
+    assert (acc.char_on.value, acc.char_brightness.value) == (0, 60)
 
 
 async def test_multi_light_repeated_member(
