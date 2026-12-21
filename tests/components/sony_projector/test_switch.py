@@ -99,7 +99,8 @@ async def test_yaml_import_failure(
         )
         assert issue.severity is ir.IssueSeverity.ERROR
         assert issue.translation_placeholders["config"] == (
-            f"host: {host}\nname: Living Room Projector\n"
+            f"switch:\n  platform: {DOMAIN}\n  host: {host}\n"
+            "  name: Living Room Projector\n"
         )
     assert not issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"

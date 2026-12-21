@@ -1,6 +1,7 @@
 """Issues for the deprecated Sony Projector YAML configuration."""
 
-from homeassistant.const import CONF_HOST, CONF_NAME
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PLATFORM
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
