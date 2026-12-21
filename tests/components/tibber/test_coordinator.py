@@ -185,43 +185,66 @@ async def test_price_fetch_skips_update_when_tomorrow_prices_exist(
 
 @pytest.mark.usefixtures("recorder_mock", "setup_credentials")
 @pytest.mark.parametrize(
-    ("today", "expected_updates"),
+    ("today", "tomorrow", "expected_updates"),
     [
         pytest.param(
-            PriceInterval(
-                start=datetime.fromisoformat("2026-04-26T12:00:00+00:00"),
-                consumption=PriceDetails(price=1.0),
-            ),
+            {"consumption": PriceDetails(price=1.0)},
+            {"production": PriceDetails(price=0.5)},
             1,
             id="consumption_prices_missing",
         ),
         pytest.param(
-            PriceInterval(
-                start=datetime.fromisoformat("2026-04-26T12:00:00+00:00"),
-                production=PriceDetails(price=0.5),
-            ),
+            {
+                "consumption": PriceDetails(price=1.0),
+                "production": PriceDetails(price=0.5),
+            },
+            {"consumption": PriceDetails(price=1.0)},
+            1,
+            id="production_prices_missing",
+        ),
+        pytest.param(
+            {"production": PriceDetails(price=0.5)},
+            {"production": PriceDetails(price=0.5)},
             0,
             id="production_only_home",
         ),
+        pytest.param(
+            {
+                "consumption": PriceDetails(price=1.0),
+                "production": PriceDetails(price=0.5),
+            },
+            {
+                "consumption": PriceDetails(price=1.0),
+                "production": PriceDetails(price=0.5),
+            },
+            0,
+            id="both_prices_fetched",
+        ),
     ],
 )
-async def test_price_fetch_with_only_production_prices_tomorrow(
+async def test_price_fetch_when_tomorrow_lacks_a_kind_of_price(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     tibber_mock: MagicMock,
     entity_registry: er.EntityRegistry,
     freezer: FrozenDateTimeFactory,
-    today: PriceInterval,
+    today: dict[str, PriceDetails],
+    tomorrow: dict[str, PriceDetails],
     expected_updates: int,
 ) -> None:
     """Tomorrow counts as fetched when it has the prices the home has today."""
     await hass.config.async_set_time_zone("UTC")
     freezer.move_to("2026-04-26 23:00:00+00:00")
-    tomorrow = PriceInterval(
-        start=datetime.fromisoformat("2026-04-27T12:00:00+00:00"),
-        production=PriceDetails(price=0.5),
+    home = create_tibber_home(
+        prices=[
+            PriceInterval(
+                start=datetime.fromisoformat("2026-04-26T12:00:00+00:00"), **today
+            ),
+            PriceInterval(
+                start=datetime.fromisoformat("2026-04-27T12:00:00+00:00"), **tomorrow
+            ),
+        ]
     )
-    home = create_tibber_home(prices=[today, tomorrow])
 
     await _async_setup_price_sensor(
         hass, config_entry, tibber_mock, entity_registry, home
