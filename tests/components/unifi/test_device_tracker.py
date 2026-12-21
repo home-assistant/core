@@ -729,6 +729,12 @@ async def test_future_client_sighting_expires_from_now(
 
     refresh_delay = 30
     freezer.tick(timedelta(seconds=refresh_delay))
+    # An older record between refreshes must not reset the original cap.
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client | {"last_seen": (future - timedelta(minutes=2)).timestamp()},
+    )
+    await hass.async_block_till_done()
     mock_websocket_message(
         message=MessageKey.CLIENT,
         data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
@@ -761,8 +767,58 @@ async def test_future_client_sighting_expires_from_now(
 
 
 @pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize("offline_seconds", [301, 361])
+async def test_client_expires_during_controller_outage(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_websocket_state: WebsocketStateManager,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+    offline_seconds: int,
+) -> None:
+    """Recovery must not restore presence after the capped deadline."""
+    future = dt_util.utcnow() + timedelta(minutes=1)
+    client_payload.append(WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()})
+    await config_entry_factory()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    await mock_websocket_state.disconnect()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_UNAVAILABLE
+    freezer.tick(timedelta(seconds=offline_seconds))
+    await mock_websocket_state.reconnect()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_client_without_access_point_after_outage(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_websocket_state: WebsocketStateManager,
+    mock_websocket_message: WebsocketMessageMock,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Recovery without an association must not leave an untimed home state."""
+    client = WIRELESS_CLIENT_1 | {"last_seen": dt_util.utcnow().timestamp()}
+    client_payload.append(client)
+    await config_entry_factory()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    client_payload[0] = client | {"ap_mac": ""}
+    mock_websocket_message(message=MessageKey.CLIENT, data=client_payload[0])
+    await hass.async_block_till_done()
+    await mock_websocket_state.disconnect()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_UNAVAILABLE
+    aioclient_mock.clear_requests()
+    await mock_websocket_state.reconnect()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+@pytest.mark.parametrize("refresh", ["none", "stale", "new"])
 async def test_future_client_sighting_after_reconnect(
     hass: HomeAssistant,
+    refresh: str,
     freezer: FrozenDateTimeFactory,
     mock_websocket_message: WebsocketMessageMock,
     config_entry_factory: ConfigEntryFactoryType,
@@ -794,14 +850,41 @@ async def test_future_client_sighting_after_reconnect(
     await hass.async_block_till_done()
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
 
-    mock_websocket_message(
-        message=MessageKey.CLIENT,
-        data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
-    )
-    await hass.async_block_till_done()
+    if refresh != "none":
+        mock_websocket_message(
+            message=MessageKey.CLIENT,
+            data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
+        )
+        await hass.async_block_till_done()
+
     freezer.tick(timedelta(minutes=1))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    if refresh == "new":
+        mock_websocket_message(
+            message=MessageKey.CLIENT,
+            data=client | {"last_seen": dt_util.utcnow().timestamp()},
+        )
+        await hass.async_block_till_done()
+
+        # An out-of-order gateway refresh must not undo the newer sighting.
+        mock_websocket_message(
+            message=MessageKey.CLIENT,
+            data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
+        )
+        await hass.async_block_till_done()
+        assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 60 + 1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    if refresh == "new":
+        assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+        freezer.tick(timedelta(minutes=1))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
 
 

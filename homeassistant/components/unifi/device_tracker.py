@@ -114,7 +114,7 @@ def async_client_allowed_fn(hub: UnifiHub, obj_id: str) -> bool:
 
 @callback
 def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
-    """Check if device object is disabled."""
+    """Check whether the client is eligible for presence tracking."""
     client = hub.api.clients[obj_id]
 
     if hub.entity_loader.wireless_clients.is_wireless(client) and client.is_wired:
@@ -131,12 +131,6 @@ def async_client_is_connected_fn(hub: UnifiHub, obj_id: str) -> bool:
         and client.essid
         and hub.config.option_ssid_filter
         and client.essid not in hub.config.option_ssid_filter
-    ):
-        return False
-
-    if (
-        dt_util.utcnow() - dt_util.utc_from_timestamp(client.last_seen or 0)
-        > hub.config.option_detection_time
     ):
         return False
 
@@ -178,7 +172,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
             + WIRELESS_DISCONNECTION
         ),
         heartbeat_start_fn=lambda hub, obj_id: dt_util.utc_from_timestamp(
-            hub.api.clients[obj_id].last_seen
+            hub.api.clients[obj_id].last_seen or 0
         ),
         heartbeat_timedelta_fn=lambda hub, _: hub.config.option_detection_time,
         is_connected_fn=async_client_is_connected_fn,
@@ -227,6 +221,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
     _ignore_events: bool
     _is_connected: bool
     _capped_sighting: tuple[datetime, datetime] | None = None
+    _latest_sighting: datetime | None = None
 
     @callback
     @override
@@ -252,18 +247,28 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         start = description.heartbeat_start_fn(self.hub, self._obj_id)
         now = dt_util.utcnow()
         # Keep the original cap even after the local clock catches up.
-        if self._capped_sighting and start == self._capped_sighting[0]:
+        if self._capped_sighting and (
+            start == self._capped_sighting[0] or now < start < self._capped_sighting[0]
+        ):
             start = self._capped_sighting[1]
         elif start > now:
             self._capped_sighting = (start, now)
             start = now
-        else:
+        elif self._capped_sighting and start > self._capped_sighting[0]:
             self._capped_sighting = None
 
+        # Out-of-order gateway records must not shorten an active heartbeat.
+        if self._latest_sighting is not None and start < self._latest_sighting:
+            start = self._latest_sighting
+        else:
+            self._latest_sighting = start
+
         expires = start + description.heartbeat_timedelta_fn(self.hub, self._obj_id)
-        if expires >= now:
-            self._is_connected = True
+        self._is_connected = expires >= now
+        if self._is_connected:
             self.hub.update_heartbeat(self.unique_id, expires)
+        else:
+            self.hub.remove_heartbeat(self.unique_id)
 
     @property
     @override
@@ -321,7 +326,7 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         elif event is ItemEvent.ADDED and not self.available:
             # From unifi.entity.async_signal_reachable_callback
             # Controller connection state has changed and entity is unavailable
-            # Cancel heartbeat
+            self._is_connected = False
             hub.remove_heartbeat(self.unique_id)
             return
 
@@ -336,19 +341,16 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
         if event.mac != obj_id or self._ignore_events:
             return
 
-        self._capped_sighting = None
         hub = self.hub
-        if event.key in self._event_is_on:
-            hub.remove_heartbeat(self.unique_id)
-            self._is_connected = True
-            self.async_write_ha_state()
-            return
-
+        now = dt_util.utcnow()
         hub.update_heartbeat(
             self.unique_id,
-            dt_util.utcnow()
-            + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
+            now + self.entity_description.heartbeat_timedelta_fn(hub, obj_id),
         )
+        if event.key in self._event_is_on:
+            self._latest_sighting = now
+            self._is_connected = True
+            self.async_write_ha_state()
 
     @override
     async def async_added_to_hass(self) -> None:
