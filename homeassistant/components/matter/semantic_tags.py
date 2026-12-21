@@ -40,7 +40,7 @@ VENDOR_LABELING_LIST: dict[int, dict[int, list[str] | None]] = {
     4961: {
         1: ["inovelliname", "label", "name", "button"],  # Inovelli VTM31
         2: ["label", "devicetype", "button"],  # Inovelli VTM35
-        4: None,  # Inovelli VTM36
+        4: ["label"],  # Inovelli VTM36
         16: ["label", "name", "button"],  # Inovelli VTM30
         65: ["label", "name", "button"],  # Inovelli VTM32
     },

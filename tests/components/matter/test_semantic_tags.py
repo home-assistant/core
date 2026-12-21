@@ -483,21 +483,6 @@ def test_vendor_label_falls_through_blank_label() -> None:
     }
 
 
-def test_vendor_label_disabled_for_product() -> None:
-    """Test no labels are used for a product listed without label names."""
-    node = create_node_from_fixture(
-        NODE_FIXTURE,
-        {
-            # Inovelli VTM36 is listed with None.
-            "0/40/2": 4961,
-            "0/40/4": 4,
-            "1/64/0": _fixed_label("label", "1"),
-            "2/64/0": _fixed_label("label", "2"),
-        },
-    )
-    assert get_child_device_names(node) == {}
-
-
 def test_user_label_not_used() -> None:
     """Test UserLabels, which are writable over Matter, don't name child devices."""
     node = create_node_from_fixture(
