@@ -60,7 +60,7 @@
   },
   "exceptions": {
     "bad_request": {
-      "message": "The Backblaze B2 API rejected the request: {error_message}"
+      "message": "[%key:component::backblaze_b2::config::error::bad_request%]"
     },
     "cannot_connect": {
       "message": "Cannot connect to endpoint"
