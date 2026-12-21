@@ -870,6 +870,7 @@ async def test_media_player_proxy(
             rate=None,
             channels=None,
             width=None,
+            gain_db=None,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
@@ -902,10 +903,49 @@ async def test_media_player_proxy(
             rate=16000,
             channels=1,
             width=2,
+            gain_db=None,
         )
 
         media_args = mock_client.media_player_command.call_args.kwargs
         assert media_args["announcement"]
+
+        # Speech gets a gain as an announcement only
+        tts_media_id = "media-source://tts/tts.test?message=hello"
+        tts_url = "http://127.0.0.1/api/tts_proxy/test-token.mp3"
+        for announce, expected_format, expected_gain in (
+            (
+                True,
+                {"media_format": "wav", "rate": 16000, "channels": 1, "width": 2},
+                6,
+            ),
+            (
+                False,
+                {"media_format": "flac", "rate": None, "channels": None, "width": None},
+                None,
+            ),
+        ):
+            mock_async_create_proxy_url.reset_mock()
+            with patch(
+                "homeassistant.components.media_source.async_resolve_media",
+                return_value=media_source.PlayMedia(
+                    url=tts_url, mime_type="audio/mpeg"
+                ),
+            ):
+                await hass.services.async_call(
+                    MEDIA_PLAYER_DOMAIN,
+                    MediaPlayerService.PLAY_MEDIA,
+                    {
+                        TargetKey.ENTITY_ID: "media_player.test_my_media_player",
+                        MediaPlayerServiceArgument.MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                        MediaPlayerServiceArgument.MEDIA_CONTENT_ID: tts_media_id,
+                        MediaPlayerServiceArgument.ANNOUNCE: announce,
+                    },
+                    blocking=True,
+                )
+
+            mock_async_create_proxy_url.assert_called_once_with(
+                hass, device_id, tts_url, **expected_format, gain_db=expected_gain
+            )
 
         # test with bypass_proxy flag
         mock_async_create_proxy_url.reset_mock()
