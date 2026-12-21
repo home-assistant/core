@@ -38,7 +38,7 @@ from homeassistant.exceptions import (
     OAuth2TokenRequestError,
     OAuth2TokenRequestReauthError,
 )
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -271,16 +271,21 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
     async def _async_resync(self) -> dict[str, Device]:
         """Catch up on the events missed while the login was rejected."""
-        # Executions started while the devices are fetched are still tracked.
-        missed_executions = set(self.executions)
+        # Commands tracked while the devices are fetched are kept, including
+        # those the action queue adds to an execution known from before.
+        missed_executions = {
+            exec_id: set(commands) for exec_id, commands in self.executions.items()
+        }
         devices = await self._get_devices()
 
         reload = bool(devices.keys() - self.setup_device_urls)
         returned_bases = {url.split("#", maxsplit=1)[0] for url in devices}
         for device_url in self.devices.keys() - devices.keys():
             if device_url.split("#", maxsplit=1)[0] in returned_bases:
-                # Only a subdevice is gone: its physical device stays, so keep
-                # the entry for its entities until the reload sets them up again.
+                # Only a subdevice is gone: its physical device stays with the
+                # other subdevices. Remove the subdevice's entities, and keep its
+                # data until they are gone and the reload drops it.
+                self._async_remove_entities(device_url)
                 devices[device_url] = self.devices[device_url]
                 reload = True
             else:
@@ -289,8 +294,11 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
         self.devices = devices
-        for exec_id in missed_executions:
-            self.executions.pop(exec_id, None)
+        for exec_id, commands in missed_executions.items():
+            if remaining := self.executions.get(exec_id, set()) - commands:
+                self.executions[exec_id] = remaining
+            else:
+                self.executions.pop(exec_id, None)
         if not self.executions:
             self.update_interval = self._default_update_interval
 
@@ -298,6 +306,20 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         self._auth_failed_since = None
         self._refreshed_once = True
         return self.devices
+
+    @callback
+    def _async_remove_entities(self, device_url: str) -> None:
+        """Remove the registered entities of one (sub)device."""
+        self.setup_device_urls.discard(device_url)
+        registry = er.async_get(self.hass)
+        for entity in er.async_entries_for_config_entry(
+            registry, self.config_entry.entry_id
+        ):
+            # Entity unique ids are the device URL, or it followed by - or _
+            if entity.unique_id == device_url or entity.unique_id.startswith(
+                (f"{device_url}-", f"{device_url}_")
+            ):
+                registry.async_remove(entity.entity_id)
 
     @callback
     def async_remove_device(self, device_url: str) -> None:

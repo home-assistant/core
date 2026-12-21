@@ -367,7 +367,7 @@ async def test_subdevice_removed_during_auth_outage_reloads(
     entity_registry: er.EntityRegistry,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """A missing subdevice keeps the shared physical device and reloads."""
+    """A missing subdevice loses its entities, the shared physical device stays."""
     await setup_overkiz_integration(fixture=TEMPERATURE_SENSOR.fixture)
     device_id = entity_registry.async_get(TEMPERATURE_SENSOR.entity_id).device_id
     base_device_url = TEMPERATURE_SENSOR.device_url.split("#", maxsplit=1)[0]
@@ -393,7 +393,14 @@ async def test_subdevice_removed_during_auth_outage_reloads(
         await hass.async_block_till_done()
 
     assert device_registry.async_get(device_id) is not None
-    assert hass.states.get(TEMPERATURE_SENSOR.entity_id) is not None
+    assert entity_registry.async_get(TEMPERATURE_SENSOR.entity_id) is None
+    assert hass.states.get(TEMPERATURE_SENSOR.entity_id) is None
+    sibling_entities = [
+        entity
+        for entity in er.async_entries_for_device(entity_registry, device_id)
+        if entity.unique_id.startswith(tuple(device.device_url for device in siblings))
+    ]
+    assert sibling_entities
     mock_reload.assert_called_once()
 
 
@@ -467,6 +474,43 @@ async def test_execution_started_during_resync_is_kept(
 
     mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
     mock_client.get_devices.side_effect = open_garage_while_fetching
+    freezer.tick(UPDATE_INTERVAL_EXECUTION)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert hass.states.get(SHUTTER.entity_id).state != CoverState.OPENING
+    assert hass.states.get(GARAGE.entity_id).state == CoverState.OPENING
+
+
+async def test_command_added_to_known_execution_during_resync_is_kept(
+    hass: HomeAssistant,
+    setup_overkiz_integration: SetupOverkizIntegration,
+    mock_client: MockOverkizClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A command the action queue adds to an older execution is kept."""
+    entry = await setup_overkiz_integration(fixture=SHUTTER.fixture)
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        CoverService.OPEN,
+        {TargetKey.ENTITY_ID: SHUTTER.entity_id},
+        blocking=True,
+    )
+    (exec_id,) = entry.runtime_data.coordinator.executions
+
+    async def open_garage_in_same_execution(refresh: bool = False) -> list:
+        mock_client.execute_action_group.side_effect = None
+        mock_client.execute_action_group.return_value = exec_id
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            CoverService.OPEN,
+            {TargetKey.ENTITY_ID: GARAGE.entity_id},
+            blocking=True,
+        )
+        return mock_client.setup.devices
+
+    mock_client.fetch_events.side_effect = BadCredentialsError("Bad credentials")
+    mock_client.get_devices.side_effect = open_garage_in_same_execution
     freezer.tick(UPDATE_INTERVAL_EXECUTION)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
