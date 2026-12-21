@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import Any, override
 
@@ -156,6 +156,7 @@ class UnifiTrackerEntityDescription[HandlerT: APIHandler, ApiItemT: ApiItem](
 ):
     """Class describing UniFi device tracker entity."""
 
+    heartbeat_start_fn: Callable[[UnifiHub, str], datetime]
     heartbeat_timedelta_fn: Callable[[UnifiHub, str], timedelta]
     ip_address_fn: Callable[[aiounifi.Controller, str], str | None]
     is_connected_fn: Callable[[UnifiHub, str], bool]
@@ -176,6 +177,10 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
             + WIRELESS_CONNECTION
             + WIRELESS_DISCONNECTION
         ),
+        heartbeat_start_fn=lambda hub, obj_id: min(
+            dt_util.utcnow(),
+            dt_util.utc_from_timestamp(hub.api.clients[obj_id].last_seen),
+        ),
         heartbeat_timedelta_fn=lambda hub, _: hub.config.option_detection_time,
         is_connected_fn=async_client_is_connected_fn,
         object_fn=lambda api, obj_id: api.clients[obj_id],
@@ -189,6 +194,7 @@ ENTITY_DESCRIPTIONS: tuple[UnifiTrackerEntityDescription, ...] = (
         api_handler_fn=lambda api: api.devices,
         available_fn=async_device_available_fn,
         device_info_fn=async_device_device_info_fn,
+        heartbeat_start_fn=lambda hub, obj_id: dt_util.utcnow(),
         heartbeat_timedelta_fn=async_device_heartbeat_timedelta_fn,
         is_connected_fn=lambda hub, obj_id: hub.api.devices[obj_id].state == 1,
         object_fn=lambda api, obj_id: api.devices[obj_id],
@@ -243,13 +249,10 @@ class UnifiScannerEntity[HandlerT: APIHandler, ApiItemT: ApiItem](
     def _update_heartbeat(self) -> None:
         """Schedule expiry from the last sighting, not the client data refresh."""
         description = self.entity_description
-        item = description.object_fn(self.api, self._obj_id)
-        seen = dt_util.utcnow()
-        if isinstance(item, Client):
-            seen = min(seen, dt_util.utc_from_timestamp(item.last_seen))
         self.hub.update_heartbeat(
             self.unique_id,
-            seen + description.heartbeat_timedelta_fn(self.hub, self._obj_id),
+            description.heartbeat_start_fn(self.hub, self._obj_id)
+            + description.heartbeat_timedelta_fn(self.hub, self._obj_id),
         )
 
     @property

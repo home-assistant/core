@@ -693,30 +693,67 @@ async def test_wireless_client_go_wired_issue(
 
 
 @pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
-@pytest.mark.parametrize("update", [False, True], ids=["setup", "gateway-update"])
-async def test_client_expires_from_last_seen(
+async def test_client_expires_from_last_seen_at_setup(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Setup must not give an old sighting a fresh detection window."""
+    client_payload.append(
+        WIRELESS_CLIENT_1 | {"last_seen": dt_util.utcnow().timestamp()}
+    )
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 5))
+    await config_entry_factory()
+
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+    freezer.tick(timedelta(seconds=6))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_future_client_sighting_expires_from_now(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry_factory: ConfigEntryFactoryType,
+    client_payload: list[dict[str, Any]],
+) -> None:
+    """Controller clock skew must not extend the detection window."""
+    future = dt_util.utcnow() + timedelta(minutes=1)
+    client_payload.append(WIRELESS_CLIENT_1 | {"last_seen": future.timestamp()})
+    await config_entry_factory()
+
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 1))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
+    freezer.tick(timedelta(seconds=2))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("device_tracker.ws_client_1").state == STATE_NOT_HOME
+
+
+@pytest.mark.usefixtures("disable_polling", "entity_registry_enabled_by_default")
+async def test_client_expires_from_last_seen_after_gateway_update(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     mock_websocket_message: WebsocketMessageMock,
     config_entry_factory: ConfigEntryFactoryType,
     client_payload: list[dict[str, Any]],
-    update: bool,
 ) -> None:
-    """An old sighting must not get a fresh detection window."""
-    seen = dt_util.utcnow()
-    client = WIRELESS_CLIENT_1 | {"last_seen": seen.timestamp()}
+    """A gateway update must not restart the detection window."""
+    client = WIRELESS_CLIENT_1 | {"last_seen": dt_util.utcnow().timestamp()}
     client_payload.append(client)
-    delay = timedelta(seconds=DEFAULT_DETECTION_TIME - 5)
-    if not update:
-        freezer.tick(delay)
     await config_entry_factory()
-    if update:
-        freezer.tick(delay)
-        mock_websocket_message(
-            message=MessageKey.CLIENT,
-            data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
-        )
-        await hass.async_block_till_done()
+
+    freezer.tick(timedelta(seconds=DEFAULT_DETECTION_TIME - 5))
+    mock_websocket_message(
+        message=MessageKey.CLIENT,
+        data=client | {"_last_seen_by_ugw": dt_util.utcnow().timestamp()},
+    )
+    await hass.async_block_till_done()
 
     assert hass.states.get("device_tracker.ws_client_1").state == STATE_HOME
     freezer.tick(timedelta(seconds=6))
