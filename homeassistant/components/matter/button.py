@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, override
 
 from chip.clusters import Objects as clusters
 from matter_server.common.custom_clusters import (
+    AqaraAmbientSensingConfigurationCluster,
     HeimanCluster,
     IkeaValveCalibrationCluster,
 )
@@ -181,6 +182,23 @@ DISCOVERY_SCHEMAS = [
         entity_class=MatterCommandButton,
         required_attributes=(HeimanCluster.Attributes.AcceptedCommandList,),
         value_contains=HeimanCluster.Commands.MutingSensor.command_id,
+    ),
+    MatterDiscoverySchema(
+        platform=Platform.BUTTON,
+        entity_description=MatterButtonEntityDescription(
+            key="AqaraAmbientSensingStartBackgroundLearning",
+            translation_key="ai_spatial_learning",
+            entity_category=EntityCategory.CONFIG,
+            command=AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning,
+        ),
+        entity_class=MatterCommandButton,
+        required_attributes=(
+            AqaraAmbientSensingConfigurationCluster.Attributes.AcceptedCommandList,
+        ),
+        value_contains=(
+            AqaraAmbientSensingConfigurationCluster.Commands.EnableAiSpaceBackgroundLearning.command_id
+        ),
+        vendor_id=(4447,),
     ),
     MatterDiscoverySchema(
         platform=Platform.BUTTON,
