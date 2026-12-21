@@ -127,7 +127,7 @@ async def _async_install_again(repository: Repository) -> None:
     """Install the version stored as installed, the newest when it is gone."""
     version = repository.data.installed_version
     try:
-        await repository.async_install_repository(ref=version)
+        await _async_install(repository, version)
     except GitHubAnonymousRateLimitError, RepositoryBusyError:
         raise
     except MarketplaceError as exception:
@@ -139,4 +139,23 @@ async def _async_install_again(repository: Repository) -> None:
             version,
             exception,
         )
-        await repository.async_install_repository()
+        await _async_install(repository, None)
+
+
+async def _async_install(repository: Repository, version: str | None) -> None:
+    """Install, a step that fails after the files are written is not a failure.
+
+    The files and what the Marketplace knows of them are in place by then,
+    the repository is the one to keep and a restart loads its files.
+    """
+    try:
+        await repository.async_install_repository(ref=version)
+    except MarketplaceError as exception:
+        if exception.translation_key != "post_install_failed":
+            raise
+        repository.logger.warning(
+            "%s is installed, but a step after writing its files failed: %s",
+            repository.string,
+            exception,
+        )
+        repository.pending_restart = True

@@ -388,7 +388,7 @@
             "data_description": {
               "repository": "The repository that stays installed for this integration."
             },
-            "description": "More than one repository is installed for the `{domain}` integration. Only one of them can have its files in `custom_components/{domain}`, and until this is fixed, the Marketplace can not update them.\n\nSelect the repository to keep. The Marketplace installs it again, so its files are the ones in place, and no longer counts the others as installed. The devices, entities and settings of `{domain}` stay as they are.",
+            "description": "More than one repository is installed for the `{domain}` integration. Only one of them can have its files in `custom_components/{domain}`, and until this is fixed, the Marketplace can not update them.\n\nSelect the repository to keep. The Marketplace installs it again, so its files are the ones in place, and no longer counts the others as installed. It installs the version that is installed now, or the newest version when that one is not available or the repository has no versions. The devices, entities and settings of `{domain}` stay as they are.",
             "title": "Select the repository for {domain}"
           }
         }

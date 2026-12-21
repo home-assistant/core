@@ -605,7 +605,9 @@ async def test_duplicate_install_fix_flow_changes_nothing_when_the_install_fails
 
     # The version stored as installed first, then the newest one
     assert [call.kwargs for call in install.call_args_list] == (
-        [{"ref": "2.0.0"}, {}] if error == "install_failed" else [{"ref": "2.0.0"}]
+        [{"ref": "2.0.0"}, {"ref": None}]
+        if error == "install_failed"
+        else [{"ref": "2.0.0"}]
     )
     assert data["step_id"] == "select"
     assert data["errors"] == {"base": error}
@@ -694,3 +696,39 @@ async def test_duplicate_install_fix_flow_keeps_the_others_installed_meanwhile(
     with pytest.raises(MarketplaceError) as exc_info:
         await fork.async_pre_install()
     assert exc_info.value.translation_key == "integration_owned"
+
+
+async def test_duplicate_install_fix_flow_when_a_step_after_the_files_fails(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    issue_registry: ir.IssueRegistry,
+    marketplace: MarketplaceManager,
+) -> None:
+    """Test an install that failed after writing its files counts as done.
+
+    The files of the kept repository are in place, it is not installed a
+    second time and the flow asks for the restart that loads them.
+    """
+    assert await async_setup_component(hass, "repairs", {})
+    repository, fork = _install_twice(marketplace)
+    issue_id = f"duplicate_install_{repository.data.domain}"
+
+    client = await hass_client()
+    data = await start_repair_fix_flow(client, DOMAIN, issue_id)
+    with patch.object(
+        IntegrationRepository,
+        "async_install_repository",
+        side_effect=MarketplaceError(
+            translation_domain=DOMAIN,
+            translation_key="post_install_failed",
+            translation_placeholders={"error": "boom"},
+        ),
+    ) as install:
+        data = await process_repair_fix_flow(
+            client, data["flow_id"], {"repository": FORK_ID}
+        )
+
+    install.assert_awaited_once_with(ref="2.0.0")
+    assert data["step_id"] == "restart"
+    assert fork.data.installed is True
+    assert repository.data.installed is False
