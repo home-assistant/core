@@ -292,8 +292,8 @@ class ZhaRadioManager:
             self.radio_type = radio
             self.device_settings = dev_config
 
-            # Finding a radio says nothing about its network settings matching the
-            # most recent backup, so that repair stays until ZHA starts again.
+            # Finding a radio only resolves the wrong firmware repair, the network
+            # settings repair stays until ZHA sets up successfully
             ir.async_delete_issue(
                 self.hass,
                 DOMAIN,

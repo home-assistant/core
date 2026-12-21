@@ -10,7 +10,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from zigpy.application import ControllerApplication
 import zigpy.backups
-import zigpy.config
+from zigpy.config import CONF_DEVICE_PATH
 from zigpy.exceptions import NetworkSettingsInconsistent
 
 from homeassistant.components.homeassistant_hardware.util import ApplicationType
@@ -601,12 +601,12 @@ async def test_inconsistent_settings_issue_kept_after_radio_probe(
 
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
-            user_input={zigpy.config.CONF_DEVICE_PATH: "/dev/ttyUSB0"},
+            user_input={CONF_DEVICE_PATH: "/dev/ttyUSB0"},
         )
 
     assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "choose_migration_strategy"
     hass.config_entries.flow.async_abort(result["flow_id"])
-    await hass.async_block_till_done()
 
     # The detected radio clears the firmware repair
     assert not issue_registry.async_get_issue(
