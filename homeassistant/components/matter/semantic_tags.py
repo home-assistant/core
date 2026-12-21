@@ -235,16 +235,6 @@ def _vendor_label(endpoint: MatterEndpoint) -> str | None:
     return None
 
 
-def _endpoint_number_name(
-    endpoints: Sequence[MatterEndpoint],
-) -> dict[int, ChildDeviceName] | None:
-    """Return names of a group from their endpoint numbers."""
-    names: dict[int, ChildDeviceName] = {}
-    for endpoint in endpoints:
-        names[endpoint.endpoint_id] = ChildDeviceName(name=str(endpoint.endpoint_id))
-    return names
-
-
 def _vendor_label_names(
     endpoints: Sequence[MatterEndpoint],
 ) -> dict[int, ChildDeviceName] | None:
@@ -307,7 +297,6 @@ NAME_SOURCES: tuple[
     _vendor_label_names,
     _per_endpoint(_number_name),
     _per_endpoint(_manufacturer_tag_label_name),
-    _endpoint_number_name,
 )
 
 

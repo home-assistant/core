@@ -946,7 +946,7 @@
     'state': 'off',
   })
 # ---
-# name: test_lights[inovelli_vtm31][light.inovelli_1-entry]
+# name: test_lights[inovelli_vtm31][light.inovelli_light_1-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -960,11 +960,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-1')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.inovelli_1',
+    'entity_id': 'light.inovelli_light_1',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -972,12 +972,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': None,
+    'object_id_base': 'Light (1)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': None,
+    'original_name': 'Light (1)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -987,26 +987,26 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_lights[inovelli_vtm31][light.inovelli_1-state]
+# name: test_lights[inovelli_vtm31][light.inovelli_light_1-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '1',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Light (1)',
       <LightEntityCapabilityAttribute.SUPPORTED_COLOR_MODES: 'supported_color_modes'>: list([
         <ColorMode.BRIGHTNESS: 'brightness'>,
       ]),
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <LightEntityFeature: 32>,
     }),
     'context': <ANY>,
-    'entity_id': 'light.inovelli_1',
+    'entity_id': 'light.inovelli_light_1',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'off',
   })
 # ---
-# name: test_lights[inovelli_vtm31][light.inovelli_6-entry]
+# name: test_lights[inovelli_vtm31][light.inovelli_light_6-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1024,11 +1024,11 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': <ChildDeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice-6')]>,
+    'device_id': <DeviceEntry identifiers=[('matter', 'deviceid_00000000000004D2-00000000000000C5-MatterNodeDevice'), ('matter', 'serial_serial_197')]>,
     'disabled_by': None,
     'domain': 'light',
     'entity_category': None,
-    'entity_id': 'light.inovelli_6',
+    'entity_id': 'light.inovelli_light_6',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1036,12 +1036,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': None,
+    'object_id_base': 'Light (6)',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': None,
+    'original_name': 'Light (6)',
     'platform': 'matter',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -1051,13 +1051,13 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_lights[inovelli_vtm31][light.inovelli_6-state]
+# name: test_lights[inovelli_vtm31][light.inovelli_light_6-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <LightEntityStateAttribute.BRIGHTNESS: 'brightness'>: None,
       <LightEntityStateAttribute.COLOR_MODE: 'color_mode'>: None,
       <LightEntityStateAttribute.COLOR_TEMP_KELVIN: 'color_temp_kelvin'>: None,
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: '6',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli Light (6)',
       <LightEntityStateAttribute.HS_COLOR: 'hs_color'>: None,
       <LightEntityCapabilityAttribute.MAX_COLOR_TEMP_KELVIN: 'max_color_temp_kelvin'>: 6535,
       <LightEntityCapabilityAttribute.MIN_COLOR_TEMP_KELVIN: 'min_color_temp_kelvin'>: 2000,
@@ -1071,7 +1071,7 @@
       <LightEntityStateAttribute.XY_COLOR: 'xy_color'>: None,
     }),
     'context': <ANY>,
-    'entity_id': 'light.inovelli_6',
+    'entity_id': 'light.inovelli_light_6',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
