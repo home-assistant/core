@@ -1,13 +1,12 @@
 """DataUpdateCoordinator for the ENGIE Belgium integration."""
 
 import asyncio
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import pairwise
 from typing import TYPE_CHECKING, override
-from zoneinfo import ZoneInfo
 
 from aioengiebelgium import (
     BusinessAgreement,
@@ -18,36 +17,39 @@ from aioengiebelgium import (
     EpexSlot,
     MonthlyPeaks,
     Peak,
-    PricePeriod,
     PriceSlot,
     ServicePoint,
+    TouGridMeterSchedule,
     bare_ean,
 )
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
-from homeassistant.helpers.event import async_track_utc_time_change
+from homeassistant.helpers.event import (
+    async_track_point_in_time,
+    async_track_utc_time_change,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    BRUSSELS_TIME_ZONE,
     DOMAIN,
     EPEX_SCAN_INTERVAL,
     LOGGER,
     PEAKS_SCAN_INTERVAL,
     PRICES_SCAN_INTERVAL,
+    RELATIONS_SCAN_INTERVAL,
+    TOU_SCAN_INTERVAL,
 )
 
 if TYPE_CHECKING:
     from . import EngieBeConfigEntry
 
-_DIRECTIONS = ("offtake", "injection")
 _DIRECTION_PREFIXES = ("OFFTAKE_", "INJECTION_")
 _BLENDED_SLOT_CODE = "EN"
 _SERVICE_POINT_REFRESH_INTERVAL = timedelta(days=1)
-
-BRUSSELS_TIME_ZONE = ZoneInfo("Europe/Brussels")
 
 
 def mask_identifier(identifier: str) -> str:
@@ -78,6 +80,11 @@ def _raise_update_errors() -> Iterator[None]:
         raise _cannot_connect() from err
 
 
+def _brussels_day(slot: EpexSlot) -> date:
+    """Return the Brussels calendar day an EPEX slot starts on."""
+    return slot.start.astimezone(BRUSSELS_TIME_ZONE).date()
+
+
 def normalize_slot_code(raw_code: str) -> str:
     """Strip a redundant direction prefix from a raw time-of-use slot code."""
     for prefix in _DIRECTION_PREFIXES:
@@ -85,16 +92,6 @@ def normalize_slot_code(raw_code: str) -> str:
         if idx != -1:
             return raw_code[idx + len(prefix) :]
     return raw_code
-
-
-def _current_period(
-    periods: tuple[PricePeriod, ...], today: date
-) -> PricePeriod | None:
-    """Return the price period covering today, if any."""
-    for period in periods:
-        if period.contains(today):
-            return period
-    return None
 
 
 def _gas_conversion_coefficient(service_point: ServicePoint) -> float | None:
@@ -110,17 +107,17 @@ def _gas_conversion_coefficient(service_point: ServicePoint) -> float | None:
     return coefficient
 
 
-@dataclass
+@dataclass(frozen=True)
 class EngieBePricesData:
     """Pre-processed price lookup for one business agreement."""
 
     slots: dict[tuple[str, str, str], PriceSlot]
     eans: tuple[str, ...]
-    gas_conversion_coefficients: dict[str, float] = field(default_factory=dict)
+    gas_conversion_coefficients: dict[str, float]
 
 
 class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreement]]):
-    """Coordinator that tracks the account's active business agreements."""
+    """Coordinator that tracks the active business agreements and whether the account lists any."""
 
     config_entry: EngieBeConfigEntry
 
@@ -136,8 +133,10 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
             LOGGER,
             config_entry=config_entry,
             name=f"{DOMAIN}_relations",
+            update_interval=RELATIONS_SCAN_INTERVAL,
         )
         self.client = client
+        self.any_agreements = False
 
     @override
     async def _async_update_data(self) -> dict[str, BusinessAgreement]:
@@ -145,10 +144,15 @@ class EngieBeRelationsCoordinator(DataUpdateCoordinator[dict[str, BusinessAgreem
         with _raise_update_errors():
             relations = await self.client.async_get_customer_account_relations()
 
-        agreements = {
-            agreement.business_agreement_number: agreement
+        all_agreements = [
+            agreement
             for account in relations.accounts
             for agreement in account.customer_account.business_agreements
+        ]
+        self.any_agreements = bool(all_agreements)
+        agreements = {
+            agreement.business_agreement_number: agreement
+            for agreement in all_agreements
             if agreement.active
         }
         if not agreements:
@@ -179,9 +183,8 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
         )
         self.client = client
         self.ban = ban
-        self.agreement = agreement
         self.ean_energy_types: dict[str, str | None] = {}
-        self.gas_conversion_coefficients: dict[str, float] = {}
+        self._gas_conversion_coefficients: dict[str, float] = {}
         self._service_points_refreshed_at: dict[str, datetime] = {}
         address = (
             agreement.consumption_address.format()
@@ -243,23 +246,24 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
                 if (
                     coefficient := _gas_conversion_coefficient(service_point_result)
                 ) is None:
-                    self.gas_conversion_coefficients.pop(bare, None)
+                    self._gas_conversion_coefficients.pop(bare, None)
                 else:
-                    self.gas_conversion_coefficients[bare] = coefficient
+                    self._gas_conversion_coefficients[bare] = coefficient
                 self._service_points_refreshed_at[bare] = now
 
-        brussels = dt_util.get_time_zone("Europe/Brussels")
-        assert brussels is not None
-        today = dt_util.now(brussels).date()
+        today = dt_util.now(BRUSSELS_TIME_ZONE).date()
         slots: dict[tuple[str, str, str], PriceSlot] = {}
         for ean_prices in prices.items:
-            period = _current_period(ean_prices.periods, today)
+            period = next(
+                (period for period in ean_prices.periods if period.contains(today)),
+                None,
+            )
             if period is None:
                 continue
-            for direction in _DIRECTIONS:
-                direction_slots = (
-                    period.offtake if direction == "offtake" else period.injection
-                )
+            for direction, direction_slots in (
+                ("offtake", period.offtake),
+                ("injection", period.injection),
+            ):
                 for slot in direction_slots:
                     normalized = normalize_slot_code(slot.time_of_use_slot_code)
                     if normalized == _BLENDED_SLOT_CODE:
@@ -269,7 +273,7 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
         return EngieBePricesData(
             slots=slots,
             eans=tuple(ean_prices.ean for ean_prices in prices.items),
-            gas_conversion_coefficients=dict(self.gas_conversion_coefficients),
+            gas_conversion_coefficients=dict(self._gas_conversion_coefficients),
         )
 
 
@@ -277,24 +281,16 @@ class EngieBePricesCoordinator(DataUpdateCoordinator[EngieBePricesData]):
 class EngieBeEpexData:
     """Merged EPEX day-ahead price slots covering today and tomorrow."""
 
-    hourly: tuple[EpexSlot, ...]
-    quarter_hourly: tuple[EpexSlot, ...]
+    by_granularity: Mapping[EpexGranularity, tuple[EpexSlot, ...]]
 
     def slots(self, granularity: EpexGranularity) -> tuple[EpexSlot, ...]:
         """Return the merged slots for one granularity."""
-        return {
-            EpexGranularity.HOURLY: self.hourly,
-            EpexGranularity.QUARTER_HOURLY: self.quarter_hourly,
-        }[granularity]
+        return self.by_granularity[granularity]
 
 
 def epex_slots_for_day(slots: Iterable[EpexSlot], day: date) -> tuple[EpexSlot, ...]:
     """Return the EPEX slots that start on the given Brussels calendar day."""
-    return tuple(
-        slot
-        for slot in slots
-        if slot.start.astimezone(BRUSSELS_TIME_ZONE).date() == day
-    )
+    return tuple(slot for slot in slots if _brussels_day(slot) == day)
 
 
 def epex_slot_covering(slots: Iterable[EpexSlot], moment: datetime) -> EpexSlot | None:
@@ -313,7 +309,7 @@ def epex_slots_cover_day(
 ) -> bool:
     """Return True when the slots tile the Brussels calendar day without gaps."""
     start, end = epex_window(day)
-    duration = timedelta(minutes=granularity.value)
+    duration = timedelta(minutes=granularity.minutes)
     day_slots = sorted(epex_slots_for_day(slots, day), key=lambda slot: slot.start)
     if not day_slots or day_slots[0].start != start or day_slots[-1].end != end:
         return False
@@ -338,13 +334,23 @@ class EngieBePeaksData:
     previous_month: MonthlyPeaks | None
 
     @property
-    def peak(self) -> Peak | None:
-        """Return the peak to display, falling back to the previous month early in the month."""
+    def _source(self) -> MonthlyPeaks | None:
+        """Return the month whose peak is displayed."""
         if self.monthly.peak_of_the_month is not None:
-            return self.monthly.peak_of_the_month
-        if self.previous_month is not None:
-            return self.previous_month.peak_of_the_month
+            return self.monthly
+        if (
+            self.previous_month is not None
+            and self.previous_month.peak_of_the_month is not None
+        ):
+            return self.previous_month
         return None
+
+    @property
+    def peak(self) -> Peak | None:
+        """Return this month's peak, or last month's peak when this month has none yet."""
+        if (source := self._source) is None:
+            return None
+        return source.peak_of_the_month
 
     @property
     def is_fallback(self) -> bool:
@@ -354,14 +360,7 @@ class EngieBePeaksData:
     @property
     def peak_month(self) -> str | None:
         """Return the YYYY-MM month the displayed peak belongs to."""
-        if self.monthly.peak_of_the_month is not None:
-            source = self.monthly
-        elif (
-            self.previous_month is not None
-            and self.previous_month.peak_of_the_month is not None
-        ):
-            source = self.previous_month
-        else:
+        if (source := self._source) is None or None in (source.year, source.month):
             return None
         return f"{source.year}-{source.month:02d}"
 
@@ -393,21 +392,112 @@ class EngieBePeaksCoordinator(DataUpdateCoordinator[EngieBePeaksData]):
     async def _async_update_data(self) -> EngieBePeaksData:
         """Fetch this month's peaks, plus last month's when this month has no peak yet."""
         today = dt_util.now(BRUSSELS_TIME_ZONE).date()
+        last_month = today.replace(day=1) - timedelta(days=1)
         with _raise_update_errors():
             monthly = await self.client.async_get_monthly_peaks(
                 self.ban, today.year, today.month
             )
             previous_month: MonthlyPeaks | None = None
             if monthly.peak_of_the_month is None:
-                prev_year, prev_month = (
-                    (today.year - 1, 12)
-                    if today.month == 1
-                    else (today.year, today.month - 1)
-                )
                 previous_month = await self.client.async_get_monthly_peaks(
-                    self.ban, prev_year, prev_month
+                    self.ban, last_month.year, last_month.month
                 )
         return EngieBePeaksData(monthly=monthly, previous_month=previous_month)
+
+
+@dataclass(frozen=True)
+class EngieBeTouData:
+    """Time-of-use schedules of each meter's primary grid meter, keyed by EAN."""
+
+    meters: dict[str, TouGridMeterSchedule]
+
+
+class EngieBeTouCoordinator(DataUpdateCoordinator[EngieBeTouData]):
+    """Coordinator that fetches the time-of-use schedules of one business agreement."""
+
+    config_entry: EngieBeConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        config_entry: EngieBeConfigEntry,
+        client: EngieBeClient,
+        ban: str,
+    ) -> None:
+        """Initialize the ToU coordinator for one business agreement."""
+        super().__init__(
+            hass,
+            LOGGER,
+            config_entry=config_entry,
+            name=f"{DOMAIN}_tou_{mask_identifier(ban)}",
+            update_interval=TOU_SCAN_INTERVAL,
+        )
+        self.client = client
+        self.ban = ban
+        self._cancel_boundary: Callable[[], None] | None = None
+        self._stopped = False
+
+    @override
+    async def _async_update_data(self) -> EngieBeTouData:
+        """Fetch the schedules of each meter's primary grid meter, keyed by EAN."""
+        with _raise_update_errors():
+            schedules = await self.client.async_get_tou_schedules(self.ban)
+        data = EngieBeTouData(
+            meters={
+                item.ean_with_suffix: meter
+                for item in schedules.items
+                if (meter := item.primary_meter()) is not None
+            }
+        )
+        self._async_arm_next_boundary(data)
+        return data
+
+    def _next_transition(self, data: EngieBeTouData) -> datetime | None:
+        """Return the earliest slot transition across the given schedules, from now."""
+        now = dt_util.now(BRUSSELS_TIME_ZONE)
+        transitions: list[datetime] = []
+        for meter in data.meters.values():
+            for schedule in (meter.supplier, meter.dgo_tgo):
+                if schedule is None:
+                    continue
+                for direction in (schedule.offtake, schedule.injection):
+                    if direction is None:
+                        continue
+                    _, transition = direction.current_slot(now, BRUSSELS_TIME_ZONE)
+                    if transition is not None:
+                        transitions.append(transition)
+        return min(transitions, default=None)
+
+    @callback
+    def _async_arm_next_boundary(self, data: EngieBeTouData) -> None:
+        """Point a listener at the earliest slot transition of the given schedules."""
+        self._async_cancel_boundary()
+        if self._stopped or (transition := self._next_transition(data)) is None:
+            return
+        self._cancel_boundary = async_track_point_in_time(
+            self.hass, self._async_slot_boundary, transition
+        )
+
+    @callback
+    def _async_cancel_boundary(self) -> None:
+        """Cancel the pending slot boundary listener."""
+        if self._cancel_boundary is not None:
+            self._cancel_boundary()
+            self._cancel_boundary = None
+
+    @callback
+    def _async_slot_boundary(self, _now: datetime) -> None:
+        """Wake the entities at a slot transition and arm the next one."""
+        self._cancel_boundary = None
+        self._async_arm_next_boundary(self.data)
+        self.async_update_listeners()
+
+    @override
+    async def async_shutdown(self) -> None:
+        """Cancel the slot boundary listener and shut down."""
+        self._stopped = True
+        self._async_cancel_boundary()
+        await super().async_shutdown()
 
 
 class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
@@ -430,8 +520,13 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
             update_interval=EPEX_SCAN_INTERVAL,
         )
         self.client = client
-        self.data = EngieBeEpexData(hourly=(), quarter_hourly=())
-        self._listener_unsub: Callable[[], None] | None = None
+        self.data = EngieBeEpexData(by_granularity=dict.fromkeys(EpexGranularity, ()))
+        self._listener_unsub: Callable[[], None] | None = async_track_utc_time_change(
+            hass,
+            self._async_quarter_hour_tick,
+            minute=(0, 15, 30, 45),
+            second=0,
+        )
 
     @callback
     def _async_quarter_hour_tick(self, _now: datetime) -> None:
@@ -447,30 +542,15 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
         await super().async_shutdown()
 
     @override
-    async def _async_setup(self) -> None:
-        """Start the quarter-hour listener timer."""
-        self._listener_unsub = async_track_utc_time_change(
-            self.hass,
-            self._async_quarter_hour_tick,
-            minute=(0, 15, 30, 45),
-            second=0,
-        )
-
-    @override
     async def _async_update_data(self) -> EngieBeEpexData:
         """Fetch EPEX prices for each day and granularity without full coverage."""
-        data = (
-            self.data
-            if self.data is not None
-            else EngieBeEpexData(hourly=(), quarter_hourly=())
-        )
         today = dt_util.now(BRUSSELS_TIME_ZONE).date()
         tomorrow = today + timedelta(days=1)
         slots = {
             granularity: [
                 slot
-                for slot in data.slots(granularity)
-                if slot.start.astimezone(BRUSSELS_TIME_ZONE).date() >= today
+                for slot in self.data.slots(granularity)
+                if _brussels_day(slot) >= today
             ]
             for granularity in EpexGranularity
         }
@@ -490,18 +570,13 @@ class EngieBeEpexCoordinator(DataUpdateCoordinator[EngieBeEpexData]):
                     LOGGER.debug("Fetching EPEX prices for %s failed: %s", day, err)
                     continue
                 slots[granularity] = [
-                    slot
-                    for slot in slots[granularity]
-                    if slot.start.astimezone(BRUSSELS_TIME_ZONE).date() != day
+                    slot for slot in slots[granularity] if _brussels_day(slot) != day
                 ] + list(payload.slots)
         return EngieBeEpexData(
-            hourly=tuple(
-                sorted(slots[EpexGranularity.HOURLY], key=lambda slot: slot.start)
-            ),
-            quarter_hourly=tuple(
-                sorted(
-                    slots[EpexGranularity.QUARTER_HOURLY],
-                    key=lambda slot: slot.start,
+            by_granularity={
+                granularity: tuple(
+                    sorted(granularity_slots, key=lambda slot: slot.start)
                 )
-            ),
+                for granularity, granularity_slots in slots.items()
+            }
         )

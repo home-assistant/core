@@ -11,6 +11,7 @@ from broadlink_async.exceptions import (
     BroadlinkException,
     CommandNotSupportedError,
     NetworkTimeoutError,
+    StorageError,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
@@ -19,18 +20,12 @@ from pytest_homeassistant.common import async_fire_time_changed
 from homeassistant.components.broadlink.const import DOMAIN
 from homeassistant.components.broadlink.remote import CODE_SAVE_DELAY, FLAG_SAVE_DELAY
 from homeassistant.components.broadlink.updater import BroadlinkRMUpdateManager
-from homeassistant.components.remote import (
-    DOMAIN as REMOTE_DOMAIN,
-    SERVICE_DELETE_COMMAND,
-    SERVICE_LEARN_COMMAND,
-    SERVICE_SEND_COMMAND,
-    RemoteService,
-)
+from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN, RemoteService
 from homeassistant.const import (
-    ATTR_FRIENDLY_NAME,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    EntityStateAttribute,
     Platform,
 )
 from homeassistant.core import HomeAssistant
@@ -112,7 +107,9 @@ async def test_remote_setup_works(
 
         remote = remotes[0]
         assert (
-            hass.states.get(remote.entity_id).attributes[ATTR_FRIENDLY_NAME]
+            hass.states.get(remote.entity_id).attributes[
+                EntityStateAttribute.FRIENDLY_NAME
+            ]
             == device.name
         )
         assert hass.states.get(remote.entity_id).state == STATE_ON
@@ -302,14 +299,18 @@ async def test_remote_send_command_error_stores_toggle_flags(
         b64decode(IR_PACKET_ALT),
     ]
     await _async_call_remote(
-        hass, SERVICE_LEARN_COMMAND, entity_id, command=["toggle"], alternative=True
+        hass,
+        RemoteService.LEARN_COMMAND,
+        entity_id,
+        command=["toggle"],
+        alternative=True,
     )
     mock_setup.api.send_data.side_effect = [None, BroadlinkException("boom")]
 
     with pytest.raises(HomeAssistantError):
         await _async_call_remote(
             hass,
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             entity_id,
             command=["toggle", "toggle"],
             delay_secs=0,
@@ -321,7 +322,9 @@ async def test_remote_send_command_error_stores_toggle_flags(
     await _async_reload_remote(hass, mock_setup)
     mock_setup.api.send_data.reset_mock(side_effect=True)
 
-    await _async_call_remote(hass, SERVICE_SEND_COMMAND, entity_id, command=["toggle"])
+    await _async_call_remote(
+        hass, RemoteService.SEND_COMMAND, entity_id, command=["toggle"]
+    )
 
     assert mock_setup.api.send_data.call_args_list == [call(b64decode(IR_PACKET_ALT))]
 
@@ -340,7 +343,7 @@ async def test_remote_learn_command_error_stops_learning(
     with pytest.raises(HomeAssistantError) as exc_info:
         await _async_call_remote(
             hass,
-            SERVICE_LEARN_COMMAND,
+            RemoteService.LEARN_COMMAND,
             entity_id,
             command=["first", "second", "third"],
         )
@@ -350,7 +353,9 @@ async def test_remote_learn_command_error_stops_learning(
     assert exc_info.value.translation_domain == DOMAIN
 
     await _async_reload_remote(hass, mock_setup)
-    await _async_call_remote(hass, SERVICE_SEND_COMMAND, entity_id, command=["first"])
+    await _async_call_remote(
+        hass, RemoteService.SEND_COMMAND, entity_id, command=["first"]
+    )
 
     assert mock_setup.api.send_data.call_args_list == [call(b64decode(IR_PACKET))]
 
@@ -389,7 +394,7 @@ async def test_remote_learn_command_skips_failed_commands(
     with pytest.raises(HomeAssistantError) as exc_info:
         await _async_call_remote(
             hass,
-            SERVICE_LEARN_COMMAND,
+            RemoteService.LEARN_COMMAND,
             entity_id,
             command=["first", "second", "third"],
         )
@@ -399,7 +404,7 @@ async def test_remote_learn_command_skips_failed_commands(
     assert exc_info.value.translation_domain == DOMAIN
 
     await _async_call_remote(
-        hass, SERVICE_SEND_COMMAND, entity_id, command=learned, delay_secs=0
+        hass, RemoteService.SEND_COMMAND, entity_id, command=learned, delay_secs=0
     )
 
     assert mock_setup.api.send_data.call_args_list == [
@@ -418,12 +423,12 @@ async def test_remote_delete_command_reports_unknown_commands(
     mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
     mock_setup.api.check_data.return_value = b64decode(IR_PACKET)
     await _async_call_remote(
-        hass, SERVICE_LEARN_COMMAND, entity_id, command=["known", "other"]
+        hass, RemoteService.LEARN_COMMAND, entity_id, command=["known", "other"]
     )
 
     with pytest.raises(ServiceValidationError) as exc_info:
         await _async_call_remote(
-            hass, SERVICE_DELETE_COMMAND, entity_id, command=["known", "unknown"]
+            hass, RemoteService.DELETE_COMMAND, entity_id, command=["known", "unknown"]
         )
 
     assert exc_info.value.translation_key == "command_not_found"
@@ -434,12 +439,14 @@ async def test_remote_delete_command_reports_unknown_commands(
     await hass.async_block_till_done()
     await _async_reload_remote(hass, mock_setup)
 
-    await _async_call_remote(hass, SERVICE_SEND_COMMAND, entity_id, command=["other"])
+    await _async_call_remote(
+        hass, RemoteService.SEND_COMMAND, entity_id, command=["other"]
+    )
     assert mock_setup.api.send_data.call_args_list == [call(b64decode(IR_PACKET))]
 
     with pytest.raises(ServiceValidationError, match="Command not found: 'known'"):
         await _async_call_remote(
-            hass, SERVICE_SEND_COMMAND, entity_id, command=["known"]
+            hass, RemoteService.SEND_COMMAND, entity_id, command=["known"]
         )
 
 
@@ -473,7 +480,7 @@ async def test_remote_delete_command_reports_invalid_input(
     mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
     mock_setup.api.check_data.return_value = b64decode(IR_PACKET)
     await _async_call_remote(
-        hass, SERVICE_LEARN_COMMAND, entity_id, command=["known", "other"]
+        hass, RemoteService.LEARN_COMMAND, entity_id, command=["known", "other"]
     )
 
     with pytest.raises(ServiceValidationError) as exc_info:
@@ -488,7 +495,11 @@ async def test_remote_delete_command_reports_invalid_input(
     assert exc_info.value.translation_domain == DOMAIN
 
     await _async_call_remote(
-        hass, SERVICE_SEND_COMMAND, entity_id, command=["known", "other"], delay_secs=0
+        hass,
+        RemoteService.SEND_COMMAND,
+        entity_id,
+        command=["known", "other"],
+        delay_secs=0,
     )
 
     assert mock_setup.api.send_data.call_args_list == [call(b64decode(IR_PACKET))] * 2
@@ -514,15 +525,19 @@ async def test_remote_learn_rf_command(
     mock_setup.api.check_data.return_value = RF_PACKET
 
     await _async_call_remote(
-        hass, SERVICE_LEARN_COMMAND, entity_id, command="light", command_type="rf"
+        hass, RemoteService.LEARN_COMMAND, entity_id, command="light", command_type="rf"
     )
 
     assert mock_setup.api.sweep_frequency.call_count == 1
     assert mock_setup.api.find_rf_packet.call_args == call(433.92)
+    # A learn that got its code has nothing to cancel.
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 0
     codes = hass_storage[f"broadlink_remote_{device.mac}_codes"]["data"]
     assert codes == {SUBDEVICE: {"light": b64encode(RF_PACKET).decode()}}
 
-    await _async_call_remote(hass, SERVICE_SEND_COMMAND, entity_id, command="light")
+    await _async_call_remote(
+        hass, RemoteService.SEND_COMMAND, entity_id, command="light"
+    )
 
     assert mock_setup.api.send_data.call_args == call(RF_PACKET)
 
@@ -596,7 +611,11 @@ async def test_remote_learn_rf_command_failure(
         pytest.raises(HomeAssistantError, match="Failed to learn command 'light'"),
     ):
         await _async_call_remote(
-            hass, SERVICE_LEARN_COMMAND, entity_id, command="light", command_type="rf"
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
         )
 
     assert getattr(mock_setup.api, api_method).called
@@ -616,32 +635,95 @@ async def test_remote_learn_rf_command_cancelled(
 
     with pytest.raises(asyncio.CancelledError):
         await _async_call_remote(
-            hass, SERVICE_LEARN_COMMAND, entity_id, command="light", command_type="rf"
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
         )
 
     assert mock_setup.api.cancel_sweep_frequency.call_count == 1
 
 
 @pytest.mark.parametrize(
+    ("side_effect", "learning_timeout", "expected"),
+    [
+        pytest.param(
+            StorageError(-5, "Nothing yet"),
+            timedelta(milliseconds=10),
+            HomeAssistantError,
+            id="no_code_in_time",
+        ),
+        pytest.param(
+            NetworkTimeoutError("No response"),
+            timedelta(seconds=30),
+            HomeAssistantError,
+            id="device_stops_answering",
+        ),
+        pytest.param(
+            asyncio.CancelledError,
+            timedelta(seconds=30),
+            asyncio.CancelledError,
+            id="cancelled",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_sleep")
+async def test_remote_learn_rf_command_leaves_learning_mode(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    hass_storage: dict[str, Any],
+    side_effect: Exception | type[BaseException],
+    learning_timeout: timedelta,
+    expected: type[BaseException],
+) -> None:
+    """Test a learn that ends without a code takes the device out of learning mode."""
+    device = get_device("Garage")
+    mock_setup, entity_id = await _async_setup_remote(hass, entity_registry, device)
+    mock_setup.api.check_frequency.return_value = (True, 433.92)
+    mock_setup.api.check_data.side_effect = side_effect
+
+    with (
+        patch(
+            "homeassistant.components.broadlink.remote.LEARNING_TIMEOUT",
+            learning_timeout,
+        ),
+        pytest.raises(expected),
+    ):
+        await _async_call_remote(
+            hass,
+            RemoteService.LEARN_COMMAND,
+            entity_id,
+            command="light",
+            command_type="rf",
+        )
+
+    # The sweep found the frequency, so this cancel is for the learn itself.
+    assert mock_setup.api.find_rf_packet.call_args_list == [call(433.92)]
+    assert mock_setup.api.cancel_sweep_frequency.call_count == 1
+    assert f"broadlink_remote_{device.mac}_codes" not in hass_storage
+
+
+@pytest.mark.parametrize(
     ("service", "service_data"),
     [
         pytest.param(
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {"command": "b64:" + b64encode(RF_PACKET).decode()},
             id="send",
         ),
         pytest.param(
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {"command": "b64:" + b64encode(b"\xb1" + RF_PACKET[1:]).decode()},
             id="send_rm4_packet",
         ),
         pytest.param(
-            SERVICE_SEND_COMMAND,
+            RemoteService.SEND_COMMAND,
             {"command": "b64:" + b64encode(b"\xb4" + RF_PACKET[1:]).decode()},
             id="send_315mhz_packet",
         ),
         pytest.param(
-            SERVICE_LEARN_COMMAND,
+            RemoteService.LEARN_COMMAND,
             {"device": "fan", "command": "light", "command_type": "rf"},
             id="learn",
         ),

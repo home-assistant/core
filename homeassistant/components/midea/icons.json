@@ -71,6 +71,9 @@
       "dry_program": {
         "default": "mdi:tumble-dryer"
       },
+      "error_code": {
+        "default": "mdi:alert-circle-outline"
+      },
       "filter_life": {
         "default": "mdi:air-filter"
       },
@@ -82,6 +85,9 @@
       },
       "hcho": {
         "default": "mdi:molecule"
+      },
+      "humidity_level": {
+        "default": "mdi:water-percent"
       },
       "in_tds": {
         "default": "mdi:water"

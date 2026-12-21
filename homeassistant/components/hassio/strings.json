@@ -84,7 +84,7 @@
     "issue_addon_boot_fail": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not apply the fix. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_app_port_conflict::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "fix_menu": {
@@ -114,7 +114,7 @@
     "issue_addon_deprecated_arch_addon": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not uninstall the app. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_deprecated_addon::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "addon_execute_remove": {
@@ -131,7 +131,7 @@
     "issue_addon_detached_addon_removed": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not uninstall the app. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_deprecated_addon::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "addon_execute_remove": {
@@ -145,10 +145,14 @@
       "description": "App {addon} uses secrets/passwords in its configuration which are detected as not secure. See [pwned passwords and secrets]({more_info_pwned}) for more information on this issue.",
       "title": "Insecure secrets detected in app configuration"
     },
+    "issue_core_deprecated_tcp_api_request": {
+      "description": "Something in Home Assistant is calling the Supervisor API with the `{supervisor_token}` token, for example a request to `{reference}`.\n\nThis usually comes from a [Command line]({command_line_url}) or [Shell command]({shell_command_url}) configuration, or from a custom integration. Select Learn more to find out how to find and update it.",
+      "title": "Deprecated use of the Supervisor API token"
+    },
     "issue_mount_mount_failed": {
       "fix_flow": {
         "abort": {
-          "apply_suggestion_fail": "Could not apply the fix. Check the Supervisor logs for more details."
+          "apply_suggestion_fail": "[%key:component::hassio::issues::issue_addon_app_port_conflict::fix_flow::abort::apply_suggestion_fail%]"
         },
         "step": {
           "fix_menu": {
@@ -222,20 +226,6 @@
         }
       },
       "title": "Time synchronization issue detected"
-    },
-    "issue_system_reboot_required": {
-      "fix_flow": {
-        "abort": {
-          "apply_suggestion_fail": "Could not reboot the system. Check the Supervisor logs for more details."
-        },
-        "step": {
-          "system_execute_reboot": {
-            "description": "Settings were changed which require a system reboot to take effect.\n\nSelect **Reboot** to reboot the system now. Home Assistant and all apps will be inaccessible for a brief period.",
-            "submit": "[%key:common::action::reboot%]"
-          }
-        }
-      },
-      "title": "Reboot required"
     },
     "unhealthy": {
       "description": "System is currently unhealthy due to {reason}. For troubleshooting information, select Learn more.",
@@ -380,44 +370,48 @@
   },
   "services": {
     "addon_restart": {
-      "description": "Restarts an add-on.",
+      "description": "Legacy version of the Restart app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to restart.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_restart::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Restart add-on"
+      "name": "Restart app (legacy)"
     },
     "addon_start": {
-      "description": "Starts an add-on.",
+      "description": "Legacy version of the Start app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to start.",
-          "name": "Add-on"
+          "description": "[%key:component::hassio::services::app_start::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Start add-on"
+      "name": "Start app (legacy)"
     },
     "addon_stdin": {
-      "description": "Writes data to the add-on's standard input.",
+      "description": "Legacy version of the Write data to app stdin action.",
       "fields": {
         "addon": {
-          "description": "The add-on to write to.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_stdin::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
+        },
+        "input": {
+          "description": "[%key:component::hassio::services::app_stdin::fields::input::description%]",
+          "name": "[%key:component::hassio::services::app_stdin::fields::input::name%]"
         }
       },
-      "name": "Write data to add-on stdin"
+      "name": "Write data to app stdin (legacy)"
     },
     "addon_stop": {
-      "description": "Stops an add-on.",
+      "description": "Legacy version of the Stop app action.",
       "fields": {
         "addon": {
-          "description": "The add-on to stop.",
-          "name": "[%key:component::hassio::services::addon_start::fields::addon::name%]"
+          "description": "[%key:component::hassio::services::app_stop::fields::app::description%]",
+          "name": "[%key:component::hassio::services::app_start::fields::app::name%]"
         }
       },
-      "name": "Stop add-on"
+      "name": "Stop app (legacy)"
     },
     "app_restart": {
       "description": "Restarts a Home Assistant app.",
@@ -603,14 +597,18 @@
       "disk_used": "Disk used",
       "docker_version": "Docker version",
       "healthy": "Healthy",
+      "host_connectivity": "Host connectivity",
       "host_os": "Host operating system",
       "installed_addons": "Installed apps",
       "nameservers": "Nameservers",
+      "ntp_synchronized": "NTP synchronized",
       "supervisor_api": "Supervisor API",
+      "supervisor_connectivity": "Supervisor connectivity",
       "supervisor_version": "Supervisor version",
       "supported": "Supported",
       "update_channel": "Update channel",
-      "version_api": "Version API"
+      "version_api": "Version API",
+      "virtualization": "Virtualization"
     }
   }
 }
