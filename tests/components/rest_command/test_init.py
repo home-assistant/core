@@ -12,7 +12,6 @@ from pytest_homeassistant.common import MockUser
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
-from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.rest_command import DOMAIN
 from homeassistant.components.rest_command.services import RestCommandService
 from homeassistant.const import (
@@ -54,18 +53,19 @@ async def test_reload_requires_admin(
     hass: HomeAssistant,
     setup_component: ComponentSetup,
     hass_admin_user: MockUser,
+    hass_read_only_user: MockUser,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     """Only administrators may reload REST commands as a user."""
     await setup_component()
-    user_group = await hass.auth.async_get_group(GROUP_ID_USER)
-    assert user_group is not None
-    user = MockUser(groups=[user_group]).add_to_hass(hass)
     new_config = {DOMAIN: {"new_test": {"url": "https://example.org", "method": "get"}}}
 
     aioclient_mock.get(TEST_URL, content=b"success")
     await hass.services.async_call(
-        DOMAIN, "get_test", context=Context(user_id=user.id), blocking=True
+        DOMAIN,
+        "get_test",
+        context=Context(user_id=hass_read_only_user.id),
+        blocking=True,
     )
     assert len(aioclient_mock.mock_calls) == 1
 
@@ -78,7 +78,7 @@ async def test_reload_requires_admin(
             await hass.services.async_call(
                 DOMAIN,
                 RestCommandService.RELOAD,
-                context=Context(user_id=user.id),
+                context=Context(user_id=hass_read_only_user.id),
                 blocking=True,
             )
         assert hass.services.has_service(DOMAIN, "get_test")
