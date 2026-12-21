@@ -24,6 +24,7 @@ from homeassistant.helpers.event import async_call_later
 from . import OverkizDataConfigEntry
 from .const import IGNORED_OVERKIZ_DEVICES, LOGGER
 from .entity import OverkizExecutableEntity
+from .executor import OverkizExecutor
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,6 +41,8 @@ class OverkizSwitchDescription(SwitchEntityDescription):
     # Commands sent a while after the switch command, for states the device does
     # not report by itself
     refresh: tuple[OverkizCommand, ...] = ()
+    # Send them to the linked device with this index (same base URL) instead
+    refresh_device_index: int | None = None
 
 
 SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
@@ -135,11 +138,14 @@ SUPPORTED_DEVICES = {
 
 # The zone does not report its new target temperature and profile by itself, and
 # a refresh returns the previous values until the zone has worked them out again.
+# The zone's own refresh commands complete but leave its states unchanged; the
+# zone control's refresh of all its zones does report them.
 REFRESH_DELAY = timedelta(seconds=60)
+ZONE_CONTROL_DEVICE_INDEX = 1
 ZONE_REFRESH_COMMANDS = (
-    OverkizCommand.REFRESH_TARGET_TEMPERATURE,
-    OverkizCommand.REFRESH_PASS_APC_HEATING_PROFILE,
-    OverkizCommand.REFRESH_PASS_APC_COOLING_PROFILE,
+    OverkizCommand.REFRESH_ZONES_TARGET_TEMPERATURE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_HEATING_PROFILE,
+    OverkizCommand.REFRESH_ZONES_PASS_APC_COOLING_PROFILE,
 )
 
 STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
@@ -156,6 +162,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
         ),
         entity_category=EntityCategory.CONFIG,
         refresh=ZONE_REFRESH_COMMANDS,
+        refresh_device_index=ZONE_CONTROL_DEVICE_INDEX,
     ),
     OverkizSwitchDescription(
         key=OverkizState.CORE_COOLING_ON_OFF,
@@ -169,6 +176,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
         ),
         entity_category=EntityCategory.CONFIG,
         refresh=ZONE_REFRESH_COMMANDS,
+        refresh_device_index=ZONE_CONTROL_DEVICE_INDEX,
     ),
     OverkizSwitchDescription(
         key=OverkizState.CORE_DEROGATION_ON_OFF,
@@ -183,6 +191,7 @@ STATE_SWITCH_DESCRIPTIONS: list[OverkizSwitchDescription] = [
         # The state also exists on other devices, where the switch is untested
         widget=UIWidget.ATLANTIC_PASS_APC_HEATING_AND_COOLING_ZONE,
         refresh=ZONE_REFRESH_COMMANDS,
+        refresh_device_index=ZONE_CONTROL_DEVICE_INDEX,
     ),
 ]
 
@@ -287,14 +296,20 @@ class OverkizSwitch(OverkizExecutableEntity, SwitchEntity):
     async def _async_refresh(self, _: datetime) -> None:
         """Ask the device for the states it does not report by itself."""
         self._cancel_refresh = None
+        executor = self.executor
+        if (index := self.entity_description.refresh_device_index) is not None:
+            if (device := self.executor.linked_device(index)) is None:
+                return
+            executor = OverkizExecutor(device.device_url, self.coordinator)
+        commands = [
+            Command(name=refresh)
+            for refresh in self.entity_description.refresh
+            if executor.device.supports_command(refresh)
+        ]
+        if not commands:
+            return
         try:
-            await self.executor.async_execute_commands(
-                [
-                    Command(name=refresh)
-                    for refresh in self.entity_description.refresh
-                    if self.device.supports_command(refresh)
-                ]
-            )
+            await executor.async_execute_commands(commands)
         except HomeAssistantError as err:
             LOGGER.debug("Refresh for %s failed: %s", self.entity_id, err)
 

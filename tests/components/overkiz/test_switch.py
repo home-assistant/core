@@ -78,6 +78,8 @@ ZONE_COOLING = FixtureDevice(
     "io://1234-5678-4411/1234567#2",
     "switch.somfy_tahoma_switch_living_room_cooling",
 )
+# io:AtlanticPassAPCZoneControlMainComponent, refreshes the states of its zones
+ZONE_CONTROL_DEVICE_URL = "io://1234-5678-4411/1234567#1"
 ZONE_OVERRIDE = FixtureDevice(
     "setup/cloud_atlantic_cozytouch_zone_control.json",
     "io://1234-5678-4411/1234567#2",
@@ -261,7 +263,7 @@ async def test_zone_switch_refreshes_states_later(
     mock_client: MockOverkizClient,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test the states the zone does not report are refreshed once, a while later."""
+    """Test the zone control refreshes the zone's states once, a while later."""
     await setup_overkiz_integration(fixture=ZONE_HEATING.fixture)
 
     for service in (SwitchService.TURN_OFF, SwitchService.TURN_ON):
@@ -280,11 +282,11 @@ async def test_zone_switch_refreshes_states_later(
 
     assert_commands_call(
         mock_client,
-        device_url=ZONE_HEATING.device_url,
+        device_url=ZONE_CONTROL_DEVICE_URL,
         commands=[
-            ("refreshTargetTemperature", None),
-            ("refreshPassAPCHeatingProfile", None),
-            ("refreshPassAPCCoolingProfile", None),
+            ("refreshZonesTargetTemperature", None),
+            ("refreshZonesPassAPCHeatingProfile", None),
+            ("refreshZonesPassAPCCoolingProfile", None),
         ],
     )
 
@@ -304,7 +306,7 @@ async def test_zone_switch_refreshes_supported_states_only(
                     command
                     for command in device.definition.commands.values()
                     if command.command_name
-                    != OverkizCommand.REFRESH_PASS_APC_COOLING_PROFILE
+                    != OverkizCommand.REFRESH_ZONES_PASS_APC_COOLING_PROFILE
                 ]
             )
 
@@ -326,10 +328,10 @@ async def test_zone_switch_refreshes_supported_states_only(
 
     assert_commands_call(
         mock_client,
-        device_url=ZONE_HEATING.device_url,
+        device_url=ZONE_CONTROL_DEVICE_URL,
         commands=[
-            ("refreshTargetTemperature", None),
-            ("refreshPassAPCHeatingProfile", None),
+            ("refreshZonesTargetTemperature", None),
+            ("refreshZonesPassAPCHeatingProfile", None),
         ],
     )
 
