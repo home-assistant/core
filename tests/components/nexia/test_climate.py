@@ -8,10 +8,9 @@ from nexia.home import NexiaHome
 import pytest
 
 from homeassistant.components.climate import (
-    ATTR_TARGET_TEMP_HIGH,
-    ATTR_TARGET_TEMP_LOW,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_TEMPERATURE,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.nexia.const import DOMAIN
@@ -174,11 +173,11 @@ async def test_set_same_low_and_high_temperature_again(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
-            ATTR_TARGET_TEMP_LOW: target,
-            ATTR_TARGET_TEMP_HIGH: target,
+            ClimateServiceArgument.TARGET_TEMP_LOW: target,
+            ClimateServiceArgument.TARGET_TEMP_HIGH: target,
         },
         blocking=True,
     )
