@@ -109,6 +109,7 @@ FIXTURES = [
     "mock_onoff_light_alt_name",
     "mock_onoff_light_no_name",
     "mock_oven",
+    "mock_periodic_energy_meter",
     "mock_pressure_sensor",
     "mock_pump",
     "mock_room_airconditioner",
