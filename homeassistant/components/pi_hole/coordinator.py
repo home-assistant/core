@@ -54,7 +54,6 @@ class PiHoleUpdateCoordinator(DataUpdateCoordinator[None]):
         self._api = api
         self._name = name
         self._host = config_entry.data[CONF_HOST]
-        # Lazy GitHub release notes; never used by _async_update_data.
         self.release_notes = GitHubReleaseNotesCache(hass)
 
     @override

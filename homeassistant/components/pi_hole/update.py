@@ -51,7 +51,6 @@ UPDATE_ENTITY_TYPES: tuple[PiHoleUpdateEntityDescription, ...] = (
         installed_version=lambda api: api.web_current,
         latest_version=lambda api: api.web_latest,
         has_update=lambda api: api.web_update,
-        # Canonical web UI repository (AdminLTE redirects here).
         release_base_url="https://github.com/pi-hole/web/releases/tag",
         github_repo="pi-hole/web",
     ),
