@@ -5,13 +5,8 @@ from datetime import date, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from holidays import (
-    PUBLIC,
-    DateLike,
-    HolidayBase,
-    country_holidays,
-    list_supported_countries,
-)
+from holidays import PUBLIC, DateLike, HolidayBase, country_holidays
+from holidays.registry import EntityLoader
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
@@ -51,10 +46,10 @@ async def async_validate_country_and_province(
             await hass.async_add_import_executor_job(country_holidays, country)
     except NotImplementedError as ex:
         # The holidays library raises the same error when it fails to load
-        # a supported country
-        if country in await hass.async_add_import_executor_job(
-            list_supported_countries
-        ):
+        # a supported country. The registry lists the countries without
+        # loading them.
+        if country in EntityLoader.get_country_codes():
+            async_delete_issue(hass, DOMAIN, bad_country_issue_id)
             raise ConfigEntryError(
                 f"Selected country {country} could not be loaded"
             ) from ex

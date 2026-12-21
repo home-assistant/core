@@ -88,10 +88,30 @@ async def test_no_bad_country_issue_when_library_fails(
 ) -> None:
     """Test a supported country that fails to load creates no repair issue."""
     with patch(
-        "homeassistant.components.workday.util.country_holidays",
-        side_effect=NotImplementedError("Country DE not available"),
+        "holidays.registry.EntityLoader.get_entity",
+        side_effect=AttributeError("load_package"),
     ):
         entry = await init_integration(hass, TEST_CONFIG_WITH_PROVINCE)
+
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.reason == "Selected country DE could not be loaded"
+    assert not issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+
+async def test_bad_country_issue_deleted_when_library_fails(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Test a supported country that fails to load removes the repair issue."""
+    entry = await init_integration(hass, TEST_CONFIG_INCORRECT_COUNTRY)
+    assert issue_registry.async_get_issue(DOMAIN, "bad_country-1")
+
+    with patch(
+        "holidays.registry.EntityLoader.get_entity",
+        side_effect=AttributeError("load_package"),
+    ):
+        hass.config_entries.async_update_entry(entry, options=TEST_CONFIG_WITH_PROVINCE)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert entry.reason == "Selected country DE could not be loaded"
