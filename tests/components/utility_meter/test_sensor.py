@@ -823,8 +823,28 @@ async def test_device_class(
         assert state.attributes.get(attr) == value
 
 
-async def test_state_class_monetary_device_class(hass: HomeAssistant) -> None:
-    """Test that monetary device class uses state_class total, not total_increasing."""
+@pytest.mark.parametrize(
+    ("source_device_class", "unit", "expected_device_class"),
+    [
+        pytest.param(
+            SensorDeviceClass.MONETARY, "EUR", SensorDeviceClass.MONETARY, id="monetary"
+        ),
+        pytest.param(SensorDeviceClass.POWER, "W", None, id="power"),
+        pytest.param(
+            SensorDeviceClass.TEMPERATURE_DELTA,
+            "°C",
+            SensorDeviceClass.TEMPERATURE_DELTA,
+            id="temperature_delta",
+        ),
+    ],
+)
+async def test_state_class_without_total_increasing(
+    hass: HomeAssistant,
+    source_device_class: SensorDeviceClass,
+    unit: str,
+    expected_device_class: SensorDeviceClass | None,
+) -> None:
+    """Test a source device class that does not allow total_increasing."""
     assert await async_setup_component(
         hass,
         DOMAIN,
@@ -845,8 +865,8 @@ async def test_state_class_monetary_device_class(hass: HomeAssistant) -> None:
         "sensor.energy_cost",
         2,
         {
-            EntityStateAttribute.DEVICE_CLASS: SensorDeviceClass.MONETARY,
-            EntityStateAttribute.UNIT_OF_MEASUREMENT: "EUR",
+            EntityStateAttribute.DEVICE_CLASS: source_device_class,
+            EntityStateAttribute.UNIT_OF_MEASUREMENT: unit,
         },
     )
     await hass.async_block_till_done()
@@ -854,8 +874,7 @@ async def test_state_class_monetary_device_class(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.cost_meter")
     assert state is not None
     assert (
-        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
-        == SensorDeviceClass.MONETARY
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS) == expected_device_class
     )
     assert (
         state.attributes.get(SensorEntityCapabilityAttribute.STATE_CLASS)
