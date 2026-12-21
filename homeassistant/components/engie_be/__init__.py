@@ -786,60 +786,33 @@ async def _async_remove_ean_device(
 ) -> bool:
     """Allow removing an EAN child device that is no longer part of the account."""
     runtime_data = entry.runtime_data
-    device_registry = dr.async_get(hass)
-    parent = device_registry.async_get(device_entry.parent_device_id)
-    if parent is None:
-        return True
-    bans = _domain_identifiers(parent)
-    if not bans:
-        raise HomeAssistantError(
-            translation_domain=DOMAIN, translation_key="remove_device_unverifiable"
-        )
-    eans = _domain_identifiers(device_entry)
-    fetched_per_ban: dict[str, _CurrentServicePoints] = {}
-    for ban in bans:
-        try:
-            fetched_per_ban[ban] = await _async_fetch_current_eans(
-                runtime_data.client, ban
-            )
-        except EngieBeAuthenticationError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
-            ) from err
-        except EngieBeError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="cannot_connect"
-            ) from err
     async with runtime_data.household_lock:
         _raise_if_removal_not_allowed(entry)
+        device_registry = dr.async_get(hass)
         current_child = device_registry.async_get(device_entry.id)
         if current_child is None:
             return True
         if not isinstance(current_child, dr.ChildDeviceEntry):
+            return True
+        parent = device_registry.async_get(current_child.parent_device_id)
+        if parent is None:
+            return True
+        bans = _domain_identifiers(parent)
+        if not bans:
             raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="remove_device_concurrent_modification",
+                translation_domain=DOMAIN, translation_key="remove_device_unverifiable"
             )
-        if current_child.parent_device_id != device_entry.parent_device_id:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="remove_device_concurrent_modification",
-            )
-        current_bare_eans = {
-            bare_ean(form)
-            for fetched in fetched_per_ban.values()
-            for forms in fetched.canonical_eans.values()
-            for form in forms
-        }
-        if not {bare_ean(ean) for ean in eans}.isdisjoint(current_bare_eans):
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="remove_device_active_service_point",
-            )
-        for ban, fetched in fetched_per_ban.items():
-            if (household := runtime_data.households.get(ban)) is None:
+        eans = _domain_identifiers(current_child)
+        for ban in bans:
+            household = runtime_data.households.get(ban)
+            if household is None:
                 continue
-            household.update_service_points(fetched)
+            for ean in eans:
+                if household.has_service_point(ean):
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="remove_device_active_service_point",
+                    )
         for ean in eans:
             runtime_data.async_notify_ean_device_removed(ean)
     return True

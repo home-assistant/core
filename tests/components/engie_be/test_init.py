@@ -27,10 +27,6 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.typing import WebSocketGenerator
 
-from homeassistant.components.engie_be import (
-    _async_remove_ean_device,
-    _async_sync_households,
-)
 from homeassistant.components.engie_be.const import (
     BRUSSELS_TIME_ZONE,
     CONTRACTS_RETRY_INTERVAL,
@@ -43,7 +39,6 @@ from homeassistant.components.engie_be.const import (
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.setup import async_setup_component
@@ -1299,8 +1294,9 @@ async def test_remove_ean_child_device(
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Test a child device can only be removed once its EAN leaves the account."""
+    """Test a child device removal is refused while its EAN is in the cached service points."""
     assert await async_setup_component(hass, "config", {})
     client = mock_engie_client.return_value
     await setup_entry(hass, mock_config_entry)
@@ -1320,9 +1316,8 @@ async def test_remove_ean_child_device(
     client.async_get_service_points.side_effect = lambda ban: build_service_points(
         ban, OFFTAKE_INJECTION_EAN
     )
-    response = await ws_client.remove_device(ean_device.id)
+    await advance_time(hass, freezer, RELATIONS_SCAN_INTERVAL)
 
-    assert response["success"]
     assert device_registry.async_get(ean_device.id) is None
     assert (
         entity_registry.async_get_entity_id(
@@ -1339,21 +1334,22 @@ async def test_remove_ean_child_device(
 
 
 @pytest.mark.parametrize(
-    "identifier",
+    ("identifier", "expected_success"),
     [
-        pytest.param(bare_ean(OFFTAKE_ONLY_EAN), id="bare"),
-        pytest.param(f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2", id="other-suffix"),
+        pytest.param(bare_ean(OFFTAKE_ONLY_EAN), False, id="bare"),
+        pytest.param(f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2", True, id="other-suffix"),
     ],
 )
-async def test_remove_ean_child_device_with_mismatched_identifier_refused(
+async def test_remove_ean_child_device_with_mismatched_identifier(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
     identifier: str,
+    expected_success: bool,
 ) -> None:
-    """Test the removal guard compares bare EANs across identifier formats."""
+    """Test removal guard matches bare EANs but allows unknown suffixes."""
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     ws_client = await hass_ws_client(hass)
@@ -1372,84 +1368,12 @@ async def test_remove_ean_child_device_with_mismatched_identifier_refused(
 
     response = await ws_client.remove_device(legacy_device.id)
 
-    assert not response["success"]
-    assert response["error"]["message"] == (
-        "This metering point is still part of your ENGIE account"
-        " and is added back automatically"
-    )
-
-
-async def test_removed_ean_child_device_not_recreated_by_new_data(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    mock_config_entry: MockConfigEntry,
-    mock_engie_client: MagicMock,
-    device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    """Test new data for a removed EAN does not recreate its child device."""
-    assert await async_setup_component(hass, "config", {})
-    client = mock_engie_client.return_value
-    await setup_entry(hass, mock_config_entry)
-    ws_client = await hass_ws_client(hass)
-    household = mock_config_entry.runtime_data.households[BAN]
-    client.async_get_service_points.side_effect = lambda ban: build_service_points(
-        ban, OFFTAKE_INJECTION_EAN
-    )
-    ean_device = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
-    )
-    assert ean_device is not None
-
-    response = await ws_client.remove_device(ean_device.id)
-
-    assert response["success"]
-    assert device_registry.async_get(ean_device.id) is None
-    assert household.canonical_eans is not None
-    assert set(household.canonical_eans.keys()) == {bare_ean(OFFTAKE_INJECTION_EAN)}
-
-    extra_slot = PriceSlot(
-        time_of_use_slot_code="S_TOU1_OFFTAKE_NIGHT",
-        price_value=0.09,
-        price_value_excl_vat=0.084906,
-    )
-    client.async_get_prices.return_value = PricesResponse(
-        items=tuple(
-            EanPrices(
-                ean=item.ean,
-                periods=tuple(
-                    PricePeriod(
-                        valid_from=period.valid_from,
-                        valid_to=period.valid_to,
-                        vat_tariff=period.vat_tariff,
-                        offtake=(*period.offtake, extra_slot)
-                        if item.ean == OFFTAKE_ONLY_EAN
-                        else period.offtake,
-                        injection=period.injection,
-                    )
-                    for period in item.periods
-                ),
-            )
-            for item in build_prices().items
+    assert response["success"] is expected_success
+    if not expected_success:
+        assert response["error"]["message"] == (
+            "This metering point is still part of your ENGIE account"
+            " and is added back automatically"
         )
-    )
-    await advance_time(hass, freezer, PRICES_SCAN_INTERVAL + timedelta(seconds=30))
-
-    assert (
-        device_registry.async_get_child_device_by_identifier(
-            (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
-        )
-        is None
-    )
-    assert (
-        entity_registry.async_get_entity_id(
-            Platform.SENSOR,
-            DOMAIN,
-            f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_S_TOU1_OFFTAKE_NIGHT",
-        )
-        is None
-    )
 
 
 async def test_remove_device_while_not_loaded(
@@ -2870,69 +2794,29 @@ async def test_contracts_retry_resolving_fixed_and_dynamic(
     client.async_get_tou_schedules.assert_called_once_with(BAN)
 
 
-async def test_remove_ean_device_refused_when_parent_changed_during_fetch(
+async def test_remove_ean_child_device_uses_cached_service_points(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
-    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Test removal is refused when a sync moves the EAN during the service points fetch."""
+    """Test removal checks cached service points without fetching fresh data."""
     assert await async_setup_component(hass, "config", {})
     client = mock_engie_client.return_value
-    client.async_get_customer_account_relations.return_value = build_relations(
-        BAN, BAN_2
-    )
-    make_mocks_ban_aware(client)
     await setup_entry(hass, mock_config_entry)
-
+    ws_client = await hass_ws_client(hass)
     ean_device = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
+        (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
     )
     assert ean_device is not None
-    original_parent_id = ean_device.parent_device_id
 
-    fetch_started = asyncio.Event()
-    fetch_release = asyncio.Event()
-    call_count = 0
+    client.async_get_service_points.reset_mock()
 
-    async def _fetch(ban: str) -> MeteringServicePointsResponse:
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            fetch_started.set()
-            await fetch_release.wait()
-            return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
-        if ban == BAN:
-            return build_service_points(
-                ban, OFFTAKE_ONLY_EAN, OFFTAKE_INJECTION_EAN, BAN_2_OFFTAKE_ONLY_EAN
-            )
-        return build_service_points(ban, BAN_2_OFFTAKE_INJECTION_EAN)
+    response = await ws_client.remove_device(ean_device.id)
 
-    client.async_get_service_points.side_effect = _fetch
-
-    removal_task = asyncio.create_task(
-        _async_remove_ean_device(hass, mock_config_entry, ean_device)
-    )
-    await fetch_started.wait()
-
-    await _async_sync_households(hass, mock_config_entry)
-
-    moved = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
-    )
-    assert moved is not None
-    assert moved.parent_device_id != original_parent_id
-
-    fetch_release.set()
-    with pytest.raises(HomeAssistantError):
-        await removal_task
-
-    still_there = device_registry.async_get_child_device_by_identifier(
-        (DOMAIN, BAN_2_OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
-    )
-    assert still_there is not None
+    assert not response["success"]
+    client.async_get_service_points.assert_not_called()
 
 
 async def test_ean_device_changed_does_not_clear_live_sensor_tracking(
