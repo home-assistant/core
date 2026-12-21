@@ -103,12 +103,26 @@ async def test_protect_loop_sleep_get_current_frame_raises() -> None:
 @pytest.mark.parametrize(
     ("args", "kwargs", "exception"),
     [
-        (("not_loaded_module",), {}, ImportError),
-        ((), {"name": "not_loaded_module"}, ImportError),
-        ((".not_loaded_module", "homeassistant"), {}, ImportError),
-        ((".not_loaded_module",), {"package": "homeassistant"}, ImportError),
-        ((".block_async_io",), {}, TypeError),
-        ((".block_async_io", 1), {}, TypeError),
+        pytest.param(("not_loaded_module",), {}, ImportError, id="absolute_positional"),
+        pytest.param(
+            (), {"name": "not_loaded_module"}, ImportError, id="absolute_keyword"
+        ),
+        pytest.param(
+            (".not_loaded_module", "homeassistant"),
+            {},
+            ImportError,
+            id="relative_package_positional",
+        ),
+        pytest.param(
+            (".not_loaded_module",),
+            {"package": "homeassistant"},
+            ImportError,
+            id="relative_package_keyword",
+        ),
+        pytest.param((".block_async_io",), {}, TypeError, id="relative_no_package"),
+        pytest.param(
+            (".block_async_io", 1), {}, TypeError, id="relative_invalid_package"
+        ),
     ],
 )
 async def test_protect_loop_importlib_import_module_non_integration(
@@ -148,9 +162,15 @@ async def test_protect_loop_importlib_import_module_non_integration(
 @pytest.mark.parametrize(
     ("args", "kwargs"),
     [
-        (("sys",), {}),
-        ((".block_async_io", "homeassistant"), {}),
-        ((".block_async_io",), {"package": "homeassistant"}),
+        pytest.param(("sys",), {}, id="absolute"),
+        pytest.param(
+            (".block_async_io", "homeassistant"), {}, id="relative_package_positional"
+        ),
+        pytest.param(
+            (".block_async_io",),
+            {"package": "homeassistant"},
+            id="relative_package_keyword",
+        ),
     ],
 )
 async def test_protect_loop_importlib_import_loaded_module_non_integration(
