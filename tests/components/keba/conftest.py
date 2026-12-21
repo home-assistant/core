@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from keba_kecontact.connection import KebaKeContact
+from keba_kecontact.keba_protocol import KebaProtocol
 import pytest
 from pytest_homeassistant.common import (
     async_fire_time_changed,
@@ -19,12 +20,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 HOST = "192.0.2.10"
-
-
-@pytest.fixture
-def expected_lingering_tasks() -> bool:
-    """Allow the polling task, which the integration never cancels."""
-    return True
 
 
 @pytest.fixture
@@ -43,9 +38,17 @@ def keba_data(keba_fixture: str) -> dict[str, Any]:
 def mock_keba(
     keba_data: dict[str, Any], freezer: FrozenDateTimeFactory
 ) -> Generator[MagicMock]:
-    """Mock the keba-kecontact methods the integration calls."""
+    """Mock the keba-kecontact methods the integration calls.
+
+    Each connection the integration sets up gets a UDP transport of its own, in
+    `transports`. `setup_error` makes the next connections fail the way the
+    library does, after it has bound the UDP port. `stale_data_at_setup`
+    records what each connection found in the library's report store.
+    """
     client = MagicMock()
-    client.setup = AsyncMock()
+    client.transports = []
+    client.setup_error = None
+    client.stale_data_at_setup = []
     client.get_value = MagicMock(side_effect=keba_data.get)
     client.set_failsafe = AsyncMock()
     client.enable = AsyncMock()
@@ -54,10 +57,18 @@ def mock_keba(
     client.set_text = AsyncMock()
     client.set_energy = AsyncMock()
     client.set_current = AsyncMock()
+
+    def setup(keba: KebaKeContact, loop: Any = None) -> None:
+        client.stale_data_at_setup.append(dict(KebaProtocol.data))
+        transport = MagicMock()
+        client.transports.append(transport)
+        keba.keba_protocol = MagicMock(_transport=transport)
+        if client.setup_error is not None:
+            raise client.setup_error
+
     with (
         patch.multiple(
             KebaKeContact,
-            setup=client.setup,
             get_value=client.get_value,
             set_failsafe=client.set_failsafe,
             enable=client.enable,
@@ -67,7 +78,11 @@ def mock_keba(
             set_energy=client.set_energy,
             set_current=client.set_current,
         ),
-        # With autospec the mock gets the handler, and reports the data to it.
+        # With autospec the mocks get the handler: setup gives it a transport,
+        # and request_data reports the data to it.
+        patch.object(
+            KebaKeContact, "setup", autospec=True, side_effect=setup
+        ) as mock_setup,
         patch.object(
             KebaKeContact,
             "request_data",
@@ -75,8 +90,10 @@ def mock_keba(
             side_effect=lambda keba: keba.hass_callback(keba_data),
         ) as request_data,
     ):
+        client.setup = mock_setup.mock
         client.request_data = request_data.mock
         yield client
+    KebaProtocol.data.clear()
 
 
 @pytest.fixture
@@ -124,3 +141,16 @@ async def async_seconds_until_poll(
         if mock_keba.request_data.await_count > polls_before:
             return seconds
     pytest.fail(f"No poll within {limit} seconds")
+
+
+async def async_polls_within(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_keba: MagicMock,
+    seconds: int,
+) -> int:
+    """Move time forward a second at a time and return how many polls ran."""
+    polls_before = mock_keba.request_data.await_count
+    for _ in range(seconds):
+        await async_advance(hass, freezer, 1)
+    return mock_keba.request_data.await_count - polls_before

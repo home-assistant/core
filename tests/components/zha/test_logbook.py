@@ -284,9 +284,8 @@ async def test_zha_logbook_event_device_no_triggers(
     )
 
 
-async def test_zha_logbook_event_device_no_device(
-    hass: HomeAssistant, mock_devices
-) -> None:
+@pytest.mark.usefixtures("mock_devices")
+async def test_zha_logbook_event_device_no_device(hass: HomeAssistant) -> None:
     """Test ZHA logbook events without device and without triggers."""
 
     mock_recorder_loaded(hass)
