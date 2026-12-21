@@ -813,22 +813,24 @@ async def _resolve_entity_service_call_entities(
 
 
 async def _async_handle_entity_calls(
-    entity_calls: list[tuple[Entity, Coroutine[Any, Any, ServiceResponse]]],
+    entity_calls: list[
+        tuple[Entity, Callable[[], Coroutine[Any, Any, ServiceResponse]]]
+    ],
     *,
     context: Context,
 ) -> EntityServiceResponse:
     """Handle calls for entities."""
 
     async def _with_context(
-        entity: Entity, coro: Coroutine[Any, Any, ServiceResponse]
+        entity: Entity, target: Callable[[], Coroutine[Any, Any, ServiceResponse]]
     ) -> ServiceResponse:
         entity.async_set_context(context)
-        return await coro
+        return await target()
 
     if len(entity_calls) == 1:
         # Single entity case avoids creating task
-        entity, coro = entity_calls[0]
-        single_result = await entity.async_request_call(_with_context(entity, coro))
+        entity, target = entity_calls[0]
+        single_result = await entity.async_request_call(_with_context(entity, target))
         if entity.should_poll:
             # Context can expire, so set it again before we update
             entity.async_set_context(context)
@@ -838,8 +840,8 @@ async def _async_handle_entity_calls(
     entities = [entity for entity, _ in entity_calls]
     results: list[ServiceResponse | BaseException] = await asyncio.gather(
         *[
-            entity.async_request_call(_with_context(entity, coro))
-            for entity, coro in entity_calls
+            entity.async_request_call(_with_context(entity, target))
+            for entity, target in entity_calls
         ],
         return_exceptions=True,
     )
@@ -878,7 +880,7 @@ async def async_handle_entity_calls(
         [
             (
                 entity,
-                getattr(entity, func)(**data),
+                partial(getattr(entity, func), **data),
             )
             for entity, data in entity_data
         ],
@@ -957,7 +959,7 @@ async def entity_service_call(
 
     response_data = await _async_handle_entity_calls(
         [
-            (entity, _handle_single_entity_call(hass, entity, func, data))
+            (entity, partial(_handle_single_entity_call, hass, entity, func, data))
             for entity in entities
         ],
         context=call.context,

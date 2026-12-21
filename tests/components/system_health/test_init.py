@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp.client_exceptions import ClientError
+import pytest
 from pytest_homeassistant.common import get_system_health_info, mock_platform
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from pytest_homeassistant.typing import WebSocketGenerator
@@ -59,14 +60,14 @@ async def test_info_endpoint_return_info(
 
     with patch(
         "homeassistant.components.homeassistant.system_health.system_health_info",
-        return_value={"hello": True},
+        return_value={"version": "2026.12.0"},
     ):
         assert await async_setup_component(hass, DOMAIN, {})
         data = await gather_system_health_info(hass, hass_ws_client)
 
     assert len(data) == 1
     data = data["homeassistant"]
-    assert data == {"info": {"hello": True}}
+    assert data == {"info": {"version": "2026.12.0"}}
 
 
 def _mock_system_health_platform(
@@ -87,6 +88,7 @@ def _mock_system_health_platform(
     )
 
 
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["fake_integration"])
 async def test_info_endpoint_register_callback(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
@@ -141,6 +143,7 @@ async def test_info_endpoint_register_callback_exc(
     assert data == {"info": {"error": {"type": "failed", "error": "unknown"}}}
 
 
+@pytest.mark.parametrize("ignore_translations_for_mock_domains", ["fake_integration"])
 async def test_platform_loading(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
