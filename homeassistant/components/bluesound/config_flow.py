@@ -163,8 +163,4 @@ class BluesoundConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="confirm",
-            description_placeholders={
-                "name": self._sync_status.name,
-                "host": self._host,
-            },
         )
