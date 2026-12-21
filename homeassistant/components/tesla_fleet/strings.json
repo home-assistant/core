@@ -678,8 +678,8 @@
           "name": "Destination"
         },
         "device_id": {
-          "description": "Vehicle to send the destination to.",
-          "name": "Vehicle"
+          "description": "[%key:component::tesla_fleet::services::navigate_to_coordinates::fields::device_id::description%]",
+          "name": "[%key:component::tesla_fleet::services::navigate_to_coordinates::fields::device_id::name%]"
         }
       },
       "name": "Navigate to destination"
