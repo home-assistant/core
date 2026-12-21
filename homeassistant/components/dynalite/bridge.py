@@ -32,6 +32,7 @@ class DynaliteBridge:
         self.hass = hass
         self.async_add_devices: dict[str, Callable] = {}
         self.waiting_devices: dict[str, list[str]] = {}
+        self.device_ids: set[str] = set()
         self.host = config[CONF_HOST]
         # Configure the dynalite devices
         self.dynalite_devices = DynaliteDevices(
@@ -113,6 +114,7 @@ class DynaliteBridge:
 
         Otherwise queue until it is.
         """
+        self.device_ids.update(device.unique_id for device in devices)
         for platform in PLATFORMS:
             platform_devices = [
                 device for device in devices if device.category == platform

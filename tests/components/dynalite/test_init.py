@@ -5,10 +5,13 @@ from unittest.mock import call, patch
 from probatio import MultipleInvalid
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import WebSocketGenerator
 
 from homeassistant.components.dynalite import const as dynalite
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 
 async def test_service_request_area_preset(hass: HomeAssistant) -> None:
@@ -176,3 +179,43 @@ async def test_unload_entry_resets_bridge(hass: HomeAssistant) -> None:
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
     mock_reset.assert_awaited_once()
+
+
+async def test_remove_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test that only devices the bridge no longer provides can be removed."""
+    assert await async_setup_component(hass, "config", {})
+    entry = MockConfigEntry(
+        domain=dynalite.DOMAIN,
+        data={CONF_HOST: "1.2.3.4", "area": {"181": {"channel": {"1": {}}}}},
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "homeassistant.components.dynalite.bridge.DynaliteDevices.async_setup",
+        return_value=True,
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.supports_remove_device
+
+    configured_device = device_registry.async_get_device_by_identifier(
+        (dynalite.DOMAIN, "dynalite_area_181_channel_1"), entry.entry_id
+    )
+    assert configured_device
+    stale_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(dynalite.DOMAIN, "dynalite_area_182_channel_1")},
+    )
+
+    ws_client = await hass_ws_client(hass)
+    response = await ws_client.remove_device(configured_device.id)
+    assert not response["success"]
+    assert response["error"]["code"] == "home_assistant_error"
+    assert device_registry.async_get(configured_device.id)
+
+    response = await ws_client.remove_device(stale_device.id)
+    assert response["success"]
+    assert device_registry.async_get(stale_device.id) is None

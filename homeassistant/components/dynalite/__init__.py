@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.device_registry import AnyDeviceEntry
 from homeassistant.helpers.typing import ConfigType
 
 from .bridge import DynaliteBridge
@@ -52,3 +53,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: DynaliteConfigEntry) ->
     """Unload a config entry."""
     LOGGER.debug("Unloading entry %s", entry.data)
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: DynaliteConfigEntry, device_entry: AnyDeviceEntry
+) -> bool:
+    """Allow removing a device that the bridge no longer provides."""
+    return not any(
+        identifier[0] == DOMAIN and identifier[1] in entry.runtime_data.device_ids
+        for identifier in device_entry.identifiers
+    )
