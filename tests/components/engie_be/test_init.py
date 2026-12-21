@@ -896,12 +896,12 @@ async def test_ean_child_device_names_include_energy_type(
         (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
     )
     assert gas_device is not None
-    assert gas_device.name == "GAS (EAN …0001)"
+    assert gas_device.name == "Gas (EAN …0001)"
     electricity_device = device_registry.async_get_child_device_by_identifier(
         (DOMAIN, OFFTAKE_INJECTION_EAN), mock_config_entry.entry_id
     )
     assert electricity_device is not None
-    assert electricity_device.name == "ELECTRICITY (EAN …0002)"
+    assert electricity_device.name == "Electricity (EAN …0002)"
 
 
 async def test_ean_child_device_name_without_division(
@@ -954,7 +954,7 @@ async def test_ean_child_devices_renamed_once_divisions_are_known(
         (DOMAIN, OFFTAKE_ONLY_EAN), mock_config_entry.entry_id
     )
     assert device is not None
-    assert device.name == "GAS (EAN …0001)"
+    assert device.name == "Gas (EAN …0001)"
 
 
 async def test_service_point_without_suffix_gets_default_suffix(
@@ -1333,23 +1333,14 @@ async def test_remove_ean_child_device(
     )
 
 
-@pytest.mark.parametrize(
-    ("identifier", "expected_success"),
-    [
-        pytest.param(bare_ean(OFFTAKE_ONLY_EAN), False, id="bare"),
-        pytest.param(f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2", True, id="other-suffix"),
-    ],
-)
-async def test_remove_ean_child_device_with_mismatched_identifier(
+async def test_remove_ean_child_device_with_bare_identifier_refused(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_config_entry: MockConfigEntry,
     mock_engie_client: MagicMock,
     device_registry: dr.DeviceRegistry,
-    identifier: str,
-    expected_success: bool,
 ) -> None:
-    """Test removal guard matches bare EANs but allows unknown suffixes."""
+    """Test removal is refused for a bare EAN matching a cached service point."""
     assert await async_setup_component(hass, "config", {})
     await setup_entry(hass, mock_config_entry)
     ws_client = await hass_ws_client(hass)
@@ -1360,7 +1351,7 @@ async def test_remove_ean_child_device_with_mismatched_identifier(
     legacy_device = device_registry.async_get_or_create_child_from_info(
         config_entry_id=mock_config_entry.entry_id,
         device_info=dr.ChildDeviceInfo(
-            identifiers={(DOMAIN, identifier)},
+            identifiers={(DOMAIN, bare_ean(OFFTAKE_ONLY_EAN))},
             name="Legacy",
             parent_device_id=ban_device.id,
         ),
@@ -1368,12 +1359,40 @@ async def test_remove_ean_child_device_with_mismatched_identifier(
 
     response = await ws_client.remove_device(legacy_device.id)
 
-    assert response["success"] is expected_success
-    if not expected_success:
-        assert response["error"]["message"] == (
-            "This metering point is still part of your ENGIE account"
-            " and is added back automatically"
-        )
+    assert not response["success"]
+    assert response["error"]["message"] == (
+        "This metering point is still part of your ENGIE account"
+        " and is added back automatically"
+    )
+
+
+async def test_remove_ean_child_device_with_unknown_suffix_allowed(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Test removal is allowed for a suffixed EAN not in the cached service points."""
+    assert await async_setup_component(hass, "config", {})
+    await setup_entry(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    ban_device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, BAN), mock_config_entry.entry_id
+    )
+    assert ban_device is not None
+    legacy_device = device_registry.async_get_or_create_child_from_info(
+        config_entry_id=mock_config_entry.entry_id,
+        device_info=dr.ChildDeviceInfo(
+            identifiers={(DOMAIN, f"{bare_ean(OFFTAKE_ONLY_EAN)}_ID2")},
+            name="Legacy",
+            parent_device_id=ban_device.id,
+        ),
+    )
+
+    response = await ws_client.remove_device(legacy_device.id)
+
+    assert response["success"]
 
 
 async def test_remove_device_while_not_loaded(

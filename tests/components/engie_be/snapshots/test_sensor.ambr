@@ -347,7 +347,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity offtake price excl. VAT (weekend)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity offtake price excl. VAT (weekend)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -405,7 +405,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity offtake price (weekend)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity offtake price (weekend)',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -463,7 +463,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity peak injection price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak injection price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -521,7 +521,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity peak injection price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak injection price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -579,7 +579,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity peak offtake price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak offtake price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -637,7 +637,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Electricity peak offtake price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Electricity peak offtake price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -1141,7 +1141,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GAS (EAN …0001) Gas offtake price',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -1199,7 +1199,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GAS (EAN …0001) Gas offtake price excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/kWh',
     }),
@@ -1257,7 +1257,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GAS (EAN …0001) Gas offtake price per m³',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price per m³',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/m³',
     }),
@@ -1315,7 +1315,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'GAS (EAN …0001) Gas offtake price per m³ excl. VAT',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Gas (EAN …0001) Gas offtake price per m³ excl. VAT',
       <SensorEntityCapabilityAttribute.STATE_CLASS: 'state_class'>: <SensorStateClass.MEASUREMENT: 'measurement'>,
       <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'EUR/m³',
     }),
@@ -1378,7 +1378,7 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Supplier injection slot',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Supplier injection slot',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'peak',
         'offpeak',
@@ -1447,7 +1447,7 @@
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by ENGIE Belgium',
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'enum',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'ELECTRICITY (EAN …0002) Supplier offtake slot',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Electricity (EAN …0002) Supplier offtake slot',
       <SensorEntityCapabilityAttribute.OPTIONS: 'options'>: list([
         'peak',
         'offpeak',

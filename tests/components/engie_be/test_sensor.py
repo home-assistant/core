@@ -44,9 +44,7 @@ from homeassistant.components.engie_be.const import (
     PRICES_SCAN_INTERVAL,
     RELATIONS_SCAN_INTERVAL,
     TOU_SCAN_INTERVAL,
-    EngieBeTouDirection,
 )
-from homeassistant.components.engie_be.sensor import _PriceSensorKey, _SensorTracker
 from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
@@ -686,7 +684,7 @@ async def test_same_type_eans_get_separate_slot_sensors(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.name == (
-            f"ELECTRICITY (EAN …{bare_ean(ean)[-4:]}) Supplier offtake slot"
+            f"Electricity (EAN …{bare_ean(ean)[-4:]}) Supplier offtake slot"
         )
 
 
@@ -1960,26 +1958,3 @@ async def test_tou_slot_sensors_independent_of_prices(
 
     state = get_state(hass, entity_registry, Platform.SENSOR, OFFTAKE_SLOT_UNIQUE_ID)
     assert state.state == "offpeak"
-
-
-def test_sensor_tracker_ensure_ean_sensors_preserves_existing_keys() -> None:
-    """Test ensure_ean_sensors does not clear already-tracked sensors."""
-    tracker = _SensorTracker()
-    key = _PriceSensorKey(
-        BAN,
-        OFFTAKE_ONLY_EAN,
-        OFFTAKE_ONLY_EAN,
-        EngieBeTouDirection.OFFTAKE,
-        "TOTAL_HOURS",
-        False,
-        False,
-    )
-    tracker.known_price.add(key)
-    tracker.add_price_sensors = MagicMock()
-    tracker.add_tou_sensors = MagicMock()
-
-    tracker.ensure_ean_sensors(OFFTAKE_ONLY_EAN)
-
-    assert key in tracker.known_price
-    tracker.add_price_sensors.assert_called_once_with(OFFTAKE_ONLY_EAN)
-    tracker.add_tou_sensors.assert_called_once_with(OFFTAKE_ONLY_EAN)

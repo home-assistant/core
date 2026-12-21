@@ -532,12 +532,6 @@ def _async_remove_stale_devices(
     ):
         if device_entry.identifiers.isdisjoint(identifiers):
             device_registry.async_remove_device(device_entry.id)
-    for child_entry in dr.async_child_entries_for_config_entry(
-        device_registry, entry.entry_id
-    ):
-        parent = device_registry.async_get(child_entry.parent_device_id)
-        if parent is None or parent.identifiers.isdisjoint(identifiers):
-            device_registry.async_remove_device(child_entry.id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EngieBeConfigEntry) -> None:

@@ -63,10 +63,10 @@
       "name": "Business agreement {ban}"
     },
     "ean_electricity": {
-      "name": "ELECTRICITY (EAN {ean})"
+      "name": "Electricity (EAN {ean})"
     },
     "ean_gas": {
-      "name": "GAS (EAN {ean})"
+      "name": "Gas (EAN {ean})"
     },
     "ean_unknown": {
       "name": "EAN {ean}"
