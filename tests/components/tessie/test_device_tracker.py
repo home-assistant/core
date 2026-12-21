@@ -42,7 +42,7 @@ async def test_device_tracker_unchanged_poll_does_not_force_update(
 
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     mock_get_state.assert_called_once()
 
     polled_location = hass.states.get("device_tracker.test_location")
@@ -61,7 +61,7 @@ async def test_device_tracker_unchanged_poll_does_not_force_update(
 
     freezer.tick(timedelta(seconds=TESSIE_SYNC_INTERVAL))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     updated_location = hass.states.get("device_tracker.test_location")
     updated_route = hass.states.get("device_tracker.test_route")
