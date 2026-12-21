@@ -161,6 +161,44 @@ async def test_energy_last_reset_month_rollover(
     )
 
 
+@pytest.mark.parametrize(
+    "entity_id",
+    [
+        pytest.param("sensor.living_room_ac_energy_consumed_monthly", id="ata"),
+        pytest.param("sensor.heat_pump_energy_consumed_monthly", id="atw"),
+    ],
+)
+@pytest.mark.freeze_time("2026-06-15 12:00:00+00:00")
+async def test_energy_ignores_partial_drop_within_same_month(
+    hass: HomeAssistant,
+    mock_melcloud_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    entity_id: str,
+) -> None:
+    """Test monthly energy keeps previous value on partial API drop until month rollover."""
+    await setup_integration(hass, mock_config_entry)
+
+    assert (initial_state := hass.states.get(entity_id))
+    initial_value = initial_state.state
+
+    partial = mock_melcloud_client.get_energy_telemetry.return_value[:1]
+    mock_melcloud_client.get_energy_telemetry.return_value = partial
+    freezer.tick(TELEMETRY_UPDATE_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (after_drop := hass.states.get(entity_id))
+    assert after_drop.state == initial_value
+
+    freezer.move_to("2026-07-01 00:30:00+00:00")
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (after_rollover := hass.states.get(entity_id))
+    assert float(after_rollover.state) < float(initial_value)
+
+
 async def test_outdoor_temperature_sensor_added_when_reported(
     hass: HomeAssistant,
     mock_melcloud_client: AsyncMock,
