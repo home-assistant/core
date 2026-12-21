@@ -630,7 +630,7 @@ arris-tg2492lg==2.2.0
 arwn-client==0.2.1
 
 # homeassistant.components.asuswrt
-asusrouter==1.21.4
+asusrouter==2.0.0
 
 # homeassistant.components.dlna_dmr
 # homeassistant.components.dlna_dms
@@ -1311,7 +1311,7 @@ ha-xthings-cloud==1.1.0
 habiticalib==0.4.8
 
 # homeassistant.components.bluetooth
-habluetooth==9.0.0
+habluetooth==10.0.1
 
 # homeassistant.components.hanna
 hanna-cloud==0.0.7
@@ -1704,7 +1704,7 @@ micloud==0.5
 microBeesPy==0.3.5
 
 # homeassistant.components.midea
-midea-local==15.5.0
+midea-local==15.6.0
 
 # homeassistant.components.mill
 mill-local==0.8.1
@@ -3226,7 +3226,7 @@ soco==0.32.6
 sofar-modbus==0.34.0
 
 # homeassistant.components.solaredge
-solaredge-web==0.5.1
+solaredge-web==0.5.2
 
 # homeassistant.components.solaredge_modbus
 solaredged==0.5.0
