@@ -172,3 +172,15 @@ class DuotecnoClimate(DuotecnoEntity, ClimateEntity, RestoreEntity):
                 translation_placeholders={"hvac_mode": self._last_active_mode},
             )
         await self._unit.turn_on()
+
+    @api_call
+    @override
+    async def async_turn_on(self) -> None:
+        """Switch the thermostat on in the mode it is set to."""
+        await self._unit.turn_on()
+
+    @api_call
+    @override
+    async def async_turn_off(self) -> None:
+        """Switch the thermostat off."""
+        await self._unit.turn_off()

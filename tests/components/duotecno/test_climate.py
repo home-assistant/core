@@ -252,3 +252,24 @@ async def test_set_other_hvac_mode(
         )
     assert exc_info.value.translation_key == "hvac_mode_on_thermostat"
     thermostat.turn_on.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("service", "command"),
+    [(ClimateService.TURN_ON, "turn_on"), (ClimateService.TURN_OFF, "turn_off")],
+)
+async def test_turn_on_off_cooling(
+    hass: HomeAssistant,
+    mock_get_units: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    service: str,
+    command: str,
+) -> None:
+    """Test turn on and off work on a thermostat set to cool."""
+    thermostat = _thermostat(0, control_on=False, working_mode=2)
+    await setup_units(hass, mock_config_entry, mock_get_units, thermostat)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN, service, {TargetKey.ENTITY_ID: ENTITY_ID}, blocking=True
+    )
+    getattr(thermostat, command).assert_awaited_once_with()
