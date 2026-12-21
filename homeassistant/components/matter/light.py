@@ -469,7 +469,7 @@ class MatterLight(MatterEntity, LightEntity):
             async_is_preview_feature_enabled(
                 self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
             )
-            and not self._attr_is_on
+            and self._attr_is_on is False
         ):
             return
 

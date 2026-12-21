@@ -135,7 +135,7 @@ class MatterSwitch(MatterEntity, SwitchEntity):
             async_is_preview_feature_enabled(
                 self.hass, DOMAIN, PREVIEW_FEATURE_MATTER_OPTIMIZE
             )
-            and not self._attr_is_on
+            and self._attr_is_on is False
         ):
             return
         await self.send_device_command(self._get_command_for_value(False))
