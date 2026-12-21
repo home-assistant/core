@@ -38,8 +38,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: GoodweConfigEntry) -> No
             raise ConfigEntryNotReady from err
 
     device_info = DeviceInfo(
-        configuration_url="https://www.semsportal.com",
-        identifiers={(DOMAIN, inverter.serial_number)},
+        configuration_url="https://semsplus.goodwe.com/",
+        identifiers={(DOMAIN, inver
         name=entry.title,
         manufacturer="GoodWe",
         model=inverter.model_name,
