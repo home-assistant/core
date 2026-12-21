@@ -27,7 +27,12 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     AddEntitiesCallback,
@@ -94,6 +99,9 @@ async def async_setup_entry(
     if TYPE_CHECKING:
         assert server_id is not None
     entity_registry = er.async_get(hass)
+    server_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, server_id), config_entry_id=entry.entry_id
+    )
 
     emby_devices: set[str] = set()
 
@@ -105,7 +113,9 @@ async def async_setup_entry(
             if dev_id not in emby_devices:
                 emby_devices.add(dev_id)
                 _async_migrate_unique_id(entity_registry, entry, server_id, dev_id)
-                new_devices.append(EmbyDevice(emby, server_id, dev_id))
+                new_devices.append(
+                    EmbyDevice(emby, server_id, server_device_id, dev_id)
+                )
 
         if new_devices:
             _LOGGER.debug("Adding new devices: %s", new_devices)
@@ -171,9 +181,17 @@ def emby_command[_EmbyDeviceT: EmbyDevice, **_P](
 class EmbyDevice(MediaPlayerEntity):
     """Representation of an Emby device."""
 
+    _attr_has_entity_name = True
+    _attr_name = None
     _attr_should_poll = False
 
-    def __init__(self, emby: EmbyServer, server_id: str, device_id: str) -> None:
+    def __init__(
+        self,
+        emby: EmbyServer,
+        server_id: str,
+        server_device_id: str,
+        device_id: str,
+    ) -> None:
         """Initialize the Emby device."""
         _LOGGER.debug("New Emby Device initialized with ID: %s", device_id)
         self.emby = emby
@@ -184,6 +202,14 @@ class EmbyDevice(MediaPlayerEntity):
         self.media_status_received = None
 
         self._attr_unique_id = f"{server_id}_{device_id}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, self._attr_unique_id)},
+            manufacturer="Emby",
+            model=self.device.client,
+            name=self.device.name or DEVICE_DEFAULT_NAME,
+            sw_version=self.device.app_version,
+            via_device_id=server_device_id,
+        )
 
     @override
     async def async_added_to_hass(self) -> None:
@@ -229,14 +255,6 @@ class EmbyDevice(MediaPlayerEntity):
     def supports_remote_control(self):
         """Return control ability."""
         return self.device.supports_remote_control
-
-    @property
-    @override
-    def name(self) -> str:
-        """Return the name of the device."""
-        if device_name := self.device.name:
-            return f"Emby {device_name}"
-        return DEVICE_DEFAULT_NAME
 
     @property
     @override

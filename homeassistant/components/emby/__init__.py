@@ -1,11 +1,14 @@
 """The Emby integration."""
 
+from typing import TYPE_CHECKING
+
 from pyemby import EmbyAuthError, EmbyConnectionError, EmbyError, EmbyServer
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN, PLATFORMS
@@ -24,7 +27,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
         device_id=entry.entry_id,
     )
     try:
-        await emby.get_server_info()
+        server_info = await emby.get_server_info()
     except EmbyAuthError as err:
         raise ConfigEntryError(
             translation_domain=DOMAIN, translation_key="invalid_auth"
@@ -39,6 +42,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> None
         ) from err
 
     entry.runtime_data = emby
+
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.unique_id)},
+        entry_type=dr.DeviceEntryType.SERVICE,
+        manufacturer="Emby",
+        name=server_info.get("ServerName") or entry.title,
+        sw_version=server_info.get("Version"),
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     emby.start()

@@ -27,14 +27,18 @@ from homeassistant.const import (
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.setup import async_setup_component
 
 from . import setup_integration
 from .conftest import TV_DEVICE_ID
 from .const import ENTRY_ID, SERVER_ID
 
-TV_ENTITY_ID = "media_player.emby_living_room_tv"
+TV_ENTITY_ID = "media_player.living_room_tv"
 YAML_CONFIG = {
     MEDIA_PLAYER_DOMAIN: {
         CONF_PLATFORM: DOMAIN,
@@ -85,10 +89,25 @@ async def test_entities(
 
 
 @pytest.mark.usefixtures("setup_emby")
+async def test_devices(
+    device_registry: dr.DeviceRegistry,
+    snapshot: SnapshotAssertion,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test the devices created for the server and its client sessions."""
+    devices = dr.async_entries_for_config_entry(
+        device_registry, mock_config_entry.entry_id
+    )
+    assert len(devices) == 3
+    for device in devices:
+        assert device == snapshot(name=next(iter(device.identifiers))[1])
+
+
+@pytest.mark.usefixtures("setup_emby")
 @pytest.mark.parametrize(
-    ("tv_name", "entity_id", "friendly_name"),
+    ("tv_name", "entity_id", "name"),
     [
-        pytest.param("Living room TV", TV_ENTITY_ID, "Emby Living room TV", id="named"),
+        pytest.param("Living room TV", TV_ENTITY_ID, "Living room TV", id="named"),
         pytest.param(
             None, "media_player.unnamed_device", "Unnamed Device", id="unnamed"
         ),
@@ -98,10 +117,11 @@ async def test_entities(
 async def test_name(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
+    device_registry: dr.DeviceRegistry,
     entity_id: str,
-    friendly_name: str,
+    name: str,
 ) -> None:
-    """Test the entity name, with a fallback when Emby reports no device name."""
+    """Test the media player takes its device's name, with a fallback when unnamed."""
     assert (
         entity_registry.async_get_entity_id(
             MEDIA_PLAYER_DOMAIN, DOMAIN, f"{SERVER_ID}_{TV_DEVICE_ID}"
@@ -110,7 +130,12 @@ async def test_name(
     )
     state = hass.states.get(entity_id)
     assert state is not None
-    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == friendly_name
+    assert state.attributes[EntityStateAttribute.FRIENDLY_NAME] == name
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, f"{SERVER_ID}_{TV_DEVICE_ID}"), ENTRY_ID
+    )
+    assert device is not None
+    assert device.name == name
 
 
 @pytest.mark.usefixtures("setup_emby")
@@ -222,7 +247,7 @@ async def test_migration_skipped_when_unique_id_taken(
 
     assert entity_registry.async_get(old_entity.entity_id).unique_id == TV_DEVICE_ID
     assert hass.states.get(migrated_entity.entity_id).state == MediaPlayerState.PLAYING
-    assert hass.states.get("media_player.emby_phone").state == MediaPlayerState.IDLE
+    assert hass.states.get("media_player.phone").state == MediaPlayerState.IDLE
 
 
 async def test_unique_id_of_other_server_not_migrated(

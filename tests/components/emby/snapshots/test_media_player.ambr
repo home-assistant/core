@@ -1,5 +1,95 @@
 # serializer version: 1
-# name: test_entities[media_player.emby_living_room_tv-entry]
+# name: test_devices[4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': <DeviceEntryType.SERVICE: 'service'>,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'emby',
+        '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Emby',
+    'model': None,
+    'model_id': None,
+    'name': 'Media server',
+    'name_by_user': None,
+    'serial_number': None,
+    'sw_version': '4.9.1.80',
+    'via_device_id': None,
+  })
+# ---
+# name: test_devices[4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_a1b2c3.Emby Theater]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'emby',
+        '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_a1b2c3.Emby Theater',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Emby',
+    'model': 'Emby Theater',
+    'model_id': None,
+    'name': 'Living room TV',
+    'name_by_user': None,
+    'serial_number': None,
+    'sw_version': '3.0.20',
+    'via_device_id': <DeviceEntry identifiers=[('emby', '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b')]>,
+  })
+# ---
+# name: test_devices[4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_d4e5f6.Emby for Android]
+  DeviceRegistryEntrySnapshot({
+    'area_id': None,
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'configuration_url': None,
+    'connections': set({
+    }),
+    'disabled_by': None,
+    'entry_type': None,
+    'hw_version': None,
+    'id': <ANY>,
+    'identifiers': set({
+      tuple(
+        'emby',
+        '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_d4e5f6.Emby for Android',
+      ),
+    }),
+    'labels': set({
+    }),
+    'manufacturer': 'Emby',
+    'model': 'Emby for Android',
+    'model_id': None,
+    'name': 'Phone',
+    'name_by_user': None,
+    'serial_number': None,
+    'sw_version': '3.4.5',
+    'via_device_id': <DeviceEntry identifiers=[('emby', '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b')]>,
+  })
+# ---
+# name: test_entities[media_player.living_room_tv-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -10,24 +100,24 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': None,
+    'device_id': <DeviceEntry identifiers=[('emby', '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_a1b2c3.Emby Theater')]>,
     'disabled_by': None,
     'domain': 'media_player',
     'entity_category': None,
-    'entity_id': 'media_player.emby_living_room_tv',
-    'has_entity_name': False,
+    'entity_id': 'media_player.living_room_tv',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Emby Living room TV',
+    'object_id_base': None,
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Emby Living room TV',
+    'original_name': None,
     'platform': 'emby',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -37,11 +127,11 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[media_player.emby_living_room_tv-state]
+# name: test_entities[media_player.living_room_tv-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <MediaPlayerEntityStateAttribute.APP_NAME: 'app_name'>: 'alice',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Emby Living room TV',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Living room TV',
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_ID: 'media_content_id'>: '1234',
       <MediaPlayerEntityStateAttribute.MEDIA_CONTENT_TYPE: 'media_content_type'>: <MediaType.TVSHOW: 'tvshow'>,
       <MediaPlayerEntityStateAttribute.MEDIA_DURATION: 'media_duration'>: 2700,
@@ -52,14 +142,14 @@
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 20531>,
     }),
     'context': <ANY>,
-    'entity_id': 'media_player.emby_living_room_tv',
+    'entity_id': 'media_player.living_room_tv',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
     'state': 'playing',
   })
 # ---
-# name: test_entities[media_player.emby_phone-entry]
+# name: test_entities[media_player.phone-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -70,24 +160,24 @@
     'config_entry_id': <ANY>,
     'config_subentry_id': None,
     'device_class': None,
-    'device_id': None,
+    'device_id': <DeviceEntry identifiers=[('emby', '4b9c6e1f2a8d4e7c9b3a5f6d8e0c1a2b_d4e5f6.Emby for Android')]>,
     'disabled_by': None,
     'domain': 'media_player',
     'entity_category': None,
-    'entity_id': 'media_player.emby_phone',
-    'has_entity_name': False,
+    'entity_id': 'media_player.phone',
+    'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
     'id': <ANY>,
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Emby Phone',
+    'object_id_base': None,
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Emby Phone',
+    'original_name': None,
     'platform': 'emby',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -97,15 +187,15 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_entities[media_player.emby_phone-state]
+# name: test_entities[media_player.phone-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <MediaPlayerEntityStateAttribute.APP_NAME: 'app_name'>: 'bob',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Emby Phone',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Phone',
       <EntityStateAttribute.SUPPORTED_FEATURES: 'supported_features'>: <MediaPlayerEntityFeature: 0>,
     }),
     'context': <ANY>,
-    'entity_id': 'media_player.emby_phone',
+    'entity_id': 'media_player.phone',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
