@@ -226,30 +226,6 @@
       "radio_firmware": {
         "name": "Radio {radio} firmware"
       },
-      "radio_thread_border_router_firmware": {
-        "name": "Radio {radio} Thread border router firmware"
-      },
-      "radio_thread_rcp_firmware": {
-        "name": "Radio {radio} Thread RCP firmware"
-      },
-      "radio_zigbee_coordinator_firmware": {
-        "name": "Radio {radio} Zigbee coordinator firmware"
-      },
-      "radio_zigbee_hub_firmware": {
-        "name": "Radio {radio} Zigbee hub firmware"
-      },
-      "radio_zigbee_router_firmware": {
-        "name": "Radio {radio} Zigbee router firmware"
-      },
-      "radio_zwave_anz_firmware": {
-        "name": "Radio {radio} Z-Wave ANZ firmware"
-      },
-      "radio_zwave_eu_firmware": {
-        "name": "Radio {radio} Z-Wave EU firmware"
-      },
-      "radio_zwave_us_firmware": {
-        "name": "Radio {radio} Z-Wave US firmware"
-      },
       "thread_update": {
         "name": "Thread firmware"
       },

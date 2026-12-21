@@ -27,17 +27,6 @@ from .entity import SmEntity
 
 PARALLEL_UPDATES = 1
 
-RADIO_FIRMWARE_KEYS: dict[int | None, str] = {
-    0: "radio_zigbee_coordinator_firmware",
-    1: "radio_zigbee_router_firmware",
-    2: "radio_thread_rcp_firmware",
-    4: "radio_zigbee_hub_firmware",
-    5: "radio_zwave_eu_firmware",
-    6: "radio_zwave_us_firmware",
-    7: "radio_zwave_anz_firmware",
-    8: "radio_thread_border_router_firmware",
-}
-
 
 def zigbee_firmware_list(data: SmFwData, idx: int) -> FirmwareList:
     """Get the Zigbee firmware catalog for a radio."""
@@ -129,9 +118,7 @@ class SmUpdateEntity(SmEntity, UpdateEntity):
 
         radios = coordinator.data.info.radios
         if len(radios) > 1 and description.key == "zigbee_update":
-            self._attr_translation_key = RADIO_FIRMWARE_KEYS.get(
-                radios[idx].zb_type, "radio_firmware"
-            )
+            self._attr_translation_key = "radio_firmware"
             self._attr_translation_placeholders = {"radio": str(idx + 1)}
         elif idx < len(radios) and radios[idx].zb_type in ZWAVE_TYPES:
             if description.key == "zigbee_update":

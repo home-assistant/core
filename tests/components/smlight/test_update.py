@@ -372,17 +372,15 @@ async def test_unsupported_radio_catalog(
     ]
     assert set(hass.states.async_entity_ids(UPDATE_DOMAIN)) == {
         "update.mock_title_core_firmware",
-        f"update.mock_title_radio_{radio_idx + 1}_zigbee_{'router' if radio_type == 1 else 'coordinator'}_firmware",
-        "update.mock_title_radio_3_z_wave_eu_firmware",
+        f"update.mock_title_radio_{radio_idx + 1}_firmware",
+        "update.mock_title_radio_3_firmware",
     }
-    state = hass.states.get(
-        f"update.mock_title_radio_{radio_idx + 1}_zigbee_{'router' if radio_type == 1 else 'coordinator'}_firmware"
-    )
+    state = hass.states.get(f"update.mock_title_radio_{radio_idx + 1}_firmware")
     assert state.state == STATE_ON
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240314"
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == latest_version
 
-    state = hass.states.get("update.mock_title_radio_3_z_wave_eu_firmware")
+    state = hass.states.get("update.mock_title_radio_3_firmware")
     assert state.state == STATE_OFF
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240716"
     assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "20240716"
@@ -472,7 +470,7 @@ async def test_update_zigbee2_firmware(
     mock_smlight_client.get_info.side_effect = None
     mock_smlight_client.get_info.return_value = mock_info
     await setup_integration(hass, mock_config_entry)
-    entity_id = "update.mock_title_radio_2_zigbee_router_firmware"
+    entity_id = "update.mock_title_radio_2_firmware"
     state = hass.states.get(entity_id)
     assert state.state == STATE_ON
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20240314"
@@ -841,9 +839,9 @@ async def test_update_version_seen_at_deadline(
     "entity_id",
     [
         "update.mock_title_core_firmware",
-        "update.mock_title_radio_1_zigbee_coordinator_firmware",
-        "update.mock_title_radio_2_zigbee_router_firmware",
-        "update.mock_title_radio_3_z_wave_eu_firmware",
+        "update.mock_title_radio_1_firmware",
+        "update.mock_title_radio_2_firmware",
+        "update.mock_title_radio_3_firmware",
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default", "mock_ultima_client")
@@ -914,9 +912,9 @@ async def test_zwave_update_naming(
     """Test Z-Wave radio (index 2) update entity naming."""
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("update.mock_title_radio_3_z_wave_eu_firmware")
+    state = hass.states.get("update.mock_title_radio_3_firmware")
     assert state is not None
-    assert state.name == "Mock Title Radio 3 Z-Wave EU firmware"
+    assert state.name == "Mock Title Radio 3 firmware"
 
 
 @pytest.mark.parametrize("radio_type", [2, 8])
@@ -979,8 +977,8 @@ async def test_mixed_zwave_and_thread_update_naming(
     thread_state = hass.states.get(thread_id)
     assert zwave_state is not None
     assert thread_state is not None
-    assert zwave_state.name == "Mock Title Radio 1 Z-Wave EU firmware"
-    assert thread_state.name == "Mock Title Radio 2 Thread RCP firmware"
+    assert zwave_state.name == "Mock Title Radio 1 firmware"
+    assert thread_state.name == "Mock Title Radio 2 firmware"
     assert zwave_state.attributes["installed_version"] == "20260402"
     assert thread_state.attributes["installed_version"] == "20260304"
 
@@ -1004,9 +1002,9 @@ async def test_zwave_update_naming_mr10(
     )
     await setup_integration(hass, mock_config_entry)
 
-    state = hass.states.get("update.mock_title_radio_2_z_wave_eu_firmware")
+    state = hass.states.get("update.mock_title_radio_2_firmware")
     assert state is not None
-    assert state.name == "Mock Title Radio 2 Z-Wave EU firmware"
+    assert state.name == "Mock Title Radio 2 firmware"
 
 
 @pytest.mark.parametrize(
@@ -1117,18 +1115,8 @@ async def test_update_firmware_specific_version_invalid(
 
 
 @pytest.mark.parametrize(
-    ("radio_type", "label"),
-    [
-        (0, "Radio 1 Zigbee coordinator firmware"),
-        (1, "Radio 1 Zigbee router firmware"),
-        (2, "Radio 1 Thread RCP firmware"),
-        (4, "Radio 1 Zigbee hub firmware"),
-        (5, "Radio 1 Z-Wave EU firmware"),
-        (6, "Radio 1 Z-Wave US firmware"),
-        (7, "Radio 1 Z-Wave ANZ firmware"),
-        (8, "Radio 1 Thread border router firmware"),
-        (99, "Radio 1 firmware"),
-    ],
+    "radio_type",
+    [0, 1, 2, 4, 5, 6, 7, 8, 99],
 )
 async def test_radio_firmware_label_preserves_entity_id(
     hass: HomeAssistant,
@@ -1136,9 +1124,8 @@ async def test_radio_firmware_label_preserves_entity_id(
     mock_smlight_client: MagicMock,
     entity_registry: er.EntityRegistry,
     radio_type: int,
-    label: str,
 ) -> None:
-    """Show the reported mode while retaining an existing entity ID."""
+    """Keep the numbered name and existing entity ID for each mode."""
     mock_smlight_client.get_info.side_effect = None
     mock_smlight_client.get_info.return_value = Info(
         MAC="AA:BB:CC:DD:EE:FF",
@@ -1156,5 +1143,39 @@ async def test_radio_firmware_label_preserves_entity_id(
     await setup_integration(hass, mock_config_entry)
     state = hass.states.get(entry.entity_id)
     assert state is not None
-    assert state.name == f"Mock Title {label}"
+    assert state.name == "Mock Title Radio 1 firmware"
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20260416"
+
+
+async def test_radio_firmware_label_stays_neutral_on_mode_change(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Keep the numbered firmware name and entity ID as radio modes change."""
+    mock_smlight_client.get_info.side_effect = None
+    info = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        radios=[
+            Radio(chip_index=0, zb_type=0, zb_version="20260416"),
+            Radio(chip_index=1, zb_type=8, zb_version="20261219"),
+        ],
+    )
+    mock_smlight_client.get_info.return_value = info
+    entry = entity_registry.async_get_or_create(
+        UPDATE_DOMAIN,
+        DOMAIN,
+        "aa:bb:cc:dd:ee:ff-zigbee_update",
+        suggested_object_id="existing_firmware",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(entry.entity_id).name == "Mock Title Radio 1 firmware"
+    info.radios[0].zb_type = 1
+    coordinator = mock_config_entry.runtime_data.firmware
+    coordinator.async_set_updated_data(coordinator.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(entry.entity_id).name == "Mock Title Radio 1 firmware"
+    assert (
+        entity_registry.async_get(entry.entity_id).translation_key == "radio_firmware"
+    )
