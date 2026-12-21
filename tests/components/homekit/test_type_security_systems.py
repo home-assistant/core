@@ -16,7 +16,7 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.components.homekit.accessories import HomeBridge, HomeDriver
 from homeassistant.components.homekit.const import ATTR_VALUE, PROP_VALID_VALUES
 from homeassistant.components.homekit.type_security_systems import SecuritySystem
-from homeassistant.const import ATTR_CODE, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
+from homeassistant.const import CONF_CODE, STATE_UNAVAILABLE, STATE_UNKNOWN, TargetKey
 from homeassistant.core import Event, HomeAssistant, State
 
 PANEL_ENTITY_ID = "alarm_control_panel.test"
@@ -30,7 +30,7 @@ async def test_switch_set_state(
 ) -> None:
     """Test if accessory and HA are updated accordingly."""
     code = "1234"
-    config = {ATTR_CODE: code}
+    config = {CONF_CODE: code}
     entity_id = "alarm_control_panel.test"
 
     hass.states.async_set(entity_id, None)
@@ -124,7 +124,7 @@ async def test_switch_set_state(
     assert events[-1].data[ATTR_VALUE] is None
 
 
-@pytest.mark.parametrize("config", [{}, {ATTR_CODE: None}])
+@pytest.mark.parametrize("config", [{}, {CONF_CODE: None}])
 async def test_no_alarm_code(
     hass: HomeAssistant, hk_driver, config, events: list[Event]
 ) -> None:
@@ -275,7 +275,7 @@ async def test_arming_without_away_keeps_target(
 async def test_supported_states(hass: HomeAssistant, hk_driver) -> None:
     """Test different supported states."""
     code = "1234"
-    config = {ATTR_CODE: code}
+    config = {CONF_CODE: code}
     entity_id = "alarm_control_panel.test"
 
     loader = get_loader()
@@ -438,7 +438,7 @@ async def test_handle_non_alarm_states(
 ) -> None:
     """Test we can handle states that should not raise."""
     code = "1234"
-    config = {ATTR_CODE: code}
+    config = {CONF_CODE: code}
     entity_id = "alarm_control_panel.test"
 
     hass.states.async_set(entity_id, state)

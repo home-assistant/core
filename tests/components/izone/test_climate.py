@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, _Call, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from pizone import Controller, ControllerCommandError, DeviceReconfigurationError, Zone
@@ -188,6 +188,123 @@ async def test_set_temperature_normalizes_fahrenheit_setpoint(
     )
 
     setters[entity_id].assert_awaited_once_with(23.5)
+
+
+@pytest.mark.parametrize(
+    ("is_on", "hvac_mode", "expected_calls"),
+    [
+        pytest.param(
+            False,
+            HVACMode.HEAT,
+            [
+                call.set_on(True),
+                call.set_mode(Controller.Mode.HEAT),
+                call.set_temp_setpoint(21.0),
+            ],
+            id="turns_on",
+        ),
+        pytest.param(
+            True,
+            HVACMode.HEAT,
+            [call.set_mode(Controller.Mode.HEAT), call.set_temp_setpoint(21.0)],
+            id="already_on",
+        ),
+        pytest.param(
+            True,
+            HVACMode.OFF,
+            [call.set_on(False), call.set_temp_setpoint(21.0)],
+            id="turns_off",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_set_controller_temperature_with_hvac_mode(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_controller: Mock,
+    is_on: bool,
+    hvac_mode: HVACMode,
+    expected_calls: list[_Call],
+) -> None:
+    """The controller switches mode before applying the temperature."""
+    mock_controller.is_on = is_on
+    mock_controller.control_setpoint_owner = mock_controller
+    mock_controller.control_setpoint = mock_controller.temp_setpoint
+    await setup_integration(hass, mock_config_entry)
+    mock_controller.reset_mock()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: CONTROLLER_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 21,
+            ClimateServiceArgument.HVAC_MODE: hvac_mode,
+        },
+        blocking=True,
+    )
+
+    assert mock_controller.method_calls == expected_calls
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_set_zone_temperature_ignores_hvac_mode(
+    hass: HomeAssistant,
+    mock_zones: list[Mock],
+) -> None:
+    """A mode zones don't have, as in an area-wide call, still sets the setpoint."""
+    mock_zones[0].reset_mock()
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        ClimateService.SET_TEMPERATURE,
+        {
+            TargetKey.ENTITY_ID: ZONE_ENTITY,
+            ClimateServiceArgument.TEMPERATURE: 21,
+            ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT,
+        },
+        blocking=True,
+    )
+
+    assert mock_zones[0].method_calls == [call.set_temp_setpoint(21.0)]
+
+
+@pytest.mark.parametrize(
+    ("temperature", "hvac_mode", "translation_key"),
+    [
+        pytest.param(21, HVACMode.AUTO, "not_valid_hvac_mode", id="mode"),
+        pytest.param(24.3, HVACMode.HEAT, "invalid_temperature_step", id="temperature"),
+    ],
+)
+@pytest.mark.usefixtures("mock_create_discovery")
+async def test_set_controller_temperature_with_hvac_mode_rejects_before_sending(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_controller: Mock,
+    temperature: float,
+    hvac_mode: HVACMode,
+    translation_key: str,
+) -> None:
+    """An invalid mode or temperature sends neither to the device."""
+    mock_controller.control_setpoint_owner = mock_controller
+    mock_controller.control_setpoint = mock_controller.temp_setpoint
+    await setup_integration(hass, mock_config_entry)
+    mock_controller.reset_mock()
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            ClimateService.SET_TEMPERATURE,
+            {
+                TargetKey.ENTITY_ID: CONTROLLER_ENTITY,
+                ClimateServiceArgument.TEMPERATURE: temperature,
+                ClimateServiceArgument.HVAC_MODE: hvac_mode,
+            },
+            blocking=True,
+        )
+
+    assert err.value.translation_key == translation_key
+    assert mock_controller.method_calls == []
 
 
 @pytest.mark.usefixtures("init_integration")

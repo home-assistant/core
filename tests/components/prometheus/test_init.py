@@ -59,7 +59,6 @@ from homeassistant.components.water_heater import (
     WaterHeaterStateAttribute,
 )
 from homeassistant.const import (
-    ATTR_BATTERY_LEVEL,
     CONTENT_TYPE_TEXT_PLAIN,
     DEGREE,
     STATE_CLOSED,
@@ -2017,7 +2016,7 @@ async def sensor_fixture(
         suggested_object_id="outside_temperature",
         original_name="Outside Temperature",
     )
-    sensor_1_attributes = {ATTR_BATTERY_LEVEL: 12}
+    sensor_1_attributes = {"battery_level": 12}
     set_state_with_entry(hass, sensor_1, 15.6, sensor_1_attributes)
     data["sensor_1"] = sensor_1
     data["sensor_1_attributes"] = sensor_1_attributes
