@@ -144,11 +144,11 @@ async def test_refresh_just_before_expected_reading(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, mock_reading: MagicMock
 ) -> None:
     """Test a poll firing a fraction of a second early counts as the aligned poll."""
-    freezer.move_to(READING_TIME + timedelta(seconds=60.6))
+    freezer.move_to(READING_TIME + timedelta(seconds=60.5))
     mock_reading.return_value = _reading(READING_TIME)
     await _setup(hass)
 
-    # The aligned poll fires 0.4 s before the expected time (+5 min 20 s)
+    # The aligned poll fires 0.5 s before the expected time (+5 min 20 s)
     await _advance(hass, freezer, 259)
     assert mock_reading.call_count == 2
 
