@@ -287,7 +287,7 @@ def _per_endpoint(
 
 # Name sources in order of preference. Semantic tags are the standard source,
 # but a Common Number tag only tells which output comes first, so the curated
-# vendor labels of devices bcome before it. Free text
+# vendor labels of devices come before it. Free text
 # manufacturer tag labels come next. If no other label source found, then use endpoint number.
 NAME_SOURCES: tuple[
     Callable[[Sequence[MatterEndpoint]], dict[int, ChildDeviceName] | None], ...
