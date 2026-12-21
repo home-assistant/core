@@ -9,11 +9,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_capture_events
 
 from homeassistant.components.event import (
-    ATTR_EVENT_TYPE,
-    ATTR_EVENT_TYPES,
-    ATTR_PRESS_COUNT,
     ButtonEventType,
     EventDeviceClass,
+    EventEntityCapabilityAttribute,
+    EventEntityStateAttribute,
 )
 from homeassistant.const import (
     ATTR_DEVICE_CLASS,
@@ -155,11 +154,16 @@ async def test_panel_tap_creates_panel_entity(
     state = hass.states.get(PANEL_ENTITY_ID)
     assert state is not None
     assert state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
-    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.SINGLE_PRESS
-    assert state.attributes[ATTR_EVENT_TYPES] == [ButtonEventType.SINGLE_PRESS]
+    assert (
+        state.attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == ButtonEventType.SINGLE_PRESS
+    )
+    assert state.attributes[EventEntityCapabilityAttribute.EVENT_TYPES] == [
+        ButtonEventType.SINGLE_PRESS
+    ]
     assert state.attributes[ATTR_DEVICE_CLASS] == EventDeviceClass.BUTTON
     assert state.attributes[ATTR_FRIENDLY_NAME] == f"Nanoleaf Panel {PANEL_ID}"
-    assert ATTR_PRESS_COUNT not in state.attributes
+    assert EventEntityStateAttribute.PRESS_COUNT not in state.attributes
     entity_entry = entity_registry.async_get(PANEL_ENTITY_ID)
     assert entity_entry is not None
     assert entity_entry.unique_id == PANEL_UNIQUE_ID
@@ -167,7 +171,9 @@ async def test_panel_tap_creates_panel_entity(
     # The device-level entity keeps receiving every gesture.
     gesture_state = hass.states.get(GESTURE_ENTITY_ID)
     assert gesture_state is not None
-    assert gesture_state.attributes[ATTR_EVENT_TYPE] == "single_tap"
+    assert (
+        gesture_state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "single_tap"
+    )
 
 
 @pytest.mark.usefixtures("setup_touch_panels")
@@ -195,7 +201,9 @@ async def test_double_tap_stays_on_device_entity(
     ]
     gesture_state = hass.states.get(GESTURE_ENTITY_ID)
     assert gesture_state is not None
-    assert gesture_state.attributes[ATTR_EVENT_TYPE] == "double_tap"
+    assert (
+        gesture_state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "double_tap"
+    )
 
 
 @pytest.mark.usefixtures("setup_touch_panels")
@@ -233,7 +241,9 @@ async def test_swipe_creates_no_panel_entity(
 
     gesture_state = hass.states.get(GESTURE_ENTITY_ID)
     assert gesture_state is not None
-    assert gesture_state.attributes[ATTR_EVENT_TYPE] == "swipe_left"
+    assert (
+        gesture_state.attributes[EventEntityStateAttribute.EVENT_TYPE] == "swipe_left"
+    )
     entries = er.async_entries_for_config_entry(
         entity_registry, mock_config_entry.entry_id
     )
@@ -260,7 +270,10 @@ async def test_panel_entities_restored_after_reload(
     state = hass.states.get(PANEL_ENTITY_ID)
     assert state is not None
     assert state.state == tapped_state.state
-    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.SINGLE_PRESS
+    assert (
+        state.attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == ButtonEventType.SINGLE_PRESS
+    )
 
     freezer.tick()
     await touch(hass, mock_nanoleaf, SINGLE_TAP)
@@ -317,7 +330,10 @@ async def test_deleted_panel_entity_returns_on_tap(
 
     state = hass.states.get(PANEL_ENTITY_ID)
     assert state is not None
-    assert state.attributes[ATTR_EVENT_TYPE] == ButtonEventType.SINGLE_PRESS
+    assert (
+        state.attributes[EventEntityStateAttribute.EVENT_TYPE]
+        == ButtonEventType.SINGLE_PRESS
+    )
     entity_entry = entity_registry.async_get(PANEL_ENTITY_ID)
     assert entity_entry is not None
     assert entity_entry.unique_id == PANEL_UNIQUE_ID
