@@ -16,11 +16,7 @@ from homeassistant.components.ecobee.services import (
     EcobeeServiceArgument,
     _async_get_thermostats,
 )
-from homeassistant.const import (
-    ATTR_SUPPORTED_FEATURES,
-    STATE_OFF,
-    CommonServiceArgument,
-)
+from homeassistant.const import STATE_OFF, CommonServiceArgument, EntityStateAttribute
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -126,7 +122,7 @@ async def test_aux_heat_not_supported_by_default(hass: HomeAssistant) -> None:
     await setup_platform(hass, const.Platform.CLIMATE)
     state = hass.states.get(ENTITY_ID)
     assert (
-        state.attributes.get(ATTR_SUPPORTED_FEATURES)
+        state.attributes.get(EntityStateAttribute.SUPPORTED_FEATURES)
         == ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.FAN_MODE
         | ClimateEntityFeature.TARGET_HUMIDITY

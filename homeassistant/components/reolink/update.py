@@ -1,8 +1,10 @@
 """Update entities for Reolink devices."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, override
 
+from reolink_aio.api import Host
 from reolink_aio.exceptions import ReolinkError
 from reolink_aio.software_version import NewSoftwareVersion, SoftwareVersion
 
@@ -26,7 +28,7 @@ from .coordinator import (
 )
 from .entity import (
     ReolinkChannelCoordinatorEntity,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
     ReolinkHostCoordinatorEntity,
     ReolinkHostEntityDescription,
 )
@@ -41,9 +43,11 @@ POLL_PROGRESS = 2
 @dataclass(frozen=True, kw_only=True)
 class ReolinkUpdateEntityDescription(
     UpdateEntityDescription,
-    ReolinkChannelEntityDescription,
+    ReolinkEntityDescription,
 ):
     """A class that describes update entities."""
+
+    supported: Callable[[Host, int], bool] = lambda api, ch: True
 
 
 @dataclass(frozen=True, kw_only=True)

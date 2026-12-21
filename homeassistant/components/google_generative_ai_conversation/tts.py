@@ -26,6 +26,7 @@ from .const import (
     LOGGER,
     RECOMMENDED_TEMPERATURE,
     RECOMMENDED_TTS_MODEL,
+    VOICES,
 )
 from .entity import (
     GoogleGenerativeAILLMBaseEntity,
@@ -220,41 +221,8 @@ class GoogleGenerativeAITextToSpeechEntity(
     # Unused, but required by base class.
     # The Gemini TTS models detect the input language automatically.
     _attr_default_language = "en-US"
-    # See https://ai.google.dev/gemini-api/docs/speech-generation#voices
     _supported_voices = [
-        Voice(voice.split(" ", 1)[0].lower(), voice)
-        for voice in (
-            "Zephyr (Bright)",
-            "Puck (Upbeat)",
-            "Charon (Informative)",
-            "Kore (Firm)",
-            "Fenrir (Excitable)",
-            "Leda (Youthful)",
-            "Orus (Firm)",
-            "Aoede (Breezy)",
-            "Callirrhoe (Easy-going)",
-            "Autonoe (Bright)",
-            "Enceladus (Breathy)",
-            "Iapetus (Clear)",
-            "Umbriel (Easy-going)",
-            "Algieba (Smooth)",
-            "Despina (Smooth)",
-            "Erinome (Clear)",
-            "Algenib (Gravelly)",
-            "Rasalgethi (Informative)",
-            "Laomedeia (Upbeat)",
-            "Achernar (Soft)",
-            "Alnilam (Firm)",
-            "Schedar (Even)",
-            "Gacrux (Mature)",
-            "Pulcherrima (Forward)",
-            "Achird (Friendly)",
-            "Zubenelgenubi (Casual)",
-            "Vindemiatrix (Gentle)",
-            "Sadachbia (Lively)",
-            "Sadaltager (Knowledgeable)",
-            "Sulafat (Warm)",
-        )
+        Voice(voice.split(" ", 1)[0].lower(), voice) for voice in VOICES
     ]
 
     def __init__(

@@ -61,6 +61,8 @@
         'message': 'Service 5 does not match format <domain>.<name>',
         'path': list([
           'use_blueprint',
+          'input',
+          'service_to_call',
         ]),
         'translation_domain': None,
         'translation_key': None,
@@ -68,7 +70,7 @@
         }),
       }),
     ]),
-    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.service_to_call'",
   })
 # ---
 # name: test_update_automation_config_with_error[blueprint_input_below_shorthand-automation_config0]
@@ -198,6 +200,8 @@
         'message': 'Service 5 does not match format <domain>.<name>',
         'path': list([
           'use_blueprint',
+          'input',
+          'service_to_call',
         ]),
         'translation_domain': None,
         'translation_key': None,
@@ -222,7 +226,7 @@
         }),
       }),
     ]),
-    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint'",
+    'message': "Message malformed: Service 5 does not match format <domain>.<name> at 'use_blueprint.input.service_to_call'",
   })
 # ---
 # name: test_update_automation_config_with_error[blueprint_instance_key_and_input_errors-automation_config0]
@@ -379,6 +383,41 @@
       }),
     ]),
     'message': "Message malformed: Invalid trigger 'non_existing' specified at 'use_blueprint.input.my_triggers'",
+  })
+# ---
+# name: test_update_automation_config_with_error[blueprint_singular_and_plural_trigger_keys-automation_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': "Cannot specify both 'trigger' and 'triggers'. Please use 'triggers' only.",
+        'path': list([
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Cannot specify both 'trigger' and 'triggers'. Please use 'triggers' only.",
+  })
+# ---
+# name: test_update_automation_config_with_error[blueprint_singular_instance_key_error-automation_config0]
+  dict({
+    'errors': list([
+      dict({
+        'code': None,
+        'message': "Integration 'automation' does not provide trigger support",
+        'path': list([
+          'trigger',
+        ]),
+        'translation_domain': None,
+        'translation_key': None,
+        'translation_placeholders': dict({
+        }),
+      }),
+    ]),
+    'message': "Message malformed: Integration 'automation' does not provide trigger support at 'trigger'",
   })
 # ---
 # name: test_update_automation_config_with_error[blueprint_two_inputs_with_same_error-automation_config0]
