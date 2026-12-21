@@ -1213,3 +1213,36 @@ async def test_single_radio_firmware_label_stays_neutral_on_mode_change(
     assert state.name == "Mock Title Radio 1 firmware"
     assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "20261219"
     assert entity_registry.async_get(entry.entity_id).unique_id == entry.unique_id
+
+
+@pytest.mark.parametrize("radio_type", [2, 8])
+async def test_thread_firmware_release_notes_heading(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_smlight_client: MagicMock,
+    hass_ws_client: WebSocketGenerator,
+    radio_type: int,
+) -> None:
+    """Label release notes as Thread for RCP and onboard border-router modes."""
+    mock_smlight_client.get_info.side_effect = None
+    mock_smlight_client.get_info.return_value = Info(
+        MAC="AA:BB:CC:DD:EE:FF",
+        model="SLZB-06Mg26U",
+        fw_channel="release",
+        radios=[Radio(chip_index=0, zb_type=radio_type, zb_version="20260416")],
+    )
+    mock_smlight_client.get_firmware_version.side_effect = None
+    mock_smlight_client.get_firmware_version.return_value = [
+        Firmware(ver="20271201", mode="ZB", notes="Release details")
+    ]
+    await setup_integration(hass, mock_config_entry)
+    ws_client = await hass_ws_client(hass)
+    await ws_client.send_json(
+        {
+            "id": 1,
+            "type": "update/release_notes",
+            "entity_id": "update.mock_title_radio_1_firmware",
+        }
+    )
+    result = await ws_client.receive_json()
+    assert result["result"]["release_notes"] == "### Thread Firmware\n\nRelease details"
