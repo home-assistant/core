@@ -170,7 +170,7 @@ async def test_set_value_temperature(
         ),
     ],
 )
-async def test_fixed_temperature_program(
+async def test_fixed_temperature_program_at_startup(
     hass: HomeAssistant,
     appliances: AsyncMock,
     mock_config_entry: MockConfigEntry,
@@ -179,7 +179,7 @@ async def test_fixed_temperature_program(
     entity_id: str,
     fixed_temperature: float,
 ) -> None:
-    """Test a program with a fixed temperature, which reports a step of 0."""
+    """Test starting with a fixed temperature program, which reports a step of 0."""
     appliance_id = load_appliance(appliance_fixture).applianceId
 
     appliance_state = await appliances.get_appliance_state(appliance_id)
@@ -196,3 +196,80 @@ async def test_fixed_temperature_program(
     assert state is not None
     assert state.attributes[NumberEntityCapabilityAttribute.MIN] == fixed_temperature
     assert state.attributes[NumberEntityCapabilityAttribute.MAX] == fixed_temperature
+    # No valid step has been reported yet, so the default step is kept
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 1.0
+
+
+@pytest.mark.parametrize(
+    (
+        "appliance_fixture",
+        "reported_program",
+        "program_property",
+        "fixed_program",
+        "entity_id",
+        "fixed_temperature",
+    ),
+    [
+        pytest.param(
+            "fenix_oven",
+            {"program": "TRUE_FAN"},
+            "program",
+            "KEEP_WARM",
+            "number.fenix_target_temperature",
+            50.0,
+            id="oven",
+        ),
+        pytest.param(
+            "supex_structured_oven",
+            {"upperOven": {"program": "TRUE_FAN"}},
+            "upperOven/program",
+            "STEAM_CLEAN_LIGHT",
+            "number.supex_oven_upper_cavity_target_temperature",
+            70.0,
+            id="structured_oven",
+        ),
+    ],
+)
+async def test_switch_to_fixed_temperature_program(
+    hass: HomeAssistant,
+    appliances: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    appliance_fixture: str,
+    reported_program: dict[str, Any],
+    program_property: str,
+    fixed_program: str,
+    entity_id: str,
+    fixed_temperature: float,
+) -> None:
+    """Test the last valid step is kept when switching to a fixed temperature program."""
+    appliance_id = load_appliance(appliance_fixture).applianceId
+
+    appliance_state = await appliances.get_appliance_state(appliance_id)
+    appliance_state.properties["reported"] = merge_dict_recursive(
+        appliance_state.properties["reported"], reported_program
+    )
+
+    appliances.get_appliance_state.side_effect = None
+    appliances.get_appliance_state.return_value = appliance_state
+
+    await setup_integration(hass, mock_config_entry)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 5.0
+
+    handle_event = appliances.add_listener.call_args.args[1]
+    handle_event(
+        {
+            "applianceId": appliance_id,
+            "property": program_property,
+            "value": fixed_program,
+        }
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[NumberEntityCapabilityAttribute.MIN] == fixed_temperature
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == fixed_temperature
+    assert state.attributes[NumberEntityCapabilityAttribute.STEP] == 5.0
