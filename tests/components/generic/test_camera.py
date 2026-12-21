@@ -635,6 +635,7 @@ async def test_stream_resends_cached_image_on_failure(
             (b"frame", True),
             (b"frame", True),
             (b"frame", False),
+            (b"frame", True),
             (b"other", False),
             (b"other", True),
             (b"other", True),
@@ -665,6 +666,7 @@ async def test_stream_resends_cached_image_on_failure(
         for segment in body.split(b"--frameboundary\r\n")[1:]
     ]
     assert parts == [
+        b"frame",
         b"frame",
         b"frame",
         b"other",

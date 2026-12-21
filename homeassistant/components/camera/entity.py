@@ -94,6 +94,7 @@ async def async_get_still_stream(
 
     last_image = None
     recovering = False
+    last_poll_failed = False
 
     while True:
         last_fetch = time.monotonic()
@@ -106,14 +107,14 @@ async def async_get_still_stream(
 
         if failed:
             # A failed fetch returns the cached image. Resend it so Chromium
-            # paints it, including a newer image from another request, but
-            # stay quiet while repeated failures return the same bytes.
-            if not recovering or not unchanged:
+            # paints it, including a newer image from another request. A
+            # non-failed poll starts a new outage, so resend again then.
+            if not last_poll_failed or not unchanged:
                 await write_to_mjpeg_stream(img_bytes)
                 if not unchanged:
                     await write_to_mjpeg_stream(img_bytes)
                 last_image = img_bytes
-                recovering = True
+            recovering = True
         elif not unchanged:
             await write_to_mjpeg_stream(img_bytes)
             # Chromium paints the n-1 part. Duplicate the first frame so it
@@ -125,6 +126,8 @@ async def async_get_still_stream(
                 await write_to_mjpeg_stream(img_bytes)
             last_image = img_bytes
             recovering = False
+
+        last_poll_failed = failed
 
         next_fetch = last_fetch + interval
         now = time.monotonic()
