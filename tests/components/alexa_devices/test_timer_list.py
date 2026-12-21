@@ -1,5 +1,6 @@
 """Tests for the Alexa Devices timer list platform."""
 
+import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -354,6 +355,39 @@ async def test_timer_cancel_repeat_is_noop(
         blocking=True,
     )
     mock_amazon_devices_client.delete_timer.assert_not_awaited()
+
+
+async def test_timer_cancel_concurrent_is_safe(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test overlapping cancels of the same timer serialize without raising."""
+    await setup_integration(hass, mock_config_entry)
+
+    entity = async_get_timer_list_entity(hass, ENTITY_ID)
+    assert entity is not None
+
+    # Yield control inside the request so the two calls actually interleave
+    # across the await rather than running one after the other.
+    async def _delete(timer_id: str) -> None:
+        await asyncio.sleep(0)
+
+    mock_amazon_devices_client.delete_timer.side_effect = _delete
+
+    # Voice intents call the entity directly, bypassing the PARALLEL_UPDATES
+    # service semaphore, so two cancels of the same timer can overlap.
+    await asyncio.gather(
+        entity.async_cancel_timer(TEST_TIMER_RUNNING_ID),
+        entity.async_cancel_timer(TEST_TIMER_RUNNING_ID),
+    )
+
+    # The lock serialized them: the timer is deleted once, the second is a no-op
+    mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
+        TEST_TIMER_RUNNING_ID
+    )
+    assert (state := hass.states.get(ENTITY_ID))
+    assert state.state == "0"
 
 
 async def test_timer_add_time_to_paused_reports_time_changed(

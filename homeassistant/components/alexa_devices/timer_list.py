@@ -1,5 +1,6 @@
 """Support for Alexa Devices timers."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from functools import partial
@@ -25,9 +26,10 @@ from homeassistant.util import dt as dt_util
 from .coordinator import AmazonConfigEntry, AmazonDevicesCoordinator, alexa_api_call
 from .entity import AmazonEntity
 
-# Serialize actions: the device re-arms a timer from its cached remaining, so
-# overlapping changes to one timer would lose an update and race the pending
-# delta; reads come from the coordinator and are unaffected.
+# Serialize action service calls: the device re-arms a timer from its cached
+# remaining, so overlapping changes to one timer would lose an update and race
+# the pending delta; reads come from the coordinator and are unaffected. Voice
+# intents bypass this semaphore, so mutations also take a per-entity lock.
 PARALLEL_UPDATES = 1
 
 
@@ -117,6 +119,10 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             EntityDescription(key="timers", translation_key="timers"),
         )
         TimerListEntity.__init__(self)
+        # Serializes the action methods: voice intents call them directly,
+        # bypassing the PARALLEL_UPDATES service semaphore, so two calls could
+        # otherwise interleave across their remote awaits.
+        self._action_lock = asyncio.Lock()
         self._pending_add_time: dict[str, timedelta] = {}
         self._pending_cancel: set[str] = set()
         self._cancelled: set[str] = set()
@@ -173,12 +179,20 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
             )
         return timer
 
-    async def _mutate(self, func: Callable[[], Awaitable[None]]) -> None:
-        """Run a timer change and pull the resulting state back from Amazon.
+    async def _send_command_and_sync(self, func: Callable[[], Awaitable[None]]) -> None:
+        """Send a timer command, then sync the updated state back from Amazon.
 
-        The library commands only send the request, so the mirror is refreshed
-        explicitly; the reconcile on the refresh emits the change event. Timers
-        share the notification endpoint, so the refresh goes through it.
+        The library commands only send the request and return no state, so the
+        mirror is refreshed with an explicit notifications sync; the reconcile
+        on that sync emits the change event. Timers share the notification
+        endpoint, so the sync goes through it.
+
+        The sync fetches Amazon's authoritative state (e.g. the recomputed
+        deadline), so the action emits its event synchronously with the exact
+        result rather than waiting on the push. Amazon still sends a
+        NotificationChange push for the change shortly after, which the library
+        debounces into one more fetch; that arrives identical to what this sync
+        already stored, so its reconcile is a no-op.
         """
         async with alexa_api_call(self.coordinator):
             await func()
@@ -187,16 +201,22 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
     @override
     async def async_pause_timer(self, timer_id: str) -> None:
         """Pause a running timer."""
-        if self._get_timer(timer_id).status != TimerStatus.ACTIVE:
-            return
-        await self._mutate(partial(self.coordinator.api.pause_timer, timer_id))
+        async with self._action_lock:
+            if self._get_timer(timer_id).status != TimerStatus.ACTIVE:
+                return
+            await self._send_command_and_sync(
+                partial(self.coordinator.api.pause_timer, timer_id)
+            )
 
     @override
     async def async_unpause_timer(self, timer_id: str) -> None:
         """Resume a paused timer."""
-        if self._get_timer(timer_id).status != TimerStatus.PAUSED:
-            return
-        await self._mutate(partial(self.coordinator.api.resume_timer, timer_id))
+        async with self._action_lock:
+            if self._get_timer(timer_id).status != TimerStatus.PAUSED:
+                return
+            await self._send_command_and_sync(
+                partial(self.coordinator.api.resume_timer, timer_id)
+            )
 
     @override
     async def async_add_time(self, timer_id: str, duration: timedelta) -> None:
@@ -209,20 +229,22 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         """
         if not duration:
             return
-        if self._get_timer(timer_id).status not in (
-            TimerStatus.ACTIVE,
-            TimerStatus.PAUSED,
-        ):
-            return
-        self._pending_add_time[timer_id] = duration
-        try:
-            await self._mutate(
-                partial(self.coordinator.api.change_timer, timer_id, duration)
-            )
-        finally:
-            # The reconcile on the refresh consumes it; drop a leftover (an
-            # unchanged or clamped result) so it cannot attach to a later change.
-            self._pending_add_time.pop(timer_id, None)
+        async with self._action_lock:
+            if self._get_timer(timer_id).status not in (
+                TimerStatus.ACTIVE,
+                TimerStatus.PAUSED,
+            ):
+                return
+            self._pending_add_time[timer_id] = duration
+            try:
+                await self._send_command_and_sync(
+                    partial(self.coordinator.api.change_timer, timer_id, duration)
+                )
+            finally:
+                # The reconcile on the refresh consumes it; drop a leftover (an
+                # unchanged or clamped result) so it cannot attach to a later
+                # change.
+                self._pending_add_time.pop(timer_id, None)
 
     @override
     async def async_cancel_timer(self, timer_id: str) -> None:
@@ -232,30 +254,33 @@ class AlexaTimerList(AmazonEntity, TimerListEntity):
         cancellation is emitted here rather than waiting for the reconcile,
         which would otherwise only see it disappear and report it as removed.
         """
-        if timer_id in self._cancelled:
-            # Already cancelled and not yet dropped by the device sync; the
-            # contract wants a repeat cancel to do nothing rather than raise.
-            return
-        timer = self._get_timer(timer_id)
-        if timer.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
-            return
-        # A confirmation push can drop the timer before delete_timer returns;
-        # hold the id so the reconcile defers its removal and this cancel wins.
-        self._pending_cancel.add(timer_id)
-        try:
-            async with alexa_api_call(self.coordinator):
-                await self.coordinator.api.delete_timer(timer_id)
-        finally:
-            self._pending_cancel.discard(timer_id)
-        cancelled = self._timers.pop(timer_id)
-        # The coordinator cache still lists it until the next timer sync; hold
-        # the id so an unrelated push cannot resurrect it as a new timer.
-        self._cancelled.add(timer_id)
-        cancelled.status = TimerStatus.CANCELLED
-        cancelled.finishes_at = None
-        cancelled.paused_remaining = None
-        cancelled.ended_at = dt_util.utcnow()
-        self._notify(TimerListEventType.CANCELLED, cancelled)
+        async with self._action_lock:
+            if timer_id in self._cancelled:
+                # Already cancelled and not yet dropped by the device sync; the
+                # contract wants a repeat cancel to do nothing rather than raise.
+                return
+            timer = self._get_timer(timer_id)
+            if timer.status not in (TimerStatus.ACTIVE, TimerStatus.PAUSED):
+                return
+            # A confirmation push can drop the timer before delete_timer
+            # returns; hold the id so the reconcile defers its removal and this
+            # cancel wins.
+            self._pending_cancel.add(timer_id)
+            try:
+                async with alexa_api_call(self.coordinator):
+                    await self.coordinator.api.delete_timer(timer_id)
+            finally:
+                self._pending_cancel.discard(timer_id)
+            cancelled = self._timers.pop(timer_id)
+            # The coordinator cache still lists it until the next timer sync;
+            # hold the id so an unrelated push cannot resurrect it as a new
+            # timer.
+            self._cancelled.add(timer_id)
+            cancelled.status = TimerStatus.CANCELLED
+            cancelled.finishes_at = None
+            cancelled.paused_remaining = None
+            cancelled.ended_at = dt_util.utcnow()
+            self._notify(TimerListEventType.CANCELLED, cancelled)
 
     @callback
     @override
