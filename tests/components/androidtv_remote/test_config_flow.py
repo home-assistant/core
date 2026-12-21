@@ -1004,9 +1004,20 @@ async def test_zeroconf_flow_configured_old_ip_cached(
     assert len(mock_setup_entry.mock_calls) == 2
 
 
+@pytest.mark.parametrize(
+    "entry_data",
+    [
+        pytest.param({}, id="empty_data"),
+        pytest.param(
+            {"host": "1.2.3.4", "name": "My Android TV"},
+            id="existing_host",
+        ),
+    ],
+)
 async def test_zeroconf_flow_ignored_entry_not_probed(
     hass: HomeAssistant,
     mock_api: MagicMock,
+    entry_data: dict[str, str],
 ) -> None:
     """Test ignored entries are not updated or probed."""
     name = "My Android TV"
@@ -1017,7 +1028,7 @@ async def test_zeroconf_flow_ignored_entry_not_probed(
     mock_config_entry = MockConfigEntry(
         title=name,
         domain=DOMAIN,
-        data={},
+        data=entry_data,
         unique_id=unique_id,
         source=config_entries.SOURCE_IGNORE,
     )
@@ -1040,7 +1051,7 @@ async def test_zeroconf_flow_ignored_entry_not_probed(
     assert result["reason"] == "already_configured"
 
     await hass.async_block_till_done()
-    assert mock_config_entry.data == {}
+    assert mock_config_entry.data == entry_data
     mock_api.async_get_name_and_mac.assert_not_awaited()
 
 

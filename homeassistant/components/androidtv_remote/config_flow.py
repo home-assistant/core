@@ -204,7 +204,6 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
         # from Home Assistant.
         if (
             existing_config_entry
-            and CONF_HOST in existing_config_entry.data
             and discovery_info.ip_address.version == 6
             and is_ipv4_address(existing_config_entry.data[CONF_HOST])
         ):
