@@ -450,6 +450,7 @@ class HueOneLightChangeView(HomeAssistantView):
                 _LOGGER.error("Unable to parse data (2): %s", request_json)
                 return self.json_message("Bad request", HTTPStatus.BAD_REQUEST)
 
+        requested_brightness: int | None = None
         if HUE_API_STATE_BRI in request_json:
             if entity.domain == light.DOMAIN:
                 if light.brightness_supported(color_modes):
@@ -470,7 +471,8 @@ class HueOneLightChangeView(HomeAssistantView):
                 humidifier.DOMAIN,
             ]:
                 # Convert 0-254 to 0-100
-                level = (parsed[STATE_BRIGHTNESS] / HUE_API_STATE_BRI_MAX) * 100
+                requested_brightness = parsed[STATE_BRIGHTNESS]
+                level = (requested_brightness / HUE_API_STATE_BRI_MAX) * 100
                 parsed[STATE_BRIGHTNESS] = round(level)
                 parsed[STATE_ON] = (
                     entity.domain != cover.DOMAIN or parsed[STATE_BRIGHTNESS] > 0
@@ -639,13 +641,9 @@ class HueOneLightChangeView(HomeAssistantView):
                     hass, entity_id, STATE_CHANGE_WAIT_TIMEOUT
                 )
 
-        # Cover positions and fan speeds use percentages internally, but Hue
-        # responses and the state cache must retain the original brightness scale.
-        if (
-            entity.domain in (cover.DOMAIN, fan.DOMAIN)
-            and parsed[STATE_BRIGHTNESS] is not None
-        ):
-            parsed[STATE_BRIGHTNESS] = int(request_json[HUE_API_STATE_BRI])
+        # Responses and the state cache use the Hue brightness scale.
+        if requested_brightness is not None:
+            parsed[STATE_BRIGHTNESS] = requested_brightness
 
         # Create success responses for all received keys
         json_response = [
