@@ -6,7 +6,11 @@ from typing import override
 
 from hole import Hole
 
-from homeassistant.components.update import UpdateEntity, UpdateEntityDescription
+from homeassistant.components.update import (
+    UpdateEntity,
+    UpdateEntityDescription,
+    UpdateEntityFeature,
+)
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -15,7 +19,7 @@ from .coordinator import PiHoleConfigEntry, PiHoleUpdateCoordinator
 from .entity import PiHoleEntity
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PiHoleUpdateEntityDescription(UpdateEntityDescription):
     """Describes PiHole update entity."""
 
@@ -23,6 +27,7 @@ class PiHoleUpdateEntityDescription(UpdateEntityDescription):
     latest_version: Callable[[Hole], str | None] = lambda api: None
     has_update: Callable[[Hole], bool | None] = lambda api: None
     release_base_url: str | None = None
+    github_repo: str | None = None
     title: str | None = None
 
 
@@ -36,6 +41,7 @@ UPDATE_ENTITY_TYPES: tuple[PiHoleUpdateEntityDescription, ...] = (
         latest_version=lambda api: api.core_latest,
         has_update=lambda api: api.core_update,
         release_base_url="https://github.com/pi-hole/pi-hole/releases/tag",
+        github_repo="pi-hole/pi-hole",
     ),
     PiHoleUpdateEntityDescription(
         key="web_update_available",
@@ -45,7 +51,9 @@ UPDATE_ENTITY_TYPES: tuple[PiHoleUpdateEntityDescription, ...] = (
         installed_version=lambda api: api.web_current,
         latest_version=lambda api: api.web_latest,
         has_update=lambda api: api.web_update,
-        release_base_url="https://github.com/pi-hole/AdminLTE/releases/tag",
+        # Canonical web UI repository (AdminLTE redirects here).
+        release_base_url="https://github.com/pi-hole/web/releases/tag",
+        github_repo="pi-hole/web",
     ),
     PiHoleUpdateEntityDescription(
         key="ftl_update_available",
@@ -56,6 +64,7 @@ UPDATE_ENTITY_TYPES: tuple[PiHoleUpdateEntityDescription, ...] = (
         latest_version=lambda api: api.ftl_latest,
         has_update=lambda api: api.ftl_update,
         release_base_url="https://github.com/pi-hole/FTL/releases/tag",
+        github_repo="pi-hole/FTL",
     ),
 )
 
@@ -86,6 +95,7 @@ class PiHoleUpdateEntity(PiHoleEntity, UpdateEntity):
 
     entity_description: PiHoleUpdateEntityDescription
     _attr_has_entity_name = True
+    _attr_supported_features = UpdateEntityFeature.RELEASE_NOTES
 
     def __init__(
         self,
@@ -124,6 +134,15 @@ class PiHoleUpdateEntity(PiHoleEntity, UpdateEntity):
     @override
     def release_url(self) -> str | None:
         """URL to the full release notes of the latest version available."""
-        if self.latest_version:
+        if self.latest_version and self.entity_description.release_base_url:
             return f"{self.entity_description.release_base_url}/{self.latest_version}"
         return None
+
+    @override
+    async def async_release_notes(self) -> str | None:
+        """Return GitHub release notes for the latest version (on demand)."""
+        version = self.latest_version
+        repo = self.entity_description.github_repo
+        if not version or not repo:
+            return None
+        return await self.coordinator.release_notes.async_get(repo, version)
