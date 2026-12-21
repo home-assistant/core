@@ -68,6 +68,9 @@ ZWAVE_JS_VALUE_UPDATED_EVENT = f"{DOMAIN}_value_updated"
 ATTR_NODE_ID = "node_id"
 ATTR_HOME_ID = "home_id"
 ATTR_HOME_ID_HEX = "home_id_hex"
+ATTR_DEVICE_ID = "device_id"
+ATTR_DOMAIN = "domain"
+ATTR_ENTITY_ID = "entity_id"
 ATTR_ENDPOINT = "endpoint"
 ATTR_LABEL = "label"
 ATTR_VALUE = "value"
@@ -280,6 +283,10 @@ SIREN_TONE_SCHEMA = ZWaveValueDiscoverySchema(
     command_class={CommandClass.SOUND_SWITCH},
     property={TONE_ID_PROPERTY},
     type={ValueType.NUMBER},
+)
+
+SWITCH_BINARY_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(
+    command_class={CommandClass.SWITCH_BINARY}, property={CURRENT_VALUE_PROPERTY}
 )
 
 SWITCH_MULTILEVEL_CURRENT_VALUE_SCHEMA = ZWaveValueDiscoverySchema(

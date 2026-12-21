@@ -10545,7 +10545,7 @@
     },
     "nuheat": {
       "name": "NuHeat",
-      "integration_type": "device",
+      "integration_type": "hub",
       "categories": [
         "climate.thermostats_heating"
       ],
@@ -12336,6 +12336,15 @@
           "name": "QNAP QSW"
         }
       }
+    },
+    "qrcode": {
+      "name": "QR Code",
+      "integration_type": "hub",
+      "categories": [
+        "ai_voice.image_recognition"
+      ],
+      "config_flow": false,
+      "iot_class": "calculated"
     },
     "quadrafire": {
       "name": "Quadra-Fire",

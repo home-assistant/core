@@ -72,13 +72,16 @@ class NotifyEntity(RestoreEntity):
         await self.async_send_message(**kwargs)
         self._async_record_notification()
 
-    def send_message(self, message: str, title: str | None = None) -> None:
+    def send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
         raise NotImplementedError
 
-    async def async_send_message(self, message: str, title: str | None = None) -> None:
+    async def async_send_message(
+        self, message: str, title: str | None = None, **kwargs: Any
+    ) -> None:
         """Send a message."""
-        kwargs: dict[str, Any] = {}
         if (
             title is not None
             and self.supported_features
