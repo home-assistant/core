@@ -40,7 +40,7 @@ class E3dcEntity(CoordinatorEntity[E3dcDataUpdateCoordinator]):
 
 
 class E3dcPartEntity(E3dcEntity):
-    """Defines an entity of a power meter or an inverter."""
+    """Defines an entity of a power meter, inverter or wallbox."""
 
     def __init__(
         self,
