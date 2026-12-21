@@ -509,6 +509,9 @@ aiotractive==2.1.2
 # homeassistant.components.trimlight
 aiotrimlight==0.4.0
 
+# homeassistant.components.ubus
+aioubus==0.5.0
+
 # homeassistant.components.unifi
 aiounifi==105
 
@@ -1924,9 +1927,6 @@ openwebifpy==4.3.1
 
 # homeassistant.components.luci
 openwrt-luci-rpc==1.1.17
-
-# homeassistant.components.ubus
-openwrt-ubus-rpc==0.0.3
 
 # homeassistant.components.opower
 opower==0.25.0
