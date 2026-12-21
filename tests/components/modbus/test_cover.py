@@ -8,7 +8,7 @@ from homeassistant.components.cover import (
     CoverService,
     CoverState,
 )
-from homeassistant.components.homeassistant import SERVICE_UPDATE_ENTITY
+from homeassistant.components.homeassistant import HomeAssistantService
 from homeassistant.components.modbus.const import (
     CALL_TYPE_COIL,
     CALL_TYPE_REGISTER_HOLDING,
@@ -23,7 +23,6 @@ from homeassistant.components.modbus.const import (
     DOMAIN,
 )
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
     CONF_ADDRESS,
     CONF_COVERS,
     CONF_NAME,
@@ -32,6 +31,7 @@ from homeassistant.const import (
     CONF_SLAVE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    CommonServiceArgument,
     TargetKey,
 )
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, State
@@ -191,16 +191,16 @@ async def test_service_cover_update(hass: HomeAssistant, mock_modbus_ha) -> None
     """Run test for service homeassistant.update_entity."""
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == CoverState.CLOSED
     mock_modbus_ha.read_holding_registers.return_value = ReadResult([0x01])
     await hass.services.async_call(
         HOMEASSISTANT_DOMAIN,
-        SERVICE_UPDATE_ENTITY,
-        {ATTR_ENTITY_ID: ENTITY_ID},
+        HomeAssistantService.UPDATE_ENTITY,
+        {CommonServiceArgument.ENTITY_ID: ENTITY_ID},
         blocking=True,
     )
     assert hass.states.get(ENTITY_ID).state == CoverState.OPEN

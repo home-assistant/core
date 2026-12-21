@@ -2,15 +2,13 @@
 
 from typing import override
 
-from fullykiosk import FullyKioskError
-
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import FullyKioskConfigEntry, FullyKioskDataUpdateCoordinator
 from .entity import FullyKioskEntity
+from .helpers import fully_kiosk_exception_handler
 
 
 async def async_setup_entry(
@@ -37,24 +35,23 @@ class FullyCameraEntity(FullyKioskEntity, Camera):
         self._attr_unique_id = f"{coordinator.data['deviceID']}-camera"  # pylint: disable=home-assistant-entity-unique-id-redundant-platform
 
     @override
+    @fully_kiosk_exception_handler
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Return bytes of camera image."""
-        try:
-            image_bytes: bytes = await self.coordinator.fully.getCamshot()
-        except FullyKioskError as err:
-            raise HomeAssistantError(err) from err
-        else:
-            return image_bytes
+        image_bytes: bytes = await self.coordinator.fully.getCamshot()
+        return image_bytes
 
     @override
+    @fully_kiosk_exception_handler
     async def async_turn_on(self) -> None:
         """Turn on camera."""
         await self.coordinator.fully.enableMotionDetection()
         await self.coordinator.async_refresh()
 
     @override
+    @fully_kiosk_exception_handler
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         await self.coordinator.fully.disableMotionDetection()

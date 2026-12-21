@@ -22,8 +22,6 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.lametric.const import DOMAIN
 from homeassistant.components.media_source import PlayMedia
 from homeassistant.components.notify import (
-    ATTR_DATA,
-    ATTR_MESSAGE,
     DOMAIN as NOTIFY_DOMAIN,
     NotifyService,
     NotifyServiceArgument,
@@ -52,7 +50,7 @@ async def test_notification_defaults(
         NOTIFY_DOMAIN,
         NOTIFY_SERVICE,
         {
-            ATTR_MESSAGE: (
+            NotifyServiceArgument.MESSAGE: (
                 "Try not to become a man of success. Rather become a man of value"
             ),
         },
@@ -88,8 +86,8 @@ async def test_notification_options(
         NOTIFY_DOMAIN,
         NOTIFY_SERVICE,
         {
-            ATTR_MESSAGE: "The secret of getting ahead is getting started",
-            ATTR_DATA: {
+            NotifyServiceArgument.MESSAGE: "The secret of getting ahead is getting started",
+            NotifyServiceArgument.DATA: {
                 "icon": "1234",
                 "sound": "positive1",
                 "cycles": 3,
@@ -132,8 +130,8 @@ async def test_notification_sound_repeat(
         NOTIFY_DOMAIN,
         NOTIFY_SERVICE,
         {
-            ATTR_MESSAGE: "Meow!",
-            ATTR_DATA: {"sound": "positive1", "repeat": repeat},
+            NotifyServiceArgument.MESSAGE: "Meow!",
+            NotifyServiceArgument.DATA: {"sound": "positive1", "repeat": repeat},
         },
         blocking=True,
     )
@@ -175,8 +173,8 @@ async def test_notification_invalid_repeat(
             NOTIFY_DOMAIN,
             NOTIFY_SERVICE,
             {
-                ATTR_MESSAGE: "Meow!",
-                ATTR_DATA: {**sound_data, "repeat": repeat},
+                NotifyServiceArgument.MESSAGE: "Meow!",
+                NotifyServiceArgument.DATA: {**sound_data, "repeat": repeat},
             },
             blocking=True,
         )
@@ -194,8 +192,8 @@ async def test_notification_unknown_sound(
             NOTIFY_DOMAIN,
             NOTIFY_SERVICE,
             {
-                ATTR_MESSAGE: "Silence is golden",
-                ATTR_DATA: {"sound": "nope"},
+                NotifyServiceArgument.MESSAGE: "Silence is golden",
+                NotifyServiceArgument.DATA: {"sound": "nope"},
             },
             blocking=True,
         )
@@ -218,7 +216,7 @@ async def test_notification_error(
             NOTIFY_DOMAIN,
             NOTIFY_SERVICE,
             {
-                ATTR_MESSAGE: "It's failure that gives you the proper perspective",
+                NotifyServiceArgument.MESSAGE: "It's failure that gives you the proper perspective",
             },
             blocking=True,
         )
@@ -324,7 +322,10 @@ async def test_notification_without_audio(
     await hass.services.async_call(
         NOTIFY_DOMAIN,
         "sky",
-        {ATTR_MESSAGE: "Meow!", ATTR_DATA: {"sound": "cat"}},
+        {
+            NotifyServiceArgument.MESSAGE: "Meow!",
+            NotifyServiceArgument.DATA: {"sound": "cat"},
+        },
         blocking=True,
     )
 
@@ -342,7 +343,10 @@ async def test_notification_unknown_sound_without_audio(
         await hass.services.async_call(
             NOTIFY_DOMAIN,
             "sky",
-            {ATTR_MESSAGE: "Silence is golden", ATTR_DATA: {"sound": "nope"}},
+            {
+                NotifyServiceArgument.MESSAGE: "Silence is golden",
+                NotifyServiceArgument.DATA: {"sound": "nope"},
+            },
             blocking=True,
         )
 
@@ -364,8 +368,8 @@ async def test_notification_sound_url(
         NOTIFY_DOMAIN,
         NOTIFY_SERVICE,
         {
-            ATTR_MESSAGE: "Ding dong!",
-            ATTR_DATA: {
+            NotifyServiceArgument.MESSAGE: "Ding dong!",
+            NotifyServiceArgument.DATA: {
                 "sound_url": "https://example.com/doorbell.mp3",
                 "sound": "cat",
                 "repeat": repeat,
@@ -390,7 +394,10 @@ async def test_notification_invalid_sound_url(
         await hass.services.async_call(
             NOTIFY_DOMAIN,
             NOTIFY_SERVICE,
-            {ATTR_MESSAGE: "Ding dong!", ATTR_DATA: {"sound_url": "doorbell"}},
+            {
+                NotifyServiceArgument.MESSAGE: "Ding dong!",
+                NotifyServiceArgument.DATA: {"sound_url": "doorbell"},
+            },
             blocking=True,
         )
 
@@ -407,8 +414,10 @@ async def test_notification_sound_url_without_audio(
         NOTIFY_DOMAIN,
         "sky",
         {
-            ATTR_MESSAGE: "Ding dong!",
-            ATTR_DATA: {"sound_url": "https://example.com/doorbell.mp3"},
+            NotifyServiceArgument.MESSAGE: "Ding dong!",
+            NotifyServiceArgument.DATA: {
+                "sound_url": "https://example.com/doorbell.mp3"
+            },
         },
         blocking=True,
     )
@@ -432,8 +441,8 @@ async def test_notification_sound_from_media(
             NOTIFY_DOMAIN,
             NOTIFY_SERVICE,
             {
-                ATTR_MESSAGE: "Ding dong!",
-                ATTR_DATA: {
+                NotifyServiceArgument.MESSAGE: "Ding dong!",
+                NotifyServiceArgument.DATA: {
                     "sound_url": {
                         "media_content_id": "media-source://media_source/local/doorbell.mp3",
                         "media_content_type": "audio/mpeg",

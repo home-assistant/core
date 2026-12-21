@@ -18,11 +18,10 @@ from electrolux_group_developer_sdk.feature_constants import (
 )
 
 from homeassistant.components.light import (
-    ATTR_BRIGHTNESS,
-    ATTR_COLOR_TEMP_KELVIN,
     ColorMode,
     LightEntity,
     LightEntityDescription,
+    LightServiceArgument,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -274,8 +273,8 @@ class ElectroluxBaseLight[T: ApplianceData](ElectroluxBaseEntity[T], LightEntity
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
-        brightness: int | None = kwargs.get(ATTR_BRIGHTNESS)
-        color_temp: int | None = kwargs.get(ATTR_COLOR_TEMP_KELVIN)
+        brightness: int | None = kwargs.get(LightServiceArgument.BRIGHTNESS)
+        color_temp: int | None = kwargs.get(LightServiceArgument.COLOR_TEMP_KELVIN)
 
         await self._execute_commands(self._get_turn_on_commands(brightness, color_temp))
 

@@ -1,23 +1,30 @@
 """Tests for Fritz!Tools update platform."""
 
-from unittest.mock import patch
+from copy import deepcopy
+from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 from fritzconnection.lib.fritzstatus import FritzStatus
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from pytest_homeassistant.typing import WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.components.fritz.const import DOMAIN
-from homeassistant.components.update import ATTR_LATEST_VERSION
-from homeassistant.const import Platform
+from homeassistant.components.fritz.const import DOMAIN, SCAN_INTERVAL
+from homeassistant.components.update import UpdateEntityStateAttribute
+from homeassistant.const import STATE_OFF, STATE_ON, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import (
     MOCK_FB_SERVICES,
     MOCK_FIRMWARE_AVAILABLE,
     MOCK_FIRMWARE_RELEASE_URL,
+    MOCK_SERIAL_NUMBER,
     MOCK_USER_DATA,
 )
 
@@ -211,4 +218,106 @@ async def test_update_available_version_normalized(
         await hass.async_block_till_done()
 
     assert (state := hass.states.get("update.mock_title_fritz_os"))
-    assert state.attributes[ATTR_LATEST_VERSION] == expected_version
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == expected_version
+    )
+
+
+@pytest.mark.parametrize(
+    (
+        "installed_version",
+        "offered_version",
+        "expected_installed",
+        "expected_latest",
+        "expected_state",
+    ),
+    [
+        pytest.param(
+            "256.07.50",
+            "256.07.50",
+            "7.50",
+            "7.50",
+            STATE_OFF,
+            id="installed_catches_offer",
+        ),
+        pytest.param(
+            "256.07.50",
+            "",
+            "7.50",
+            "7.50",
+            STATE_OFF,
+            id="offer_cleared",
+        ),
+        pytest.param(
+            "256.07.50",
+            "256.08.00",
+            "7.50",
+            "8.00",
+            STATE_ON,
+            id="newer_offer",
+        ),
+        pytest.param(
+            "",
+            "256.08.00",
+            "7.29",
+            "8.00",
+            STATE_ON,
+            id="installed_version_empty_keeps_previous",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "fh_class_mock")
+async def test_installed_version_follows_poll(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    device_registry: dr.DeviceRegistry,
+    fc_class_mock: MagicMock,
+    installed_version: str,
+    offered_version: str,
+    expected_installed: str,
+    expected_latest: str,
+    expected_state: str,
+) -> None:
+    """Test the installed version updates on poll without reloading the entry."""
+
+    fc_class_mock().override_services({**MOCK_FB_SERVICES, **AVAILABLE_UPDATE})
+
+    entry = MockConfigEntry(domain=DOMAIN, data=MOCK_USER_DATA)
+    entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.fritz.PLATFORMS", [Platform.UPDATE]):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert (state := hass.states.get("update.mock_title_fritz_os"))
+    assert state.state == STATE_ON
+    assert state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION] == "7.29"
+    assert state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == "7.50"
+
+    services = deepcopy(MOCK_FB_SERVICES)
+    services["DeviceInfo1"]["GetInfo"]["NewSoftwareVersion"] = installed_version
+    services["UserInterface1"]["GetInfo"] = {
+        "NewX_AVM-DE_Version": offered_version,
+        "NewX_AVM-DE_InfoURL": MOCK_FIRMWARE_RELEASE_URL,
+    }
+    fc_class_mock.return_value.override_services(services)
+
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert (state := hass.states.get("update.mock_title_fritz_os"))
+    assert state.state == expected_state
+    assert (
+        state.attributes[UpdateEntityStateAttribute.INSTALLED_VERSION]
+        == expected_installed
+    )
+    assert (
+        state.attributes[UpdateEntityStateAttribute.LATEST_VERSION] == expected_latest
+    )
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, MOCK_SERIAL_NUMBER), entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == expected_installed
