@@ -2905,6 +2905,22 @@ async def test_show_camera_cancelled(
     quick_play_mock.assert_not_called()
 
 
+async def test_show_camera_cancelled_after_replaced(
+    hass: HomeAssistant, receiver: _Receiver
+) -> None:
+    """Test cancelling a replaced call keeps track of the newer camera."""
+    first = _show_camera(hass)
+    second = _show_camera(hass)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    await receiver.async_cast(second)
+    await receiver.async_cast(_show_camera(hass))
+
+    assert receiver.registered == {receiver.controller}
+
+
 @pytest.mark.parametrize(
     "fail_device",
     [
@@ -3200,22 +3216,28 @@ async def _async_turn_off(hass: HomeAssistant) -> None:
 
 
 async def _async_show_view(hass: HomeAssistant) -> None:
-    async_dispatcher_send(
-        hass,
-        SIGNAL_HASS_CAST_SHOW_VIEW,
-        HomeAssistantControllerData(
-            hass_url="url",
-            hass_uuid="12341234",
-            client_id="client_id_1234",
-            refresh_token="refresh_token_1234",
-        ),
-        SPEAKER,
-        "view_path",
-        "url_path",
-    )
+    shown = threading.Event()
+    with patch(
+        "homeassistant.components.cast.media_player.HomeAssistantController"
+    ) as controller:
+        controller.return_value.show_lovelace_view.side_effect = lambda *_: shown.set()
+        async_dispatcher_send(
+            hass,
+            SIGNAL_HASS_CAST_SHOW_VIEW,
+            HomeAssistantControllerData(
+                hass_url="url",
+                hass_uuid="12341234",
+                client_id="client_id_1234",
+                refresh_token="refresh_token_1234",
+            ),
+            SPEAKER,
+            "view_path",
+            "url_path",
+        )
+        # The signal's handler runs in the executor.
+        assert await hass.async_add_executor_job(shown.wait, 5)
 
 
-@pytest.mark.usefixtures("ha_controller_mock")
 @pytest.mark.parametrize(
     ("take_over", "played"),
     [
@@ -3244,7 +3266,6 @@ async def test_play_media_camera_failed_after_device_taken_over(
     ] == played
 
 
-@pytest.mark.usefixtures("ha_controller_mock")
 @pytest.mark.parametrize(
     "take_over",
     [
