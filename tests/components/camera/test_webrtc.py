@@ -98,7 +98,7 @@ async def test_async_refresh_webrtc_providers_camera_not_loaded(
 ) -> None:
     """Test refreshing WebRTC providers when camera is not loaded."""
     with pytest.raises(ValueError, match="Unexpected state, camera not loaded"):
-        async_refresh_webrtc_providers(hass)
+        await async_refresh_webrtc_providers(hass)
 
 
 async def test_async_register_webrtc_provider_camera_not_loaded(

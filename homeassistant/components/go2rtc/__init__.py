@@ -305,8 +305,11 @@ def _async_reread_schemes_later(
         )
 
     async def read() -> None:
-        await provider.async_update_schemes()
+        added = await provider.async_update_schemes()
+        # Scheduled first, so a slow camera can't hold up the next reread.
         schedule_next()
+        if added:
+            await async_refresh_webrtc_providers(hass)
 
     schedule_next()
 
@@ -358,22 +361,22 @@ class WebRTCProvider(CameraWebRTCProvider):
         """Initialize the provider."""
         self._supported_schemes = await self._rest_client.schemes.list()
 
-    async def async_update_schemes(self) -> None:
-        """Add newly listed schemes, and if there are any, recheck cameras.
+    async def async_update_schemes(self) -> bool:
+        """Add newly listed schemes and return if there were any.
 
         Schemes are only added, since a shorter list comes from a go2rtc that
         is still starting, not from schemes that went away.
         """
         try:
             schemes = await self._rest_client.schemes.list()
-        except (Go2RtcClientError, TimeoutError) as err:
+        except (Go2RtcClientError, TimeoutError, ValueError) as err:
             _LOGGER.debug("Could not read the supported schemes: %s", err)
-            return
+            return False
         if not schemes - self._supported_schemes:
-            return
+            return False
         self._supported_schemes = self._supported_schemes | schemes
         _LOGGER.debug("Supported schemes are now %s", sorted(self._supported_schemes))
-        async_refresh_webrtc_providers(self._hass)
+        return True
 
     @callback
     @override

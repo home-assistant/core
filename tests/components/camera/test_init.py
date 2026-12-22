@@ -1350,13 +1350,11 @@ async def test_refresh_webrtc_providers(
     assert isinstance(provider, SomeTestProvider)
 
     provider._is_supported = False
-    async_refresh_webrtc_providers(hass)
-    await hass.async_block_till_done()
+    await async_refresh_webrtc_providers(hass)
     assert camera_obj.webrtc_provider is None
 
     provider._is_supported = True
-    async_refresh_webrtc_providers(hass)
-    await hass.async_block_till_done()
+    await async_refresh_webrtc_providers(hass)
     assert camera_obj.webrtc_provider is provider
 
 

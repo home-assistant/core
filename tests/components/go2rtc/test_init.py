@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from http import HTTPStatus
+import json
 import logging
 from pathlib import Path
 import re
@@ -1842,14 +1843,16 @@ async def _reread_schemes(
         await hass.async_block_till_done(wait_background_tasks=True)
 
 
-def _list_schemes(rest_client: AsyncMock, *reads: set[str] | type[Exception]) -> None:
+def _list_schemes(
+    rest_client: AsyncMock, *reads: set[str] | type[Exception] | Exception
+) -> None:
     """Answer each read in turn from the schemes API, then keep the last answer."""
     pending = list(reads)
 
     async def list_schemes() -> set[str]:
         await asyncio.sleep(0)  # A real read suspends.
         answer = pending.pop(0) if len(pending) > 1 else pending[0]
-        if isinstance(answer, type):
+        if isinstance(answer, (type, Exception)):
             raise answer
         return set(answer)
 
@@ -1927,14 +1930,18 @@ async def test_cameras_get_provider_as_schemes_are_listed(
 
 
 @pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
-@pytest.mark.parametrize("error", [Go2RtcClientError, TimeoutError])
+@pytest.mark.parametrize(
+    "error",
+    [Go2RtcClientError, TimeoutError, json.JSONDecodeError("Expecting value", "", 0)],
+    ids=["client_error", "timeout", "malformed_json"],
+)
 async def test_failed_reread_does_not_stop_later_ones(
     hass: HomeAssistant,
     rest_client: AsyncMock,
     setup_test_cameras: SetupCameras,
     caplog: pytest.LogCaptureFixture,
     freezer: FrozenDateTimeFactory,
-    error: type[Exception],
+    error: type[Exception] | Exception,
 ) -> None:
     """Test a reread that fails is followed by the next one."""
     full = rest_client.schemes.list.return_value
@@ -1973,17 +1980,18 @@ async def test_unload_stops_rereads(
 
 
 @pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
-@pytest.mark.parametrize("shorter", [True, False], ids=["shorter", "same"])
+@pytest.mark.parametrize("answer", ["shorter", "same", "error"])
 async def test_reread_without_new_schemes_changes_nothing(
     hass: HomeAssistant,
     rest_client: AsyncMock,
     setup_test_cameras: SetupCameras,
     freezer: FrozenDateTimeFactory,
-    shorter: bool,
+    answer: str,
 ) -> None:
     """Test a reread adds no camera refresh unless it lists new schemes."""
     full = rest_client.schemes.list.return_value
-    _list_schemes(rest_client, full, _STARTUP_SCHEMES if shorter else full)
+    answers = {"shorter": _STARTUP_SCHEMES, "same": full, "error": Go2RtcClientError}
+    _list_schemes(rest_client, full, answers[answer])
     assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
     await hass.async_block_till_done(wait_background_tasks=True)
     camera = _camera("camera", "rtmps://stream")
@@ -2092,3 +2100,124 @@ async def test_generic_camera_works_once_ffmpeg_is_listed(
             await camera.webrtc_provider.async_get_image(camera)
         await _reread_schemes(hass, freezer, delays=1)
         assert await camera.webrtc_provider.async_get_image(camera) == image_bytes
+
+
+@pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
+async def test_unload_while_a_camera_registers(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    setup_test_cameras: SetupCameras,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test unloading during a reread's registration leaves the camera without go2rtc."""
+    _list_schemes(rest_client, _STARTUP_SCHEMES, rest_client.schemes.list.return_value)
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera = _camera("camera", "rtmps://stream")
+    await setup_test_cameras([camera])
+    assert camera.webrtc_provider is None
+
+    registering = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_preload_list() -> dict:
+        registering.set()
+        await release.wait()
+        return {}
+
+    rest_client.preload.list.side_effect = slow_preload_list
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await registering.wait()
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    release.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert camera.webrtc_provider is None
+
+
+class _FailingSourceCamera(MockCamera):
+    """A camera whose stream source raises after the first call."""
+
+    def __init__(self, unique_id: str) -> None:
+        """Initialize the camera."""
+        super().__init__(unique_id, unique_id)
+        self.calls = 0
+
+    async def stream_source(self) -> str | None:
+        """Raise like an integration whose source lookup failed."""
+        self.calls += 1
+        if self.calls > 1:
+            raise RuntimeError("source lookup failed")
+        return await super().stream_source()
+
+
+@pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
+async def test_camera_that_fails_refresh_does_not_stop_rereads(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    setup_test_cameras: SetupCameras,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test one camera failing its refresh leaves the others and later rereads."""
+    _list_schemes(
+        rest_client,
+        _STARTUP_SCHEMES,
+        {*_STARTUP_SCHEMES, "rtmps"},
+        {*_STARTUP_SCHEMES, "rtmps", "webrtc"},
+    )
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    failing = _FailingSourceCamera("failing")
+    webrtc_camera = _camera("webrtc", "webrtc://stream")
+    await setup_test_cameras([failing, webrtc_camera])
+    await _reread_schemes(hass, freezer)
+
+    assert isinstance(webrtc_camera.webrtc_provider, WebRTCProvider)
+    assert rest_client.schemes.list.call_count == 5
+    assert any(
+        record.levelno == logging.ERROR
+        and record.getMessage() == "Error refreshing WebRTC provider for camera.failing"
+        for record in caplog.records
+    )
+
+
+@pytest.mark.usefixtures("mock_is_docker_env", "mock_get_binary", "server")
+async def test_slow_camera_does_not_hold_up_rereads(
+    hass: HomeAssistant,
+    rest_client: AsyncMock,
+    setup_test_cameras: SetupCameras,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the next reread runs while a camera is still being refreshed."""
+    _list_schemes(rest_client, _STARTUP_SCHEMES, {*_STARTUP_SCHEMES, "rtmps"})
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    camera = _camera("camera", "rtmps://stream")
+    await setup_test_cameras([camera])
+
+    refreshing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_stream_source() -> str:
+        refreshing.set()
+        await release.wait()
+        return "rtmps://stream"
+
+    with patch.object(camera, "stream_source", slow_stream_source):
+        freezer.tick(timedelta(seconds=1))
+        async_fire_time_changed(hass)
+        await refreshing.wait()
+        reads = rest_client.schemes.list.call_count
+
+        freezer.tick(timedelta(seconds=2))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert rest_client.schemes.list.call_count == reads + 1
+
+        release.set()
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert isinstance(camera.webrtc_provider, WebRTCProvider)

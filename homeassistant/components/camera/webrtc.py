@@ -196,15 +196,28 @@ def async_register_webrtc_provider(
     return remove_provider
 
 
-@callback
-def async_refresh_webrtc_providers(hass: HomeAssistant) -> None:
+async def async_refresh_webrtc_providers(hass: HomeAssistant) -> None:
     """Make every camera pick its WebRTC provider again.
 
     Call when a registered provider's supported stream sources have changed.
+    Awaiting it lets the caller cancel the refresh, for example when the
+    provider unloads while a camera is still registering with it.
     """
     if DOMAIN not in hass.data:
         raise ValueError("Unexpected state, camera not loaded")
-    hass.async_create_task(_async_refresh_providers(hass))
+    cameras = list(hass.data[DATA_COMPONENT].entities)
+    # One camera failing must not stop the others, or end the caller's work.
+    results = await asyncio.gather(
+        *(camera.async_refresh_providers() for camera in cameras),
+        return_exceptions=True,
+    )
+    for camera, result in zip(cameras, results, strict=True):
+        if isinstance(result, Exception):
+            _LOGGER.error(
+                "Error refreshing WebRTC provider for %s",
+                camera.entity_id,
+                exc_info=result,
+            )
 
 
 async def _async_refresh_providers(hass: HomeAssistant) -> None:
