@@ -17,6 +17,7 @@ from homeassistant.components.blueprint import BLUEPRINT_SCHEMA
 from homeassistant.components.config import DOMAIN, script
 from homeassistant.components.script import (
     async_get_blueprints,
+    async_get_config_editor,
     config as script_validation,
 )
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
@@ -964,35 +965,32 @@ async def test_api_calls_require_admin(
 
 
 @pytest.mark.parametrize("script_config", [{}])
-async def test_edit_config_view(
+async def test_config_editor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     hass_config_store: dict[str, Any],
 ) -> None:
-    """Test another integration can edit the stored scripts."""
-    assert config.async_get_edit_config_view(hass, "script") is None
-    with patch.object(config, "SECTIONS", [script]):
-        await async_setup_component(hass, DOMAIN, {})
-    view = config.async_get_edit_config_view(hass, "script")
-    assert view is not None
+    """Edit scripts without setting up the config integration."""
+    editor = async_get_config_editor(hass)
 
     sun = {"alias": "Sun", "sequence": []}
     moon = {"alias": "Moon", "sequence": []}
     hass_config_store["scripts.yaml"] = {"sun": sun}
-    assert await view.async_get_config(hass, "moon") is None
+    assert await editor.async_get("moon") is None
 
     with pytest.raises(ValidationErrors):
-        await view.async_save_config(hass, "moon", {"alias": "Moon"})
+        await editor.async_save("moon", {"alias": "Moon"})
     with pytest.raises(probatio.Invalid):
-        await view.async_save_config(hass, "Not a slug", moon)
+        await editor.async_save("Not a slug", moon)
     assert hass_config_store["scripts.yaml"] == {"sun": sun}
 
-    await view.async_save_config(hass, "moon", moon)
-    # The script is loaded when the config is saved
+    await editor.async_save("moon", moon)
+    await hass.async_block_till_done()
     assert hass.states.get("script.moon").state == STATE_OFF
-    assert await view.async_get_config(hass, "moon") == moon
+    assert await editor.async_get("moon") == moon
 
-    assert await view.async_delete_config(hass, "moon") == moon
+    assert await editor.async_delete("moon") == moon
+    await hass.async_block_till_done()
     assert entity_registry.async_get("script.moon") is None
     assert hass_config_store["scripts.yaml"] == {"sun": sun}
-    assert await view.async_delete_config(hass, "moon") is None
+    assert await editor.async_delete("moon") is None

@@ -7,16 +7,20 @@ from typing import Any, Final
 
 import probatio
 
+from homeassistant.config import SCENE_CONFIG_PATH
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PLATFORM
-from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
+from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.config_editor import ACTION_DELETE, IdBasedConfigEditor
 from homeassistant.helpers.deprecation import (
     DeprecatedConstantEnum,
     check_if_deprecated_constant,
     dir_with_deprecated_constants,
 )
 from homeassistant.helpers.entity_component import EntityComponent
+from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -72,6 +76,16 @@ PLATFORM_SCHEMA = probatio.Schema(
     extra=probatio.ALLOW_EXTRA,
 )
 
+# The platform schema wraps anything without a platform key in a platform
+# config, so it also accepts a platform config and a list of scenes.
+_SCENE_SCHEMA = probatio.All(
+    probatio.Schema(
+        {probatio.Forbidden(CONF_PLATFORM): object}, extra=probatio.ALLOW_EXTRA
+    ),
+    PLATFORM_SCHEMA,
+)
+
+
 __all__ = [
     "ATTR_TRANSITION",
     "DOMAIN",
@@ -83,6 +97,7 @@ __all__ = [
     "SceneEntityStateAttribute",
     "SceneService",
     "SceneServiceArgument",
+    "async_get_config_editor",
 ]
 
 # mypy: disallow-any-generics
@@ -120,6 +135,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Unload a config entry."""
     await hass.data[DATA_COMPONENT].async_unload_entry(entry)
+
+
+async def _async_validate_config_item(
+    hass: HomeAssistant, config_key: str, config: dict[str, Any]
+) -> None:
+    """Validate a single scene before saving it."""
+    _SCENE_SCHEMA(config)
+
+
+@singleton("scene_config_editor")
+@callback
+def async_get_config_editor(hass: HomeAssistant) -> IdBasedConfigEditor:
+    """Return the editor for scenes.yaml."""
+
+    async def hook(action: str, config_key: str) -> None:
+        """Reload or remove scenes."""
+        if action != ACTION_DELETE:
+            await hass.services.async_call(DOMAIN, SceneService.RELOAD)
+            return
+
+        ent_reg = er.async_get(hass)
+
+        entity_id = ent_reg.async_get_entity_id(
+            DOMAIN, HOMEASSISTANT_DOMAIN, config_key
+        )
+
+        if entity_id is None:
+            return
+
+        ent_reg.async_remove(entity_id)
+
+    return IdBasedConfigEditor(
+        hass,
+        SCENE_CONFIG_PATH,
+        key_schema=cv.string,
+        async_validate=_async_validate_config_item,
+        post_write_hook=hook,
+        key_order=("name", "entities"),
+    )
 
 
 __getattr__ = partial(check_if_deprecated_constant, module_globals=globals())

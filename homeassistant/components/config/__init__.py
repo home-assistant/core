@@ -1,10 +1,8 @@
 """Component to configure Home Assistant via an API."""
 
-from typing import Any
-
 from homeassistant.components import frontend
 from homeassistant.const import EVENT_COMPONENT_LOADED
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.setup import EventComponentLoaded
@@ -25,7 +23,6 @@ from . import (
     script,
 )
 from .const import DOMAIN
-from .view import DATA_EDIT_CONFIG_VIEWS, BaseEditConfigView
 
 SECTIONS = (
     area_registry,
@@ -48,20 +45,7 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 __all__ = [
     "DOMAIN",
-    "BaseEditConfigView",
-    "async_get_edit_config_view",
 ]
-
-
-@callback
-def async_get_edit_config_view(
-    hass: HomeAssistant, component: str
-) -> BaseEditConfigView[Any] | None:
-    """Return the view which edits the stored configs of a component.
-
-    Returns None if the configs of the component cannot be edited.
-    """
-    return hass.data.get(DATA_EDIT_CONFIG_VIEWS, {}).get(component)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

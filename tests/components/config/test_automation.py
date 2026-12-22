@@ -15,6 +15,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components import config
 from homeassistant.components.automation import (
     async_get_blueprints,
+    async_get_config_editor,
     config as automation_validation,
 )
 from homeassistant.components.config import DOMAIN, automation
@@ -1114,33 +1115,30 @@ async def test_api_calls_require_admin(
 
 @pytest.mark.parametrize("automation_config", [{}])
 @pytest.mark.usefixtures("setup_automation")
-async def test_edit_config_view(
+async def test_config_editor(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     hass_config_store: dict[str, Any],
 ) -> None:
-    """Test another integration can edit the stored automations."""
-    assert config.async_get_edit_config_view(hass, "automation") is None
-    with patch.object(config, "SECTIONS", [automation]):
-        await async_setup_component(hass, DOMAIN, {})
-    view = config.async_get_edit_config_view(hass, "automation")
-    assert view is not None
+    """Edit automations without setting up the config integration."""
+    editor = async_get_config_editor(hass)
 
     sun = {"id": "sun", "alias": "Sun", "triggers": [], "actions": []}
     moon = {"alias": "Moon", "triggers": [], "actions": []}
     hass_config_store["automations.yaml"] = [sun]
-    assert await view.async_get_config(hass, "moon") is None
+    assert await editor.async_get("moon") is None
 
     with pytest.raises(ValidationErrors):
-        await view.async_save_config(hass, "moon", {"alias": "Moon"})
+        await editor.async_save("moon", {"alias": "Moon"})
     assert hass_config_store["automations.yaml"] == [sun]
 
-    await view.async_save_config(hass, "moon", moon)
-    # The automation is loaded when the config is saved
+    await editor.async_save("moon", moon)
+    await hass.async_block_till_done()
     assert hass.states.get("automation.moon").state == STATE_ON
-    assert await view.async_get_config(hass, "moon") == {"id": "moon", **moon}
+    assert await editor.async_get("moon") == {"id": "moon", **moon}
 
-    assert await view.async_delete_config(hass, "moon") == {"id": "moon", **moon}
+    assert await editor.async_delete("moon") == {"id": "moon", **moon}
+    await hass.async_block_till_done()
     assert entity_registry.async_get("automation.moon") is None
     assert hass_config_store["automations.yaml"] == [sun]
-    assert await view.async_delete_config(hass, "moon") is None
+    assert await editor.async_delete("moon") is None
