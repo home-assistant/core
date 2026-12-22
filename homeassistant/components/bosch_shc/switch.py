@@ -42,6 +42,7 @@ class SHCSwitchEntityDescription(SwitchEntityDescription):
     on_key: str
     on_value: bool | Enum
     should_poll: bool
+    inverted: bool = False
 
 
 SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
@@ -172,6 +173,16 @@ SWITCH_TYPES: dict[str, SHCSwitchEntityDescription] = {
         entity_category=EntityCategory.CONFIG,
         on_key="energy_saving_mode_enabled",
         on_value=True,
+        should_poll=False,
+    ),
+    "rcd_warning": SHCSwitchEntityDescription(
+        key="rcd_warning",
+        translation_key="rcd_warning",
+        device_class=SwitchDeviceClass.SWITCH,
+        entity_category=EntityCategory.CONFIG,
+        on_key="warning_suppressed",
+        on_value=False,
+        inverted=True,
         should_poll=False,
     ),
     "humidity_warning_enabled": SHCSwitchEntityDescription(
@@ -637,6 +648,32 @@ async def async_setup_entry(
             device=switch,
             parent_id=shc_info.unique_id,
             entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["rcd_warning"],
+            unique_id_suffix="rcd_warning",
+        )
+        for switch in session.device_helper.smart_plugs
+        if switch.supports_power_switch_warning
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
+            description=SWITCH_TYPES["rcd_warning"],
+            unique_id_suffix="rcd_warning",
+        )
+        for switch in session.device_helper.smart_plugs_compact
+        if switch.supports_power_switch_warning
+    )
+
+    entities.extend(
+        SHCSwitch(
+            hass=hass,
+            device=switch,
+            parent_id=shc_info.unique_id,
+            entry_id=config_entry.entry_id,
             description=SWITCH_TYPES["humidity_warning_enabled"],
         )
         for switch in (
@@ -722,12 +759,20 @@ class SHCSwitch(SHCEntity, SwitchEntity):
     @override
     def turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
-        setattr(self._device, self.entity_description.on_key, True)
+        setattr(
+            self._device,
+            self.entity_description.on_key,
+            not self.entity_description.inverted,
+        )
 
     @override
     def turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
-        setattr(self._device, self.entity_description.on_key, False)
+        setattr(
+            self._device,
+            self.entity_description.on_key,
+            self.entity_description.inverted,
+        )
 
     @property
     @override

@@ -474,6 +474,9 @@
       "pre_alarm_enabled": {
         "name": "Pre-alarm"
       },
+      "rcd_warning": {
+        "name": "RCD warning"
+      },
       "routing": {
         "name": "Range extension"
       },
