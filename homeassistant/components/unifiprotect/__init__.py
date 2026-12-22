@@ -320,11 +320,12 @@ async def _async_setup_entry(
     # Create the NVR device before loading platforms
     # This ensures via_device references work for all device entities
     nvr = bootstrap.nvr
+    unifi_mac = _async_unifi_mac_from_hass(nvr.mac)
     device_registry = dr.async_get(hass)
     nvr_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
-        connections={(dr.CONNECTION_NETWORK_MAC, nvr.mac)},
-        identifiers={(DOMAIN, nvr.mac)},
+        connections={(dr.CONNECTION_NETWORK_MAC, unifi_mac)},
+        identifiers={(DOMAIN, unifi_mac)},
         manufacturer=DEFAULT_BRAND,
         name=nvr.display_name,
         model=nvr.market_name or nvr.type,

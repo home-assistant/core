@@ -182,7 +182,7 @@ class ProtectData:
         """Return the NVR that the NVR entities represent.
 
         API-key-only mode has no private NVR and uses the public one, which is
-        missing only until the first public fetch completes.
+        None after a public fetch that returned no NVR. Setup aborts then.
         """
         if self.api.is_public_only:
             return cast(NVR | None, self.api.public_bootstrap.nvr)
