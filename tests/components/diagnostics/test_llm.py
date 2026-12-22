@@ -147,14 +147,11 @@ async def test_wrong_session(
         await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
 
 
-@pytest.mark.parametrize("external_url", [None, "http://example.com"])
-async def test_no_external_https_url(
-    hass: HomeAssistant, api: llm.APIInstance, external_url: str | None
-) -> None:
-    """Do not fall back to an internal or insecure URL."""
-    hass.config.internal_url = "https://internal.example.com"
-    hass.config.external_url = external_url
-    with pytest.raises(HomeAssistantError, match="external HTTPS URL"):
+async def test_no_url(hass: HomeAssistant, api: llm.APIInstance) -> None:
+    """Report that no Home Assistant URL is available."""
+    hass.config.external_url = None
+    hass.config.api = None
+    with pytest.raises(HomeAssistantError, match="No Home Assistant URL"):
         await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
 
 

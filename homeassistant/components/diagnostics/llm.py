@@ -64,10 +64,10 @@ class GetConfigEntryDiagnosticsTool(Tool):
             )
 
         try:
-            base_url = get_url(hass, allow_internal=False, require_ssl=True)
+            base_url = get_url(hass, prefer_external=True)
         except NoURLAvailableError as err:
             raise HomeAssistantError(
-                "Downloading diagnostics requires an external HTTPS URL."
+                "No Home Assistant URL is available for the download."
             ) from err
 
         # The fallback content user cannot access the admin-only download view.
