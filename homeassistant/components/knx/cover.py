@@ -1,19 +1,21 @@
 """Support for KNX cover entities."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+import time
 from typing import Any, override
 
 from xknx import XKNX
 from xknx.devices import Cover as XknxCover
+from xknx.telegram import Telegram
 
 from homeassistant import config_entries
 from homeassistant.components.cover import (
-    ATTR_CURRENT_POSITION,
-    ATTR_CURRENT_TILT_POSITION,
-    ATTR_POSITION,
-    ATTR_TILT_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverEntityStateAttribute,
+    CoverServiceArgument,
 )
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -22,7 +24,8 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     Platform,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS
 from homeassistant.helpers.entity_platform import (
     AddConfigEntryEntitiesCallback,
     async_get_current_platform,
@@ -35,12 +38,14 @@ from .entity import (
     KnxUiEntity,
     KnxUiEntityPlatformController,
     KnxYamlEntity,
+    _KnxActorEntity,
     build_yaml_unique_id,
 )
 from .knx_module import KNXModule
 from .schema import CoverSchema
 from .storage.entity_store_schema import CoverKnxConfig, KnxEntityData
 from .storage.knx_selector import state_and_passive, write_and_passive
+from .telegrams import KnxTelegramContext
 
 
 async def async_setup_entry(
@@ -77,13 +82,104 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class _KnxCover(CoverEntity, RestoreEntity):
+class _KnxCover(CoverEntity, RestoreEntity, _KnxActorEntity):
     """Representation of a KNX cover."""
 
     _device: XknxCover
+    _attr_open_tilt_position: int
+    _attr_closed_tilt_positions: list[int]
 
-    def init_base(self) -> None:
+    _travel_context: Context | None = None
+    _travel_context_until: float = 0
+    _travel_telegram: Telegram | None = None
+    _in_travel_command = False
+    _tilt_context: Context | None = None
+    _tilt_context_until: float = 0
+
+    def _is_tilt_update(self) -> bool:
+        """Identify absolute angle updates using XKNX's configured addresses."""
+        telegram = self._device.last_update.telegram
+        return telegram is not None and any(
+            telegram.destination_address == address
+            for address in self._device.angle.group_addresses()
+        )
+
+    @override
+    def _context_for_update(self, context: Context) -> Context:
+        """Keep position and angle feedback tied to their respective commands."""
+        update = self._device.last_update
+        if not update.from_state_address:
+            # Travel timer updates reuse the original telegram.
+            if update.telegram is self._travel_telegram:
+                return context
+            return super()._context_for_update(context)
+        if isinstance(context, KnxTelegramContext):
+            if self._is_tilt_update():
+                if (
+                    self._tilt_context is not None
+                    and time.time() <= self._tilt_context_until
+                ):
+                    return self._tilt_context
+            elif (
+                self._travel_context is not None
+                and time.time() <= self._travel_context_until
+            ):
+                return self._travel_context
+        return context
+
+    @override
+    def _remember_update_context(self, context: Context) -> None:
+        """Retain separate causes and follow accepted position estimates."""
+        if self._device.last_update.from_state_address:
+            if not self._is_tilt_update() and context is self._travel_context:
+                deadline = time.time() + self._device.remaining_travel_time() + 1
+                self._travel_context_until = (
+                    min(self._travel_context_until, deadline)
+                    if not self._device.is_traveling()
+                    else deadline
+                )
+            return
+        tilt_update = self._is_tilt_update()
+        telegram = self._device.last_update.telegram
+        # Short/stop commands can stop both movement and tilt.
+        stops_movement = telegram is not None and any(
+            telegram.destination_address == address
+            for value in (self._device.step, self._device.stop_)
+            for address in value.group_addresses()
+        )
+        if tilt_update or stops_movement:
+            self._tilt_context = context
+            self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
+        if tilt_update:
+            return
+        if (
+            not self._in_travel_command
+            and not stops_movement
+            and telegram is self._travel_telegram
+            and context is self._travel_context
+        ):
+            # A travel timer must not pick up a later tilt command's deadline.
+            return
+        self._travel_telegram = telegram
+        service_until = (
+            self._service_context_until if context is self._service_context else 0
+        )
+        self._travel_context = context
+        self._travel_context_until = max(
+            service_until, time.time() + self._device.remaining_travel_time() + 1
+        )
+
+    def init_base(self, open_tilt_position: int) -> None:
         """Initialize common attributes - may be based on xknx device instance."""
+        self._attr_open_tilt_position = open_tilt_position
+        # KNX slats are at their limits at 0% and 100%. If they are open in
+        # between, they are closed at both ends.
+        if open_tilt_position == 100:
+            self._attr_closed_tilt_positions = [0]
+        elif open_tilt_position == 0:
+            self._attr_closed_tilt_positions = [100]
+        else:
+            self._attr_closed_tilt_positions = [0, 100]
         self._attr_supported_features = (
             CoverEntityFeature.CLOSE | CoverEntityFeature.OPEN
         )
@@ -120,11 +216,17 @@ class _KnxCover(CoverEntity, RestoreEntity):
             last_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
         ):
             return
-        if (position := last_state.attributes.get(ATTR_CURRENT_POSITION)) is not None:
+        if (
+            position := last_state.attributes.get(
+                CoverEntityStateAttribute.CURRENT_POSITION
+            )
+        ) is not None:
             # In KNX 0 is open, 100 is closed.
             self._device.travelcalculator.set_position(100 - position)
         if (
-            tilt_position := last_state.attributes.get(ATTR_CURRENT_TILT_POSITION)
+            tilt_position := last_state.attributes.get(
+                CoverEntityStateAttribute.CURRENT_TILT_POSITION
+            )
         ) is not None:
             self._device.angle.value = 100 - tilt_position
 
@@ -174,26 +276,42 @@ class _KnxCover(CoverEntity, RestoreEntity):
         """Return if the cover is closing or not."""
         return self._device.is_closing()
 
+    @contextmanager
+    def _travel_command(self) -> Iterator[None]:
+        """XKNX can start a movement before processing its telegram."""
+        with self._telegram_context():
+            self._in_travel_command = True
+            try:
+                yield
+            finally:
+                self._in_travel_command = False
+
     @override
     async def async_close_cover(self, **kwargs: Any) -> None:
         """Close the cover."""
-        await self._device.set_down()
+        with self._travel_command():
+            await self._device.set_down()
 
     @override
     async def async_open_cover(self, **kwargs: Any) -> None:
         """Open the cover."""
-        await self._device.set_up()
+        with self._travel_command():
+            await self._device.set_up()
 
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover to a specific position."""
-        knx_position = 100 - kwargs[ATTR_POSITION]
-        await self._device.set_position(knx_position)
+        with self._travel_command():
+            knx_position = 100 - kwargs[CoverServiceArgument.POSITION]
+            await self._device.set_position(knx_position)
 
     @override
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover."""
-        await self._device.stop()
+        self._tilt_context = self._recent_service_context
+        self._tilt_context_until = time.time() + CONTEXT_RECENT_TIME_SECONDS
+        with self._travel_command():
+            await self._device.stop()
 
     @property
     @override
@@ -206,29 +324,42 @@ class _KnxCover(CoverEntity, RestoreEntity):
     @override
     async def async_set_cover_tilt_position(self, **kwargs: Any) -> None:
         """Move the cover tilt to a specific position."""
-        knx_tilt_position = 100 - kwargs[ATTR_TILT_POSITION]
-        await self._device.set_angle(knx_tilt_position)
+        with self._telegram_context():
+            knx_tilt_position = 100 - kwargs[CoverServiceArgument.TILT_POSITION]
+            await self._device.set_angle(knx_tilt_position)
+
+    def _closed_tilt_target(self) -> int:
+        """Return the closed tilt position to move the slats to."""
+        if len(self._attr_closed_tilt_positions) == 1:
+            return self._attr_closed_tilt_positions[0]
+        # Closed at both ends: don't move the slats through the open position
+        current = self.current_cover_tilt_position
+        if current is not None and current > self._attr_open_tilt_position:
+            return 100
+        return 0
 
     @override
     async def async_open_cover_tilt(self, **kwargs: Any) -> None:
         """Open the cover tilt."""
-        if self._device.angle.writable:
-            await self._device.set_angle(0)
-        else:
-            await self._device.set_short_up()
+        with self._telegram_context():
+            if self._device.angle.writable:
+                await self._device.set_angle(100 - self._attr_open_tilt_position)
+            else:
+                await self._device.set_short_up()
 
     @override
     async def async_close_cover_tilt(self, **kwargs: Any) -> None:
         """Close the cover tilt."""
-        if self._device.angle.writable:
-            await self._device.set_angle(100)
-        else:
-            await self._device.set_short_down()
+        with self._telegram_context():
+            if self._device.angle.writable:
+                await self._device.set_angle(100 - self._closed_tilt_target())
+            else:
+                await self._device.set_short_down()
 
     @override
     async def async_stop_cover_tilt(self, **kwargs: Any) -> None:
         """Stop the cover tilt."""
-        await self._device.stop()
+        await self.async_stop_cover(**kwargs)
 
 
 class KnxYamlCover(_KnxCover, KnxYamlEntity):
@@ -265,7 +396,7 @@ class KnxYamlCover(_KnxCover, KnxYamlEntity):
             ),
             entity_config=config,
         )
-        self.init_base()
+        self.init_base(config[CoverConf.OPEN_TILT_POSITION])
         if custom_device_class := config.get(CONF_DEVICE_CLASS):
             self._attr_device_class = custom_device_class
 
@@ -309,4 +440,4 @@ class KnxUiCover(_KnxCover, KnxUiEntity):
             entity_config=config.entity,
         )
         self._device = _create_ui_cover(knx_module.xknx, config.knx, config.entity.name)
-        self.init_base()
+        self.init_base(config.knx.open_tilt_position)

@@ -79,7 +79,8 @@ async def get_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schem
                                         required=True,
                                         selector=NumberSelector(
                                             NumberSelectorConfig(
-                                                mode=NumberSelectorMode.BOX
+                                                mode=NumberSelectorMode.BOX,
+                                                step="any",
                                             )
                                         ),
                                     ),
@@ -87,7 +88,8 @@ async def get_options_schema(handler: SchemaCommonFlowHandler) -> probatio.Schem
                                         required=True,
                                         selector=NumberSelector(
                                             NumberSelectorConfig(
-                                                mode=NumberSelectorMode.BOX
+                                                mode=NumberSelectorMode.BOX,
+                                                step="any",
                                             )
                                         ),
                                     ),

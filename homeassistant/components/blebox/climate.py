@@ -7,10 +7,11 @@ import blebox_uniapi.climate
 from homeassistant.components.climate import (
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
-from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -137,5 +138,5 @@ class BleBoxClimateEntity(BleBoxEntity[blebox_uniapi.climate.Climate], ClimateEn
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the thermostat temperature."""
-        value = kwargs[ATTR_TEMPERATURE]
+        value = kwargs[ClimateServiceArgument.TEMPERATURE]
         await self._feature.async_set_temperature(value)

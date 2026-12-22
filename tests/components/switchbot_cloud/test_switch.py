@@ -1,6 +1,6 @@
 """Test for the switchbot_cloud relay switch & bot."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from switchbot_api import Device
@@ -20,8 +20,15 @@ from homeassistant.exceptions import HomeAssistantError
 from . import configure_integration
 
 
+@pytest.mark.parametrize(
+    "device_model",
+    ["Relay Switch 1", "Plug Mini (EU)", "Plug Mini (IT)"],
+)
 async def test_relay_switch(
-    hass: HomeAssistant, mock_list_devices, mock_get_status
+    hass: HomeAssistant,
+    mock_list_devices: AsyncMock,
+    mock_get_status: AsyncMock,
+    device_model: str,
 ) -> None:
     """Test turn on and turn off."""
     mock_list_devices.return_value = [
@@ -29,7 +36,7 @@ async def test_relay_switch(
             version="V1.0",
             deviceId="relay-switch-id-1",
             deviceName="relay-switch-1",
-            deviceType="Relay Switch 1",
+            deviceType=device_model,
             hubDeviceId="test-hub-id",
         ),
     ]

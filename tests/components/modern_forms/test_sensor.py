@@ -5,7 +5,7 @@ from datetime import datetime
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import ATTR_DEVICE_CLASS
+from homeassistant.const import EntityStateAttribute
 from homeassistant.core import HomeAssistant
 
 from . import init_integration, init_integration_gen4, modern_forms_timers_set_mock
@@ -22,13 +22,19 @@ async def test_sensors(
     # Light timer remaining time
     state = hass.states.get("sensor.modernformsfan_light_sleep_time")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     assert state.state == "unknown"
 
     # Fan timer remaining time
     state = hass.states.get("sensor.modernformsfan_fan_sleep_time")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     assert state.state == "unknown"
 
 
@@ -43,13 +49,19 @@ async def test_active_sensors(
     # Light timer remaining time
     state = hass.states.get("sensor.modernformsfan_light_sleep_time")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     datetime.fromisoformat(state.state)
 
     # Fan timer remaining time
     state = hass.states.get("sensor.modernformsfan_fan_sleep_time")
     assert state
-    assert state.attributes.get(ATTR_DEVICE_CLASS) == SensorDeviceClass.TIMESTAMP
+    assert (
+        state.attributes.get(EntityStateAttribute.DEVICE_CLASS)
+        == SensorDeviceClass.TIMESTAMP
+    )
     datetime.fromisoformat(state.state)
 
 

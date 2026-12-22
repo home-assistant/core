@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     SOURCE_REAUTH,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -74,17 +74,12 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             self.tado_device_url = self.tado.device_verification_url()
             self.user_code = URL(self.tado_device_url).query["user_code"]
 
-        async def _wait_for_login() -> None:
-            """Wait for the user to login."""
-            assert self.tado is not None
-            _LOGGER.debug("Waiting for device activation")
+        def _activate_device(tado: Tado) -> None:
+            """Wait for the device activation."""
             try:
-                await self.hass.async_add_executor_job(self.tado.device_activation)
+                tado.device_activation()
             except Exception as ex:
-                ratelimit = await self.hass.async_add_executor_job(
-                    self.tado.rate_limit_info
-                )
-                if ratelimit.get("remaining") == "0":
+                if tado.rate_limit_info().get("remaining") == "0":
                     _LOGGER.error(
                         "Tado API rate limit reached while"
                         " waiting for device activation: %s",
@@ -93,6 +88,12 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
                     raise TadoRateLimitExceeded from ex
                 _LOGGER.exception("Error while waiting for device activation")
                 raise CannotConnect from ex
+
+        async def _wait_for_login() -> None:
+            """Wait for the user to login."""
+            assert self.tado is not None
+            _LOGGER.debug("Waiting for device activation")
+            await self.hass.async_add_executor_job(_activate_device, self.tado)
 
             if (
                 self.tado.device_activation_status()
@@ -140,6 +141,8 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_homes")
 
         home = tado_me["homes"][0]
+        if home.get("generation", "").lower() == "line_x":
+            return self.async_abort(reason="tado_x_unsupported")
         unique_id = str(home["id"])
         name = home["name"]
 
@@ -198,7 +201,7 @@ class TadoConfigFlow(ConfigFlow, domain=DOMAIN):
         return OptionsFlowHandler()
 
 
-class OptionsFlowHandler(OptionsFlow):
+class OptionsFlowHandler(OptionsFlowWithReload):
     """Handle an option flow for Tado."""
 
     async def async_step_init(
@@ -206,9 +209,7 @@ class OptionsFlowHandler(OptionsFlow):
     ) -> ConfigFlowResult:
         """Handle options flow."""
         if user_input:
-            result = self.async_create_entry(data=user_input)
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
-            return result
+            return self.async_create_entry(data=user_input)
 
         data_schema = probatio.Schema(
             {

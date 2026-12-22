@@ -6,10 +6,10 @@ from typing import Any, override
 from pyatmo import modules as NaModules
 
 from homeassistant.components.cover import (
-    ATTR_POSITION,
     CoverDeviceClass,
     CoverEntity,
     CoverEntityFeature,
+    CoverServiceArgument,
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -99,7 +99,9 @@ class NetatmoCover(NetatmoReachabilityEntity, CoverEntity):
     @override
     async def async_set_cover_position(self, **kwargs: Any) -> None:
         """Move the cover shutter to a specific position."""
-        await self.device.async_set_target_position(kwargs[ATTR_POSITION])
+        await self.device.async_set_target_position(
+            kwargs[CoverServiceArgument.POSITION]
+        )
 
     @callback
     @override

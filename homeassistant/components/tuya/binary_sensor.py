@@ -7,7 +7,8 @@ from tuya_device_handlers.definition.binary_sensor import (
     BinarySensorDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -52,7 +53,7 @@ TAMPER_BINARY_SENSOR = TuyaBinarySensorEntityDescription(
 # All descriptions can be found here. Mostly the Boolean data types in the
 # default status set of each category (that don't have a set instruction)
 # end up being a binary sensor.
-BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ...]] = {
+BINARY_SENSORS: dict[str, tuple[TuyaBinarySensorEntityDescription, ...]] = {
     DeviceCategory.CO2BJ: (
         TuyaBinarySensorEntityDescription(
             key=DPCode.CO2_STATE,
@@ -315,6 +316,10 @@ BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ..
     DeviceCategory.LDCG: (TAMPER_BINARY_SENSOR,),
     DeviceCategory.MC: (
         TuyaBinarySensorEntityDescription(
+            key=DPCode.DOORCONTACT_STATE,
+            device_class=BinarySensorDeviceClass.DOOR,
+        ),
+        TuyaBinarySensorEntityDescription(
             key=DPCode.STATUS,
             device_class=BinarySensorDeviceClass.DOOR,
             on_value={"open", "opened"},
@@ -498,6 +503,44 @@ BINARY_SENSORS: dict[DeviceCategory, tuple[TuyaBinarySensorEntityDescription, ..
             on_value="tilt",
         ),
     ),
+    DeviceCategory.ZNDB: (
+        *(
+            TuyaBinarySensorEntityDescription(
+                key=f"{DPCode.FAULT}_{label}",
+                dpcode=DPCode.FAULT,
+                bitmap_key=label,
+                translation_key=translation_key,
+                device_class=BinarySensorDeviceClass.PROBLEM,
+                entity_category=EntityCategory.DIAGNOSTIC,
+            )
+            for label, translation_key in (
+                ("ov_pwr_t", "total_overpower"),
+                ("ov_pwr_a", "phase_a_overpower"),
+                ("ov_pwr_b", "phase_b_overpower"),
+                ("ov_pwr_c", "phase_c_overpower"),
+                ("un_pwr_t", "total_underpower"),
+                ("un_pwr_a", "phase_a_underpower"),
+                ("un_pwr_b", "phase_b_underpower"),
+                ("un_pwr_c", "phase_c_underpower"),
+                ("ov_cr", "overcurrent"),
+                ("unbalance_alarm", "current_unbalance"),
+                ("ov_vol", "overvoltage"),
+                ("undervoltage_alarm", "undervoltage"),
+                ("miss_phase_alarm", "phase_loss"),
+                ("outage_alarm", "power_outage"),
+                ("magnetism_alarm", "magnetic_interference"),
+                ("terminal_alarm", "terminal_alarm"),
+                ("cover_alarm", "cover_alarm"),
+                ("credit_alarm", "low_credit"),
+                ("no_balance_alarm", "no_credit"),
+                ("battery_alarm", "battery_alarm"),
+                ("meter_hardware_alarm", "meter_hardware_alarm"),
+                ("arrear_outage", "arrear_outage"),
+                ("pf_abnormal", "power_factor_abnormal"),
+                ("ov_pwr", "overpower"),
+            )
+        ),
+    ),
 }
 
 
@@ -507,14 +550,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Tuya binary sensor dynamically through Tuya discovery."""
-    manager = entry.runtime_data.manager
+    listener = entry.runtime_data
+    manager = listener.manager
 
     @callback
     def async_discover_device(device_ids: list[str]) -> None:
         """Discover and add a discovered Tuya binary sensor."""
         entities: list[TuyaBinarySensorEntity] = []
         for device_id in device_ids:
-            device = manager.device_map[device_id]
+            device = listener.devices[device_id]
             if descriptions := BINARY_SENSORS.get(device.category):
                 entities.extend(
                     TuyaBinarySensorEntity(device, manager, description, definition)
@@ -531,7 +575,7 @@ async def async_setup_entry(
 
         async_add_entities(entities)
 
-    async_discover_device([*manager.device_map])
+    async_discover_device([*listener.devices])
 
     entry.async_on_unload(
         async_dispatcher_connect(hass, TUYA_DISCOVERY_NEW, async_discover_device)
@@ -545,7 +589,7 @@ class TuyaBinarySensorEntity(TuyaEntity, BinarySensorEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaBinarySensorEntityDescription,
         definition: BinarySensorDefinition,

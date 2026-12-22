@@ -3,7 +3,13 @@
 from datetime import datetime
 from unittest.mock import MagicMock
 
-from aioengiebelgium import EngieBeCommunicationError, EpexGranularity, EpexPayload
+from aioengiebelgium import (
+    EngieBeCommunicationError,
+    EpexGranularity,
+    EpexPayload,
+    MonthlyPeaks,
+    TouSchedule,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
@@ -11,10 +17,19 @@ from pytest_homeassistant.typing import ClientSessionGenerator
 from syrupy.assertion import SnapshotAssertion
 from syrupy.filters import props
 
+from homeassistant.components.engie_be.const import BRUSSELS_TIME_ZONE
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from .conftest import build_epex_payload, setup_dynamic_entry, setup_entry
+from .conftest import (
+    build_bi_horaire_tou_schedule,
+    build_epex_payload,
+    build_monthly_peaks,
+    build_peak,
+    build_tou_schedules,
+    setup_dynamic_entry,
+    setup_entry,
+)
 
 
 def _build_payload_without_final_quarter(
@@ -87,6 +102,7 @@ async def test_diagnostics_setup_retry(
     [
         pytest.param("async_get_prices", id="prices"),
         pytest.param("async_get_monthly_peaks", id="peaks"),
+        pytest.param("async_get_tou_schedules", id="tou"),
     ],
 )
 async def test_diagnostics_fetch_failure(
@@ -113,6 +129,62 @@ async def test_diagnostics_fetch_failure(
 
 
 @pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_no_peak_in_either_month(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the peaks diagnostics when neither this month nor last month has a peak."""
+    mock_engie_client.return_value.async_get_monthly_peaks.side_effect = (
+        lambda ban, year, month: build_monthly_peaks(year, month)
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    assert await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    ) == snapshot(exclude=props("entry_id", "created_at", "modified_at"))
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+@pytest.mark.parametrize(
+    ("year", "month"),
+    [
+        pytest.param(None, None, id="both-missing"),
+        pytest.param(2026, None, id="month-missing"),
+        pytest.param(None, 10, id="year-missing"),
+    ],
+)
+async def test_diagnostics_peak_with_missing_month_metadata(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+    year: int | None,
+    month: int | None,
+) -> None:
+    """Test the peaks diagnostics when the reported peak carries no year or month."""
+    peak = build_peak(datetime(2026, 10, 15, 18, 0, tzinfo=BRUSSELS_TIME_ZONE))
+    mock_engie_client.return_value.async_get_monthly_peaks.side_effect = (
+        lambda ban, requested_year, requested_month: MonthlyPeaks(
+            year=year,
+            month=month,
+            peak_of_the_month=peak,
+            daily_peaks=(peak,),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    result = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    (household,) = result["households"].values()
+    assert household["peaks"] == snapshot()
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
 async def test_diagnostics_epex_truncated_quarter_hour(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
@@ -129,3 +201,30 @@ async def test_diagnostics_epex_truncated_quarter_hour(
     assert await get_diagnostics_for_config_entry(
         hass, hass_client, mock_config_entry
     ) == snapshot(exclude=props("entry_id", "created_at", "modified_at"))
+
+
+@pytest.mark.usefixtures("frozen_afternoon")
+async def test_diagnostics_tou_without_injection_schedule(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_config_entry: MockConfigEntry,
+    mock_engie_client: MagicMock,
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Test the time-of-use diagnostics of a meter with only an offtake schedule."""
+    mock_engie_client.return_value.async_get_tou_schedules.return_value = (
+        build_tou_schedules(
+            supplier=TouSchedule(
+                active_configuration_id="supplier-config-1",
+                offtake=build_bi_horaire_tou_schedule(),
+            ),
+        )
+    )
+    await setup_entry(hass, mock_config_entry)
+
+    diagnostics = await get_diagnostics_for_config_entry(
+        hass, hass_client, mock_config_entry
+    )
+    assert [
+        household["tou"] for household in diagnostics["households"].values()
+    ] == snapshot
