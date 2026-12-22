@@ -99,3 +99,34 @@ def test_report(
 
     assert run(config, [plugin]) == 1
     assert capsys.readouterr().out.endswith(f"Invalid integrations: 1\n\n{expected}")
+
+
+@pytest.mark.parametrize(
+    ("no_color", "expected"),
+    [
+        ("", "* \033[31m[ERROR]\033[0m [TEST_PLUGIN] Broken\n"),
+        ("1", "* [ERROR] [TEST_PLUGIN] Broken\n"),
+    ],
+)
+def test_terminal_colors(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    no_color: str,
+    expected: str,
+) -> None:
+    """A terminal gets colors, unless NO_COLOR is set."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("NO_COLOR", no_color)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    config.core_integrations_path.mkdir(parents=True)
+
+    def validate(integrations: dict[str, Integration], config: Config) -> None:
+        """Report an error."""
+        config.add_error("test_plugin", "Broken")
+
+    plugin = ModuleType("test_plugin")
+    plugin.validate = validate
+
+    assert run(config, [plugin]) == 1
+    assert expected in capsys.readouterr().out
