@@ -56,6 +56,4 @@ async def test_sensors_neo(
         await async_init_integration(hass, mock_config_entry)
 
     await snapshot_platform(hass, entity_registry, snapshot, mock_config_entry.entry_id)
-    assert hass.states.get("sensor.prana_neo_supply_temperature").state == "21.5"
-    assert hass.states.get("sensor.prana_neo_extract_temperature").state == "23.1"
     assert hass.states.get("sensor.prana_neo_inside_temperature") is None
