@@ -25,8 +25,10 @@ _LOGGER = logging.getLogger(__name__)
 SIGNALING_URL = "/api/google_assistant/camera_stream/{token}"
 
 # Google doesn't support trickle ICE, so the answer must include all candidates.
+# Providers like go2rtc and Matter never signal the end of gathering, so this
+# timeout delays every stream, but relay candidates can take a few seconds.
 RTC_ANSWER_TIMEOUT = 10
-RTC_CANDIDATE_GATHERING_TIMEOUT = 2
+RTC_CANDIDATE_GATHERING_TIMEOUT = 5
 
 SIGNALING_TIMEOUT = 60
 RTC_MAX_SESSION_DURATION = 3600
