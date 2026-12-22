@@ -20,9 +20,6 @@ SUPPORTED_LOCAL_DEVICES = ("Smappee1", "Smappee2", "Smappee50")
 
 MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=20)
 
-# Seconds to wait for Home Assistant to refresh the OAuth token for pysmappee.
-TOKEN_REFRESH_TIMEOUT = 30
-
 AUTHORIZE_URL = {
     "PRODUCTION": "https://app1pub.smappee.net/dev/v1/oauth2/authorize",
     "ACCEPTANCE": "https://farm2pub.smappee.net/dev/v1/oauth2/authorize",

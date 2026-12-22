@@ -16,7 +16,7 @@ from homeassistant.const import (
     CONF_PLATFORM,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady, OAuth2TokenRequestBaseError
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import Throttle
@@ -117,14 +117,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
         smappee = Smappee(api=smappee_api)
         try:
             await hass.async_add_executor_job(smappee.load_service_locations)
-        except OAuth2TokenRequestBaseError:
-            # Already maps to a setup retry or a reauth.
-            await hass.async_add_executor_job(smappee.close)
-            raise
-        except OSError as err:
-            # Request errors, a token refresh timeout and MQTT connection errors.
-            # Don't leave MQTT connections of a partly loaded instance behind.
-            await hass.async_add_executor_job(smappee.close)
+        except RequestException as err:
             raise ConfigEntryNotReady(
                 "Error while loading the Smappee service locations"
             ) from err
@@ -137,7 +130,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
-    await hass.async_add_executor_job(entry.runtime_data.smappee.close)
 
 
 class SmappeeBase:
@@ -155,7 +147,7 @@ class SmappeeBase:
             await self.hass.async_add_executor_job(
                 self.smappee.update_trends_and_appliance_states
             )
-        except (RequestException, TimeoutError) as err:
+        except RequestException as err:
             _LOGGER.warning(
                 "Error while updating Smappee data, retrying on next update: %s", err
             )
