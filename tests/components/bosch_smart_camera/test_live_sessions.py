@@ -990,3 +990,25 @@ async def test_open_waiting_on_a_renewal_reuses_its_session(
 
     assert await waiting is renewed
     assert mock_live.open.await_count == 1
+
+
+async def test_removed_camera_closes_session_when_a_poll_fails_auth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_list_cameras: AsyncMock,
+    mock_get_motion_settings: AsyncMock,
+    mock_live: LiveMocks,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an authentication error does not keep a removed camera's session."""
+    await setup_integration(hass, mock_config_entry)
+    await async_get_stream_source(hass, ENTITY_ID)
+    mock_list_cameras.return_value = [OTHER]
+    mock_get_motion_settings.side_effect = BoschCameraAuthError("expired")
+
+    freezer.tick(SCAN_INTERVAL + timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    mock_live.stop_proxy.assert_awaited_once()
+    assert not mock_config_entry.runtime_data.live_sessions.camera_ids

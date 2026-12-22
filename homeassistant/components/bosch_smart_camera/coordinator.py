@@ -156,14 +156,15 @@ class BoschCameraCoordinator(DataUpdateCoordinator[dict[str, Camera]]):
             if written > started
         }
         data = {camera.id: camera for camera in cameras}
+        # Before the polls, an authentication error there ends the update.
+        for camera_id in self.live_sessions.camera_ids - data.keys():
+            await self.live_sessions.async_close(camera_id)
         await self._async_update_audio_settings(cameras)
         await self._async_update_light_states(cameras)
         await self._async_update_motion_states(cameras)
         for camera_id in self._snapshots.keys() - data.keys():
             del self._snapshots[camera_id]
             self._snapshot_locks.pop(camera_id, None)
-        for camera_id in self.live_sessions.camera_ids - data.keys():
-            await self.live_sessions.async_close(camera_id)
         self._sync_devices(data)
         return data
 
