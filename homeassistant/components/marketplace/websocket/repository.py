@@ -261,7 +261,8 @@ async def marketplace_repository_version(
             _send_refresh_failed(connection, msg["id"], repository, exception)
             return
 
-    await marketplace.data.async_write()
+        # A pick waiting for the lock would be stored before its refresh
+        await marketplace.data.async_write()
     connection.send_message(websocket_api.result_message(msg["id"]))
 
 

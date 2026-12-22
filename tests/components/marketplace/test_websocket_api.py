@@ -694,6 +694,64 @@ async def test_repository_version_picks_run_one_by_one(
     assert repository.data.unchecked_selected_tag is None
 
 
+async def test_repository_version_saved_before_the_next_pick(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a pick waiting for the lock is not stored with the one before it."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.published_tags = ["1.5.0", "2.0.0"]
+
+    writing = asyncio.Event()
+    release_write = asyncio.Event()
+    stored: list[str | None] = []
+
+    async def update_repository(*, force: bool = False) -> None:
+        if repository.data.selected_tag == "2.0.0":
+            raise MarketplaceError("Nope")
+
+    async def async_write(force: bool = False) -> None:
+        writing.set()
+        await release_write.wait()
+        stored.append(repository.data.selected_tag)
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository", update_repository),
+        patch.object(marketplace.data, "async_write", async_write),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            }
+        )
+        await writing.wait()
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "2.0.0",
+            }
+        )
+        # Answered after the second pick was handed over
+        await client.send_json_auto_id({"type": "ping"})
+        assert (await client.receive_json())["type"] == "pong"
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+        release_write.set()
+        first = await client.receive_json()
+        second = await client.receive_json()
+
+    assert first["success"]
+    assert second["error"]["code"] == "error"
+    assert stored == ["1.5.0"]
+    assert repository.data.selected_tag == "1.5.0"
+
+
 async def test_repository_version_refused_while_installing(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
