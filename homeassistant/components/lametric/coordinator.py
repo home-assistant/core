@@ -83,13 +83,14 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
             self.apps_available = False
             return
 
+        # The apps were read before an app change, so they show the app before.
+        if changes != self._apps_changes:
+            return
+
+        self.apps = apps
         if self.apps_available is False:
             LOGGER.info("The apps of the LaMetric device are available again")
         self.apps_available = True
-
-        # The apps were read before an app change, so they show the app before.
-        if changes == self._apps_changes:
-            self.apps = apps
 
     @callback
     def async_set_visible_widget(self, widget: AppWidget) -> None:

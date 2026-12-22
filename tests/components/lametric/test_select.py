@@ -662,3 +662,61 @@ async def test_app_poll_from_before_select(
     state = hass.states.get(ENTITY_APP)
     assert state
     assert state.state == "Radio"
+
+
+async def test_app_unavailable_until_fresh_apps(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test the app select stays unavailable when a press overtakes the first poll.
+
+    That poll read the apps before the press, so it cannot tell whether the
+    apps from before they became unavailable are still right.
+    """
+    mock_lametric.apps.side_effect = LaMetricConnectionError
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    apps = mock_lametric.apps.return_value
+    polling = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def slow_apps() -> dict[str, Any]:
+        """Read the apps right away, but answer only when told to."""
+        polling.set()
+        await answer.wait()
+        return apps
+
+    mock_lametric.apps.side_effect = slow_apps
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await polling.wait()
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.frenck_s_lametric_next_app"},
+        blocking=True,
+    )
+    answer.set()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+
+    # The next poll is not overtaken, and brings the select back.
+    mock_lametric.apps.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock"
