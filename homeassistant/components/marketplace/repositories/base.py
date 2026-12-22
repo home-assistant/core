@@ -2327,7 +2327,12 @@ class Repository:
         if self.installing:
             raise RepositoryBusyError(self.data.full_name)
 
-        async with self._install_lock, self.marketplace.filesystem_lock:
+        # The install forgets the selections, a failed pick must not put them back
+        async with (
+            self._install_lock,
+            self.version_lock,
+            self.marketplace.filesystem_lock,
+        ):
             self._replace_built_in_confirmed = confirm_replace_built_in
             try:
                 await self._async_install_repository(ref)

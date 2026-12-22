@@ -215,6 +215,11 @@ async def marketplace_repository_version(
         send_repository_not_found(connection, msg["id"], msg["repository"])
         return
 
+    # It would wait for the whole install
+    if repository.installing:
+        _send_repository_busy(connection, msg["id"], repository)
+        return
+
     async with repository.version_lock:
         try:
             version = await repository.async_ensure_repository_version(msg["version"])

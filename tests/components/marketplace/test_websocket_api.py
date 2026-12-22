@@ -694,6 +694,86 @@ async def test_repository_version_picks_run_one_by_one(
     assert repository.data.unchecked_selected_tag is None
 
 
+async def test_repository_version_refused_while_installing(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a version is not picked while the repository is being installed."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.published_tags = ["1.5.0"]
+    repository.data.selected_tag = "1.0.0"
+
+    client = await hass_ws_client(hass)
+    async with repository._install_lock:
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            }
+        )
+        response = await client.receive_json()
+
+    assert response["error"]["code"] == "repository_busy"
+    assert repository.data.selected_tag == "1.0.0"
+
+
+async def test_install_waits_for_a_version_pick(
+    hass: HomeAssistant,
+    marketplace: MarketplaceManager,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """Test a failed pick does not put back the selections an install forgot."""
+    repository = marketplace.repositories.get_by_id(REPOSITORY_INTEGRATION_ID)
+    repository.data.published_tags = ["1.5.0"]
+    repository.data.selected_tag = "1.0.0"
+    repository.data.unchecked_selected_tag = COMMIT_ON_FEATURE
+
+    refreshing = asyncio.Event()
+    release_refresh = asyncio.Event()
+    installed: list[str | None] = []
+
+    async def update_repository(*, force: bool = False) -> None:
+        refreshing.set()
+        await release_refresh.wait()
+        raise MarketplaceError("Nope")
+
+    async def install_repository(ref: str | None) -> None:
+        installed.append(repository.data.selected_tag)
+        repository._end_install()
+
+    client = await hass_ws_client(hass)
+    with (
+        patch.object(repository, "update_repository", update_repository),
+        patch.object(repository, "_async_install_repository", install_repository),
+    ):
+        await client.send_json_auto_id(
+            {
+                "type": "marketplace/repository/version",
+                "repository": REPOSITORY_INTEGRATION_ID,
+                "version": "1.5.0",
+            }
+        )
+        await refreshing.wait()
+        install = asyncio.create_task(repository.async_install_repository())
+        for _ in range(10):
+            await asyncio.sleep(0)
+        # The install waits for the refresh of the pick
+        assert not install.done()
+        assert installed == []
+
+        release_refresh.set()
+        response = await client.receive_json()
+        await install
+
+    assert response["error"]["code"] == "error"
+    # The install ran after the pick put back what it found
+    assert installed == ["1.0.0"]
+    assert repository.data.selected_tag is None
+    assert repository.data.unchecked_selected_tag is None
+
+
 async def test_repositories_list(
     hass: HomeAssistant,
     marketplace: MarketplaceManager,
