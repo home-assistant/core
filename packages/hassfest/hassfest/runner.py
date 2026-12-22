@@ -87,7 +87,7 @@ def run(config: Config, plugins: Sequence[ModuleType]) -> int:
     if general_errors:
         print(_style("General errors:", _BOLD))
         for error in general_errors:
-            print_error("hassfest", error)
+            _print_error(error)
         print()
 
     print_errors(config, invalid_itg)
@@ -112,33 +112,38 @@ def _escape_command(message: str) -> str:
     return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
-def _escape_property(value: str) -> str:
-    """Escape a property of a GitHub Actions workflow command."""
-    return _escape_command(value).replace(":", "%3A").replace(",", "%2C")
+def _print_error(error: Error, prefix: str = "") -> None:
+    """Print an error, as an annotation in GitHub Actions."""
+    if _in_github_actions():
+        print(f"::error title=hassfest::{_escape_command(f'{prefix}{error}')}")
+    else:
+        print("*", _style("[ERROR]", _RED), error)
 
 
-def print_integration_header(config: Config, integration: Integration) -> None:
+def _print_warning(warning: Error, prefix: str) -> None:
+    """Print a warning, looking like an annotation in GitHub Actions.
+
+    GitHub shows only 10 annotations per step, so warnings do not create them.
+    """
+    if _in_github_actions():
+        print(f"{_style('Warning:', _YELLOW)} {prefix}{warning}")
+    else:
+        print("*", _style("[WARNING]", _YELLOW), warning)
+
+
+def _print_integration_header(config: Config, integration: Integration) -> None:
     """Print the header above the results of an integration."""
     extra = f" - {integration.path}" if config.specific_integrations else ""
     print(_style(f"Integration {integration.domain}{extra}:", _BOLD))
 
 
-def print_error(source: str, error: Error) -> None:
-    """Print an error, as an annotation in GitHub Actions."""
-    if _in_github_actions():
-        title = _escape_property(f"hassfest ({source})")
-        print(f"::error title={title}::{_escape_command(str(error))}")
-    else:
-        print("*", _style("[ERROR]", _RED), error)
-
-
 def print_errors(config: Config, integrations: list[Integration]) -> None:
     """Print the errors of integrations that cannot be fixed by generating."""
     for integration in sorted(integrations, key=attrgetter("domain")):
-        print_integration_header(config, integration)
+        _print_integration_header(config, integration)
         for error in integration.errors:
             if not error.fixable:
-                print_error(integration.domain, error)
+                _print_error(error, f"{integration.domain}: ")
         print()
 
 
@@ -151,9 +156,9 @@ def print_warnings(config: Config, integrations: list[Integration]) -> None:
         count = sum(len(integration.warnings) for integration in integrations)
         print(f"::group::Warnings ({count})")
     for integration in sorted(integrations, key=attrgetter("domain")):
-        print_integration_header(config, integration)
+        _print_integration_header(config, integration)
         for warning in integration.warnings:
-            print("*", _style("[WARNING]", _YELLOW), warning)
+            _print_warning(warning, f"{integration.domain}: ")
         print()
     if _in_github_actions():
         print("::endgroup::")
