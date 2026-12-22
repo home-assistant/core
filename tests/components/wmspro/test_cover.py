@@ -91,8 +91,8 @@ async def test_cover_update(
         "entity_id",
         "num_action",
         "num_action_list",
-        "initial_state",
         "initial_position",
+        "initial_state",
     ),
     [
         (
@@ -101,8 +101,8 @@ async def test_cover_update(
             "cover.terrasse_markise",
             1,
             0,
-            STATE_OPEN,
             100,
+            STATE_OPEN,
         ),
         (
             "config_prod_awning_valance.json",
@@ -110,8 +110,8 @@ async def test_cover_update(
             "cover.raum_0_markise_2",
             1,
             0,
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_roller_shutter.json",
@@ -119,8 +119,8 @@ async def test_cover_update(
             "cover.wohnbereich_wohnebene_alle",
             1,
             0,
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_drive.json",
@@ -128,8 +128,8 @@ async def test_cover_update(
             "cover.terrasse_lamellen",
             1,
             0,
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_rotate.json",
@@ -137,8 +137,8 @@ async def test_cover_update(
             "cover.zonwering_begane_grond_keuken_alle",
             2,
             1,
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
     ],
     indirect=["mock_hub_configuration", "mock_hub_status"],
@@ -154,8 +154,8 @@ async def test_cover_open_and_close(
     entity_id: str,
     num_action: int,
     num_action_list: int,
-    initial_state: str,
     initial_position: int,
+    initial_state: str,
 ) -> None:
     """Test that a cover entity is opened and closed correctly."""
     assert await setup_config_entry(hass, mock_config_entry)
@@ -256,44 +256,44 @@ async def test_cover_open_and_close(
         "mock_hub_configuration",
         "mock_hub_status",
         "entity_id",
-        "initial_state",
         "initial_position",
+        "initial_state",
     ),
     [
         (
             "config_prod_awning_dimmer.json",
             "status_prod_awning.json",
             "cover.terrasse_markise",
-            STATE_OPEN,
             100,
+            STATE_OPEN,
         ),
         (
             "config_prod_awning_valance.json",
             "status_prod_valance.json",
             "cover.raum_0_markise_2",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_roller_shutter.json",
             "status_prod_roller_shutter.json",
             "cover.wohnbereich_wohnebene_alle",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_drive.json",
             "status_prod_slat_drive.json",
             "cover.terrasse_lamellen",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_rotate.json",
             "status_prod_slat_rotate.json",
             "cover.zonwering_begane_grond_keuken_alle",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
     ],
     indirect=["mock_hub_configuration", "mock_hub_status"],
@@ -306,8 +306,8 @@ async def test_cover_open_to_pos(
     mock_hub_status: AsyncMock,
     mock_action_call: AsyncMock,
     entity_id: str,
-    initial_state: str,
     initial_position: int,
+    initial_state: str,
 ) -> None:
     """Test that a cover entity is opened to correct position."""
     assert await setup_config_entry(hass, mock_config_entry)
@@ -350,44 +350,44 @@ async def test_cover_open_to_pos(
         "mock_hub_configuration",
         "mock_hub_status",
         "entity_id",
-        "initial_state",
         "initial_position",
+        "initial_state",
     ),
     [
         (
             "config_prod_awning_dimmer.json",
             "status_prod_awning.json",
             "cover.terrasse_markise",
-            STATE_OPEN,
             100,
+            STATE_OPEN,
         ),
         (
             "config_prod_awning_valance.json",
             "status_prod_valance.json",
             "cover.raum_0_markise_2",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_roller_shutter.json",
             "status_prod_roller_shutter.json",
             "cover.wohnbereich_wohnebene_alle",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_drive.json",
             "status_prod_slat_drive.json",
             "cover.terrasse_lamellen",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
         (
             "config_prod_slat_rotate.json",
             "status_prod_slat_rotate.json",
             "cover.zonwering_begane_grond_keuken_alle",
-            STATE_CLOSED,
             0,
+            STATE_CLOSED,
         ),
     ],
     indirect=["mock_hub_configuration", "mock_hub_status"],
@@ -400,8 +400,8 @@ async def test_cover_open_and_stop(
     mock_hub_status: AsyncMock,
     mock_action_call: AsyncMock,
     entity_id: str,
-    initial_state: str,
     initial_position: int,
+    initial_state: str,
 ) -> None:
     """Test that a cover entity is opened and stopped correctly."""
     assert await setup_config_entry(hass, mock_config_entry)
