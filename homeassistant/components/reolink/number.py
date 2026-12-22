@@ -314,7 +314,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_face", sub)
+            and api.supported(ch, "ai_face", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "face"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -332,7 +332,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_people", sub)
+            and api.supported(ch, "ai_people", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "people"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -350,7 +350,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_vehicle", sub)
+            and api.supported(ch, "ai_vehicle", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "vehicle"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -386,7 +386,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_package", sub)
+            and api.supported(ch, "ai_package", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "package"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -404,8 +404,8 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_dog_cat", sub)
-            and not api.supported(ch, "ai_animal", sub)
+            and api.supported(ch, "ai_dog_cat", any_sub=True)
+            and not api.supported(ch, "ai_animal", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "dog_cat"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -423,7 +423,7 @@ NUMBER_ENTITIES = (
         native_max_value=100,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_sensitivity", sub)
-            and api.supported(ch, "ai_animal", sub)
+            and api.supported(ch, "ai_animal", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_sensitivity(ch, "dog_cat"),
         method=lambda api, ch, sub, value: api.set_ai_sensitivity(
@@ -457,7 +457,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_face", sub)
+            api.supported(ch, "ai_delay", sub)
+            and api.supported(ch, "ai_face", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "face"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "face"),
@@ -475,7 +476,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_people", sub)
+            api.supported(ch, "ai_delay", sub)
+            and api.supported(ch, "ai_people", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "people"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "people"),
@@ -514,7 +516,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_vehicle", sub)
+            api.supported(ch, "ai_delay", sub)
+            and api.supported(ch, "ai_vehicle", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "vehicle"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "vehicle"),
@@ -532,7 +535,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_package", sub)
+            api.supported(ch, "ai_delay", sub)
+            and api.supported(ch, "ai_package", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "package"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "package"),
@@ -551,8 +555,8 @@ NUMBER_ENTITIES = (
         native_max_value=8,
         supported=lambda api, ch, sub: (
             api.supported(ch, "ai_delay", sub)
-            and api.supported(ch, "ai_dog_cat", sub)
-            and not api.supported(ch, "ai_animal", sub)
+            and api.supported(ch, "ai_dog_cat", any_sub=True)
+            and not api.supported(ch, "ai_animal", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "dog_cat"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "dog_cat"),
@@ -570,7 +574,8 @@ NUMBER_ENTITIES = (
         native_min_value=0,
         native_max_value=8,
         supported=lambda api, ch, sub: (
-            api.supported(ch, "ai_delay", sub) and api.supported(ch, "ai_animal", sub)
+            api.supported(ch, "ai_delay", sub)
+            and api.supported(ch, "ai_animal", any_sub=True)
         ),
         value=lambda api, ch, sub: api.ai_delay(ch, "dog_cat"),
         method=lambda api, ch, sub, value: api.set_ai_delay(ch, int(value), "dog_cat"),
