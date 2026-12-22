@@ -498,6 +498,8 @@ class HomeKit:
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
         self._changed_while_starting: set[str] = set()
+        # Entities whose changed options a failed reload did not apply
+        self._options_to_apply: set[str] = set()
         # Set once a start finished or gave up
         self._starting: asyncio.Event | None = None
         self.driver: HomeDriver | None = None
@@ -869,7 +871,7 @@ class HomeKit:
         self, entity_config: dict[str, dict[str, Any]]
     ) -> None:
         old_config, self._entity_config = self._entity_config, entity_config
-        changed = {
+        changed = self._options_to_apply | {
             entity_id
             for entity_id in old_config.keys() | entity_config.keys()
             if old_config.get(entity_id) != entity_config.get(entity_id)
@@ -882,7 +884,10 @@ class HomeKit:
             if state := self.hass.states.get(entity_id):
                 await self._async_prepare_entity(state, device_lookup)
         if self.status == STATUS_RUNNING:
+            # Applied again with the next options, also when they are the same
+            self._options_to_apply = changed
             await self.async_reload_accessories(changed)
+            self._options_to_apply = set()
             # Reloading only recreates accessories, so try the ones it could not add
             if not changed.isdisjoint(self.not_added):
                 await self.async_sync_bridged_entities()

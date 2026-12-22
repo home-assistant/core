@@ -29,6 +29,7 @@ from homeassistant.const import (
     CONF_DEVICES,
     CONF_IP_ADDRESS,
     CONF_NAME,
+    EVENT_STATE_CHANGED,
     MATCH_ALL,
     STATE_UNAVAILABLE,
 )
@@ -67,6 +68,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.start import async_at_started
 
+from .accessories import RELOAD_ON_CHANGE_ATTRS
 from .aidmanager import AccessoryAidStorage
 from .const import (
     CONF_ADVERTISE_IP,
@@ -108,6 +110,7 @@ from .rules import (
     LocationLookup,
     Preview,
     Rules,
+    async_match_entity,
     async_match_state,
     async_merge_exceptions,
     async_preview_rules,
@@ -116,7 +119,11 @@ from .rules import (
 )
 from .store import AppleHomeData, AppleHomeStore
 from .takeover import async_preview_take_over, async_take_over
-from .util import state_needs_accessory_mode, validate_entity_config
+from .util import (
+    entity_needs_accessory_mode,
+    state_needs_accessory_mode,
+    validate_entity_config,
+)
 
 if TYPE_CHECKING:
     from . import HomeKit
@@ -207,14 +214,19 @@ def _rules_take(
 ) -> bool:
     """Return if rules take an entity, whatever HomeKit supports of it now.
 
-    What keeps an entity off must hold also while its state lacks what
-    HomeKit needs, like a speaker that lost its features while unavailable.
-    Without a state, only an exception naming it takes it.
+    What keeps an entity off must hold also while its state is missing or
+    lacks what HomeKit needs, like a speaker that lost its features while
+    unavailable.
     """
-    if state is None:
-        return rules.names_always(entity_id)
-    return async_match_state(rules, state, lookup, by_state=False) and (
-        rules.names_always(entity_id) or not state_needs_accessory_mode(state)
+    if not async_match_entity(rules, entity_id, lookup):
+        return False
+    if rules.names_always(entity_id):
+        return True
+    # A TV, camera or lock is paired on its own instead
+    if state is not None:
+        return not state_needs_accessory_mode(state)
+    return (entry := lookup.entry(entity_id)) is None or not (
+        entity_needs_accessory_mode(entry)
     )
 
 
@@ -288,6 +300,9 @@ class AppleHomeManager:
         self._removed_entities: set[str] = set()
         # Bridges a deleted button or doorbell left since the last reconcile
         self._push_pending: set[str] = set()
+        self._pause_lock = asyncio.Lock()
+        # Entries to set up again after pausing or resuming
+        self._pause_pending: set[str] = set()
         self._debouncer = Debouncer(
             hass,
             _LOGGER,
@@ -390,6 +405,20 @@ class AppleHomeManager:
                 )
             _schedule(event)
 
+        @callback
+        def _support_may_change(event_data: EventStateChangedData) -> bool:
+            # What HomeKit supports of an entity, as its accessories reload on
+            old_state = event_data["old_state"]
+            new_state = event_data["new_state"]
+            return (
+                old_state is not None
+                and new_state is not None
+                and any(
+                    old_state.attributes.get(attr) != new_state.attributes.get(attr)
+                    for attr in RELOAD_ON_CHANGE_ATTRS
+                )
+            )
+
         # Removing a floor updates its areas, so area events cover floors
         @callback
         def _area_matters(event_data: ar.EventAreaRegistryUpdatedData) -> bool:
@@ -398,6 +427,9 @@ class AppleHomeManager:
         self._unsubs = [
             async_track_state_added_domain(hass, MATCH_ALL, _state_added),
             async_track_state_removed_domain(hass, MATCH_ALL, _schedule),
+            hass.bus.async_listen(
+                EVENT_STATE_CHANGED, _schedule, event_filter=_support_may_change
+            ),
             hass.bus.async_listen(
                 er.EVENT_ENTITY_REGISTRY_UPDATED,
                 _entity_updated,
@@ -572,7 +604,7 @@ class AppleHomeManager:
             else:
                 shared.pop(entity_id, None)
             overrides.pop(entity_id, None)
-        await self._async_drop_entity_config(entry)
+        await self._async_drop_entity_config([entry])
         return True
 
     async def _async_take_entity_configs(
@@ -614,19 +646,30 @@ class AppleHomeManager:
                     overrides.setdefault(entry_id, {})[entity_id] = config.get(
                         entity_id, {}
                     )
-        for entry in entries:
-            if CONF_ENTITY_CONFIG in entry.data | entry.options:
-                await self._async_drop_entity_config(entry)
-
-    async def _async_drop_entity_config(self, entry: HomeKitConfigEntry) -> None:
-        """Remove the entity options from an entry, once the store has them."""
-        # Saved before they leave the entry, so they are never only in memory
-        await self._store.async_save()
-        self.hass.config_entries.async_update_entry(
-            entry,
-            data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
-            options={k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG},
+        await self._async_drop_entity_config(
+            [
+                entry
+                for entry in entries
+                if CONF_ENTITY_CONFIG in entry.data | entry.options
+            ]
         )
+
+    async def _async_drop_entity_config(
+        self, entries: list[HomeKitConfigEntry]
+    ) -> None:
+        """Remove the entity options from entries, once the store has them."""
+        if not entries:
+            return
+        # Saved before they leave the entries, so they are never only in memory
+        await self._store.async_save()
+        for entry in entries:
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
+                options={
+                    k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG
+                },
+            )
 
     def entity_config_for(self, entry_id: str) -> dict[str, dict[str, Any]]:
         """Return the entity options a bridge or accessory uses."""
@@ -636,6 +679,13 @@ class AppleHomeManager:
                 **self.data.entity_config_overrides.get(entry_id, {}),
             }
         )
+
+    def entity_options(self, entry_id: str, entity_id: str) -> dict[str, Any]:
+        """Return the options a bridge or accessory uses for an entity, to read."""
+        overrides = self.data.entity_config_overrides.get(entry_id, {})
+        if entity_id in overrides:
+            return overrides[entity_id]
+        return self.data.entity_config.get(entity_id, {})
 
     def _shared_by(self, entity_id: str) -> list[str]:
         """Return the bridges and accessory sharing an entity."""
@@ -662,12 +712,7 @@ class AppleHomeManager:
             # something shares it again
             if not sharing:
                 continue
-            used = [
-                overrides.get(entry_id, {}).get(
-                    entity_id, data.entity_config.get(entity_id, {})
-                )
-                for entry_id in sharing
-            ]
+            used = [self.entity_options(entry_id, entity_id) for entry_id in sharing]
             if any(
                 not _same_options(entity_id, options, used[0]) for options in used[1:]
             ):
@@ -699,9 +744,7 @@ class AppleHomeManager:
     ) -> None:
         """Use the options a bridge or accessory has of an entity everywhere."""
         data = self.data
-        options = data.entity_config_overrides.get(entry_id, {}).get(
-            entity_id, data.entity_config.get(entity_id, {})
-        )
+        options = self.entity_options(entry_id, entity_id)
         if options:
             data.entity_config[entity_id] = options
         else:
@@ -858,8 +901,10 @@ class AppleHomeManager:
                 " start; Home Assistant tries again when it starts next",
                 entry.title,
             )
-            self._not_converted.add(entry.entry_id)
-            async_create_not_converted_issue(self.hass, entry)
+            # Removed while it converted, so there is nothing left to convert
+            if self.hass.config_entries.async_get_entry(entry.entry_id) is not None:
+                self._not_converted.add(entry.entry_id)
+                async_create_not_converted_issue(self.hass, entry)
             return
         if entry.entry_id in self._not_converted:
             self._not_converted.discard(entry.entry_id)
@@ -1639,6 +1684,8 @@ class AppleHomeManager:
     def async_drop_bridge(self, entry_id: str) -> None:
         """Stop managing a bridge, and drop its repairs."""
         async_delete_bridge_issues(self.hass, entry_id)
+        # Also one that failed to convert, which holds back the option repairs
+        self._not_converted.discard(entry_id)
         if self.data.bridges.pop(entry_id, None) is None:
             return
         self._rules_cache.pop(entry_id, None)
@@ -1857,7 +1904,7 @@ class AppleHomeManager:
         self._async_check_converted(targets)
         for target in targets:
             rules = self.rules_for(target).without_exception(entity_id)
-            if state is None or _rules_take(rules, entity_id, state, lookup):
+            if _rules_take(rules, entity_id, state, lookup):
                 rules = rules.with_never([entity_id])
             self._async_store_rules(target, rules)
         self._async_unassign([entity_id])
@@ -1875,17 +1922,27 @@ class AppleHomeManager:
 
         The bridges and accessories stay set up and paired, and only do not
         run while paused, so the integration still loads after a restart.
-        Ones the user switched off themselves stay off.
+        Ones the user switched off themselves stay off. Asking again finishes
+        what a failed attempt left.
         """
-        if self.data.paused is not enabled:
-            return
-        self.data.paused = not enabled
-        await self._store.async_save()
-        for entry in self.hass.config_entries.async_loaded_entries(DOMAIN):
-            # Setting up again starts it, or leaves it stopped while paused;
-            # one removed meanwhile is skipped
-            with suppress(UnknownEntry):
-                await self.hass.config_entries.async_reload(entry.entry_id)
+        async with self._pause_lock:
+            if self.data.paused is enabled:
+                self.data.paused = not enabled
+                try:
+                    await self._store.async_save()
+                except Exception:
+                    self.data.paused = enabled
+                    raise
+                self._pause_pending = {
+                    entry.entry_id
+                    for entry in self.hass.config_entries.async_loaded_entries(DOMAIN)
+                }
+            for entry_id in list(self._pause_pending):
+                # Setting up again starts it, or leaves it stopped while paused;
+                # one removed meanwhile is skipped
+                with suppress(UnknownEntry):
+                    await self.hass.config_entries.async_reload(entry_id)
+                self._pause_pending.discard(entry_id)
         if enabled:
             # Add the bridge that was held back while switched off
             self.async_schedule_reconcile()
