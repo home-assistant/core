@@ -103,13 +103,22 @@ class EsphomeTimerList(RestoreTimerListEntity):
 
     @override
     def _extra_stored_data(self) -> dict[str, Any]:
-        """Store which timers the device was told about."""
-        return {"device_timers": dict(self._device_timers)}
+        """Store which timers the device was told about, and which it missed."""
+        return {
+            "device_timers": dict(self._device_timers),
+            "missed_finishes": {
+                timer_id: {"ended_at": ended_at.isoformat(), "total_seconds": total}
+                for timer_id, (ended_at, total) in self._missed_finishes.items()
+            },
+        }
 
     @override
     def _restore_extra_data(self, data: dict[str, Any]) -> None:
-        """Restore which timers the device was told about."""
+        """Restore which timers the device was told about, and which it missed."""
         self._device_timers.update(data.get("device_timers", {}))
+        for timer_id, missed in data.get("missed_finishes", {}).items():
+            if ended_at := dt_util.parse_datetime(missed["ended_at"]):
+                self._missed_finishes[timer_id] = (ended_at, missed["total_seconds"])
 
     @callback
     @override

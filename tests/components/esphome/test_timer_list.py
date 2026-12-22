@@ -955,9 +955,17 @@ async def test_more_missed_timers_than_archived_ring_after_restart(
                             "paused_remaining": None,
                             "ended_at": "2026-11-25T11:59:00+00:00",
                         }
-                        for timer_id in timer_ids
+                        # The oldest is no longer in the archive
+                        for timer_id in timer_ids[1:]
                     ],
                     "device_timers": {timer_id: timer_id for timer_id in timer_ids},
+                    "missed_finishes": {
+                        timer_id: {
+                            "ended_at": "2026-11-25T11:59:00+00:00",
+                            "total_seconds": 60,
+                        }
+                        for timer_id in timer_ids
+                    },
                 },
             )
         ],
@@ -1024,4 +1032,25 @@ async def test_late_ring_limit_passed_during_startup(
 
     mock_client.send_voice_assistant_timer_event.assert_called_once_with(
         CANCELLED, "late", "late", 0, 0, False
+    )
+
+
+@pytest.mark.usefixtures("freezer")
+async def test_missed_timer_rings_after_reload(
+    hass: HomeAssistant, mock_client: APIClient, mock_device: MockESPHomeDevice
+) -> None:
+    """Test a finish the device missed before a reload still rings after it."""
+    entity_id = _timer_list_entity_id(hass, mock_device)
+    assert entity_id is not None
+    result = await _call(hass, entity_id, "create_timer", duration={"seconds": 60})
+    await mock_device.mock_disconnect(expected_disconnect=False)
+    await hass.async_block_till_done()
+    await _call(hass, entity_id, "finish_timer", timer_id=result["timer_id"])
+    mock_client.send_voice_assistant_timer_event.reset_mock()
+
+    assert await hass.config_entries.async_reload(mock_device.entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_client.send_voice_assistant_timer_event.assert_called_once_with(
+        FINISHED, result["timer_id"], None, 60, 0, False
     )

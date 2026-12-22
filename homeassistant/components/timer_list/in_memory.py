@@ -320,9 +320,8 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
             except KeyError, TypeError, ValueError:
                 continue
             self._timers.setdefault(timer.timer_id, timer)
-        # Before archiving, which may depend on it in a subclass
-        self._restore_extra_data(stored)
         self._archive_missed()
+        self._restore_extra_data(stored)
         # Automations attach their triggers just before the started event, so a
         # timer that finished earlier would not trigger them
         self.async_on_remove(async_at_started(self.hass, self._schedule_restored))
