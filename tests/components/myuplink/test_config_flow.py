@@ -79,7 +79,7 @@ async def test_full_flow(
     assert result["result"].unique_id == UNIQUE_ID
 
 
-@pytest.mark.usefixtures("current_request_with_host", "setup_credentials")
+@pytest.mark.usefixtures("current_request_with_host")
 async def test_flow_already_configured(
     hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
