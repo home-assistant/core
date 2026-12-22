@@ -5,6 +5,8 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/actions-lock.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/agentic-approval.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/agentic-workflows-lock.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/builder.yml':
@@ -49,7 +51,7 @@ workflows:
         - 'j178/prek-action@v3.1.2'
     '.github/workflows/codeql.yml':
         - 'actions/checkout@v7.0.1'
-        - 'github/codeql-action@v4.39.6'
+        - 'github/codeql-action@v4.39.7'
     '.github/workflows/detect-duplicate-issues.yml':
         - 'actions/ai-inference@v2.1.1'
         - 'actions/github-script@v9.0.0'
@@ -100,7 +102,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
         - 'dorny/paths-filter@v4.0.3'
-        - 'github/codeql-action@v4.39.6'
+        - 'github/codeql-action@v4.39.7'
         - 'j178/prek-action@v3.1.2'
 dependencies:
     'actions/ai-inference@v2.1.1':
@@ -293,9 +295,9 @@ dependencies:
         commit: 'sha1-ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d'
         owner_id: 1588572
         repo_id: 265601040
-    'github/codeql-action@v4.39.6':
-        ref: 'v4.39.6'
-        commit: 'sha1-819595899d1cfe1cc8699600736abce75d59edb3'
+    'github/codeql-action@v4.39.7':
+        ref: 'v4.39.7'
+        commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
     'github/gh-aw-actions@77d9990c6365a3aec005be071518ac236abafce5':

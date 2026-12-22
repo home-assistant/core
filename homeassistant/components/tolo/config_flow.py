@@ -117,7 +117,4 @@ class ToloConfigFlow(ConfigFlow, domain=DOMAIN):
                 title=DEFAULT_NAME, data={CONF_HOST: self._dhcp_discovery_info.ip}
             )
 
-        return self.async_show_form(
-            step_id="confirm",
-            description_placeholders={"host": self._dhcp_discovery_info.ip},
-        )
+        return self.async_show_form(step_id="confirm")

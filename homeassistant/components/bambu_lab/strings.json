@@ -26,8 +26,17 @@
     }
   },
   "device": {
+    "external_spool": {
+      "name": "External spool"
+    },
     "hotend_rack": {
       "name": "Hotend rack"
+    },
+    "left_external_spool": {
+      "name": "Left external spool"
+    },
+    "right_external_spool": {
+      "name": "Right external spool"
     },
     "tool_rack": {
       "name": "Tool rack"
@@ -37,6 +46,15 @@
     "binary_sensor": {
       "drying": {
         "name": "Drying"
+      },
+      "external_spool_loaded": {
+        "name": "Loaded"
+      },
+      "single_slot_loaded": {
+        "name": "Slot loaded"
+      },
+      "slot_loaded": {
+        "name": "Slot {slot} loaded"
       },
       "top_cover": {
         "name": "Top cover"
@@ -95,8 +113,102 @@
       "current_layer": {
         "name": "Current layer"
       },
+      "current_stage": {
+        "name": "Current stage",
+        "state": {
+          "absolute_accuracy_calibration": "Calibrating absolute accuracy",
+          "active_arc_fitting": "Active arc fitting",
+          "auto_bed_leveling": "Leveling bed",
+          "bed_level_high_temperature": "Leveling bed at high temperature",
+          "bed_level_phase_1": "Leveling bed, phase 1",
+          "bed_level_phase_2": "Leveling bed, phase 2",
+          "build_plate_alignment_detection": "Detecting build plate alignment",
+          "calibrate_birdeye_camera": "Calibrating BirdsEye camera",
+          "calibrate_nozzle_offset": "Calibrating nozzle offset",
+          "calibrating_blade_holder_position": "Calibrating blade holder position",
+          "calibrating_camera_offset": "Calibrating camera offset",
+          "calibrating_cutter_model_offset": "Calibrating cutting module offset",
+          "calibrating_detection_nozzle_clumping": "Calibrating nozzle clumping detection",
+          "calibrating_extrusion": "Calibrating extrusion",
+          "calibrating_extrusion_flow": "Calibrating extrusion flow",
+          "calibrating_live_view_camera": "Calibrating live view camera",
+          "calibrating_micro_lidar": "Calibrating Micro Lidar",
+          "calibrating_motor_noise": "Calibrating motor noise",
+          "changing_filament": "Changing filament",
+          "check_absolute_accuracy_after_calibration": "Checking absolute accuracy after calibration",
+          "check_absolute_accuracy_before_calibration": "Checking absolute accuracy before calibration",
+          "check_birdeye_camera_position": "Checking BirdsEye camera position",
+          "check_door_and_cover": "Checking door and cover",
+          "check_material": "Checking material",
+          "check_material_position": "Checking material position",
+          "check_platform": "Checking platform",
+          "check_quick_release": "Checking quick release",
+          "checking_extruder_temperature": "Checking extruder temperature",
+          "cleaning_nozzle_tip": "Cleaning nozzle tip",
+          "cooling_chamber": "Cooling chamber",
+          "cooling_nozzle": "Cooling nozzle",
+          "filament_loading": "Loading filament",
+          "filament_unloading": "Unloading filament",
+          "heatbed_cooling": "Cooling bed",
+          "heatbed_preheating": "Preheating bed",
+          "heatbed_stabilizing": "Stabilizing bed temperature",
+          "heatbed_surface_foreign_object_detection": "Detecting foreign objects on bed",
+          "heatbed_underside_foreign_object_detection": "Detecting foreign objects under bed",
+          "heating_chamber": "Heating chamber",
+          "heating_hotend": "Heating hotend",
+          "homing_blade_holder": "Homing blade holder",
+          "homing_toolhead": "Homing toolhead",
+          "hotend_pick_place_test": "Testing hotend pick and place",
+          "hotend_type_detection": "Detecting hotend type",
+          "identifying_build_plate_type": "Identifying build plate type",
+          "idle": "[%key:common::state::idle%]",
+          "inspecting_first_layer": "Inspecting first layer",
+          "laser_calibration": "Calibrating laser",
+          "m400_pause": "Paused by M400 command",
+          "measuring_rotary_attachment": "Measuring rotary attachment",
+          "measuring_surface": "Measuring surface",
+          "motor_noise_showoff": "Motor noise showoff",
+          "moving_toolhead_above_purge_chute": "Moving toolhead above purge chute",
+          "moving_toolhead_to_center_of_heatbed": "Moving toolhead to center of bed",
+          "paused_ams_lost": "Paused: AMS lost",
+          "paused_chamber_temperature_control_error": "Paused: chamber temperature control error",
+          "paused_cutter_error": "Paused: cutter error",
+          "paused_filament_runout": "Paused: filament runout",
+          "paused_first_layer_error": "Paused: first layer error",
+          "paused_front_cover_falling": "Paused: front cover fell off",
+          "paused_heat_bed_temperature_malfunction": "Paused: bed temperature malfunction",
+          "paused_low_fan_speed_heat_break": "Paused: heat break fan too slow",
+          "paused_nozzle_clog": "Paused: nozzle clog",
+          "paused_nozzle_filament_covered_detected": "Paused: nozzle covered with filament",
+          "paused_nozzle_temperature_malfunction": "Paused: nozzle temperature malfunction",
+          "paused_skipped_step": "Paused: skipped step",
+          "paused_user": "Paused by user",
+          "paused_user_gcode": "Paused by G-code",
+          "pre_extrusion_before_printing": "Pre-extruding before printing",
+          "preparing_ams": "Preparing AMS",
+          "preparing_hotend": "Preparing hotend",
+          "print_calibration_lines": "Printing calibration lines",
+          "printing": "[%key:component::bambu_lab::entity::sensor::print_status::state::printing%]",
+          "purifying_chamber_air": "Purifying chamber air",
+          "scanning_bed_surface": "Scanning bed surface",
+          "sweeping_xy_mech_mode": "Calibrating vibration compensation",
+          "thermal_preconditioning": "Thermal preconditioning",
+          "waiting_chamber_temperature_equalize": "Waiting for chamber temperature to equalize",
+          "waiting_for_heatbed_temperature": "Waiting for bed temperature"
+        }
+      },
       "drying_finish": {
         "name": "Drying finish"
+      },
+      "external_spool": {
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
       },
       "hotend": {
         "name": "Hotend {number}",
