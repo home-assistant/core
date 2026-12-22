@@ -61,6 +61,7 @@ from homeassistant.loader import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
+from .config_entries import async_set_config_entry_disabled_by
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
 
@@ -400,6 +401,66 @@ class ReloadConfigEntryTool(Tool):
         if (reason := _resolve_entry_reason(entry)) is not None:
             result["reason"] = reason
 
+        return ToolResult(data={"result": result})
+
+
+class SetConfigEntryEnabledTool(Tool):
+    """LLM tool to enable or disable a config entry."""
+
+    integration = DOMAIN
+    annotations = ToolAnnotations(
+        read_only=False, destructive=False, idempotent=True, open_world=False
+    )
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "entry_id", description="The config entry ID (e.g. 'hue:8K2M')."
+            ): _NON_EMPTY_STRING,
+        }
+    )
+
+    def __init__(self, *, enabled: bool) -> None:
+        """Set the action for this tool."""
+        self._disabled_by = None if enabled else config_entries.ConfigEntryDisabler.USER
+        if enabled:
+            self.name = "config__enable_config_entry"
+            self.title = "Enable config entry"
+            self.description = (
+                "Enable a disabled config entry and load its integration. "
+                "Use config__get_config_entries to find the entry_id."
+            )
+        else:
+            self.name = "config__disable_config_entry"
+            self.title = "Disable config entry"
+            self.description = (
+                "Disable a config entry and its devices and entities without "
+                "deleting the configuration. Use config__get_config_entries "
+                "to find the entry_id."
+            )
+
+    @override
+    async def async_call(
+        self, hass: HomeAssistant, tool_input: ToolInput, llm_context: LLMContext
+    ) -> ToolResult:
+        """Return the updated entry and whether Home Assistant needs a restart."""
+        entry_id = self.parameters(tool_input.tool_args)["entry_id"]
+        try:
+            entry = _resolve_short_entry_id(hass, entry_id)
+        except HomeAssistantError as err:
+            return _error_result(str(err))
+
+        if entry.source == config_entries.SOURCE_IGNORE:
+            return _error_result(f"Config entry '{entry_id}' is ignored.")
+
+        try:
+            require_restart = await async_set_config_entry_disabled_by(
+                hass, entry.entry_id, self._disabled_by
+            )
+        except config_entries.UnknownEntry:
+            return _error_result(f"Config entry '{entry_id}' not found.")
+
+        result = _format_config_entry(entry, entry_id)
+        result["require_restart"] = require_restart
         return ToolResult(data={"result": result})
 
 
@@ -2420,6 +2481,8 @@ def async_get_tools(
         tools=[
             GetConfigEntriesTool(),
             ReloadConfigEntryTool(),
+            SetConfigEntryEnabledTool(enabled=True),
+            SetConfigEntryEnabledTool(enabled=False),
             SearchIntegrationsTool(),
             GetFlowsInProgressTool(),
             StartFlowTool(),
