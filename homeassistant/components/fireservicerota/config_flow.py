@@ -34,7 +34,6 @@ class FireServiceRotaFlowHandler(ConfigFlow, domain=DOMAIN):
         self._username = None
         self._password = None
         self._existing_entry: dict[str, Any] | None = None
-        self._description_placeholders: dict[str, str] | None = None
 
     @override
     async def async_step_user(
@@ -116,7 +115,6 @@ class FireServiceRotaFlowHandler(ConfigFlow, domain=DOMAIN):
             step_id=step_id,
             data_schema=probatio.Schema(schema),
             errors=errors or {},
-            description_placeholders=self._description_placeholders,
         )
 
     async def async_step_reauth(
@@ -125,7 +123,6 @@ class FireServiceRotaFlowHandler(ConfigFlow, domain=DOMAIN):
         """Initialise re-authentication."""
         await self.async_set_unique_id(entry_data[CONF_USERNAME])
         self._existing_entry = {**entry_data}
-        self._description_placeholders = {"username": entry_data[CONF_USERNAME]}
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(

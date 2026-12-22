@@ -34,6 +34,7 @@ from aiohttp.typedefs import JSONDecoder
 from aiohttp.web import Application
 import bcrypt
 from bleak_retry_connector import bleak_manager
+from bluetooth_auto_recovery import AdapterRecoveryResult
 import execnet
 import freezegun
 import multidict
@@ -469,10 +470,11 @@ def verify_cleanup(
     # before moving on to the next test.
     tasks = asyncio.all_tasks(event_loop) - tasks_before
     for task in tasks:
+        call_graph = asyncio.format_call_graph(task)
         if expected_lingering_tasks:
-            _LOGGER.warning("Lingering task after test %r", task)
+            _LOGGER.warning("Lingering task after test %r\n%s", task, call_graph)
         else:
-            pytest.fail(f"Lingering task after test {task!r}")
+            pytest.fail(f"Lingering task after test {task!r}\n{call_graph}")
         task.cancel()
     if tasks:
         event_loop.run_until_complete(asyncio.wait(tasks))
@@ -1570,9 +1572,18 @@ def mock_async_zeroconf(mock_zeroconf: MagicMock) -> Generator[MagicMock]:
         "homeassistant.components.zeroconf.HaAsyncZeroconf", spec=AsyncZeroconf
     ) as mock_aiozc:
         zc = mock_aiozc.return_value
-        zc.async_unregister_service = AsyncMock()
-        zc.async_register_service = AsyncMock()
-        zc.async_update_service = AsyncMock()
+
+        async def _broadcast_result(*args: Any, **kwargs: Any) -> Any:
+            # zeroconf's async_*_service resolve to the broadcast task, which
+            # pyhap awaits a second time; a completed future accepts both
+            # awaits and stays safe for callers that await only once.
+            future = asyncio.get_running_loop().create_future()
+            future.set_result(None)
+            return future
+
+        zc.async_unregister_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_register_service = AsyncMock(side_effect=_broadcast_result)
+        zc.async_update_service = AsyncMock(side_effect=_broadcast_result)
         zc.zeroconf = Mock(spec=Zeroconf)
         zc.zeroconf.async_wait_for_start = AsyncMock()
         # DNSCache has strong Cython type checks, and MagicMock does not work
@@ -2244,7 +2255,10 @@ def mock_bluetooth_adapters() -> Generator[None]:
             "habluetooth.channels.bluez.MGMTBluetoothCtl.setup",
             AsyncMock(side_effect=OSError),
         ),
-        patch("habluetooth.util.recover_adapter"),
+        patch(
+            "habluetooth.util.recover_adapter_with_result",
+            return_value=AdapterRecoveryResult(False, None),
+        ),
         patch("bluetooth_auto_recovery.recover_adapter"),
         patch("bluetooth_adapters.systems.platform.system", return_value="Linux"),
         patch("bluetooth_adapters.systems.linux.LinuxAdapters.refresh"),

@@ -70,7 +70,7 @@ async def fire_polling_update(hass: HomeAssistant, seconds: int) -> None:
     await hass.async_block_till_done()
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_minimum(hass: HomeAssistant) -> None:
     """Test setup with the minimum configuration."""
     await setup_sensor_platform(hass)
@@ -79,10 +79,20 @@ async def test_setup_minimum(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == "1.0"
     assert len(hass.states.async_all("sensor")) == SENSOR_COUNT
+    assert {
+        entity.entity_id: entity.name for entity in hass.states.async_all("sensor")
+    } == {
+        "sensor.google_wifi_current_version": "Google Wifi Current version",
+        "sensor.google_wifi_last_restart": "Google Wifi Last restart",
+        "sensor.google_wifi_local_ip": "Google Wifi Local IP",
+        "sensor.google_wifi_new_version": "Google Wifi New version",
+        "sensor.google_wifi_status": "Google Wifi Status",
+        "sensor.google_wifi_uptime": "Google Wifi Uptime",
+    }
 
 
 @pytest.mark.freeze_time("2026-01-02 00:00:00+00:00")
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_all_entities(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
@@ -155,7 +165,7 @@ async def test_config_entries_keep_separate_unique_ids(
     assert entity_entries[0].device_id != entity_entries[1].device_id
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_yaml_import_keeps_entity_namespace(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
@@ -171,7 +181,7 @@ async def test_yaml_import_keeps_entity_namespace(
     assert entity.config_entry_id == entry.entry_id
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_setup_get(hass: HomeAssistant) -> None:
     """Test setup with full configuration."""
     await setup_sensor_platform(
@@ -225,7 +235,7 @@ async def test_unreachable_yaml_import_recovers(
     )
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_unload_reload_keeps_entity_ids(
     hass: HomeAssistant, entity_registry: er.EntityRegistry
 ) -> None:
@@ -296,7 +306,7 @@ async def test_sensor_states_for_limited_device_data(
     assert local_ip.state == expected_local_ip
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_monitored_conditions_are_ignored(hass: HomeAssistant) -> None:
     """Test a legacy monitored_conditions list still creates every sensor."""
     await setup_sensor_platform(
@@ -329,7 +339,7 @@ async def test_local_ip_sensor_is_created_when_router_is_offline(
     assert local_ip.state == "10.0.0.10"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_sensor_updates_after_failure_and_recovery(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -380,7 +390,7 @@ async def test_sensor_updates_after_failure_and_recovery(
     assert hass.states.get("sensor.test_wifi_status").state == "Offline"
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_http_error_is_logged_once(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -420,7 +430,7 @@ async def test_http_error_is_logged_once(
         pytest.param("unexpected", "Something went wrong", False, id="unexpected"),
     ],
 )
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_poll_failure_logs_the_matching_error(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
@@ -463,7 +473,7 @@ async def test_poll_failure_logs_the_matching_error(
     assert "is unavailable" not in caplog.text
 
 
-@pytest.mark.usefixtures("mock_success")
+@pytest.mark.usefixtures("mock_default_status_response")
 async def test_yaml_import_already_configured_creates_deprecation_issue(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
