@@ -97,6 +97,7 @@ class MockUFPFixture:
     def events_msg(self, event: ProtectEvent, change: EventChange) -> None:
         """Emit a public-API events websocket message for testing."""
 
+        self.api.public_bootstrap.events[event.id] = event.raw
         if self.events_subscription is not None:
             self.events_subscription(event, change)
 
@@ -385,6 +386,7 @@ def make_public_bootstrap(**attrs: Any) -> Mock:
         "speakers",
         "link_stations",
         "bridges",
+        "events",
         "liveviews",
     ):
         setattr(pb, attr, {})

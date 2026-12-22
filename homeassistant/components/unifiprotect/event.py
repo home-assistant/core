@@ -19,7 +19,6 @@ from uiprotect.data import (
     SmartDetectObjectType,
 )
 from uiprotect.data.nvr import Event, EventDetectedThumbnail
-from uiprotect.data.public_bootstrap import DEFAULT_PUBLIC_EVENT_CACHE_SIZE
 from uiprotect.data.public_devices import PublicSensor, SensorFeatureCapability
 from uiprotect.data.types import (
     AlarmHubInputStatus,
@@ -68,10 +67,6 @@ PARALLEL_UPDATES = 0
 
 ATTR_INPUT = "input"
 ATTR_STATUS = "status"
-
-# Per-entity cap on tracked event ids for fire dedup. Not below the library's
-# event cache: it ends stale events itself, and a forgotten one would fire again.
-_MAX_TRACKED_EVENTS = DEFAULT_PUBLIC_EVENT_CACHE_SIZE
 
 
 # Select best thumbnail
@@ -143,9 +138,10 @@ class ProtectFireOnceMixin(EventEntity):
     deduped per ``(event id, surfaced type, Protect event type)``.
     """
 
+    data: ProtectData
     # A device can run two overlapping events of the same category whose
-    # dispatches interleave, so dedup tracks fired type pairs per recent event
-    # id (bounded), not just the current one.
+    # dispatches interleave, so dedup tracks fired type pairs for every event
+    # the library still caches, not just the current one.
     _fired: dict[str, frozenset[tuple[str, EventType]]] | None = None
 
     @callback
@@ -153,21 +149,20 @@ class ProtectFireOnceMixin(EventEntity):
         self, event: ProtectEvent, event_type: str, event_data: dict[str, Any]
     ) -> None:
         """Fire once per event id, surfaced type, and Protect event type."""
-        fired = self._fired
-        if fired is None:
-            fired = self._fired = {}
-        # Pop-and-reinsert so any dispatch refreshes this event id's recency; a
-        # long-running event that keeps updating is then not evicted below.
-        types = fired.pop(event.id, frozenset())
+        fired = self._fired or {}
+        types = fired.get(event.id, frozenset())
         # Protect can reuse an event id across overlapping smart-detect sources,
         # so omitting event.type would swallow a later line or loiter event.
         fired_type = (event_type, event.type)
         if fired_type in types:
-            fired[event.id] = types
             return
-        fired[event.id] = types | {fired_type}
-        if len(fired) > _MAX_TRACKED_EVENTS:
-            del fired[next(iter(fired))]  # evict the least-recently-seen event id
+        cached = self.data.api.public_bootstrap.events
+        self._fired = {
+            event_id: fired_types
+            for event_id, fired_types in fired.items()
+            if event_id in cached
+        }
+        self._fired[event.id] = types | {fired_type}
         self._trigger_event(event_type, event_data)
         self.async_write_ha_state()
 

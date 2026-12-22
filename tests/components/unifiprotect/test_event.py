@@ -38,7 +38,6 @@ from homeassistant.components.unifiprotect.const import (
     VEHICLE_EVENT_DELAY_SECONDS,
 )
 from homeassistant.components.unifiprotect.event import (
-    _MAX_TRACKED_EVENTS,
     EVENT_DESCRIPTIONS,
     SENSOR_EVENT_DESCRIPTIONS,
 )
@@ -2576,18 +2575,14 @@ async def test_detection_event_dedup_is_bounded(
     assert len(events) == 20
 
 
-async def test_detection_event_dedup_evicts_oldest(
+async def test_detection_event_dedup_follows_library_cache(
     hass: HomeAssistant,
     ufp: MockUFPFixture,
     doorbell: Camera,
     unadopted_camera: Camera,
     fixed_now: datetime,
 ) -> None:
-    """Exceeding the dedup cap evicts the oldest event id, letting it refire.
-
-    An unbounded tracker would also pass ``test_detection_event_dedup_is_bounded``
-    (it only sends distinct ids), so this replays an id that should have aged out.
-    """
+    """An event id is remembered exactly as long as the library caches the event."""
     setup_public_camera(ufp)
     await init_entry(hass, ufp, [doorbell, unadopted_camera])
 
@@ -2618,18 +2613,25 @@ async def test_detection_event_dedup_evicts_oldest(
             EventChange.STARTED,
         )
 
-    # A (cap + 1)th distinct id evicts the oldest tracked id ("motion-0").
-    for index in range(_MAX_TRACKED_EVENTS + 1):
-        _send(index)
+    _send(0)
+    _send(1)
+    _send(0)
     await hass.async_block_till_done()
-    assert len(events) == _MAX_TRACKED_EVENTS + 1
+    assert len(events) == 2
 
-    # Replaying the evicted id fires again; a bug that never evicts would dedup it.
+    # The library drops the oldest event, although it was dispatched last.
+    del ufp.api.public_bootstrap.events["motion-0"]
+    _send(2)
+    _send(1)
+    await hass.async_block_till_done()
+    assert len(events) == 3
+
+    # A dropped id that shows up again is a new event.
     _send(0)
     await hass.async_block_till_done()
     unsub()
 
-    assert len(events) == _MAX_TRACKED_EVENTS + 2
+    assert len(events) == 4
 
 
 async def test_ring_not_fired_again_when_stale_events_end(
