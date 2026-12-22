@@ -22,8 +22,6 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.esphome.const import DOMAIN
 from homeassistant.components.timer_list import DOMAIN as TIMER_LIST_DOMAIN
-from homeassistant.components.timer_list.const import DATA_COMPONENT
-from homeassistant.components.timer_list.in_memory import MAX_ARCHIVED_TIMERS
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform, TargetKey
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr, entity_registry as er, intent
@@ -40,6 +38,8 @@ STARTED = VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_STARTED
 UPDATED = VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_UPDATED
 CANCELLED = VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_CANCELLED
 FINISHED = VoiceAssistantTimerEventType.VOICE_ASSISTANT_TIMER_FINISHED
+# How many finished and cancelled timers a timer list keeps
+MAX_ARCHIVED_TIMERS = 10
 
 
 AUDIO_TRANSPORTS = pytest.mark.parametrize(
@@ -111,7 +111,7 @@ async def _call(hass: HomeAssistant, entity_id: str, service: str, **data: Any) 
         data,
         target={TargetKey.ENTITY_ID: entity_id},
         blocking=True,
-        return_response=service == "create_timer",
+        return_response=service in ("create_timer", "get_timers"),
     )
     return result[entity_id] if result else None
 
@@ -433,9 +433,8 @@ async def test_more_missed_timers_than_archived_ring_on_reconnect(
         for i, timer_id in enumerate(timer_ids)
     ]
     # Once told, the archive is back to its limit
-    entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
-    assert entity is not None
-    assert [timer.timer_id for timer in entity.timers] == timer_ids[1:]
+    result = await _call(hass, entity_id, "get_timers")
+    assert [timer["timer_id"] for timer in result["timers"]] == timer_ids[1:]
 
 
 async def test_archive_limited_while_device_stays_away(
@@ -453,15 +452,15 @@ async def test_archive_limited_while_device_stays_away(
     freezer.tick(timedelta(seconds=10))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
-    entity = hass.data[DATA_COMPONENT].get_entity(entity_id)
-    assert entity is not None
-    assert len(entity.timers) == MAX_ARCHIVED_TIMERS + 1
+    result = await _call(hass, entity_id, "get_timers")
+    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS + 1
 
     freezer.tick(timedelta(minutes=15, seconds=1))
     result = await _call(hass, entity_id, "create_timer", duration={"seconds": 10})
     await _call(hass, entity_id, "cancel_timer", timer_id=result["timer_id"])
 
-    assert len(entity.timers) == MAX_ARCHIVED_TIMERS
+    result = await _call(hass, entity_id, "get_timers")
+    assert len(result["timers"]) == MAX_ARCHIVED_TIMERS
 
 
 @AUDIO_TRANSPORTS
