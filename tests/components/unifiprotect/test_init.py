@@ -89,8 +89,9 @@ async def test_setup_creates_nvr_device(
     so setup is the only source of its details.
     """
     ufp.api.bootstrap.nvr.market_name = "UniFi NVR Pro"
-    await hass.config_entries.async_setup(ufp.entry.entry_id)
-    await hass.async_block_till_done()
+    with patch("homeassistant.components.unifiprotect.PLATFORMS", []):
+        await hass.config_entries.async_setup(ufp.entry.entry_id)
+        await hass.async_block_till_done()
 
     assert ufp.entry.state is ConfigEntryState.LOADED
 
@@ -898,14 +899,16 @@ async def test_public_only_setup_nameless_nvr(
 
     await setup_public_only()
     # The registry itself names only a new device after the entry.
-    await hass.config_entries.async_unload(ufp_public_only.entry.entry_id)
+    assert await hass.config_entries.async_unload(ufp_public_only.entry.entry_id)
+    hass.config_entries.async_update_entry(ufp_public_only.entry, title="Renamed")
     await setup_public_only()
+    assert ufp_public_only.entry.state is ConfigEntryState.LOADED
 
     device = device_registry.async_get_device_by_identifier(
         (DOMAIN, UNIFI_MAC), ufp_public_only.entry.entry_id
     )
     assert device is not None
-    assert device.name == ufp_public_only.entry.title
+    assert device.name == "Renamed"
 
 
 async def test_public_only_forwards_only_public_platforms(
