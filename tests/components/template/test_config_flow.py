@@ -10,6 +10,10 @@ from pytest_homeassistant.typing import WebSocketGenerator
 from pytest_unordered import unordered
 
 from homeassistant import config_entries
+from homeassistant.components.alarm_control_panel import AlarmControlPanelEntityFeature
+from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.fan import FanEntityFeature
+from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.config_flow import (
     OPTIONS_FLOW,
@@ -94,7 +98,7 @@ NUMBER_OPTIONS = {
             "armed_away",
             {"one": "armed_away", "two": "disarmed"},
             {},
-            {},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
             {},
         ),
@@ -104,7 +108,7 @@ NUMBER_OPTIONS = {
             "unknown",
             {"one": "armed_away", "two": "disarmed"},
             {},
-            {},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
             {"assumed_state": True},
         ),
@@ -193,13 +197,15 @@ NUMBER_OPTIONS = {
             {},
             {
                 "device_class": "garage",
-                "set_cover_position": [
-                    {
-                        "action": "input_number.set_value",
-                        "target": {"entity_id": "input_number.test"},
-                        "data": {"position": "{{ position }}"},
-                    }
-                ],
+                "position_options": {
+                    "set_cover_position": [
+                        {
+                            "action": "input_number.set_value",
+                            "target": {"entity_id": "input_number.test"},
+                            "data": {"position": "{{ position }}"},
+                        }
+                    ],
+                },
             },
             {
                 "device_class": "garage",
@@ -221,13 +227,15 @@ NUMBER_OPTIONS = {
             {},
             {
                 "device_class": "garage",
-                "set_cover_position": [
-                    {
-                        "action": "input_number.set_value",
-                        "target": {"entity_id": "input_number.test"},
-                        "data": {"position": "{{ position }}"},
-                    }
-                ],
+                "position_options": {
+                    "set_cover_position": [
+                        {
+                            "action": "input_number.set_value",
+                            "target": {"entity_id": "input_number.test"},
+                            "data": {"position": "{{ position }}"},
+                        }
+                    ],
+                },
             },
             {
                 "device_class": "garage",
@@ -257,9 +265,23 @@ NUMBER_OPTIONS = {
             "on",
             {"one": "on", "two": "off"},
             {},
-            {"turn_on": [], "turn_off": []},
-            {"turn_on": [], "turn_off": []},
-            {},
+            {
+                "turn_on": [],
+                "turn_off": [],
+                "speed_options": {
+                    "percentage": "{{ 50 }}",
+                    "set_percentage": [],
+                    "speed_count": 4,
+                },
+            },
+            {
+                "turn_on": [],
+                "turn_off": [],
+                "percentage": "{{ 50 }}",
+                "set_percentage": [],
+                "speed_count": 4,
+            },
+            {"percentage": 50, "percentage_step": 25},
         ),
         (
             "fan",
@@ -679,7 +701,7 @@ async def test_config_flow_sensor_unit_of_measurement_context(
         (
             "cover",
             {"state": "{{ 'open' }}"},
-            {"set_cover_position": []},
+            {"position_options": {"set_cover_position": []}},
             {"set_cover_position": []},
         ),
         (
@@ -741,7 +763,7 @@ async def test_config_flow_sensor_unit_of_measurement_context(
         (
             "alarm_control_panel",
             {"value_template": "{{ states('alarm_control_panel.one') }}"},
-            {"code_arm_required": True, "code_format": "number"},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
         ),
         (
@@ -948,8 +970,8 @@ async def test_config_flow_device(
             {"state": "{{ states('cover.two') }}"},
             ["open", "closed"],
             {"one": "open", "two": "closed"},
-            {"set_cover_position": []},
-            {"set_cover_position": []},
+            {"open_cover": [], "close_cover": []},
+            {"open_cover": [], "close_cover": []},
             "state",
             None,
         ),
@@ -1056,8 +1078,8 @@ async def test_config_flow_device(
             {"value_template": "{{ states('alarm_control_panel.two') }}"},
             ["armed_away", "disarmed"],
             {"one": "armed_away", "two": "disarmed"},
-            {"code_arm_required": True, "code_format": "number"},
-            {"code_arm_required": True, "code_format": "number"},
+            {},
+            {},
             "value_template",
             None,
         ),
@@ -1409,16 +1431,19 @@ async def test_options_section_fields(hass: HomeAssistant) -> None:
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    section_schema = result["data_schema"].schema["additional_options"].schema.schema
-    assert get_schema_suggested_value(section_schema, "availability") == "{{ True }}"
-    assert get_schema_suggested_value(section_schema, "delay_on") == {"seconds": 1}
+    additional_schema = result["data_schema"].schema["additional_options"].schema.schema
+    delay_section = result["data_schema"].schema["delay_options"]
+    assert delay_section.options == {"collapsed": True}
+    delay_schema = delay_section.schema.schema
+    assert get_schema_suggested_value(additional_schema, "availability") == "{{ True }}"
+    assert get_schema_suggested_value(delay_schema, "delay_on") == {"seconds": 1}
 
     # Availability is cleared, it must be removed from the stored options
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         user_input={
             "state": "{{ False }}",
-            "additional_options": {"delay_on": {"seconds": 2}},
+            "delay_options": {"delay_on": {"seconds": 2}},
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -1671,6 +1696,559 @@ async def test_options_update_sections(hass: HomeAssistant) -> None:
     assert state.attributes["supported_features"] == 0
 
 
+async def test_options_alarm_control_panel_sections(hass: HomeAssistant) -> None:
+    """Test the alarm control panel options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "alarm_control_panel",
+            "value_template": "{{ 'disarmed' }}",
+            "arm_away": [],
+            "trigger": [],
+            "code_arm_required": False,
+            "code_format": "text",
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("alarm_control_panel.my_template")
+    assert state.attributes["supported_features"] == (
+        AlarmControlPanelEntityFeature.ARM_AWAY | AlarmControlPanelEntityFeature.TRIGGER
+    )
+    assert state.attributes["code_arm_required"] is False
+    assert state.attributes["code_format"] == "text"
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    arm_section = result["data_schema"].schema["arm_actions"]
+    code_section = result["data_schema"].schema["code_options"]
+    assert arm_section.options == {"collapsed": True}
+    assert code_section.options == {"collapsed": True}
+    assert get_schema_suggested_value(arm_section.schema.schema, "arm_away") == []
+    assert (
+        get_schema_suggested_value(code_section.schema.schema, "code_format") == "text"
+    )
+
+    # Arm away and trigger are cleared, the code options fall back to their defaults
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "value_template": "{{ 'disarmed' }}",
+            "arm_actions": {"arm_home": []},
+            "code_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "alarm_control_panel",
+        "value_template": "{{ 'disarmed' }}",
+        "arm_home": [],
+        "code_arm_required": True,
+        "code_format": "number",
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("alarm_control_panel.my_template")
+    assert (
+        state.attributes["supported_features"]
+        == AlarmControlPanelEntityFeature.ARM_HOME
+    )
+    assert state.attributes["code_arm_required"] is True
+    assert state.attributes["code_format"] == "number"
+
+
+async def test_options_cover_sections(hass: HomeAssistant) -> None:
+    """Test the cover position options are grouped in a section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "cover",
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position": "{{ 50 }}",
+            "set_cover_position": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["current_position"] == 50
+    assert state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    position_section = result["data_schema"].schema["position_options"]
+    assert position_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(position_section.schema.schema, "position")
+        == "{{ 50 }}"
+    )
+    assert (
+        get_schema_suggested_value(position_section.schema.schema, "set_cover_position")
+        == []
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position_options": {
+                "position": "{{ 75 }}",
+                "set_cover_position": [],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "open_cover": [],
+        "close_cover": [],
+        "position": "{{ 75 }}",
+        "set_cover_position": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert state.attributes["current_position"] == 75
+
+    # Clearing the section removes both position options
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'open' }}",
+            "open_cover": [],
+            "close_cover": [],
+            "position_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "cover",
+        "state": "{{ 'open' }}",
+        "open_cover": [],
+        "close_cover": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("cover.my_template")
+    assert not state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
+
+
+async def test_options_fan_sections(hass: HomeAssistant) -> None:
+    """Test the fan speed options are grouped in a section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "fan",
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "percentage": "{{ 50 }}",
+            "set_percentage": [],
+            "speed_count": 4,
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert state.attributes["percentage"] == 50
+    assert state.attributes["percentage_step"] == 25
+    assert state.attributes["supported_features"] & FanEntityFeature.SET_SPEED
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    speed_section = result["data_schema"].schema["speed_options"]
+    assert speed_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(speed_section.schema.schema, "percentage")
+        == "{{ 50 }}"
+    )
+    assert (
+        get_schema_suggested_value(speed_section.schema.schema, "set_percentage") == []
+    )
+    assert get_schema_suggested_value(speed_section.schema.schema, "speed_count") == 4
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "speed_options": {
+                "percentage": "{{ 75 }}",
+                "set_percentage": [],
+                "speed_count": 2,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "fan",
+        "state": "{{ 'on' }}",
+        "turn_on": [],
+        "turn_off": [],
+        "percentage": "{{ 75 }}",
+        "set_percentage": [],
+        "speed_count": 2,
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert state.attributes["percentage"] == 75
+    assert state.attributes["percentage_step"] == 50
+
+    # Clearing the section removes all speed options
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "speed_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "fan",
+        "state": "{{ 'on' }}",
+        "turn_on": [],
+        "turn_off": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert not state.attributes["supported_features"] & FanEntityFeature.SET_SPEED
+
+
+def _color_temperature_schema(data_schema: probatio.Schema) -> probatio.Schema:
+    """Return the schema of the light color temperature section."""
+    return data_schema.schema["color_temperature_options"].schema
+
+
+async def test_options_light_sections(hass: HomeAssistant) -> None:
+    """Test the light options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "light",
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "level": "{{ 100 }}",
+            "set_level": [],
+            "hs": "{{ (40, 50) }}",
+            "set_hs": [],
+            "temperature_kelvin": "{{ 3000 }}",
+            "set_temperature": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("light.my_template")
+    assert state.attributes["brightness"] == 100
+    assert state.attributes["hs_color"] == (40, 50)
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert schema["brightness_options"].options == {"collapsed": True}
+    assert schema["hs_options"].options == {"collapsed": True}
+    assert schema["color_temperature_options"].options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(schema["brightness_options"].schema.schema, "level")
+        == "{{ 100 }}"
+    )
+    assert (
+        get_schema_suggested_value(schema["hs_options"].schema.schema, "hs")
+        == "{{ (40, 50) }}"
+    )
+    assert (
+        get_schema_suggested_value(
+            schema["color_temperature_options"].schema.schema, "temperature_kelvin"
+        )
+        == "{{ 3000 }}"
+    )
+
+    # The brightness and color temperature are changed and the HS color is cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "brightness_options": {"level": "{{ 200 }}", "set_level": []},
+            "hs_options": {},
+            "color_temperature_options": {
+                "temperature_kelvin": "{{ 4000 }}",
+                "set_temperature": [],
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "light",
+        "state": "{{ 'on' }}",
+        "turn_on": [],
+        "turn_off": [],
+        "level": "{{ 200 }}",
+        "set_level": [],
+        "temperature_kelvin": "{{ 4000 }}",
+        "set_temperature": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("light.my_template")
+    assert state.attributes["brightness"] == 200
+    assert state.attributes["supported_color_modes"] == ["color_temp"]
+    assert state.attributes["color_temp_kelvin"] == 4000
+
+
+async def test_config_flow_light_temperature_kelvin(hass: HomeAssistant) -> None:
+    """Test the light config flow only offers the color temperature in kelvin."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "light"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    section_schema = _color_temperature_schema(result["data_schema"])
+    assert _get_schema_key(section_schema, "temperature_kelvin") is not None
+    assert _get_schema_key(section_schema, "temperature") is None
+
+
+async def test_options_light_without_temperature(hass: HomeAssistant) -> None:
+    """Test the light options flow hides the temperature when it is not configured."""
+    config_entry = MockConfigEntry(
+        data={}, domain=DOMAIN, options=LIGHT_OPTIONS, title="My template"
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    section_schema = _color_temperature_schema(result["data_schema"])
+    assert _get_schema_key(section_schema, "temperature_kelvin") is not None
+    assert _get_schema_key(section_schema, "temperature") is None
+
+
+@pytest.mark.parametrize(
+    ("user_input", "expected_options"),
+    [
+        pytest.param(
+            {"set_temperature": []},
+            {"set_temperature": [], "temperature": "{{ 500 }}"},
+            id="keep_temperature",
+        ),
+        pytest.param(
+            {"set_temperature": [], "temperature": "{{ 500 }}"},
+            {"set_temperature": [], "temperature": "{{ 500 }}"},
+            id="keep_submitted_temperature",
+        ),
+        pytest.param(
+            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
+            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
+            id="replace_temperature",
+        ),
+        pytest.param(
+            {
+                "set_temperature": [],
+                "temperature": "{{ 500 }}",
+                "temperature_kelvin": "{{ 2000 }}",
+            },
+            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
+            id="replace_submitted_temperature",
+        ),
+        pytest.param({}, {}, id="remove_temperature_action"),
+        pytest.param(
+            {"temperature": "{{ 500 }}"}, {}, id="remove_temperature_action_submitted"
+        ),
+    ],
+)
+async def test_options_light_deprecated_temperature(
+    hass: HomeAssistant,
+    user_input: dict[str, Any],
+    expected_options: dict[str, Any],
+) -> None:
+    """Test the deprecated light temperature is read only in the options flow."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={**LIGHT_OPTIONS, "temperature": "{{ 500 }}"},
+        title="My template",
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    section_schema = _color_temperature_schema(result["data_schema"])
+    temperature_key = _get_schema_key(section_schema, "temperature")
+    assert temperature_key is not None
+    assert section_schema.schema[temperature_key].config["read_only"] is True
+    assert get_schema_suggested_value(section_schema.schema, "temperature") == (
+        "{{ 500 }}"
+    )
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "turn_on": [],
+            "turn_off": [],
+            "color_temperature_options": user_input,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "light",
+        "turn_on": [],
+        "turn_off": [],
+        **expected_options,
+    }
+
+
+async def test_options_media_player_sections(hass: HomeAssistant) -> None:
+    """Test the media player options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "media_player",
+            "state": "{{ 'playing' }}",
+            "volume_level": "{{ 0.5 }}",
+            "volume_set": [],
+            "is_volume_muted": "{{ False }}",
+            "volume_mute": [],
+            "source": "{{ 'TV' }}",
+            "source_list": "{{ ['TV', 'Radio'] }}",
+            "select_source": [],
+            "media_play": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.my_template")
+    assert state.attributes["volume_level"] == 0.5
+    assert state.attributes["is_volume_muted"] is False
+    assert state.attributes["source"] == "TV"
+    assert state.attributes["supported_features"] & MediaPlayerEntityFeature.VOLUME_MUTE
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    assert schema["volume_options"].options == {"collapsed": True}
+    assert schema["mute_options"].options == {"collapsed": True}
+    assert schema["source_options"].options == {"collapsed": True}
+    assert schema["playback_options"].options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(
+            schema["volume_options"].schema.schema, "volume_level"
+        )
+        == "{{ 0.5 }}"
+    )
+    assert (
+        get_schema_suggested_value(
+            schema["mute_options"].schema.schema, "is_volume_muted"
+        )
+        == "{{ False }}"
+    )
+    assert (
+        get_schema_suggested_value(schema["source_options"].schema.schema, "source")
+        == "{{ 'TV' }}"
+    )
+    assert (
+        get_schema_suggested_value(
+            schema["playback_options"].schema.schema, "media_play"
+        )
+        == []
+    )
+
+    # The volume and source are changed and the mute options are cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'playing' }}",
+            "volume_options": {"volume_level": "{{ 0.8 }}", "volume_set": []},
+            "mute_options": {},
+            "source_options": {
+                "source": "{{ 'Radio' }}",
+                "source_list": "{{ ['TV', 'Radio'] }}",
+                "select_source": [],
+            },
+            "playback_options": {"media_play": []},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "media_player",
+        "state": "{{ 'playing' }}",
+        "volume_level": "{{ 0.8 }}",
+        "volume_set": [],
+        "source": "{{ 'Radio' }}",
+        "source_list": "{{ ['TV', 'Radio'] }}",
+        "select_source": [],
+        "media_play": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("media_player.my_template")
+    assert state.attributes["volume_level"] == 0.8
+    assert state.attributes["source"] == "Radio"
+    assert not (
+        state.attributes["supported_features"] & MediaPlayerEntityFeature.VOLUME_MUTE
+    )
+
+
 async def test_options_vacuum_sections(hass: HomeAssistant) -> None:
     """Test the vacuum options are grouped in sections."""
     config_entry = MockConfigEntry(
@@ -1742,107 +2320,6 @@ async def test_options_vacuum_sections(hass: HomeAssistant) -> None:
     state = hass.states.get("vacuum.my_template")
     assert state.attributes["fan_speed"] == "high"
     assert not state.attributes["supported_features"] & VacuumEntityFeature.LOCATE
-
-
-async def test_config_flow_light_temperature_kelvin(hass: HomeAssistant) -> None:
-    """Test the light config flow only offers the color temperature in kelvin."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "light"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert _get_schema_key(result["data_schema"], "temperature_kelvin") is not None
-    assert _get_schema_key(result["data_schema"], "temperature") is None
-
-
-async def test_options_light_without_temperature(hass: HomeAssistant) -> None:
-    """Test the light options flow hides the temperature when it is not configured."""
-    config_entry = MockConfigEntry(
-        data={}, domain=DOMAIN, options=LIGHT_OPTIONS, title="My template"
-    )
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    assert _get_schema_key(result["data_schema"], "temperature_kelvin") is not None
-    assert _get_schema_key(result["data_schema"], "temperature") is None
-
-
-@pytest.mark.parametrize(
-    ("user_input", "expected_options"),
-    [
-        pytest.param(
-            {"set_temperature": []},
-            {"set_temperature": [], "temperature": "{{ 500 }}"},
-            id="keep_temperature",
-        ),
-        pytest.param(
-            {"set_temperature": [], "temperature": "{{ 500 }}"},
-            {"set_temperature": [], "temperature": "{{ 500 }}"},
-            id="keep_submitted_temperature",
-        ),
-        pytest.param(
-            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
-            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
-            id="replace_temperature",
-        ),
-        pytest.param(
-            {
-                "set_temperature": [],
-                "temperature": "{{ 500 }}",
-                "temperature_kelvin": "{{ 2000 }}",
-            },
-            {"set_temperature": [], "temperature_kelvin": "{{ 2000 }}"},
-            id="replace_submitted_temperature",
-        ),
-        pytest.param({}, {}, id="remove_temperature_action"),
-        pytest.param(
-            {"temperature": "{{ 500 }}"}, {}, id="remove_temperature_action_submitted"
-        ),
-    ],
-)
-async def test_options_light_deprecated_temperature(
-    hass: HomeAssistant,
-    user_input: dict[str, Any],
-    expected_options: dict[str, Any],
-) -> None:
-    """Test the deprecated light temperature is read only in the options flow."""
-    config_entry = MockConfigEntry(
-        data={},
-        domain=DOMAIN,
-        options={**LIGHT_OPTIONS, "temperature": "{{ 500 }}"},
-        title="My template",
-    )
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert result["type"] is FlowResultType.FORM
-    data_schema = result["data_schema"]
-    temperature_key = _get_schema_key(data_schema, "temperature")
-    assert temperature_key is not None
-    assert data_schema.schema[temperature_key].config["read_only"] is True
-    assert get_schema_suggested_value(data_schema.schema, "temperature") == (
-        "{{ 500 }}"
-    )
-
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        user_input={"turn_on": [], "turn_off": [], **user_input},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert config_entry.options == {
-        "name": "My template",
-        "template_type": "light",
-        "turn_on": [],
-        "turn_off": [],
-        **expected_options,
-    }
 
 
 @pytest.mark.parametrize(
@@ -2227,19 +2704,19 @@ REQUIRED_OPTION_ERROR = (
         (
             "light",
             "",
-            {"hs": "{{ (40, 50) }}"},
+            {"hs_options": {"hs": "{{ (40, 50) }}"}},
             {"hs": REQUIRED_OPTION_ERROR.format("set_hs", "hs")},
         ),
         (
             "light",
             "",
-            {"level": "{{ 100 }}"},
+            {"brightness_options": {"level": "{{ 100 }}"}},
             {"level": REQUIRED_OPTION_ERROR.format("set_level", "level")},
         ),
         (
             "light",
             "",
-            {"temperature_kelvin": "{{ 3000 }}"},
+            {"color_temperature_options": {"temperature_kelvin": "{{ 3000 }}"}},
             {
                 "temperature_kelvin": REQUIRED_OPTION_ERROR.format(
                     "set_temperature", "temperature_kelvin"
@@ -2249,13 +2726,13 @@ REQUIRED_OPTION_ERROR = (
         (
             "media_player",
             "",
-            {"source": "{{ 'TV' }}"},
+            {"source_options": {"source": "{{ 'TV' }}"}},
             {"source": REQUIRED_OPTION_ERROR.format("source_list", "source")},
         ),
         (
             "media_player",
             "",
-            {"select_source": []},
+            {"source_options": {"select_source": []}},
             {
                 "select_source": REQUIRED_OPTION_ERROR.format(
                     "source_list", "select_source"
@@ -2290,13 +2767,13 @@ REQUIRED_OPTION_ERROR = (
         (
             "media_player",
             "",
-            {"volume_up": []},
+            {"volume_options": {"volume_up": []}},
             {"volume_up": REQUIRED_OPTION_ERROR.format("volume_down", "volume_up")},
         ),
         (
             "media_player",
             "",
-            {"volume_down": []},
+            {"volume_options": {"volume_down": []}},
             {"volume_down": REQUIRED_OPTION_ERROR.format("volume_up", "volume_down")},
         ),
         (
@@ -2483,59 +2960,37 @@ async def test_config_flow_preview_bad_input(
 
 LIGHT_ACTIONS = {"turn_on": [], "turn_off": []}
 
+LIGHT_REQUIRED_ACTIONS = pytest.mark.parametrize(
+    ("section", "user_input", "error", "missing_option"),
+    [
+        pytest.param(
+            "hs_options",
+            {"hs": "{{ (40, 50) }}"},
+            "hs_action_required",
+            {"set_hs": []},
+            id="hs",
+        ),
+        pytest.param(
+            "brightness_options",
+            {"level": "{{ 100 }}"},
+            "level_action_required",
+            {"set_level": []},
+            id="level",
+        ),
+        pytest.param(
+            "color_temperature_options",
+            {"temperature_kelvin": "{{ 3000 }}"},
+            "temperature_action_required",
+            {"set_temperature": []},
+            id="temperature_kelvin",
+        ),
+    ],
+)
+
 
 @pytest.mark.parametrize(
     ("template_type", "user_input", "error", "missing_option"),
     [
-        pytest.param(
-            "light",
-            {**LIGHT_ACTIONS, "hs": "{{ (40, 50) }}"},
-            "hs_action_required",
-            {"set_hs": []},
-            id="light_hs_without_action",
-        ),
-        pytest.param(
-            "light",
-            {**LIGHT_ACTIONS, "level": "{{ 100 }}"},
-            "level_action_required",
-            {"set_level": []},
-            id="light_level_without_action",
-        ),
-        pytest.param(
-            "light",
-            {**LIGHT_ACTIONS, "temperature_kelvin": "{{ 3000 }}"},
-            "temperature_action_required",
-            {"set_temperature": []},
-            id="light_temperature_kelvin_without_action",
-        ),
-        pytest.param(
-            "media_player",
-            {"source": "{{ 'TV' }}"},
-            "source_list_required",
-            {"source_list": "{{ ['TV'] }}"},
-            id="source_without_list",
-        ),
-        pytest.param(
-            "media_player",
-            {"select_source": []},
-            "source_list_required",
-            {"source_list": "{{ ['TV'] }}"},
-            id="select_source_without_list",
-        ),
-        pytest.param(
-            "media_player",
-            {"volume_up": []},
-            "volume_up_and_down_required",
-            {"volume_down": []},
-            id="volume_up_only",
-        ),
-        pytest.param(
-            "media_player",
-            {"volume_down": []},
-            "volume_up_and_down_required",
-            {"volume_up": []},
-            id="volume_down_only",
-        ),
         pytest.param(
             "water_heater",
             {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
@@ -2576,6 +3031,117 @@ async def test_config_flow_required_options(
     assert result["options"] == {
         "name": "My template",
         "template_type": template_type,
+        **user_input,
+        **missing_option,
+    }
+
+
+@LIGHT_REQUIRED_ACTIONS
+async def test_config_flow_light_required_actions(
+    hass: HomeAssistant,
+    section: str,
+    user_input: dict[str, Any],
+    error: str,
+    missing_option: dict[str, Any],
+) -> None:
+    """Test the light config flow rejects options without their action."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "light"},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", **LIGHT_ACTIONS, section: user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            "name": "My template",
+            **LIGHT_ACTIONS,
+            section: {**user_input, **missing_option},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "light",
+        **LIGHT_ACTIONS,
+        **user_input,
+        **missing_option,
+    }
+
+
+@pytest.mark.parametrize(
+    ("section", "user_input", "error", "missing_option"),
+    [
+        pytest.param(
+            "source_options",
+            {"source": "{{ 'TV' }}"},
+            "source_list_required",
+            {"source_list": "{{ ['TV'] }}"},
+            id="source_without_list",
+        ),
+        pytest.param(
+            "source_options",
+            {"select_source": []},
+            "source_list_required",
+            {"source_list": "{{ ['TV'] }}"},
+            id="select_source_without_list",
+        ),
+        pytest.param(
+            "volume_options",
+            {"volume_up": []},
+            "volume_up_and_down_required",
+            {"volume_down": []},
+            id="volume_up_only",
+        ),
+        pytest.param(
+            "volume_options",
+            {"volume_down": []},
+            "volume_up_and_down_required",
+            {"volume_up": []},
+            id="volume_down_only",
+        ),
+    ],
+)
+async def test_config_flow_media_player_required_options(
+    hass: HomeAssistant,
+    section: str,
+    user_input: dict[str, Any],
+    error: str,
+    missing_option: dict[str, Any],
+) -> None:
+    """Test media player options are rejected without the option they require."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"next_step_id": "media_player"},
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", section: user_input},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {"name": "My template", section: {**user_input, **missing_option}},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"] == {
+        "name": "My template",
+        "template_type": "media_player",
         **user_input,
         **missing_option,
     }
@@ -2778,28 +3344,10 @@ async def test_config_flow_vacuum_required_options(
     }
 
 
-@pytest.mark.parametrize(
-    ("user_input", "error", "missing_option"),
-    [
-        pytest.param(
-            {"hs": "{{ (40, 50) }}"}, "hs_action_required", {"set_hs": []}, id="hs"
-        ),
-        pytest.param(
-            {"level": "{{ 100 }}"},
-            "level_action_required",
-            {"set_level": []},
-            id="level",
-        ),
-        pytest.param(
-            {"temperature_kelvin": "{{ 3000 }}"},
-            "temperature_action_required",
-            {"set_temperature": []},
-            id="temperature_kelvin",
-        ),
-    ],
-)
+@LIGHT_REQUIRED_ACTIONS
 async def test_options_light_required_actions(
     hass: HomeAssistant,
+    section: str,
     user_input: dict[str, Any],
     error: str,
     missing_option: dict[str, Any],
@@ -2814,14 +3362,14 @@ async def test_options_light_required_actions(
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input={**LIGHT_ACTIONS, **user_input}
+        result["flow_id"], user_input={**LIGHT_ACTIONS, section: user_input}
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": error}
 
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        user_input={**LIGHT_ACTIONS, **user_input, **missing_option},
+        user_input={**LIGHT_ACTIONS, section: {**user_input, **missing_option}},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options == {
@@ -3189,8 +3737,10 @@ async def test_option_flow_preview_light_deprecated_temperature(
                 "state": "{{ true }}",
                 "turn_on": [],
                 "turn_off": [],
-                "set_temperature": [],
-                "temperature": "{{ 500 }}",
+                "color_temperature_options": {
+                    "set_temperature": [],
+                    "temperature": "{{ 500 }}",
+                },
             },
         }
     )
@@ -3288,7 +3838,7 @@ async def test_option_flow_sensor_preview_config_entry_removed(
         (
             "cover",
             {"state": "{{ states('cover.one') }}"},
-            {"set_cover_position": []},
+            {"position_options": {"set_cover_position": []}},
             {"set_cover_position": []},
         ),
         (
@@ -3351,7 +3901,7 @@ async def test_option_flow_sensor_preview_config_entry_removed(
         (
             "alarm_control_panel",
             {"value_template": "{{ states('alarm_control_panel.one') }}"},
-            {"code_arm_required": True, "code_format": "number"},
+            {"code_options": {"code_arm_required": True, "code_format": "number"}},
             {"code_arm_required": True, "code_format": "number"},
         ),
         (
@@ -3556,10 +4106,9 @@ async def test_options_flow_change_device(
             {
                 "name": "",
                 "state": "{{ state() }}",
-                "level": "{{ statex() }}",
                 "turn_on": [],
                 "turn_off": [],
-                "set_level": [],
+                "brightness_options": {"level": "{{ statex() }}", "set_level": []},
             },
             "UndefinedError: 'statex' is undefined",
         ),
@@ -3576,10 +4125,12 @@ async def test_options_flow_change_device(
             {
                 "name": "",
                 "state": "{{ state() }}",
-                "level": "{{ states('sensor.abc') }}",
                 "turn_on": [],
                 "turn_off": [],
-                "set_level": [],
+                "brightness_options": {
+                    "level": "{{ states('sensor.abc') }}",
+                    "set_level": [],
+                },
             },
             "UndefinedError: 'state' is undefined",
         ),
