@@ -293,10 +293,22 @@ async def test_dsp_preset_select_same_names(
 
 
 @pytest.mark.parametrize(
-    ("presets", "player_configs"),
+    ("presets", "player_configs", "event", "object_id"),
     [
-        pytest.param(None, {}, id="no_dsp_state"),
-        pytest.param([NIGHT], {}, id="no_player_config"),
+        pytest.param(
+            None,
+            {"00:00:00:00:00:01": DSPConfig(preset_id="night")},
+            EventType.DSP_PRESETS_UPDATED,
+            None,
+            id="no_presets",
+        ),
+        pytest.param(
+            [NIGHT],
+            {},
+            EventType.PLAYER_DSP_CONFIG_UPDATED,
+            "00:00:00:00:00:01",
+            id="no_player_config",
+        ),
     ],
 )
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -305,14 +317,24 @@ async def test_dsp_preset_select_unavailable(
     music_assistant_client: MagicMock,
     presets: list[DSPConfigPreset] | None,
     player_configs: dict[str, DSPConfig],
+    event: EventType,
+    object_id: str | None,
 ) -> None:
-    """Test the DSP preset select is unavailable without the DSP state of the player."""
+    """Test the DSP preset select is unavailable until the DSP state arrives."""
     music_assistant_client.server_info.schema_version = 101
     _mock_dsp_state(music_assistant_client, presets, player_configs)
     await setup_integration_from_fixtures(hass, music_assistant_client)
-    state = hass.states.get("select.test_player_1_dsp_preset")
+    entity_id = "select.test_player_1_dsp_preset"
+    state = hass.states.get(entity_id)
     assert state
     assert state.state == STATE_UNAVAILABLE
+
+    music_assistant_client.config.dsp_presets = [NIGHT]
+    player_configs["00:00:00:00:00:01"] = DSPConfig(preset_id="night")
+    await trigger_subscription_callback(hass, music_assistant_client, event, object_id)
+    state = hass.states.get(entity_id)
+    assert state
+    assert state.state == "Night"
 
 
 async def test_dsp_preset_select_registry(
