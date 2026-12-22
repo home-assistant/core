@@ -4,18 +4,16 @@ from datetime import timedelta
 from http import HTTPStatus
 from unittest.mock import AsyncMock, Mock
 
-from aiohttp.test_utils import make_mocked_request
 from freezegun import freeze_time
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, MockUser, mock_platform
 from pytest_homeassistant.typing import ClientSessionGenerator
 from yarl import URL
 
-from homeassistant.components import http, websocket_api
 from homeassistant.components.diagnostics import DOMAIN
 from homeassistant.components.diagnostics.llm import async_get_tools
 from homeassistant.core import Context, HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import llm
 from homeassistant.setup import async_setup_component
 
@@ -76,11 +74,9 @@ async def test_async_get_tools(
     assert list(tools.tools[0].parameters.schema) == ["entry_id"]
 
 
-@pytest.mark.usefixtures("enable_custom_integrations")
+@pytest.mark.usefixtures("enable_custom_integrations", "hass_access_token")
 async def test_download(
-    hass: HomeAssistant,
     hass_client_no_auth: ClientSessionGenerator,
-    hass_access_token: str,
     api: llm.APIInstance,
     handler: AsyncMock,
 ) -> None:
@@ -90,14 +86,7 @@ async def test_download(
     )
     entry_id = entries.data["result"][0]["entry_id"]
     assert entry_id == SHORT_ID
-    request = make_mocked_request("GET", "/")
-    request[http.KEY_HASS_REFRESH_TOKEN_ID] = hass.auth.async_validate_access_token(
-        hass_access_token
-    ).id
-    with http.current_request.set(request):
-        result = await api.async_call_tool(
-            llm.ToolInput(TOOL_NAME, {"entry_id": entry_id})
-        )
+    result = await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": entry_id}))
 
     handler.assert_not_called()
     assert not result.error
@@ -115,35 +104,18 @@ async def test_download(
         assert response.status == HTTPStatus.UNAUTHORIZED
 
 
-async def test_websocket(
-    hass: HomeAssistant, hass_access_token: str, api: llm.APIInstance
-) -> None:
-    """Sign with the WebSocket session."""
-    token = hass.auth.async_validate_access_token(hass_access_token)
-    with websocket_api.current_connection.set(Mock(refresh_token_id=token.id)):
-        result = await api.async_call_tool(
-            llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID})
-        )
-    assert result.data["download_url"].startswith(
-        f"{EXTERNAL_URL}/api/diagnostics/config_entry/{ENTRY_ID}?authSig="
-    )
-
-
 async def test_no_session(api: llm.APIInstance) -> None:
     """The content user cannot download diagnostics."""
     with pytest.raises(HomeAssistantError, match="active administrator session"):
         await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
 
 
-async def test_wrong_session(
-    hass: HomeAssistant, hass_read_only_access_token: str, api: llm.APIInstance
+async def test_admin_access_revoked(
+    hass: HomeAssistant, hass_admin_user: MockUser, api: llm.APIInstance
 ) -> None:
-    """Do not sign with a different user's session."""
-    token = hass.auth.async_validate_access_token(hass_read_only_access_token)
-    with (
-        websocket_api.current_connection.set(Mock(refresh_token_id=token.id)),
-        pytest.raises(HomeAssistantError, match="active administrator session"),
-    ):
+    """Check the caller's current admin access before signing the URL."""
+    await hass.auth.async_update_user(hass_admin_user, group_ids=[])
+    with pytest.raises(Unauthorized):
         await api.async_call_tool(llm.ToolInput(TOOL_NAME, {"entry_id": SHORT_ID}))
 
 
