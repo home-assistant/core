@@ -1387,6 +1387,7 @@ async def test_trait_execute_adding_query_data(hass: HomeAssistant) -> None:
                     "status": "SUCCESS",
                     "states": {
                         "online": True,
+                        "cameraStreamProtocol": "hls",
                         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
                         "cameraStreamReceiverAppId": "B45F4572",
                     },

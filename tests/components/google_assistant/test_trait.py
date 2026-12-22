@@ -225,6 +225,7 @@ async def test_camera_stream(hass: HomeAssistant) -> None:
         await trt.execute(trait.COMMAND_GET_CAMERA_STREAM, BASIC_DATA, {}, {})
 
     assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
         "cameraStreamReceiverAppId": "B45F4572",
     }
@@ -277,6 +278,7 @@ async def test_camera_stream_hls_preferred(hass: HomeAssistant) -> None:
         )
 
     assert trt.query_attributes() == {
+        "cameraStreamProtocol": "hls",
         "cameraStreamAccessUrl": "https://example.com/api/streams/bla",
         "cameraStreamReceiverAppId": "B45F4572",
     }

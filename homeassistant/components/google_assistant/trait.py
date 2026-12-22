@@ -537,6 +537,7 @@ class CameraStreamTrait(_Trait):
                 self.hass, self.state.entity_id, "hls"
             )
             self.stream_info = {
+                "cameraStreamProtocol": "hls",
                 "cameraStreamAccessUrl": f"{get_url(self.hass)}{url}",
                 "cameraStreamReceiverAppId": CAST_APP_ID_HOMEASSISTANT_MEDIA,
             }
