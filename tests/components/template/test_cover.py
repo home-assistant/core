@@ -1792,7 +1792,11 @@ async def test_flow_preview(
         hass,
         hass_ws_client,
         cover.DOMAIN,
-        {"name": "My template", "state": "{{ 'open' }}", "set_cover_position": []},
+        {
+            "name": "My template",
+            "state": "{{ 'open' }}",
+            "position_options": {"set_cover_position": []},
+        },
     )
 
     assert state["state"] == CoverState.OPEN
