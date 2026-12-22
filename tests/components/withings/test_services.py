@@ -1,17 +1,19 @@
 """Test Withings weight statistics backfill."""
 
-from dataclasses import replace
+import asyncio
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
-import time
+import threading
 from typing import Any, override
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from aiowithings import Measurement, MeasurementAttribution, MeasurementType
 from aiowithings.models import MeasurementGroup, MeasurementGroupCategory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
+from pytest_homeassistant.typing import RecorderInstanceGenerator
 
 from homeassistant.components.recorder import Recorder
 from homeassistant.components.recorder.models import (
@@ -25,8 +27,12 @@ from homeassistant.components.recorder.statistics import (
 )
 from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.components.withings.const import DOMAIN
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, UnitOfMass
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_CONFIG_ENTRY_ID,
+    EVENT_HOMEASSISTANT_STARTED,
+    UnitOfMass,
+)
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -231,13 +237,44 @@ async def test_backfill_without_existing_statistics(
     assert metadata[ENTITY_ID][1]["source"] == "recorder"
 
 
-class SlowRecorderTask(RecorderTask):
-    """Keep Recorder busy while the action runs."""
+async def test_backfill_before_recorder_ready(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    recorder_config: dict[str, Any],
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Reject the request before Recorder queues its missing statistics."""
+    hass.set_state(CoreState.not_running)
+    await async_setup_recorder_instance(hass, recorder_config)
+    await setup_integration(hass, polling_config_entry, False)
+    withings.get_measurement_in_period.reset_mock()
+    withings.get_measurement_in_period.return_value = []
+
+    try:
+        with pytest.raises(HomeAssistantError, match="Recorder is not ready"):
+            await hass.services.async_call(
+                DOMAIN,
+                ACTION,
+                {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+                blocking=True,
+            )
+        withings.get_measurement_in_period.assert_not_awaited()
+    finally:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await async_wait_recording_done(hass)
+
+
+@dataclass
+class BlockRecorderTask(RecorderTask):
+    """Hold queued statistics until the test releases Recorder."""
+
+    release: threading.Event
 
     @override
     def run(self, instance: Recorder) -> None:
-        """Delay the tasks queued after this one."""
-        time.sleep(0.1)
+        """Wait for the action to reach the queue."""
+        self.release.wait(10)
 
 
 async def test_backfill_preserves_queued_statistics(
@@ -259,7 +296,8 @@ async def test_backfill_preserves_queued_statistics(
             measurements=measurements,
         ),
     ]
-    recorder_mock.queue_task(SlowRecorderTask())
+    release = threading.Event()
+    recorder_mock.queue_task(BlockRecorderTask(release))
     async_import_statistics(
         hass,
         StatisticMetaData(
@@ -274,17 +312,65 @@ async def test_backfill_preserves_queued_statistics(
         [{"start": START, "mean": 80, "min": 79, "max": 81}],
     )
 
-    await hass.services.async_call(
-        DOMAIN,
-        ACTION,
-        {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
-        blocking=True,
-    )
+    get_commit_future = recorder_mock.async_get_commit_future
+
+    def release_after_sync_queued() -> asyncio.Future[None] | None:
+        future = get_commit_future()
+        release.set()
+        return future
+
+    try:
+        with patch.object(
+            recorder_mock, "async_get_commit_future", release_after_sync_queued
+        ):
+            await hass.services.async_call(
+                DOMAIN,
+                ACTION,
+                {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+                blocking=True,
+            )
+    finally:
+        release.set()
     await async_wait_recording_done(hass)
     rows = await recorder_mock.async_add_executor_job(
         statistics_during_period, hass, START, None, {ENTITY_ID}, "hour", None, {"mean"}
     )
     assert [row["mean"] for row in rows[ENTITY_ID]] == [80, 70]
+
+
+async def test_backfill_recorder_timeout(
+    hass: HomeAssistant,
+    recorder_mock: Recorder,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """A stalled Recorder must not leave an import queued after a timeout."""
+    await setup_integration(hass, polling_config_entry, False)
+    withings.get_measurement_in_period.return_value = [
+        replace(load_measurements_fixture()[0], taken_at=START)
+    ]
+    with (
+        patch.object(
+            recorder_mock,
+            "async_get_commit_future",
+            return_value=hass.loop.create_future(),
+        ),
+        patch("homeassistant.components.withings.services.RECORDER_TIMEOUT", 0),
+        pytest.raises(HomeAssistantError, match="Recorder is not ready"),
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            ACTION,
+            {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+            blocking=True,
+        )
+    await async_wait_recording_done(hass)
+    assert (
+        await recorder_mock.async_add_executor_job(
+            partial(get_metadata, hass, statistic_ids={ENTITY_ID})
+        )
+        == {}
+    )
 
 
 async def test_backfill_api_failure(

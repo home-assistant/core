@@ -479,6 +479,9 @@
     "invalid_weight_unit": {
       "message": "The weight sensor's statistics have an unsupported unit. Resolve the unit issue in Settings > Tools > Statistics before importing weight history."
     },
+    "recorder_not_ready": {
+      "message": "Recorder is not ready. No weight statistics were imported. Try again later."
+    },
     "recorder_required": {
       "message": "The Recorder integration must be enabled to import weight statistics."
     },

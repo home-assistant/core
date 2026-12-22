@@ -1,5 +1,6 @@
 """Actions for Withings."""
 
+import asyncio
 from collections import defaultdict
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -45,6 +46,8 @@ from .const import DOMAIN
 if TYPE_CHECKING:
     from . import WithingsConfigEntry
 
+RECORDER_TIMEOUT = 30
+
 
 class WithingsService(StrEnum):
     """Withings actions."""
@@ -74,8 +77,13 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="recorder_required"
         )
-    entity_id = _async_get_weight_entity_id(hass, entry)
     recorder = get_instance(hass)
+    # Recorder queues missing statistics only after its startup migrations.
+    if not recorder.async_recorder_ready.is_set():
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="recorder_not_ready"
+        )
+    entity_id = _async_get_weight_entity_id(hass, entry)
     if (
         entity_id is None
         or hass.states.get(entity_id) is None
@@ -118,10 +126,14 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
     if not hourly:
         return
 
-    # After a restart, Recorder may still be compiling hours it missed. Wait for it, so
-    # those hours are found below instead of being overwritten by the import.
-    if commit_future := recorder.async_get_commit_future():
-        await commit_future
+    # Include hours queued during startup in the check for existing statistics.
+    try:
+        async with asyncio.timeout(RECORDER_TIMEOUT):
+            await recorder.async_block_till_done()
+    except TimeoutError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="recorder_not_ready"
+        ) from err
 
     metadata_by_id = await recorder.async_add_executor_job(
         partial(get_metadata, hass, statistic_ids={entity_id})
