@@ -462,6 +462,7 @@ async def test_get_cloud_url(hass: HomeAssistant) -> None:
     [
         pytest.param("http://example.com::8123", id="double_colon_port"),
         pytest.param("http://:8123", id="missing_host"),
+        pytest.param("http://[::1", id="unmatched_bracket"),
         pytest.param("http://example.com:8123\\", id="backslash"),
     ],
 )
