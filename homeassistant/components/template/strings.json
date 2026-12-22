@@ -833,8 +833,6 @@
         "data": {
           "condition": "Condition",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "forecast_daily": "Forecast daily",
-          "forecast_hourly": "Forecast hourly",
           "humidity": "Humidity",
           "name": "[%key:common::config_flow::data::name%]",
           "temperature": "Temperature",
@@ -843,8 +841,6 @@
         "data_description": {
           "condition": "Defines a template to get the current weather condition",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "forecast_daily": "Defines a template to get the [daily forecast data]({daily_link})",
-          "forecast_hourly": "Defines a template to get the [hourly forecast data]({hourly_link})",
           "humidity": "Defines a template to get the current humidity",
           "temperature": "Defines a template to get the current temperature",
           "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
@@ -855,6 +851,17 @@
               "availability": "[%key:component::template::common::availability%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "forecast_options": {
+            "data": {
+              "forecast_daily": "Forecast daily",
+              "forecast_hourly": "Forecast hourly"
+            },
+            "data_description": {
+              "forecast_daily": "Defines a template to get the [daily forecast data]({daily_link})",
+              "forecast_hourly": "Defines a template to get the [hourly forecast data]({hourly_link})"
+            },
+            "name": "Forecast"
           }
         },
         "title": "Template weather"
@@ -1766,8 +1773,6 @@
         "data": {
           "condition": "[%key:component::template::config::step::weather::data::condition%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "forecast_daily": "[%key:component::template::config::step::weather::data::forecast_daily%]",
-          "forecast_hourly": "[%key:component::template::config::step::weather::data::forecast_hourly%]",
           "humidity": "[%key:component::template::config::step::weather::data::humidity%]",
           "name": "[%key:common::config_flow::data::name%]",
           "temperature": "[%key:component::template::config::step::weather::data::temperature%]",
@@ -1776,8 +1781,6 @@
         "data_description": {
           "condition": "[%key:component::template::config::step::weather::data_description::condition%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "forecast_daily": "[%key:component::template::config::step::weather::data_description::forecast_daily%]",
-          "forecast_hourly": "[%key:component::template::config::step::weather::data_description::forecast_hourly%]",
           "humidity": "[%key:component::template::config::step::weather::data_description::humidity%]",
           "temperature": "[%key:component::template::config::step::weather::data_description::temperature%]",
           "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
@@ -1788,6 +1791,17 @@
               "availability": "[%key:component::template::common::availability%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "forecast_options": {
+            "data": {
+              "forecast_daily": "[%key:component::template::config::step::weather::sections::forecast_options::data::forecast_daily%]",
+              "forecast_hourly": "[%key:component::template::config::step::weather::sections::forecast_options::data::forecast_hourly%]"
+            },
+            "data_description": {
+              "forecast_daily": "[%key:component::template::config::step::weather::sections::forecast_options::data_description::forecast_daily%]",
+              "forecast_hourly": "[%key:component::template::config::step::weather::sections::forecast_options::data_description::forecast_hourly%]"
+            },
+            "name": "[%key:component::template::config::step::weather::sections::forecast_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::weather::title%]"

@@ -260,6 +260,7 @@ _VACUUM_COMMAND_ACTIONS_SECTION = "command_actions"
 _VACUUM_FAN_SPEED_SECTION = "fan_speed_options"
 _UPDATE_INSTALL_SECTION = "install_options"
 _UPDATE_RELEASE_SECTION = "release_options"
+_WEATHER_FORECAST_SECTION = "forecast_options"
 
 # Device class can only be chosen when the entity is created.
 _CONFIG_DEVICE_CLASS_DOMAINS = (
@@ -747,8 +748,14 @@ def generate_schema(
                     sort=True,
                 ),
             ),
-            probatio.Optional(CONF_FORECAST_DAILY): selector.TemplateSelector(),
-            probatio.Optional(CONF_FORECAST_HOURLY): selector.TemplateSelector(),
+            probatio.Optional(_WEATHER_FORECAST_SECTION): _section(
+                {
+                    probatio.Optional(CONF_FORECAST_DAILY): selector.TemplateSelector(),
+                    probatio.Optional(
+                        CONF_FORECAST_HOURLY
+                    ): selector.TemplateSelector(),
+                }
+            ),
         }
 
     if flow_type == "config" and domain in _CONFIG_DEVICE_CLASS_DOMAINS:
