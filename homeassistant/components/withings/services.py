@@ -78,7 +78,12 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
             translation_domain=DOMAIN, translation_key="recorder_required"
         )
     recorder = get_instance(hass)
-    if not recorder.statistics_ready.is_set():
+    recovery_successful = recorder.statistics_recovery_successful
+    if recovery_successful is False or not recorder.is_alive():
+        raise HomeAssistantError(
+            translation_domain=DOMAIN, translation_key="recorder_recovery_failed"
+        )
+    if recovery_successful is None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="recorder_not_ready"
         )

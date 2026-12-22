@@ -341,6 +341,44 @@ async def test_backfill_during_recorder_retry(
     assert [row["mean"] for row in rows[ENTITY_ID]] == [70]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(None, id="permanent_database_error"),
+        pytest.param(RuntimeError("Recovery failed"), id="unexpected_error"),
+    ],
+)
+async def test_backfill_after_recorder_recovery_failure(
+    hass: HomeAssistant,
+    async_setup_recorder_instance: RecorderInstanceGenerator,
+    recorder_config: dict[str, Any],
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+    error: Exception | None,
+) -> None:
+    """Explain how to recover after a terminal statistics error."""
+    # The database retry wrapper returns True on a permanent error.
+    with patch(
+        "homeassistant.components.recorder.tasks.statistics.compile_missing_statistics",
+        return_value=True,
+        side_effect=error,
+    ):
+        recorder = await async_setup_recorder_instance(hass, recorder_config)
+        await recorder.async_recorder_ready.wait()
+        await async_wait_recording_done(hass)
+
+    await setup_integration(hass, polling_config_entry, False)
+    withings.get_measurement_in_period.reset_mock()
+    with pytest.raises(HomeAssistantError, match="restart Home Assistant"):
+        await hass.services.async_call(
+            DOMAIN,
+            ACTION,
+            {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+            blocking=True,
+        )
+    withings.get_measurement_in_period.assert_not_awaited()
+
+
 async def test_backfill_preserves_queued_statistics(
     hass: HomeAssistant,
     recorder_mock: Recorder,

@@ -195,10 +195,17 @@ class CompileMissingStatisticsTask(RecorderTask):
     @override
     def run(self, instance: Recorder) -> None:
         """Run statistics task to compile missing statistics."""
-        if statistics.compile_missing_statistics(instance):
-            return
-        # Schedule a new statistics task if this one didn't finish
-        instance.queue_task(CompileMissingStatisticsTask())
+        try:
+            finished = statistics.compile_missing_statistics(instance)
+        except Exception:
+            instance.statistics_recovery_successful = False
+            raise
+
+        if not finished:
+            instance.queue_task(CompileMissingStatisticsTask())
+        elif instance.statistics_recovery_successful is None:
+            # The retry wrapper also reports a permanent database error as finished.
+            instance.statistics_recovery_successful = False
 
 
 @dataclass(slots=True)

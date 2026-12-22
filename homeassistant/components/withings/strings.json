@@ -482,6 +482,9 @@
     "recorder_not_ready": {
       "message": "Recorder is not ready. No weight statistics were imported. Try again later."
     },
+    "recorder_recovery_failed": {
+      "message": "Recorder could not recover missing statistics. Check the Recorder logs, resolve the database issue and restart Home Assistant before importing weight statistics."
+    },
     "recorder_required": {
       "message": "The Recorder integration must be enabled to import weight statistics."
     },
