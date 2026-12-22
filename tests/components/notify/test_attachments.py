@@ -349,13 +349,27 @@ async def test_mixed_support_entities(hass: HomeAssistant) -> None:
     assert hass.states.get("notify.unsupported").state == STATE_UNKNOWN
 
 
+@pytest.mark.parametrize(
+    "attachment_data",
+    [
+        pytest.param({}, id="omitted"),
+        pytest.param({"attachments": []}, id="empty"),
+    ],
+)
 @pytest.mark.usefixtures("config_flow_fixture")
-async def test_empty_attachments_not_passed(hass: HomeAssistant) -> None:
-    """Test an empty attachment list is not passed to the entity."""
+async def test_no_attachments_keyword_without_attachments(
+    hass: HomeAssistant, attachment_data: dict[str, Any]
+) -> None:
+    """Test the entity gets no attachments keyword when none are sent."""
     entity = MockNotifyEntitySyncKwargs(name="test", entity_id=ENTITY_ID)
     await _setup_entity(hass, entity)
 
-    await _send(hass, [])
+    await hass.services.async_call(
+        DOMAIN,
+        NotifyService.SEND_MESSAGE,
+        {"entity_id": ENTITY_ID, "message": "Test message", **attachment_data},
+        blocking=True,
+    )
 
     entity.send_message_mock_calls.assert_called_once_with("Test message", title=None)
 
@@ -683,21 +697,3 @@ async def test_temp_file_removed_when_write_fails(
 
     assert not temp_path.exists()
     entity.send_message_mock.assert_not_awaited()
-
-
-@pytest.mark.usefixtures("config_flow_fixture")
-async def test_sync_entity_without_attachments_gets_no_keyword(
-    hass: HomeAssistant,
-) -> None:
-    """Test a sync entity gets no attachments keyword when none are sent."""
-    entity = MockNotifyEntitySyncKwargs(name="test", entity_id=ENTITY_ID)
-    await _setup_entity(hass, entity)
-
-    await hass.services.async_call(
-        DOMAIN,
-        NotifyService.SEND_MESSAGE,
-        {"entity_id": ENTITY_ID, "message": "Test message"},
-        blocking=True,
-    )
-
-    entity.send_message_mock_calls.assert_called_once_with("Test message", title=None)
