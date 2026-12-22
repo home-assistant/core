@@ -32,12 +32,14 @@ from .entity import LiteLLMEntity
 
 PARALLEL_UPDATES = 0
 
+_BACKEND_FORMAT_OPTION = "backend_format"
+
 type TtsFormat = Literal["mp3", "opus", "aac", "flac", "wav"]
 
 
 def _resolve_format(preferred_format: str) -> tuple[TtsFormat, str]:
     """Resolve the API codec and audio extension for a preferred format."""
-    if preferred_format in ("opus", "ogg", "oga"):
+    if preferred_format == "opus":
         return "opus", "ogg"
     if preferred_format not in SUPPORTED_TTS_FORMATS:
         default_format = cast(TtsFormat, DEFAULT_TTS_FORMAT)
@@ -83,10 +85,12 @@ class LiteLLMTTSEntity(LiteLLMEntity, TextToSpeechEntity):
         )
         # Keep the synthesis format out of default_options so override media
         # stays on the TTS manager passthrough path.
-        # The TTS cache key holds the options, so a new model must change them
+        # The TTS cache key holds the options, so a new model or format must
+        # change them.
         self._attr_default_options = {
             CONF_MODEL: self.model,
             TextToSpeechCommonOption.VOICE: subentry.data[CONF_TTS_VOICE],
+            _BACKEND_FORMAT_OPTION: self._backend_format,
         }
 
     @override

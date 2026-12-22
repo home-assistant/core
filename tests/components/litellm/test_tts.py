@@ -166,8 +166,6 @@ async def test_tts(
         pytest.param({CONF_TTS_PREFERRED_FORMAT: "aac"}, "aac", "aac", id="aac"),
         pytest.param({CONF_TTS_PREFERRED_FORMAT: "flac"}, "flac", "flac", id="flac"),
         pytest.param({CONF_TTS_PREFERRED_FORMAT: "wav"}, "wav", "wav", id="wav"),
-        pytest.param({CONF_TTS_PREFERRED_FORMAT: "ogg"}, "opus", "ogg", id="ogg-alias"),
-        pytest.param({CONF_TTS_PREFERRED_FORMAT: "oga"}, "opus", "ogg", id="oga-alias"),
         pytest.param(
             {CONF_TTS_PREFERRED_FORMAT: "wma"},
             "mp3",
@@ -202,35 +200,24 @@ async def test_tts_preferred_format(
     )
 
 
-@pytest.mark.parametrize(
-    ("configured_format", "expected_codec", "expected_extension"),
-    [
-        pytest.param("opus", "opus", "ogg", id="opus"),
-        pytest.param("ogg", "opus", "ogg", id="ogg"),
-        pytest.param("oga", "opus", "ogg", id="oga"),
-    ],
-)
 async def test_tts_opus_service(
     hass: HomeAssistant,
     hass_client: ClientSessionGenerator,
     mock_openai_client: AsyncMock,
     calls: list[ServiceCall],
-    configured_format: str,
-    expected_codec: str,
-    expected_extension: str,
 ) -> None:
-    """Test Opus formats work with the TTS manager."""
+    """Test Opus format works with the TTS manager."""
     mock_openai_client.audio.speech.create = AsyncMock(
         return_value=MagicMock(content=b"mock audio")
     )
-    await _setup_tts_entry(hass, {CONF_TTS_PREFERRED_FORMAT: configured_format})
+    await _setup_tts_entry(hass, {CONF_TTS_PREFERRED_FORMAT: "opus"})
 
     assert (
         await _speak(
             hass,
             hass_client,
             calls,
-            {TextToSpeechCommonOption.PREFERRED_FORMAT: expected_extension},
+            {TextToSpeechCommonOption.PREFERRED_FORMAT: "ogg"},
         )
         == HTTPStatus.OK
     )
@@ -238,7 +225,7 @@ async def test_tts_opus_service(
         model="tts-1",
         voice="alloy",
         input=MESSAGE,
-        response_format=expected_codec,
+        response_format="opus",
     )
 
 
@@ -371,6 +358,41 @@ async def test_tts_new_model_skips_cache(
     assert mock_openai_client.audio.speech.create.await_count == 2
     mock_openai_client.audio.speech.create.assert_awaited_with(
         model="gpt-4o-mini-tts", voice="alloy", input=MESSAGE, response_format="mp3"
+    )
+
+
+async def test_tts_new_format_skips_cache(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    mock_openai_client: AsyncMock,
+    calls: list[ServiceCall],
+    tts_config_entry: MockConfigEntry,
+) -> None:
+    """Test a message is spoken again by the new format after a format change."""
+    mock_openai_client.audio.speech.create = AsyncMock(
+        return_value=MagicMock(content=b"mock audio")
+    )
+    assert await _speak(hass, hass_client, calls, {}) == HTTPStatus.OK
+
+    subentry = tts_config_entry.subentries["TTS"]
+    hass.config_entries.async_update_subentry(
+        tts_config_entry,
+        subentry,
+        data={**subentry.data, CONF_TTS_PREFERRED_FORMAT: "flac"},
+    )
+    await hass.async_block_till_done()
+
+    async def converted_audio() -> AsyncGenerator[bytes]:
+        yield b"converted audio"
+
+    with patch(
+        "homeassistant.components.tts.ffmpeg.async_convert_audio",
+        return_value=converted_audio(),
+    ):
+        assert await _speak(hass, hass_client, calls, {}) == HTTPStatus.OK
+    assert mock_openai_client.audio.speech.create.await_count == 2
+    mock_openai_client.audio.speech.create.assert_awaited_with(
+        model="tts-1", voice="alloy", input=MESSAGE, response_format="flac"
     )
 
 
