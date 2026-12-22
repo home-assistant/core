@@ -376,6 +376,7 @@ class TriggerEntity(  # pylint: disable=home-assistant-enforce-class-module
             self._render_templates(variables)
 
             write_state = self._handle_rendered_results()
+            self._async_render_complete()
 
             if len(self._rendered) > 0:
                 # In some cases, the entity may be state optimistic or

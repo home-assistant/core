@@ -158,6 +158,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Ceiling Light Pro": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
+    "RGBICWW Ceiling Light": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.LIGHT,)
+    ),
     "RGBIC Neon Wire Rope Light": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
@@ -213,6 +216,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
         True, entity_config=(Platform.SWITCH, Platform.SENSOR)
     ),
     "Plug Mini (EU)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
+    ),
+    "Plug Mini (IT)": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
     ),
     "Smart Radiator Thermostat": SwitchbotCloudDeviceConfig(
