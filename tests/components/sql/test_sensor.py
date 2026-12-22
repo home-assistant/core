@@ -13,7 +13,7 @@ from pytest_homeassistant.common import (
     assert_platform_setup_creates_issue,
     async_fire_time_changed,
 )
-from sqlalchemy import make_url
+from sqlalchemy import Engine, make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from homeassistant.components.recorder import CONF_DB_URL, Recorder
@@ -29,7 +29,7 @@ from homeassistant.components.sql.const import (
     CONF_QUERY,
     DOMAIN,
 )
-from homeassistant.components.sql.util import generate_lambda_stmt
+from homeassistant.components.sql.util import DOMAIN_DATA, generate_lambda_stmt
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import (
     CONF_DEVICE_CLASS,
@@ -682,8 +682,7 @@ async def test_multiple_sensors_using_same_db(
     assert state.state == "5"
     assert state.attributes["value"] == 5
 
-    with patch("sqlalchemy.engine.base.Engine.dispose"):
-        await hass.async_stop()
+    await hass.async_stop()
 
 
 async def test_engine_is_disposed_at_stop(
@@ -703,10 +702,45 @@ async def test_engine_is_disposed_at_stop(
     assert state.state == "5"
     assert state.attributes["value"] == 5
 
-    with patch("sqlalchemy.engine.base.Engine.dispose") as mock_engine_dispose:
+    with patch.object(
+        Engine, "dispose", autospec=True, side_effect=Engine.dispose
+    ) as mock_engine_dispose:
         await hass.async_stop()
 
     assert mock_engine_dispose.call_count == 2
+
+
+async def test_engine_disposed_with_no_connection_checked_out(
+    recorder_mock: Recorder, hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Test no connection is checked out when the engine is disposed at stop.
+
+    dispose() only closes connections that are checked in.
+    """
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    config = {CONF_DB_URL: db_url}
+    options = {
+        CONF_QUERY: "SELECT 5 as value",
+        CONF_COLUMN_NAME: "value",
+    }
+    await init_integration(
+        hass, title="Select value SQL query", config=config, options=options
+    )
+    assert hass.states.get("sensor.select_value_sql_query").state == "5"
+
+    engine = hass.data[DOMAIN_DATA].session_makers_by_db_url[db_url].get_bind()
+    checked_out_at_dispose: list[int] = []
+    original_dispose = Engine.dispose
+
+    def _dispose(self: Engine, *args: Any, **kwargs: Any) -> None:
+        if self is engine:
+            checked_out_at_dispose.append(self.pool.checkedout())
+        original_dispose(self, *args, **kwargs)
+
+    with patch.object(Engine, "dispose", _dispose):
+        await hass.async_stop()
+
+    assert checked_out_at_dispose == [0]
 
 
 async def test_attributes_from_entry_config(
