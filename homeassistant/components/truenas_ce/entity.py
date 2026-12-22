@@ -33,5 +33,5 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator]):
         )
         # Leave the key out when unknown: the registry would clear the stored version.
         if info.version is not None:
-            device_info["sw_version"] = info.version
+            device_info.sw_version = info.version
         self._attr_device_info = device_info
