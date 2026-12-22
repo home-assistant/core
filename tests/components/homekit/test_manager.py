@@ -11,11 +11,13 @@ from homeassistant.components.homekit import HomeKit
 from homeassistant.components.homekit.const import (
     DATA_MANAGER,
     DOMAIN,
+    ERR_PAUSED,
     MANAGEMENT_AUTO,
     MANAGEMENT_MANUAL,
     STATUS_RUNNING,
 )
 from homeassistant.components.homekit.manager import AppleHomeManager
+from homeassistant.components.homekit.models import ChangeNotApplied
 from homeassistant.components.homekit.store import STORAGE_KEY, AppleHomeStore
 from homeassistant.const import CONF_NAME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
@@ -214,6 +216,31 @@ async def test_taking_over_changes_nothing_when_saving_fails(
         hass, first.entry_id
     )
     assert target.get_accessory_type("climate.office") == "thermostat"
+
+
+async def test_taking_over_is_refused_when_paused_while_it_waits(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test the bridges stay as they are when paused before a takeover starts."""
+    first = legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["light"]})
+    second = legacy_bridge("Second", 21064, {CONF_INCLUDE_DOMAINS: ["switch"]})
+    first.add_to_hass(hass)
+    second.add_to_hass(hass)
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    manager = hass.data[DATA_MANAGER]
+
+    async with manager.lock:
+        take_over = hass.async_create_task(
+            manager.async_set_management(MANAGEMENT_AUTO)
+        )
+        await manager.async_set_enabled(False)
+
+    with pytest.raises(ChangeNotApplied) as err:
+        await take_over
+    assert err.value.reason == ERR_PAUSED
+    assert manager.data.management == MANAGEMENT_MANUAL
+    assert set(manager.data.bridges) == {first.entry_id, second.entry_id}
 
 
 async def test_removing_a_bridge_that_did_not_convert_shows_option_conflicts(
