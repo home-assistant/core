@@ -1063,10 +1063,6 @@ class NodeEvents:
         # Remove any old value ids if this is a reinterview.
         self.controller_events.discovered_value_ids.pop(device.id, None)
 
-        # Remove the node listeners of an earlier ready event. This must run before
-        # the discovery because the discovery adds a listener.
-        self.async_remove_node_listeners(node.node_id)
-
         # Store the discovery info so it can be reused when re-discovering entities
         value_updates_disc_info: dict[str, PlatformZwaveDiscoveryInfo] = {}
         self.value_updates_disc_info[node.node_id] = value_updates_disc_info
@@ -1091,6 +1087,10 @@ class NodeEvents:
         real_disc_infos = [i for i in all_disc_infos if not i.discovery_suppressed]
         endpoint_device_by_value_id = endpoint_devices(node, real_disc_infos)
         self.endpoint_devices_by_node[node.node_id] = endpoint_device_by_value_id
+
+        # Remove the node listeners of an earlier ready event. This must run before
+        # pass 2 because pass 2 adds a listener.
+        self.async_remove_node_listeners(node.node_id)
 
         # Pass 2: set the resolved placement on each disc_info and dispatch.
         for disc_info in real_disc_infos:
