@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable
 import json
-from threading import Thread
+from threading import Event as ThreadingEvent, Thread
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, Mock, patch
 from uuid import UUID
@@ -2713,3 +2713,107 @@ async def test_ignore_cec_removed_on_unload(hass: HomeAssistant) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert "Living*" not in pychromecast.IGNORE_CEC
+
+
+async def test_reload_while_connecting(
+    hass: HomeAssistant, get_chromecast_mock
+) -> None:
+    """Test a pending connection is not started after the entry is reloaded."""
+    connect_started = ThreadingEvent()
+    release_connect = ThreadingEvent()
+    chromecast = get_chromecast_mock.return_value
+
+    def _blocking_get_chromecast(*args: Any) -> MagicMock:
+        connect_started.set()
+        release_connect.wait(5)
+        return chromecast
+
+    get_chromecast_mock.side_effect = _blocking_get_chromecast
+    info = get_fake_chromecast_info()
+
+    discover_cast, _, _ = await async_setup_cast_internal_discovery(hass)
+    discover_cast(FAKE_HOST_SERVICE, info)
+    await hass.async_block_till_done()
+    assert await hass.async_add_executor_job(connect_started.wait, 5)
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    release_connect.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    chromecast.start.assert_not_called()
+
+
+async def test_no_discovery_during_unload(hass: HomeAssistant) -> None:
+    """Test cast devices discovered while unloading are not added."""
+    info = get_fake_chromecast_info()
+    chromecast, _ = await async_setup_media_player_cast(hass, info)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+
+    disconnect_started = ThreadingEvent()
+    release_disconnect = ThreadingEvent()
+
+    def _blocking_disconnect(*args: Any) -> None:
+        disconnect_started.set()
+        release_disconnect.wait(5)
+
+    chromecast.disconnect.side_effect = _blocking_disconnect
+
+    with patch(
+        "homeassistant.components.cast.media_player._async_create_cast_device",
+        return_value=None,
+    ) as create_cast_device:
+        unload_task = hass.async_create_task(
+            hass.config_entries.async_unload(entry.entry_id)
+        )
+        assert await hass.async_add_executor_job(disconnect_started.wait, 5)
+        assert entry.state is ConfigEntryState.UNLOAD_IN_PROGRESS
+
+        async_dispatcher_send(
+            hass, SIGNAL_CAST_DISCOVERED, get_fake_chromecast_info(uuid=FakeUUID2)
+        )
+        await asyncio.sleep(0)
+        release_disconnect.set()
+        assert await unload_task
+
+    create_cast_device.assert_not_called()
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_removed_dynamic_group_not_kept(
+    hass: HomeAssistant, get_multizone_status_mock, get_chromecast_mock
+) -> None:
+    """Test a dynamic group removed by discovery is no longer tracked."""
+    cast_info = get_fake_chromecast_info(host="host_1", port=23456, uuid=FakeUUID)
+    zconf = get_fake_zconf(host="host_1", port=23456)
+    dynamic_group = MagicMock()
+    dynamic_group.uuid = FakeUUID
+    get_multizone_status_mock.return_value.dynamic_groups = [dynamic_group]
+
+    discover_cast, remove_cast, _ = await async_setup_cast_internal_discovery(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    service = pychromecast.discovery.MDNSServiceInfo("service")
+
+    with patch(
+        "homeassistant.components.cast.discovery.ChromeCastZeroconf.get_zeroconf",
+        return_value=zconf,
+    ):
+        discover_cast(service, cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(entry.runtime_data.dynamic_groups) == 1
+
+        remove_cast("service", cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not entry.runtime_data.dynamic_groups
+
+        discover_cast(service, cast_info)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(entry.runtime_data.dynamic_groups) == 1
+
+    assert get_chromecast_mock.call_count == 2
+    get_chromecast_mock.return_value.disconnect.reset_mock()
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    get_chromecast_mock.return_value.disconnect.assert_called_once()
