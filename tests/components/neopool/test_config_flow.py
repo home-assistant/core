@@ -71,12 +71,10 @@ async def _different_serial_unit(
 def _raising_temporary_unit(exc: Exception) -> MagicMock:
     """Return a patch target that raises exc when used as an async context manager."""
 
-    @asynccontextmanager
-    async def _raise(*_args: object, **_kwargs: object) -> AsyncIterator[None]:
-        raise exc
-        yield  # pragma: no cover
-
-    return patch(_TEMPORARY_UNIT_PATH, side_effect=_raise)
+    return patch(
+        _TEMPORARY_UNIT_PATH,
+        return_value=MagicMock(__aenter__=AsyncMock(side_effect=exc)),
+    )
 
 
 async def _advance_to_step(hass: HomeAssistant, step: str) -> dict:
