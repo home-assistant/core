@@ -609,6 +609,7 @@ async def test_repository_version_refresh_failure(
     marketplace.async_schedule_unchecked_selected_tags_check()
 
     waiting: list[str | None] = []
+    stored: list[tuple[str | None, str | None]] = []
 
     # The check of the waiting selection must not take the place of this pick.
     # Finding none left, it stops meanwhile.
@@ -618,8 +619,16 @@ async def test_repository_version_refresh_failure(
         assert marketplace._stop_checking_selected_tags is None
         raise error
 
+    async def async_write(force: bool = False) -> None:
+        stored.append(
+            (repository.data.selected_tag, repository.data.unchecked_selected_tag)
+        )
+
     client = await hass_ws_client(hass)
-    with patch.object(repository, "update_repository", update_repository):
+    with (
+        patch.object(repository, "update_repository", update_repository),
+        patch.object(marketplace.data, "async_write", async_write),
+    ):
         await client.send_json_auto_id(
             {
                 "type": "marketplace/repository/version",
@@ -631,6 +640,8 @@ async def test_repository_version_refresh_failure(
 
     assert response["error"]["code"] == code
     assert waiting == [None]
+    # A save meanwhile may have stored the pick, the selections are stored again
+    assert stored == [("1.0.0", COMMIT_ON_FEATURE)]
     assert repository.data.selected_tag == "1.0.0"
     assert repository.data.unchecked_selected_tag == COMMIT_ON_FEATURE
     # Put back, it is checked again
@@ -748,7 +759,8 @@ async def test_repository_version_saved_before_the_next_pick(
 
     assert first["success"]
     assert second["error"]["code"] == "error"
-    assert stored == ["1.5.0"]
+    # Stored by the first pick, then again by the rollback of the second
+    assert stored == ["1.5.0", "1.5.0"]
     assert repository.data.selected_tag == "1.5.0"
 
 

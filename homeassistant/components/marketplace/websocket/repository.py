@@ -243,21 +243,23 @@ async def marketplace_repository_version(
         # Forgotten before refreshing, its check can not take the place of this one.
         repository.data.unchecked_selected_tag = None
 
-        def restore_selections() -> None:
+        async def restore_selections() -> None:
             repository.data.selected_tag = selected_tag
             repository.data.unchecked_selected_tag = unchecked_selected_tag
             # The check can have stopped meanwhile, none was left
             if unchecked_selected_tag is not None:
                 marketplace.async_schedule_unchecked_selected_tags_check()
+            # A save of another repository can have stored this pick meanwhile
+            await marketplace.data.async_write()
 
         try:
             await repository.update_repository(force=True)
         except GitHubAnonymousRateLimitError:
-            restore_selections()
+            await restore_selections()
             _send_rate_limited(connection, msg["id"])
             return
         except MarketplaceError as exception:
-            restore_selections()
+            await restore_selections()
             _send_refresh_failed(connection, msg["id"], repository, exception)
             return
 
