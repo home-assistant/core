@@ -15,6 +15,7 @@ from pytest_homeassistant.common import (
     async_capture_events,
     async_fire_time_changed,
     import_and_test_deprecated_constant_enum,
+    mock_restore_cache,
 )
 from pytest_homeassistant.typing import WebSocketGenerator
 
@@ -1502,6 +1503,102 @@ async def test_restore_active_finished_outside_grace(
         TimerEntityStateAttribute.RESTORE: True,
     }
     assert len(events) == 1
+
+
+async def test_start_after_restoring_active_timer_uses_full_duration(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Starting a restored active timer again starts its full duration."""
+    freezer.move_to("2023-06-05 17:47:50+00:00")
+    mock_restore_cache(
+        hass,
+        (
+            State(
+                "timer.test1",
+                STATUS_ACTIVE,
+                {
+                    TimerEntityStateAttribute.DURATION: "0:01:00",
+                    TimerEntityStateAttribute.FINISHES_AT: (
+                        utcnow() + timedelta(seconds=15)
+                    ).isoformat(),
+                    TimerEntityStateAttribute.REMAINING: "0:01:00",
+                },
+            ),
+        ),
+    )
+    hass.set_state(CoreState.starting)
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"test1": {CONF_DURATION: 60, CONF_RESTORE: True}}}
+    )
+    finished = async_capture_events(hass, EVENT_TIMER_FINISHED)
+
+    # The deadline survives the restart, and so does the remaining time
+    state = hass.states.get("timer.test1")
+    assert state.state == STATUS_ACTIVE
+    assert (
+        state.attributes[TimerEntityStateAttribute.FINISHES_AT]
+        == (utcnow() + timedelta(seconds=15)).isoformat()
+    )
+    assert state.attributes[TimerEntityStateAttribute.REMAINING] == "0:01:00"
+
+    freezer.tick(5)
+    await hass.services.async_call(
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("timer.test1")
+    assert state.state == STATUS_ACTIVE
+    assert (
+        state.attributes[TimerEntityStateAttribute.FINISHES_AT]
+        == (utcnow() + timedelta(seconds=60)).isoformat()
+    )
+    assert state.attributes[TimerEntityStateAttribute.REMAINING] == "0:01:00"
+
+    # The 15 seconds left at restore must not cut the new run short
+    freezer.tick(30)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("timer.test1").state == STATUS_ACTIVE
+    assert not finished
+
+
+async def test_start_after_restoring_paused_timer_resumes(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Starting a restored paused timer resumes it with its remaining time."""
+    freezer.move_to("2023-06-05 17:47:50+00:00")
+    mock_restore_cache(
+        hass,
+        (
+            State(
+                "timer.test1",
+                STATUS_PAUSED,
+                {
+                    TimerEntityStateAttribute.DURATION: "0:01:00",
+                    TimerEntityStateAttribute.REMAINING: "0:00:15",
+                },
+            ),
+        ),
+    )
+    hass.set_state(CoreState.starting)
+    assert await async_setup_component(
+        hass, DOMAIN, {DOMAIN: {"test1": {CONF_DURATION: 60, CONF_RESTORE: True}}}
+    )
+    assert hass.states.get("timer.test1").state == STATUS_PAUSED
+
+    await hass.services.async_call(
+        DOMAIN, TimerService.START, {TargetKey.ENTITY_ID: "timer.test1"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get("timer.test1")
+    assert state.state == STATUS_ACTIVE
+    assert (
+        state.attributes[TimerEntityStateAttribute.FINISHES_AT]
+        == (utcnow() + timedelta(seconds=15)).isoformat()
+    )
+    assert state.attributes[TimerEntityStateAttribute.REMAINING] == "0:00:15"
 
 
 # A consumer that answers the timer's own idle -> active transition with
