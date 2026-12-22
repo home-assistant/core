@@ -30,7 +30,7 @@ from homeassistant.helpers.typing import ConfigType
 from .api import AsyncConfigEntryAuth
 from .const import DOMAIN, OAUTH2_SCOPES
 from .coordinator import MyUplinkConfigEntry, MyUplinkDataCoordinator
-from .helpers import was_sensor_before_zero_limits
+from .helpers import find_matching_platform, was_sensor_before_zero_limits
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -258,24 +258,35 @@ def _async_check_deprecated_setting_sensors(
 ) -> None:
     """Raise a repair issue for each deprecated setting sensor still in use."""
     entity_registry = er.async_get(hass)
-    unique_ids = {
-        f"{device_id}-{point_id}"
+    # The platforms to look for the replacement on, for each sensor
+    platforms: dict[str, tuple[Platform, ...]] = {
+        f"{device_id}-{point_id}": (find_matching_platform(device_point),)
         for device_id, point_data in config_entry.runtime_data.data.points.items()
         for point_id, device_point in point_data.items()
         if was_sensor_before_zero_limits(device_point)
     }
     # A poll can leave out a point, so include the sensors that have an issue
-    unique_ids.update(
-        issue.issue_id.removeprefix(DEPRECATED_SETTING_SENSOR_ISSUE)
-        for issue in _async_get_deprecation_issues(hass, config_entry)
-    )
+    for issue in _async_get_deprecation_issues(hass, config_entry):
+        platforms.setdefault(
+            issue.issue_id.removeprefix(DEPRECATED_SETTING_SENSOR_ISSUE),
+            (Platform.NUMBER, Platform.SWITCH),
+        )
 
-    for unique_id in unique_ids:
+    for unique_id, replacement_platforms in platforms.items():
         issue_id = f"{DEPRECATED_SETTING_SENSOR_ISSUE}{unique_id}"
         entity_entry = _async_get_sensor_in_use(hass, unique_id)
-        replacement_entity_id = entity_registry.async_get_entity_id(
-            Platform.NUMBER, DOMAIN, unique_id
-        ) or entity_registry.async_get_entity_id(Platform.SWITCH, DOMAIN, unique_id)
+        replacement_entity_id = next(
+            (
+                replacement
+                for platform in replacement_platforms
+                if (
+                    replacement := entity_registry.async_get_entity_id(
+                        platform, DOMAIN, unique_id
+                    )
+                )
+            ),
+            None,
+        )
         if entity_entry is None or replacement_entity_id is None:
             ir.async_delete_issue(hass, DOMAIN, issue_id)
             continue

@@ -536,6 +536,10 @@ async def test_deprecated_setting_sensor_issue(
         config_entry=mock_config_entry,
         suggested_object_id="sg_ready",
     )
+    # Left over from when the setting was a number, so not the replacement
+    entity_registry.async_get_or_create(
+        Platform.NUMBER, DOMAIN, SG_READY_UNIQUE_ID, config_entry=mock_config_entry
+    )
     assert await async_setup_component(
         hass,
         "automation",
