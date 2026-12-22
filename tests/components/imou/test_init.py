@@ -916,7 +916,12 @@ async def test_reload_removes_stale_synthetic_parent_after_losing_channel(
         [
             create_online_device("gw-1", "Hub 1"),
             create_online_device("gw-2", "Hub 2"),
-            create_online_device("acc-1", "Door contact", parent_device_id="gw-1"),
+            create_online_device(
+                "acc-1",
+                "Door contact",
+                parent_device_id="gw-1",
+                parent_product_id="prod-gw-1",
+            ),
         ]
     ],
     indirect=True,
@@ -929,7 +934,7 @@ async def test_re_pairing_accessory_between_gateways_updates_via_device(
     mock_imou_ha_device_manager: MagicMock,
     device_registry: dr.DeviceRegistry,
 ) -> None:
-    """Re-pairing an accessory to another existing gateway updates via_device_id."""
+    """Re-pairing an accessory to another gateway refreshes parent ids and identity."""
     gw1 = device_registry.async_get_device_by_identifier(
         (DOMAIN, "gw-1"), mock_config_entry.entry_id
     )
@@ -946,11 +951,17 @@ async def test_re_pairing_accessory_between_gateways_updates_via_device(
 
     retained_device = mock_config_entry.runtime_data.get_device("acc-1")
     assert retained_device is not None
+    assert retained_device.parent_product_id == "prod-gw-1"
 
     mock_imou_ha_device_manager.async_get_devices.return_value = [
         create_online_device("gw-1", "Hub 1"),
         create_online_device("gw-2", "Hub 2"),
-        create_online_device("acc-1", "Door contact", parent_device_id="gw-2"),
+        create_online_device(
+            "acc-1",
+            "Front door contact",
+            parent_device_id="gw-2",
+            parent_product_id="prod-gw-2",
+        ),
     ]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -961,14 +972,17 @@ async def test_re_pairing_accessory_between_gateways_updates_via_device(
     )
     assert acc_after is not None
     assert acc_after.via_device_id == gw2.id
-    # Existing ImouHaDevice instance is retained while metadata is synchronized.
+    assert acc_after.name == "Front door contact"
+    # Existing ImouHaDevice instance is retained while parent/identity metadata sync.
     assert mock_config_entry.runtime_data.get_device("acc-1") is retained_device
+    assert retained_device.parent_device_id == "gw-2"
+    assert retained_device.parent_product_id == "prod-gw-2"
 
-    # Unpairing from any gateway clears via_device_id.
+    # Unpairing from any gateway clears via_device_id and parent_product_id.
     mock_imou_ha_device_manager.async_get_devices.return_value = [
         create_online_device("gw-1", "Hub 1"),
         create_online_device("gw-2", "Hub 2"),
-        create_online_device("acc-1", "Door contact"),
+        create_online_device("acc-1", "Front door contact"),
     ]
     freezer.tick(SCAN_INTERVAL)
     async_fire_time_changed(hass)
@@ -979,6 +993,7 @@ async def test_re_pairing_accessory_between_gateways_updates_via_device(
     )
     assert acc_unlinked is not None
     assert acc_unlinked.via_device_id is None
+    assert retained_device.parent_product_id == ""
 
 
 @pytest.mark.usefixtures("mock_imou_openapi_client", "mock_imou_ha_device_manager")
@@ -1059,13 +1074,17 @@ async def test_reload_removes_stale_synthetic_parent_when_all_channels_removed(
     mock_config_entry: MockConfigEntry,
     mock_imou_ha_device_manager: MagicMock,
     device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Reloading after all channels disappear still removes the synthetic parent."""
-    assert (
-        device_registry.async_get_device_by_identifier(
-            (DOMAIN, "dev-1"), mock_config_entry.entry_id
-        )
-        is not None
+    """Reloading after all channels disappear removes the parent even with a helper."""
+    parent = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "dev-1"), mock_config_entry.entry_id
+    )
+    assert parent is not None
+    # A helper entity from another integration attached to the parent must not
+    # block pruning the stale synthetic parent on reload.
+    helper = entity_registry.async_get_or_create(
+        "sensor", "template", "helper_on_parent", device_id=parent.id
     )
 
     assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
@@ -1081,3 +1100,6 @@ async def test_reload_removes_stale_synthetic_parent_when_all_channels_removed(
         )
         is None
     )
+    helper_after = entity_registry.async_get(helper.entity_id)
+    assert helper_after is not None
+    assert helper_after.device_id is None

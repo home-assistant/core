@@ -183,8 +183,11 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             if (
                 imou_ids
                 and not imou_ids.intersection(active_keys)
-                and not er.async_entries_for_device(
-                    entity_registry, reg_device.id, include_disabled_entities=True
+                and not any(
+                    entity.config_entry_id == entry_id
+                    for entity in er.async_entries_for_device(
+                        entity_registry, reg_device.id, include_disabled_entities=True
+                    )
                 )
             ):
                 device_registry.async_remove_device(reg_device.id)
@@ -273,8 +276,12 @@ class ImouDataUpdateCoordinator(DataUpdateCoordinator[None]):
             if (fresh := fresh_by_key.get(device_key)) is None:
                 continue
             new_parent_id = fresh.parent_device_id or ""
-            if (existing.parent_device_id or "") != new_parent_id:
+            new_parent_product_id = fresh.parent_product_id or ""
+            if (existing.parent_device_id or "") != new_parent_id or (
+                existing.parent_product_id or ""
+            ) != new_parent_product_id:
                 existing.set_parent_device_id(new_parent_id)
+                existing.set_parent_product_id(new_parent_product_id)
                 metadata_changed = True
             if (
                 existing.device_name != fresh.device_name
