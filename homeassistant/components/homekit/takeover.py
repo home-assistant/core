@@ -1,14 +1,14 @@
 """Let Home Assistant manage the HomeKit bridges, merging what fits.
 
 Switching to Home Assistant managing the bridges is done once, with its own
-order: climate types are copied, then the plan is saved, then the buttons and
+order: the plan is saved, then climate types are copied, the buttons and
 doorbells move and bridges are renamed, and only then are merged bridges
 removed.
 """
 
 import asyncio
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -78,7 +78,6 @@ async def async_take_over(manager: AppleHomeManager) -> None:
             *(manager.async_aid_storage(entry_id) for entry_id in missing)
         )
         storages.update(zip(missing, loaded, strict=True))
-    async_keep_climate_types(storages, plan.moves)
     # Dropping a bridge drops its reminder to pair it, which one that
     # cannot be removed gets back
     to_pair = {
@@ -86,6 +85,17 @@ async def async_take_over(manager: AppleHomeManager) -> None:
         for entry_id in plan.removed_bridges
         if new_bridge_issue_exists(hass, entry_id)
     }
+    # Put back when saving fails, so nothing changed and it can be tried again
+    before = replace(
+        data,
+        bridges={
+            entry_id: list(entities) for entry_id, entities in data.bridges.items()
+        },
+        entity_config_overrides={
+            entry_id: dict(options)
+            for entry_id, options in data.entity_config_overrides.items()
+        },
+    )
     for entry_id in plan.removed_bridges:
         manager.async_drop_bridge(entry_id)
     for entry_id, entities in plan.entities.items():
@@ -98,7 +108,22 @@ async def async_take_over(manager: AppleHomeManager) -> None:
     data.management = MANAGEMENT_AUTO
     data.rules = rules
     # Saved before the merged bridges and their pairings go
-    await manager.async_save()
+    try:
+        await manager.async_save()
+    except Exception:
+        data.bridges = before.bridges
+        data.entity_config_overrides = before.entity_config_overrides
+        data.main_bridge = before.main_bridge
+        data.management = before.management
+        data.rules = before.rules
+        for entry_id in to_pair:
+            if entry := hass.config_entries.async_get_entry(entry_id):
+                async_create_new_bridge_issue(hass, entry)
+        # Raises the other repairs of the merged bridges again
+        manager.async_schedule_reconcile()
+        raise
+    # Only once the plan is saved, as the bridge it goes to keeps it
+    async_keep_climate_types(storages, plan.moves)
     # Before the bridges sync, so moved accessories start with them
     await manager.async_push_entity_config()
     devices: dict[str, list[str]] = {}

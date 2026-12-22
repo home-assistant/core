@@ -291,11 +291,11 @@ class LocationLookup:
         return labels
 
 
-def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
-    """Return if the domains and places of the rules take a state."""
-    if state.domain not in rules.effective_domains:
+def _rules_pick(rules: Rules, entity_id: str, lookup: LocationLookup) -> bool:
+    """Return if the domains and places of the rules take an entity."""
+    if split_entity_id(entity_id)[0] not in rules.effective_domains:
         return False
-    entry = lookup.entry(state.entity_id)
+    entry = lookup.entry(entity_id)
     if entry_is_hidden(entry):
         return False
     if rules.areas is None:
@@ -309,6 +309,17 @@ def _rules_pick(rules: Rules, state: State, lookup: LocationLookup) -> bool:
 
 
 @callback
+def async_match_entity(rules: Rules, entity_id: str, lookup: LocationLookup) -> bool:
+    """Return if what the rules say takes an entity, whatever its state."""
+    if rules.names_never(entity_id):
+        return False
+    return rules.names_always(entity_id) or (
+        not rules.never_matches(entity_id)
+        and (rules.always_matches(entity_id) or _rules_pick(rules, entity_id, lookup))
+    )
+
+
+@callback
 def async_match_state(
     rules: Rules, state: State, lookup: LocationLookup, *, by_state: bool = True
 ) -> bool:
@@ -318,17 +329,15 @@ def async_match_state(
     tells about the entity, like whether HomeKit supports it.
     """
     entity_id = state.entity_id
-    if rules.names_never(entity_id):
+    if not async_match_entity(rules, entity_id, lookup):
         return False
+    if not by_state:
+        return True
     # An exception keeps a TV, camera or lock on a bridge it was already on
-    if not rules.names_always(entity_id) and (
-        (by_state and state_needs_accessory_mode(state))
-        or rules.never_matches(entity_id)
-        or not (rules.always_matches(entity_id) or _rules_pick(rules, state, lookup))
-    ):
+    if not rules.names_always(entity_id) and state_needs_accessory_mode(state):
         return False
     # The accessory type lookup is the costly check, so it runs last
-    return not by_state or async_state_is_bridgeable(state)
+    return async_state_is_bridgeable(state)
 
 
 @callback
