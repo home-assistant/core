@@ -673,17 +673,37 @@ def _write_chunk(file: io.FileIO, chunk: bytes) -> None:
 def _finish_staging_file(staging: _StagingFile, target: Path | None) -> None:
     """Close the staging file and move it to the target.
 
-    The target keeps its permissions, a new target gets them from the umask.
+    The target keeps its permissions and group, a new target gets its
+    permissions from the umask.
     """
     if target is not None:
+        fd = staging.file.fileno()
         try:
-            mode = target.stat().st_mode & 0o777
+            target_stat = target.stat()
         except FileNotFoundError:
             mode = _new_file_mode(target.parent)
-        os.fchmod(staging.file.fileno(), mode)
+        else:
+            mode = _keep_target_group(fd, target_stat)
+        os.fchmod(fd, mode)
     staging.file.close()
     if target is not None:
         staging.path.replace(target)
+
+
+def _keep_target_group(fd: int, target_stat: os.stat_result) -> int:
+    """Give the staging file the group of the target and return the mode to use.
+
+    When the group can't be changed, the group permissions are removed, so the
+    group of the staging file doesn't get access that the target didn't give it.
+    """
+    mode = target_stat.st_mode & 0o777
+    if os.fstat(fd).st_gid == target_stat.st_gid:
+        return mode
+    try:
+        os.fchown(fd, -1, target_stat.st_gid)
+    except OSError:
+        return mode & ~0o070
+    return mode
 
 
 def _discard_staging_file(staging: _StagingFile) -> None:
@@ -694,6 +714,14 @@ def _discard_staging_file(staging: _StagingFile) -> None:
 
 
 def _remove_file(path: Path) -> None:
-    """Remove a file if it exists."""
-    with suppress(FileNotFoundError):
-        path.unlink()
+    """Remove a file if it exists.
+
+    A failure is logged and not raised, so it doesn't hide the error that led
+    to the cleanup.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as err:
+        _LOGGER.warning(
+            "Could not remove the temporary download file %s: %s", path, err
+        )

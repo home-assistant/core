@@ -1080,7 +1080,7 @@ async def test_cancel_waits_for_file_job(
 
     def slow_write(file: io.FileIO, chunk: bytes) -> None:
         started.set()
-        release.wait()
+        release.wait(5)
         write_chunk(file, chunk)
         events.append("written")
 
@@ -1098,7 +1098,7 @@ async def test_cancel_waits_for_file_job(
         patch.object(url_download, "_discard_staging_file", discard),
     ):
         task = hass.async_create_task(download())
-        await hass.async_add_executor_job(started.wait)
+        assert await hass.async_add_executor_job(started.wait, 5)
         for _ in range(cancel_count):
             task.cancel()
             await asyncio.sleep(0)
@@ -1119,7 +1119,7 @@ async def test_cancel_with_failing_file_job(
 
     def failing_write(file: io.FileIO, chunk: bytes) -> None:
         started.set()
-        release.wait()
+        release.wait(5)
         raise OSError(errno.EIO, "I/O error")
 
     async def download() -> None:
@@ -1131,7 +1131,7 @@ async def test_cancel_with_failing_file_job(
         patch.object(url_download, "_write_chunk", failing_write),
     ):
         task = hass.async_create_task(download())
-        await hass.async_add_executor_job(started.wait)
+        assert await hass.async_add_executor_job(started.wait, 5)
         task.cancel()
         await asyncio.sleep(0)
         release.set()
@@ -1167,7 +1167,7 @@ async def test_staging_file_removed_after_cancel(
 
     def slow_create(directory: Path | None) -> url_download._StagingFile:
         started.set()
-        release.wait()
+        release.wait(5)
         return create_staging_file(directory)
 
     discarded = threading.Event()
@@ -1184,7 +1184,7 @@ async def test_staging_file_removed_after_cancel(
         task = hass.async_create_task(
             url_download._async_create_staging_file(hass, tmp_path)
         )
-        await hass.async_add_executor_job(started.wait)
+        assert await hass.async_add_executor_job(started.wait, 5)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -1192,6 +1192,64 @@ async def test_staging_file_removed_after_cancel(
         assert await hass.async_add_executor_job(discarded.wait, 5)
 
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("target_gid", "fchown_error", "expected_mode", "chowned"),
+    [
+        pytest.param(100, None, 0o640, False, id="same_group"),
+        pytest.param(200, None, 0o640, True, id="group_changed"),
+        pytest.param(200, PermissionError(errno.EPERM, "no"), 0o600, True, id="denied"),
+    ],
+)
+def test_keep_target_group(
+    target_gid: int,
+    fchown_error: OSError | None,
+    expected_mode: int,
+    chowned: bool,
+) -> None:
+    """Test that the staging file gets the group of the target, or no group access."""
+    target_stat = MagicMock(st_mode=0o100640, st_gid=target_gid)
+
+    with (
+        patch.object(url_download.os, "fstat", return_value=MagicMock(st_gid=100)),
+        patch.object(
+            url_download.os, "fchown", side_effect=fchown_error
+        ) as mock_fchown,
+    ):
+        mode = url_download._keep_target_group(3, target_stat)
+
+    assert mode == expected_mode
+    if chowned:
+        mock_fchown.assert_called_once_with(3, -1, target_gid)
+    else:
+        mock_fchown.assert_not_called()
+
+
+async def test_cleanup_error_keeps_download_error(
+    hass: HomeAssistant,
+    server: TestServer,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test that a failed cleanup doesn't hide the error of the download."""
+    unlink = Path.unlink
+
+    def failing_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path.name.startswith(".ha_download_"):
+            raise PermissionError(errno.EACCES, "Permission denied")
+        unlink(path, missing_ok=missing_ok)
+
+    with (
+        patch.object(Path, "unlink", failing_unlink),
+        pytest.raises(DownloadHttpError),
+    ):
+        async with async_download_url_to_file(
+            hass, _url(server, "/status/404"), target=tmp_path / "file.txt"
+        ):
+            pass
+
+    assert "Could not remove the temporary download file" in caplog.text
 
 
 async def test_temp_file_private(hass: HomeAssistant, server: TestServer) -> None:
