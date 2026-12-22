@@ -134,6 +134,8 @@ async def test_restore_timer_that_ran_out_a_while_ago(hass: HomeAssistant) -> No
     ]
     (timer,) = entity.timers
     assert timer.status == TimerStatus.FINISHED
+    # When it ran out, not when it finished late
+    assert timer.ended_at == dt_util.parse_datetime("2026-11-25T11:45:00+00:00")
     assert hass.states.get(TEST_ENTITY_ID).state == "0"
 
 

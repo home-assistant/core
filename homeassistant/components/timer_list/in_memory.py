@@ -174,16 +174,23 @@ class InMemoryTimerListEntity(TimerListEntity):
     def _async_timer_finished(self, timer_id: str, now: datetime) -> None:
         """Archive a timer that reached its finish time."""
         del self._cancel_callbacks[timer_id]
-        self._archive(self._timers[timer_id], TimerStatus.FINISHED)
+        timer = self._timers[timer_id]
+        # When it ran out, which is earlier than now for one that finishes late
+        self._archive(timer, TimerStatus.FINISHED, ended_at=timer.finishes_at)
 
     @callback
-    def _archive(self, timer: TimerItem, status: TimerStatus) -> None:
+    def _archive(
+        self,
+        timer: TimerItem,
+        status: TimerStatus,
+        ended_at: datetime | None = None,
+    ) -> None:
         """Move a timer to a terminal status and notify subscribers."""
         self._unschedule(timer.timer_id)
         timer.status = status
         timer.finishes_at = None
         timer.paused_remaining = None
-        timer.ended_at = dt_util.utcnow()
+        timer.ended_at = ended_at or dt_util.utcnow()
         self._notify(_ARCHIVE_EVENTS[status], timer)
         self._evict_archived()
 
@@ -278,8 +285,8 @@ class RestoreTimerListEntity(InMemoryTimerListEntity, RestoreEntity):
 
     An active timer that should have finished while the list was not set up
     finishes as soon as it is restored, with its event, when that was at most
-    ``LATE_FINISH`` ago, and is archived as ``finished`` at the time it should
-    have finished, without an event, when it was longer ago.
+    ``LATE_FINISH`` ago, and is archived without an event when it was longer ago.
+    Either way it ended at the time it should have finished.
     """
 
     @property

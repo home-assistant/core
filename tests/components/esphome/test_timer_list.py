@@ -727,14 +727,13 @@ async def test_timers_kept_on_reload(
     )
 
 
-@pytest.mark.freeze_time("2026-11-25T12:00:00+00:00")
-async def test_timers_restored_while_device_offline(
+async def _setup_offline(
     hass: HomeAssistant,
-    freezer: FrozenDateTimeFactory,
     mock_client: APIClient,
     hass_storage: dict[str, Any],
-) -> None:
-    """Test a restart with the device offline restores and runs its timers."""
+    finishes_at: str,
+) -> MockConfigEntry:
+    """Set up a known satellite that is offline, with a stored running timer."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="11:22:33:44:55:aa",
@@ -773,7 +772,7 @@ async def test_timers_restored_while_device_offline(
                             "created_duration": 900.0,
                             "created_at": "2026-11-25T11:50:00+00:00",
                             "total_duration": 900.0,
-                            "finishes_at": "2026-11-25T12:05:00+00:00",
+                            "finishes_at": finishes_at,
                             "paused_remaining": None,
                             "ended_at": None,
                         }
@@ -789,6 +788,18 @@ async def test_timers_restored_while_device_offline(
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    return entry
+
+
+@pytest.mark.freeze_time("2026-11-25T12:00:00+00:00")
+async def test_timers_restored_while_device_offline(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: APIClient,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a restart with the device offline restores and runs its timers."""
+    await _setup_offline(hass, mock_client, hass_storage, "2026-11-25T12:05:00+00:00")
 
     assert hass.states.get("timer_list.test_timers").state == "1"
 
@@ -849,3 +860,39 @@ async def test_timer_ended_while_away_cancelled_after_restart(
 
     # Told now, so not again on the next reconnect
     assert hass.states.get("timer_list.test_timers").state == "0"
+
+
+@pytest.mark.freeze_time("2026-11-25T12:00:00+00:00")
+@pytest.mark.parametrize(
+    ("minutes_until_back", "expected_call"),
+    [
+        pytest.param(
+            1, call(FINISHED, "running", "running", 900, 0, False), id="in_time"
+        ),
+        pytest.param(
+            2, call(CANCELLED, "running", "running", 0, 0, False), id="too_late"
+        ),
+    ],
+)
+async def test_late_ring_limit_after_restart(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: APIClient,
+    hass_storage: dict[str, Any],
+    minutes_until_back: int,
+    expected_call: Any,
+) -> None:
+    """Test the limit for ringing late counts from when the timer ran out.
+
+    The timer ran out 14 minutes before the restart ended, which finished it,
+    and the device comes back only after that.
+    """
+    entry = await _setup_offline(
+        hass, mock_client, hass_storage, "2026-11-25T11:46:00+00:00"
+    )
+    assert hass.states.get("timer_list.test_timers").state == "0"
+
+    freezer.tick(timedelta(minutes=minutes_until_back))
+    entry.runtime_data.async_set_voice_assistant_subscribed(True)
+
+    assert mock_client.send_voice_assistant_timer_event.mock_calls == [expected_call]
