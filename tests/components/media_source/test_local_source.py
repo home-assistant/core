@@ -38,6 +38,19 @@ async def temp_dir(hass: HomeAssistant) -> AsyncGenerator[str]:
         yield str(target_dir)
 
 
+@pytest.mark.parametrize("file_name", ["README", "file.unknownext"])
+async def test_resolve_media_unknown_type(
+    hass: HomeAssistant, temp_dir: str, file_name: str
+) -> None:
+    """Test resolving a file with an unknown media type."""
+    (Path(temp_dir) / file_name).write_text("text")
+
+    with pytest.raises(media_source.Unresolvable, match="Unknown media type."):
+        await media_source.async_resolve_media(
+            hass, f"{const.URI_SCHEME}{const.DOMAIN}/test_dir/{file_name}", None
+        )
+
+
 async def test_async_browse_media(hass: HomeAssistant) -> None:
     """Test browse media."""
     local_media = hass.config.path("media")

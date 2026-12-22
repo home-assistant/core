@@ -2,7 +2,13 @@
   "entity": {
     "sensor": {
       "download": {
-        "default": "mdi:speedometer"
+        "default": "mdi:download-network"
+      },
+      "unloaded_ping": {
+        "default": "mdi:timer-outline"
+      },
+      "upload": {
+        "default": "mdi:upload-network"
       }
     }
   }

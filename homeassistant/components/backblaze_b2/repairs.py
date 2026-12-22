@@ -42,9 +42,7 @@ def _create_issue(
         translation_key=issue_type,
         translation_placeholders={
             "brand_name": "Backblaze B2",
-            "title": entry.title,
             "bucket_name": bucket_name,
-            "entry_id": entry.entry_id,
         },
         config_entry_id=entry.entry_id,
     )
