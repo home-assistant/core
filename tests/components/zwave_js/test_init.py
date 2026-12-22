@@ -2341,6 +2341,77 @@ async def test_excluded_node_child_devices(
     assert new_node_device.id != node_device.id
 
 
+async def test_replacement_node_excluded_before_ready(
+    hass: HomeAssistant,
+    area_registry: ar.AreaRegistry,
+    device_registry: dr.DeviceRegistry,
+    multisensor_6: Node,
+    multisensor_6_state: NodeDataType,
+    hank_binary_switch_state: NodeDataType,
+    client: MagicMock,
+    integration: MockConfigEntry,
+) -> None:
+    """Test a replacement node excluded before it is ready.
+
+    The replacement node reuses the old device until it is ready and doesn't know its
+    hardware yet, so the hardware identifier is taken from the device.
+    """
+    home_id = client.driver.controller.home_id
+    node_device_id = get_device_id(client.driver, multisensor_6)
+    old_device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert old_device
+    area = area_registry.async_create("Kitchen")
+    device_registry.async_update_device(
+        old_device.id, name_by_user="Custom name", area_id=area.id
+    )
+    # The event models require string name/location (the fixture leaves them null).
+    removed_state = deepcopy(multisensor_6_state)
+    removed_state["name"] = ""
+    removed_state["location"] = ""
+    node_added_event = _not_ready_node_added_event(multisensor_6.node_id)
+    replacement_state = deepcopy(node_added_event.data["node"])
+    replacement_state["name"] = ""
+    replacement_state["location"] = ""
+    state = deepcopy(hank_binary_switch_state)
+    state["nodeId"] = multisensor_6.node_id
+    state["name"] = ""
+    state["location"] = ""
+
+    await _exclude_node(
+        hass, client, removed_state=removed_state, reason=RemoveNodeReason.REPLACED
+    )
+    client.driver.receive_event(node_added_event)
+    await hass.async_block_till_done()
+    # The replacement node reuses the old device until it is ready.
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id == old_device.id
+
+    await _exclude_node(
+        hass,
+        client,
+        removed_state=replacement_state,
+        reason=RemoveNodeReason.EXCLUDED,
+    )
+
+    assert device_registry.async_get(old_device.id) is None
+
+    await _include_ready_node(hass, client, state)
+
+    device = device_registry.async_get_device_by_identifier(
+        node_device_id, integration.entry_id
+    )
+    assert device
+    assert device.id != old_device.id
+    assert device.name_by_user is None
+    assert device.area_id is None
+    assert device.identifiers == {node_device_id, _device_id_ext(home_id, state)}
+
+
 async def test_excluded_node_without_hardware_identifier(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
