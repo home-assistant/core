@@ -664,7 +664,10 @@ def compile_missing_statistics(instance: Recorder) -> bool:
                 periods_without_commit = 0
             start = end
 
-    instance.statistics_recovery_successful = True
+        # A duplicate can roll back the final batch without escaping session_scope.
+        if session.get_transaction():
+            session.commit()
+        instance.statistics_recovery_successful = True
     return True
 
 
@@ -2811,6 +2814,8 @@ def _async_import_statistics(
     hass: HomeAssistant,
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
+    *,
+    skip_existing: bool = False,
 ) -> None:
     """Validate timestamps and insert an import_statistics job in the queue."""
     if "mean_type" not in metadata:
@@ -2865,7 +2870,9 @@ def _async_import_statistics(
             statistic["last_reset"] = dt_util.as_utc(last_reset)
 
     # Insert job in recorder's queue
-    get_instance(hass).async_import_statistics(metadata, statistics, Statistics)
+    get_instance(hass).async_import_statistics(
+        metadata, statistics, Statistics, skip_existing=skip_existing
+    )
 
 
 @callback
@@ -2874,11 +2881,13 @@ def async_import_statistics(
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
     *,
+    skip_existing: bool = False,
     _called_from_ws_api: bool = False,
 ) -> None:
     """Import hourly statistics from an internal source.
 
     This inserts an import_statistics job in the recorder's queue.
+    With skip_existing, preserve stored hours and metadata at write time.
     """
     if not valid_entity_id(metadata["statistic_id"]):
         raise HomeAssistantError("Invalid statistic_id")
@@ -2889,7 +2898,7 @@ def async_import_statistics(
 
     _validate_metadata_keys(metadata, _called_from_ws_api)
 
-    _async_import_statistics(hass, metadata, statistics)
+    _async_import_statistics(hass, metadata, statistics, skip_existing=skip_existing)
 
 
 @callback
@@ -2924,15 +2933,31 @@ def _import_statistics_with_session(
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
     table: type[StatisticsBase],
+    *,
+    skip_existing: bool,
 ) -> bool:
     """Import statistics to the database."""
     statistics_meta_manager = instance.statistics_meta_manager
     old_metadata_dict = statistics_meta_manager.get_many(
         session, statistic_ids={metadata["statistic_id"]}
     )
-    _, metadata_id = statistics_meta_manager.update_or_add(
-        session, metadata, old_metadata_dict
-    )
+    if skip_existing and (stored := old_metadata_dict.get(metadata["statistic_id"])):
+        metadata_id, current = stored
+        if (
+            current["unit_of_measurement"] != metadata["unit_of_measurement"]
+            or current["unit_class"] != metadata["unit_class"]
+            or current["mean_type"] != metadata["mean_type"]
+            or current["has_sum"] != metadata["has_sum"]
+        ):
+            _LOGGER.warning(
+                "Skipping statistics import for %s because its metadata changed",
+                metadata["statistic_id"],
+            )
+            return True
+    else:
+        _, metadata_id = statistics_meta_manager.update_or_add(
+            session, metadata, old_metadata_dict
+        )
     now_timestamp = time_time()
     statistics = list(statistics)
     start_timestamps = [stat["start"].timestamp() for stat in statistics]
@@ -2943,6 +2968,8 @@ def _import_statistics_with_session(
     inserted: dict[float, StatisticsBase] = {}
     for start_ts, stat in zip(start_timestamps, statistics, strict=True):
         if (stat_id := existing_ids.get(start_ts)) is not None:
+            if skip_existing:
+                continue
             updates[stat_id] = {"id": stat_id, **_statistic_update_values(stat)}
         elif (row := inserted.get(start_ts)) is not None:
             # The same start twice in one batch, the later one updates the new row
@@ -3034,6 +3061,8 @@ def import_statistics(
     metadata: StatisticMetaData,
     statistics: Iterable[StatisticData],
     table: type[StatisticsBase],
+    *,
+    skip_existing: bool = False,
 ) -> bool:
     """Process an import_statistics job."""
 
@@ -3044,7 +3073,7 @@ def import_statistics(
         ),
     ) as session:
         return _import_statistics_with_session(
-            instance, session, metadata, statistics, table
+            instance, session, metadata, statistics, table, skip_existing=skip_existing
         )
 
 

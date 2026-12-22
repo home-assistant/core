@@ -440,6 +440,56 @@ async def test_backfill_preserves_queued_statistics(
     assert [row["mean"] for row in rows[ENTITY_ID]] == [80, 70]
 
 
+async def test_backfill_preserves_late_statistics(
+    hass: HomeAssistant,
+    recorder_mock: Recorder,
+    withings: AsyncMock,
+    polling_config_entry: MockConfigEntry,
+) -> None:
+    """Preserve an hour Recorder writes after the action reads the database."""
+    await setup_integration(hass, polling_config_entry, False)
+    group = load_measurements_fixture()[0]
+    withings.get_measurement_in_period.return_value = [
+        replace(group, taken_at=START),
+        replace(group, group_id=2, taken_at=START + timedelta(hours=1)),
+    ]
+
+    def import_after_retry(
+        hass: HomeAssistant, metadata: StatisticMetaData, *args: Any, **kwargs: Any
+    ) -> None:
+        # A delayed live statistics task can finish ahead of the queued import.
+        async_import_statistics(
+            hass, metadata, [{"start": START, "mean": 80, "min": 79, "max": 81}]
+        )
+        async_import_statistics(hass, metadata, *args, **kwargs)
+
+    with patch(
+        "homeassistant.components.withings.services.async_import_statistics",
+        import_after_retry,
+    ):
+        await hass.services.async_call(
+            DOMAIN,
+            ACTION,
+            {ATTR_CONFIG_ENTRY_ID: polling_config_entry.entry_id},
+            blocking=True,
+        )
+    await async_wait_recording_done(hass)
+    rows = await recorder_mock.async_add_executor_job(
+        statistics_during_period,
+        hass,
+        START,
+        None,
+        {ENTITY_ID},
+        "hour",
+        None,
+        {"mean", "min", "max"},
+    )
+    assert [(row["mean"], row["min"], row["max"]) for row in rows[ENTITY_ID]] == [
+        (80, 79, 81),
+        (70, 70, 70),
+    ]
+
+
 async def test_backfill_recorder_timeout(
     hass: HomeAssistant,
     recorder_mock: Recorder,

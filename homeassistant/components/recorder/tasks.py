@@ -195,13 +195,7 @@ class CompileMissingStatisticsTask(RecorderTask):
     @override
     def run(self, instance: Recorder) -> None:
         """Run statistics task to compile missing statistics."""
-        try:
-            finished = statistics.compile_missing_statistics(instance)
-        except Exception:
-            instance.statistics_recovery_successful = False
-            raise
-
-        if not finished:
+        if not statistics.compile_missing_statistics(instance):
             instance.queue_task(CompileMissingStatisticsTask())
         elif instance.statistics_recovery_successful is None:
             # The retry wrapper also reports a permanent database error as finished.
@@ -215,18 +209,19 @@ class ImportStatisticsTask(RecorderTask):
     metadata: StatisticMetaData
     statistics: Iterable[StatisticData]
     table: type[Statistics | StatisticsShortTerm]
+    skip_existing: bool = False
 
     @override
     def run(self, instance: Recorder) -> None:
         """Run statistics task."""
-        if statistics.import_statistics(
-            instance, self.metadata, self.statistics, self.table
+        if not statistics.import_statistics(
+            instance,
+            self.metadata,
+            self.statistics,
+            self.table,
+            skip_existing=self.skip_existing,
         ):
-            return
-        # Schedule a new statistics task if this one didn't finish
-        instance.queue_task(
-            ImportStatisticsTask(self.metadata, self.statistics, self.table)
-        )
+            instance.queue_task(self)
 
 
 @dataclass(slots=True)

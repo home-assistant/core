@@ -683,9 +683,13 @@ class Recorder(threading.Thread):
         metadata: StatisticMetaData,
         stats: Iterable[StatisticData],
         table: type[Statistics | StatisticsShortTerm],
+        *,
+        skip_existing: bool = False,
     ) -> None:
         """Schedule import of statistics."""
-        self.queue_task(ImportStatisticsTask(metadata, stats, table))
+        self.queue_task(
+            ImportStatisticsTask(metadata, stats, table, skip_existing=skip_existing)
+        )
 
     @callback
     def _async_setup_periodic_tasks(self) -> None:
@@ -958,9 +962,14 @@ class Recorder(threading.Thread):
             # that is pending before running the task
             if TYPE_CHECKING:
                 assert isinstance(task, RecorderTask)
-            if task.commit_before:
-                self._commit_event_session_or_retry()
-            task.run(self)
+            try:
+                if task.commit_before:
+                    self._commit_event_session_or_retry()
+                task.run(self)
+            except Exception:
+                if isinstance(task, CompileMissingStatisticsTask):
+                    self.statistics_recovery_successful = False
+                raise
         except exc.DatabaseError as err:
             if self._handle_database_error(err, setup_run=True):
                 return

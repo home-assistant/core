@@ -23,7 +23,6 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.statistics import (
     async_import_statistics,
     get_metadata,
-    statistics_during_period,
 )
 from homeassistant.const import (
     ATTR_CONFIG_ENTRY_ID,
@@ -130,7 +129,7 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
     if not hourly:
         return
 
-    # Include earlier imports still in Recorder's queue.
+    # Use the metadata from earlier imports still in Recorder's queue.
     try:
         async with asyncio.timeout(RECORDER_TIMEOUT):
             await recorder.async_block_till_done()
@@ -164,21 +163,8 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="invalid_weight_unit"
         )
-    existing = await recorder.async_add_executor_job(
-        statistics_during_period,
-        hass,
-        min(hourly),
-        end,
-        {entity_id},
-        "hour",
-        None,
-        set(),
-    )
-    existing_hours = {row["start"] for row in existing.get(entity_id, [])}
     statistics: list[StatisticData] = []
     for hour, weights in sorted(hourly.items()):
-        if hour.timestamp() in existing_hours:
-            continue
         converted = [
             MassConverter.convert(weight, UnitOfMass.KILOGRAMS, unit)
             for weight in weights
@@ -191,9 +177,8 @@ async def async_backfill_weight_statistics(call: ServiceCall) -> None:
                 max=max(converted),
             )
         )
-    if statistics:
-        _async_ensure_weight_entity_id(hass, entry, entity_id)
-        async_import_statistics(hass, metadata, statistics)
+    _async_ensure_weight_entity_id(hass, entry, entity_id)
+    async_import_statistics(hass, metadata, statistics, skip_existing=True)
 
 
 @callback

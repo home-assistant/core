@@ -2,9 +2,10 @@
 
 from collections.abc import Callable, Generator
 from datetime import timedelta
+from itertools import chain, repeat
 import re
 from typing import Any, Literal
-from unittest.mock import ANY, MagicMock, Mock, patch
+from unittest.mock import ANY, DEFAULT, MagicMock, Mock, patch
 
 import probatio
 import pytest
@@ -22,15 +23,21 @@ from pytest_homeassistant.typing import (
     RecorderInstanceContextManager,
     WebSocketGenerator,
 )
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from homeassistant import exceptions
 from homeassistant.components import recorder
 from homeassistant.components.recorder import DOMAIN, Recorder, history, statistics
-from homeassistant.components.recorder.db_schema import Statistics, StatisticsShortTerm
+from homeassistant.components.recorder.db_schema import (
+    Statistics,
+    StatisticsMeta,
+    StatisticsShortTerm,
+)
 from homeassistant.components.recorder.models import (
     StatisticMeanType,
+    StatisticMetaData,
     datetime_to_timestamp_or_none,
     process_timestamp,
 )
@@ -861,6 +868,53 @@ async def test_statistics_duplicated(
         caplog.clear()
 
 
+async def test_recovery_commit_rollback(
+    hass: HomeAssistant, recorder_mock: Recorder, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A duplicate suppressed by the session filter must not signal success."""
+    await async_wait_recording_done(hass)
+    get_session = recorder_mock.get_session
+
+    def add_duplicates(session: Session) -> None:
+        session.add_all(
+            [StatisticsMeta(statistic_id="sensor.duplicate") for _ in range(2)]
+        )
+
+    def recovery_session() -> Session:
+        session = get_session()
+        event.listen(session, "before_commit", add_duplicates, once=True)
+        return session
+
+    with patch.object(recorder_mock, "get_session", recovery_session):
+        recorder_mock.queue_task(recorder.tasks.CompileMissingStatisticsTask())
+        await async_wait_recording_done(hass)
+
+    assert "Blocked attempt to insert duplicated statistic rows" in caplog.text
+    assert recorder_mock.statistics_recovery_successful is False
+
+
+async def test_recovery_commit_before_task_fails(
+    hass: HomeAssistant, recorder_mock: Recorder
+) -> None:
+    """Report failure if the event commit prevents the recovery task from running."""
+    await async_wait_recording_done(hass)
+    error = OperationalError("commit", {}, Exception("Commit failed"))
+    with (
+        patch.object(
+            recorder_mock,
+            "_commit_event_session_or_retry",
+            wraps=recorder_mock._commit_event_session_or_retry,
+            side_effect=chain([error], repeat(DEFAULT)),
+        ),
+        patch.object(statistics, "compile_missing_statistics") as compile_missing,
+    ):
+        recorder_mock.queue_task(recorder.tasks.CompileMissingStatisticsTask())
+        await async_wait_recording_done(hass)
+
+    compile_missing.assert_not_called()
+    assert recorder_mock.statistics_recovery_successful is False
+
+
 @pytest.mark.parametrize("last_reset_str", ["2022-01-01T00:00:00+02:00", None])
 @pytest.mark.parametrize(
     ("source", "statistic_id", "import_fn"),
@@ -1253,6 +1307,57 @@ async def test_import_statistics_batch(
             )
         ).all()
     assert [tuple(row) for row in rows] == expected
+
+
+@pytest.mark.parametrize(
+    ("unit", "expected"),
+    [
+        pytest.param("kg", [80, 70], id="existing_hour"),
+        pytest.param("lb", [80], id="unit_changed"),
+    ],
+)
+@pytest.mark.usefixtures("recorder_mock")
+async def test_import_statistics_skip_existing(
+    hass: HomeAssistant, unit: str, expected: list[int]
+) -> None:
+    """A retried backfill preserves stored hours and their metadata."""
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    metadata = StatisticMetaData(
+        has_sum=False,
+        mean_type=StatisticMeanType.ARITHMETIC,
+        name="Scale",
+        source=DOMAIN,
+        statistic_id="sensor.weight",
+        unit_class="mass",
+        unit_of_measurement=unit,
+    )
+    async_import_statistics(hass, metadata, [{"start": start, "mean": 80}])
+    await async_wait_recording_done(hass)
+    original = get_metadata(hass, statistic_ids={"sensor.weight"})
+
+    with patch.object(
+        statistics,
+        "import_statistics",
+        wraps=statistics.import_statistics,
+        side_effect=[False, DEFAULT],
+    ) as import_job:
+        async_import_statistics(
+            hass,
+            {**metadata, "name": None, "unit_of_measurement": "kg"},
+            [
+                {"start": start, "mean": 65},
+                {"start": start + timedelta(hours=1), "mean": 70},
+            ],
+            skip_existing=True,
+        )
+        # The first attempt can queue its retry behind the first wait task.
+        await async_wait_recording_done(hass)
+        await async_wait_recording_done(hass)
+    assert import_job.call_count == 2
+    assert get_metadata(hass, statistic_ids={"sensor.weight"}) == original
+    with session_scope(hass=hass, read_only=True) as session:
+        means = session.scalars(select(Statistics.mean).order_by(Statistics.start_ts))
+        assert list(means) == expected
 
 
 @pytest.mark.parametrize("missing_key", ["mean_type", "unit_class"])
