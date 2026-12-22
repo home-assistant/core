@@ -932,12 +932,12 @@ def _validate_battery_source(
     for stat, has_source, issue_type in (
         (
             source.get("stat_energy_from_grid"),
-            any(grid["stat_energy_from"] is not None for grid in grids),
+            any(grid.get("stat_energy_from") is not None for grid in grids),
             "battery_from_grid_without_grid_import",
         ),
         (
             source.get("stat_energy_to_grid"),
-            any(grid["stat_energy_to"] is not None for grid in grids),
+            any(grid.get("stat_energy_to") is not None for grid in grids),
             "battery_to_grid_without_grid_export",
         ),
         (

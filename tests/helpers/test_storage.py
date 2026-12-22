@@ -1,6 +1,7 @@
 """Tests for the storage helper."""
 
 import asyncio
+from collections.abc import Callable
 from datetime import timedelta
 import json
 import os
@@ -91,6 +92,23 @@ async def test_loading(hass: HomeAssistant, store: storage.Store) -> None:
     await store.async_save(MOCK_DATA)
     data = await store.async_load()
     assert data == MOCK_DATA
+
+
+async def test_rejected_envelope_is_not_migrated_or_written(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """Leave a rejected file untouched and let the subclass handle recovery."""
+
+    class RejectingStore(storage.Store):
+        def _valid_envelope(self, data: JsonValueType) -> bool:
+            return False
+
+    envelope = {"version": MOCK_VERSION_2, "data": MOCK_DATA}
+    hass_storage[MOCK_KEY] = envelope.copy()
+    store = RejectingStore(hass, MOCK_VERSION, MOCK_KEY)
+
+    assert await store.async_load() is None
+    assert hass_storage[MOCK_KEY] == envelope
 
 
 async def test_remove_pending_save(store: storage.Store) -> None:
@@ -657,6 +675,135 @@ async def test_not_saving_while_stopping(
     assert store.key not in hass_storage
 
 
+async def test_save_immediately_while_stopping(
+    hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test an immediate save persists before the final write event."""
+    hass.set_state(CoreState.stopping)
+
+    await store.async_save_immediately(MOCK_DATA)
+
+    assert hass_storage[store.key] == {
+        "version": MOCK_VERSION,
+        "minor_version": 1,
+        "key": MOCK_KEY,
+        "data": MOCK_DATA,
+    }
+
+
+async def test_save_immediately_failure_preserves_delayed_save(
+    hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test that a pending delayed save still writes after an immediate failure."""
+    store.async_delay_save(lambda: MOCK_DATA, 1)
+
+    with (
+        patch.object(store._io, "async_write", side_effect=WriteError("disk full")),
+        pytest.raises(WriteError, match="disk full"),
+    ):
+        await store.async_save_immediately(MOCK_DATA2)
+
+    assert store.key not in hass_storage
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass_storage[store.key]["data"] == MOCK_DATA
+
+
+async def test_save_immediately_supersedes_delayed_save(
+    hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test that a successful immediate save supersedes a pending delayed save."""
+    store.async_delay_save(lambda: MOCK_DATA, 1)
+
+    await store.async_save_immediately(MOCK_DATA2)
+
+    assert await store.async_load() == MOCK_DATA2
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass_storage[store.key]["data"] == MOCK_DATA2
+
+
+async def test_save_immediately_preserves_newer_delayed_save(
+    hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test that a delayed save queued during I/O still writes."""
+    store.async_delay_save(lambda: {"save": "old"}, 60)
+    async_write = store._io.async_write
+
+    async def write_with_new_delayed_save(mode: str, data: str | bytes) -> None:
+        store.async_delay_save(lambda: MOCK_DATA2, 1)
+        await async_write(mode, data)
+
+    with patch.object(
+        store._io, "async_write", side_effect=write_with_new_delayed_save
+    ):
+        await store.async_save_immediately(MOCK_DATA)
+
+    assert hass_storage[store.key]["data"] == MOCK_DATA
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+    await hass.async_block_till_done()
+    assert hass_storage[store.key]["data"] == MOCK_DATA2
+
+
+@pytest.mark.parametrize(
+    "flush",
+    [
+        pytest.param(
+            lambda hass: async_fire_time_changed(
+                hass, dt_util.utcnow() + timedelta(seconds=2)
+            ),
+            id="timer",
+        ),
+        pytest.param(
+            lambda hass: hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE),
+            id="final_write",
+        ),
+    ],
+)
+async def test_save_immediately_waiting_for_lock_preserves_newer_delayed_save(
+    hass: HomeAssistant,
+    store: storage.Store,
+    hass_storage: dict[str, Any],
+    flush: Callable[[HomeAssistant], None],
+) -> None:
+    """Test a delayed save queued while an immediate save waits for the lock."""
+    first_write_started = asyncio.Event()
+    release_first_write = asyncio.Event()
+    written: list[str | bytes] = []
+    async_write = store._io.async_write
+
+    async def gated_write(mode: str, data: str | bytes) -> None:
+        written.append(data)
+        if len(written) == 1:
+            first_write_started.set()
+            await release_first_write.wait()
+        await async_write(mode, data)
+
+    with patch.object(store._io, "async_write", side_effect=gated_write):
+        first = hass.async_create_task(
+            store.async_save({"save": "first"}), eager_start=True
+        )
+        await first_write_started.wait()
+        immediate = hass.async_create_task(
+            store.async_save_immediately(MOCK_DATA), eager_start=True
+        )
+        assert not immediate.done()
+        store.async_delay_save(lambda: MOCK_DATA2, 1)
+        release_first_write.set()
+        await asyncio.gather(first, immediate)
+
+        assert [json.loads(data)["data"] for data in written] == [
+            {"save": "first"},
+            MOCK_DATA,
+        ]
+        assert hass_storage[store.key]["data"] == MOCK_DATA
+
+        flush(hass)
+        await hass.async_block_till_done()
+
+    assert hass_storage[store.key]["data"] == MOCK_DATA2
+
+
 async def test_loading_while_delay(
     hass: HomeAssistant, store: storage.Store, hass_storage: dict[str, Any]
 ) -> None:
@@ -1081,8 +1228,28 @@ async def test_saving_load_round_trip(tmpdir: py.path.local) -> None:
         await hass.async_stop(force=True)
 
 
+class CustomQuarantineStore(storage.Store):
+    """Store with a custom quarantine suffix."""
+
+    async def _async_move_corrupt(self, postfix: str) -> str:
+        """Quarantine corrupt data under a custom filename."""
+        return await super()._async_move_corrupt(f".quarantined{postfix}")
+
+
+@pytest.mark.parametrize(
+    ("store_type", "quarantine_prefix"),
+    [
+        pytest.param(storage.Store, "core.anything.corrupt.", id="default"),
+        pytest.param(
+            CustomQuarantineStore, "core.anything.quarantined.corrupt.", id="override"
+        ),
+    ],
+)
 async def test_loading_corrupt_core_file(
-    tmpdir: py.path.local, caplog: pytest.LogCaptureFixture
+    tmpdir: py.path.local,
+    caplog: pytest.LogCaptureFixture,
+    store_type: type[storage.Store],
+    quarantine_prefix: str,
 ) -> None:
     """Test we handle unrecoverable corruption in a core file."""
     loop = asyncio.get_running_loop()
@@ -1090,7 +1257,7 @@ async def test_loading_corrupt_core_file(
 
     async with async_test_home_assistant(config_dir=tmp_storage.strpath) as hass:
         storage_key = "core.anything"
-        store = storage.Store(
+        store = store_type(
             hass, MOCK_VERSION_2, storage_key, minor_version=MOCK_MINOR_VERSION_1
         )
         await store.async_save({"hello": "world"})
@@ -1134,7 +1301,10 @@ async def test_loading_corrupt_core_file(
         files = await hass.async_add_executor_job(
             os.listdir, os.path.join(tmp_storage, ".storage")
         )
-        assert ".corrupt" in files[0]
+        (quarantined_file,) = files
+        assert quarantined_file.startswith(quarantine_prefix)
+        quarantine_path = os.path.join(storage_path, quarantined_file)
+        assert f"The corrupt file has been saved as {quarantine_path}" in caplog.text
 
         await hass.async_stop(force=True)
 
@@ -1277,6 +1447,16 @@ async def test_read_only_store(
 
     hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
     await hass.async_block_till_done()
+    assert read_only_store.key not in hass_storage
+
+
+async def test_save_immediately_read_only(
+    read_only_store: storage.Store, hass_storage: dict[str, Any]
+) -> None:
+    """Test an immediate save explicitly rejects a read-only store."""
+    with pytest.raises(WriteError, match="read-only"):
+        await read_only_store.async_save_immediately(MOCK_DATA)
+
     assert read_only_store.key not in hass_storage
 
 

@@ -106,6 +106,32 @@
     "statistics_not_defined": {
       "description": "Some entities currently have no statistics metadata. If these are newly created, it may take up to 5 minutes for this to be generated for the following entities:",
       "title": "Statistics not defined"
+    },
+    "thermal_storage_corrupt": {
+      "fix_flow": {
+        "abort": {
+          "already_reset": "Your Heat source links have already been reset. Open Energy settings to link your inputs again.",
+          "no_longer_quarantined": "The file containing your Heat source links has changed. Restart Home Assistant to load it."
+        },
+        "error": {
+          "write_failed": "Energy could not save the reset. Try again."
+        },
+        "step": {
+          "confirm": {
+            "description": "There is no active file for the electrical input links for your Heat sources. Saved copies are available at {backup_path}, but they may contain invalid data. Home Assistant does not select a copy automatically.\n\nTo recover your links:\n1. Cancel this repair and stop Home Assistant.\n2. Copy a known-good backup to {original_path}.\n3. Start Home Assistant.\n\nTo start over with empty links, confirm the reset, then open Energy settings to link your inputs again. Resetting keeps your other Energy preferences and the saved files.",
+            "title": "Reset Heat source links"
+          }
+        }
+      },
+      "title": "Heat source links could not be loaded"
+    },
+    "thermal_storage_restart_required": {
+      "description": "The files containing your Heat source links changed while the reset was pending. Restart Home Assistant to load the current links before editing your Heat sources or their electrical input links.",
+      "title": "Restart Home Assistant to reload Heat source links"
+    },
+    "thermal_storage_unavailable": {
+      "description": "Energy could not read {original_path}, the file containing your Heat source links. The Home Assistant logs list the recovery files kept next to it. Do not edit Heat sources or their electrical input links until the file loads.\n\nIf the file was saved by a newer Home Assistant version:\n1. Upgrade to that version or later.\n2. Restart Home Assistant.\n\nOtherwise:\n1. Stop Home Assistant.\n2. Correct the storage access problem, or restore {original_path} from a compatible backup or recovery file.\n3. Start Home Assistant.",
+      "title": "Heat source links are unavailable"
     }
   },
   "title": "Energy"
