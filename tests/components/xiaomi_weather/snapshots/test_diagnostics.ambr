@@ -4,8 +4,16 @@
     'data': dict({
       'air_quality': dict({
         'aqi': 13.0,
+        'co': None,
+        'no2': None,
+        'o3': None,
         'pm10': 12.0,
         'pm25': 7.0,
+        'primary': None,
+        'pub_time': None,
+        'so2': None,
+        'source': None,
+        'suggestion': None,
       }),
       'current': dict({
         'feels_like': dict({
@@ -40,6 +48,7 @@
         }),
       }),
       'forecast_daily': dict({
+        'aqi': None,
         'precipitation_probability': dict({
           'pub_time': None,
           'unit': None,
@@ -396,6 +405,7 @@
         }),
       }),
       'forecast_hourly': dict({
+        'aqi': None,
         'temperature': dict({
           'pub_time': '2026-09-08T13:00:00+08:00',
           'unit': '℃',
@@ -578,10 +588,10 @@
       }),
     }),
     'entry_data': dict({
-      'city_id': '101010100',
+      'city_id': '**REDACTED**',
       'latitude': '**REDACTED**',
       'longitude': '**REDACTED**',
-      'name': 'Beijing',
+      'name': '**REDACTED**',
     }),
     'last_update_success': True,
   })
@@ -589,10 +599,10 @@
 # name: test_diagnostics[setup_retry]
   dict({
     'entry_data': dict({
-      'city_id': '101010100',
+      'city_id': '**REDACTED**',
       'latitude': '**REDACTED**',
       'longitude': '**REDACTED**',
-      'name': 'Beijing',
+      'name': '**REDACTED**',
     }),
   })
 # ---

@@ -5,12 +5,16 @@ from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_CITY_ID
 from .coordinator import XiaomiWeatherConfigEntry
 
-TO_REDACT = {CONF_LATITUDE, CONF_LONGITUDE}
+TO_REDACT = {CONF_CITY_ID, CONF_LATITUDE, CONF_LONGITUDE, CONF_NAME}
+
+# The raw response and the alerts can reveal the location in free-form strings.
+WEATHER_FIELDS = ("current", "forecast_daily", "forecast_hourly", "air_quality")
 
 
 async def async_get_config_entry_diagnostics(
@@ -26,8 +30,6 @@ async def async_get_config_entry_diagnostics(
         coordinator = entry.runtime_data
         diagnostics["last_update_success"] = coordinator.last_update_success
         data = asdict(coordinator.data)
-        # The raw response repeats the coordinates inside free-form strings.
-        del data["raw"]
-        diagnostics["data"] = data
+        diagnostics["data"] = {field: data[field] for field in WEATHER_FIELDS}
 
     return diagnostics
