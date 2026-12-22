@@ -50,9 +50,10 @@ class AndroidTVRemoteBaseEntity(Entity):
             },
             identifiers={(DOMAIN, config_entry.unique_id)},
             name=config_entry.data[CONF_NAME],
-            manufacturer=device_info["manufacturer"] if device_info else None,
-            model=device_info["model"] if device_info else None,
         )
+        if device_info:
+            self._attr_device_info.manufacturer = device_info["manufacturer"]
+            self._attr_device_info.model = device_info["model"]
 
     @callback
     def _is_available_updated(self, is_available: bool) -> None:
