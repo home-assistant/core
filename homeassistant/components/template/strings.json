@@ -28,30 +28,14 @@
     "step": {
       "alarm_control_panel": {
         "data": {
-          "arm_away": "Actions on arm away",
-          "arm_custom_bypass": "Actions on arm custom bypass",
-          "arm_home": "Actions on arm home",
-          "arm_night": "Actions on arm night",
-          "arm_vacation": "Actions on arm vacation",
-          "code_arm_required": "Code arm required",
-          "code_format": "[%key:component::template::common::code_format%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "disarm": "Actions on disarm",
           "name": "[%key:common::config_flow::data::name%]",
-          "trigger": "Actions on trigger",
           "value_template": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "arm_away": "Defines actions to run when the alarm control panel is armed to `arm_away`. Receives variable `code`.",
-          "arm_custom_bypass": "Defines actions to run when the alarm control panel is armed to `arm_custom_bypass`. Receives variable `code`.",
-          "arm_home": "Defines actions to run when the alarm control panel is armed to `arm_home`. Receives variable `code`.",
-          "arm_night": "Defines actions to run when the alarm control panel is armed to `arm_night`. Receives variable `code`.",
-          "arm_vacation": "Defines actions to run when the alarm control panel is armed to `arm_vacation`. Receives variable `code`.",
-          "code_arm_required": "If true, the code is required to arm the alarm.",
-          "code_format": "One of `number`, `text` or `no_code`. Format for the code used to arm/disarm the alarm.",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "disarm": "Defines actions to run when the alarm control panel is disarmed. Receives variable `code`.",
-          "trigger": "Defines actions to run when the alarm control panel is triggered. Receives variable `code`.",
           "value_template": "Defines a template to set the state of the alarm panel. Valid output values from the template are `armed_away`, `armed_home`, `armed_night`, `armed_vacation`, `arming`, `disarmed`, `pending`, and `triggered`."
         },
         "sections": {
@@ -63,6 +47,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "arm_actions": {
+            "data": {
+              "arm_away": "Actions on arm away",
+              "arm_custom_bypass": "Actions on arm custom bypass",
+              "arm_home": "Actions on arm home",
+              "arm_night": "Actions on arm night",
+              "arm_vacation": "Actions on arm vacation",
+              "trigger": "Actions on trigger"
+            },
+            "data_description": {
+              "arm_away": "Defines actions to run when the alarm control panel is armed to `arm_away`. Receives variable `code`.",
+              "arm_custom_bypass": "Defines actions to run when the alarm control panel is armed to `arm_custom_bypass`. Receives variable `code`.",
+              "arm_home": "Defines actions to run when the alarm control panel is armed to `arm_home`. Receives variable `code`.",
+              "arm_night": "Defines actions to run when the alarm control panel is armed to `arm_night`. Receives variable `code`.",
+              "arm_vacation": "Defines actions to run when the alarm control panel is armed to `arm_vacation`. Receives variable `code`.",
+              "trigger": "Defines actions to run when the alarm control panel is triggered. Receives variable `code`."
+            },
+            "name": "Arm actions"
+          },
+          "code_options": {
+            "data": {
+              "code_arm_required": "Code arm required",
+              "code_format": "[%key:component::template::common::code_format%]"
+            },
+            "data_description": {
+              "code_arm_required": "If true, the code is required to arm the alarm.",
+              "code_format": "One of `number`, `text` or `no_code`. Format for the code used to arm/disarm the alarm."
+            },
+            "name": "Code"
           }
         },
         "title": "Template alarm control panel"
@@ -81,16 +95,23 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
+              "availability": "[%key:component::template::common::availability%]"
+            },
+            "data_description": {
+              "availability": "[%key:component::template::common::availability_description%]"
+            },
+            "name": "[%key:component::template::common::additional_options%]"
+          },
+          "delay_options": {
+            "data": {
               "delay_off": "Delay off",
               "delay_on": "Delay on"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
               "delay_off": "The amount of time the template state must not be met before this sensor switches to `off`.",
               "delay_on": "The amount of time the template state must be met before this sensor switches to `on`."
             },
-            "name": "[%key:component::template::common::additional_options%]"
+            "name": "Delays"
           }
         },
         "title": "Template binary sensor"
@@ -179,8 +200,6 @@
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
           "open_cover": "Actions on open",
-          "position": "Position",
-          "set_cover_position": "Actions on set position",
           "state": "[%key:component::template::common::state%]",
           "stop_cover": "Actions on stop"
         },
@@ -188,8 +207,6 @@
           "close_cover": "Defines actions to run when the cover is closed.",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "open_cover": "Defines actions to run when the cover is opened.",
-          "position": "Defines a template to get the position of the cover. Value values are numbers between `0` (`closed`) and `100` (`open`).",
-          "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`.",
           "state": "Defines a template to get the state of the cover. Valid output values from the template are `open`, `opening`, `closing` and `closed` which are directly mapped to the corresponding states. If both a state and a position are specified, only `opening` and `closing` are set from the state template.",
           "stop_cover": "Defines actions to run when the cover is stopped."
         },
@@ -202,6 +219,17 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "position_options": {
+            "data": {
+              "position": "Position",
+              "set_cover_position": "Actions on set position"
+            },
+            "data_description": {
+              "position": "Defines a template to get the position of the cover. Valid values are numbers between `0` (`closed`) and `100` (`open`).",
+              "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`."
+            },
+            "name": "Position"
           }
         },
         "title": "Template cover"
@@ -266,18 +294,12 @@
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "percentage": "Percentage",
-          "set_percentage": "Actions on set percentage",
-          "speed_count": "Speed count",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "percentage": "Defines a template to get the speed percentage of the fan.",
-          "set_percentage": "Defines actions to run when the fan is given a speed percentage command. Receives variable `percentage`.",
-          "speed_count": "The number of speeds the fan supports. Used to calculate the percentage step for the `fan.increase_speed` and `fan.decrease_speed` actions.",
           "state": "The fan is `on` if the template evaluates as `True`, `yes`, `on`, `enable` or a positive number. Any other value will render it as `off`.",
           "turn_off": "Defines actions to run when the fan is turned off.",
           "turn_on": "Defines actions to run when the fan is turned on. Receives variables `percentage` and/or `preset_mode`."
@@ -291,6 +313,19 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "speed_options": {
+            "data": {
+              "percentage": "Percentage",
+              "set_percentage": "Actions on set percentage",
+              "speed_count": "Speed count"
+            },
+            "data_description": {
+              "percentage": "Defines a template to get the speed percentage of the fan.",
+              "set_percentage": "Defines actions to run when the fan is given a speed percentage command. Receives variable `percentage`.",
+              "speed_count": "The number of speeds the fan supports. Used to calculate the percentage step for the `fan.increase_speed` and `fan.decrease_speed` actions."
+            },
+            "name": "Speed"
           }
         },
         "title": "Template fan"
@@ -323,26 +358,14 @@
       "light": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "hs": "HS color",
-          "level": "Brightness level",
           "name": "[%key:common::config_flow::data::name%]",
-          "set_hs": "Actions on set HS color",
-          "set_level": "Actions on set level",
-          "set_temperature": "Actions on set color temperature",
           "state": "[%key:component::template::common::state%]",
-          "temperature_kelvin": "Color temperature",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "hs": "Defines a template to get the HS color of the light. Must render a tuple (hue, saturation).",
-          "level": "Defines a template to get the brightness of the light. Valid values are 0 to 255.",
-          "set_hs": "Defines actions to run when the light is given an HS color command. Available variables: `hs` as a tuple, `h` and `s`.",
-          "set_level": "Defines actions to run when the light is given a brightness command. The script will only be called if the `turn_on` call only has `brightness`, and optionally `transition`. Receives variables `brightness` and, optionally, `transition`.",
-          "set_temperature": "Defines actions to run when the light is given a color temperature command. Receives variable `color_temp_kelvin`. May also receive variables `brightness` and/or `transition`.",
           "state": "The light is `on` if the template evaluates as `True`, `yes`, `on`, `enable` or a positive number. Any other value will render it as `off`.",
-          "temperature_kelvin": "Defines a template to get the color temperature of the light in kelvin.",
           "turn_off": "Defines actions to run when the light is turned off.",
           "turn_on": "Defines actions to run when the light is turned on."
         },
@@ -355,6 +378,39 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "brightness_options": {
+            "data": {
+              "level": "Brightness level",
+              "set_level": "Actions on set level"
+            },
+            "data_description": {
+              "level": "Defines a template to get the brightness of the light. Valid values are 0 to 255.",
+              "set_level": "Defines actions to run when the light is given a brightness command. The script will only be called if the `turn_on` call only has `brightness`, and optionally `transition`. Receives variables `brightness` and, optionally, `transition`."
+            },
+            "name": "Brightness"
+          },
+          "color_temperature_options": {
+            "data": {
+              "set_temperature": "Actions on set color temperature",
+              "temperature_kelvin": "Color temperature"
+            },
+            "data_description": {
+              "set_temperature": "Defines actions to run when the light is given a color temperature command. Receives variable `color_temp_kelvin`. May also receive variables `brightness` and/or `transition`.",
+              "temperature_kelvin": "Defines a template to get the color temperature of the light in kelvin."
+            },
+            "name": "Color temperature"
+          },
+          "hs_options": {
+            "data": {
+              "hs": "HS color",
+              "set_hs": "Actions on set HS color"
+            },
+            "data_description": {
+              "hs": "Defines a template to get the HS color of the light. Must render a tuple (hue, saturation).",
+              "set_hs": "Defines actions to run when the light is given an HS color command. Available variables: `hs` as a tuple, `h` and `s`."
+            },
+            "name": "HS color"
           }
         },
         "title": "Template light"
@@ -394,44 +450,16 @@
         "data": {
           "device_class": "[%key:component::template::common::device_class%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "is_volume_muted": "Muted",
-          "media_next_track": "Actions on next track",
-          "media_pause": "Actions on pause",
-          "media_play": "Actions on play",
-          "media_previous_track": "Actions on previous track",
-          "media_stop": "Actions on stop",
           "name": "[%key:common::config_flow::data::name%]",
-          "select_source": "Actions on select source",
-          "source": "Source",
-          "source_list": "Source list",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
-          "turn_on": "[%key:component::template::common::turn_on%]",
-          "volume_down": "Actions on volume down",
-          "volume_level": "Volume level",
-          "volume_mute": "Actions on mute",
-          "volume_set": "Actions on set volume",
-          "volume_up": "Actions on volume up"
+          "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "is_volume_muted": "Defines a template to get whether the media player is muted.",
-          "media_next_track": "Defines actions to run when the media player is given a 'Next track' command.",
-          "media_pause": "Defines actions to run when the media player is paused.",
-          "media_play": "Defines actions to run when the media player is given a 'Play' command.",
-          "media_previous_track": "Defines actions to run when the media player is given a 'Previous track' command.",
-          "media_stop": "Defines actions to run when the media player is stopped.",
-          "select_source": "Defines actions to run when the media player is given a command to select a source. Receives variable `source`. Requires a source list.",
-          "source": "Defines a template to get the current source of the media player. The source must be in the source list.",
-          "source_list": "Defines a template to get the list of sources supported by the media player.",
           "state": "Defines a template to get the state of the media player. Valid values are `off`, `on`, `idle`, `playing`, `paused`, and `buffering`. If not set, the state is optimistic and follows the actions.",
           "turn_off": "Defines actions to run when the media player is turned off.",
-          "turn_on": "Defines actions to run when the media player is turned on.",
-          "volume_down": "Defines actions to run when the media player is given a 'Volume down' command. Requires the volume up actions.",
-          "volume_level": "Defines a template to get the volume level of the media player. Valid values are numbers between `0` and `1`.",
-          "volume_mute": "Defines actions to run when the media player is muted or unmuted. Receives variable `is_volume_muted`.",
-          "volume_set": "Defines actions to run when the media player is given a command to set the volume. Receives variable `volume_level`.",
-          "volume_up": "Defines actions to run when the media player is given a 'Volume up' command. Requires the volume down actions."
+          "turn_on": "Defines actions to run when the media player is turned on."
         },
         "sections": {
           "additional_options": {
@@ -442,6 +470,62 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "mute_options": {
+            "data": {
+              "is_volume_muted": "Muted",
+              "volume_mute": "Actions on mute"
+            },
+            "data_description": {
+              "is_volume_muted": "Defines a template to get whether the media player is muted.",
+              "volume_mute": "Defines actions to run when the media player is muted or unmuted. Receives variable `is_volume_muted`."
+            },
+            "name": "Mute"
+          },
+          "playback_options": {
+            "data": {
+              "media_next_track": "Actions on next track",
+              "media_pause": "Actions on pause",
+              "media_play": "Actions on play",
+              "media_previous_track": "Actions on previous track",
+              "media_stop": "Actions on stop"
+            },
+            "data_description": {
+              "media_next_track": "Defines actions to run when the media player is given a 'Next track' command.",
+              "media_pause": "Defines actions to run when the media player is paused.",
+              "media_play": "Defines actions to run when the media player is given a 'Play' command.",
+              "media_previous_track": "Defines actions to run when the media player is given a 'Previous track' command.",
+              "media_stop": "Defines actions to run when the media player is stopped."
+            },
+            "name": "Playback"
+          },
+          "source_options": {
+            "data": {
+              "select_source": "Actions on select source",
+              "source": "Source",
+              "source_list": "Source list"
+            },
+            "data_description": {
+              "select_source": "Defines actions to run when the media player is given a command to select a source. Receives variable `source`. Requires a source list.",
+              "source": "Defines a template to get the current source of the media player. The source must be in the source list.",
+              "source_list": "Defines a template to get the list of sources supported by the media player."
+            },
+            "name": "Source"
+          },
+          "volume_options": {
+            "data": {
+              "volume_down": "Actions on volume down",
+              "volume_level": "Volume level",
+              "volume_set": "Actions on set volume",
+              "volume_up": "Actions on volume up"
+            },
+            "data_description": {
+              "volume_down": "Defines actions to run when the media player is given a 'Volume down' command. Requires the volume up actions.",
+              "volume_level": "Defines a template to get the volume level of the media player. Valid values are numbers between `0` and `1`.",
+              "volume_set": "Defines actions to run when the media player is given a command to set the volume. Receives variable `volume_level`.",
+              "volume_up": "Defines actions to run when the media player is given a 'Volume up' command. Requires the volume down actions."
+            },
+            "name": "Volume"
           }
         },
         "title": "Template media player"
@@ -645,31 +729,15 @@
       },
       "vacuum": {
         "data": {
-          "clean_spot": "Actions on clean spot",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "fan_speed": "Fan speed",
-          "fan_speeds": "Fan speeds",
-          "locate": "Actions on locate",
           "name": "[%key:common::config_flow::data::name%]",
-          "pause": "Actions on pause",
-          "return_to_base": "Actions on return to dock",
-          "set_fan_speed": "Actions on set fan speed",
           "start": "Actions on start",
-          "state": "[%key:component::template::common::state%]",
-          "stop": "Actions on stop"
+          "state": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "clean_spot": "Defines actions to run when the vacuum is given a 'Clean spot' command.",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "fan_speed": "Defines a template to get the fan speed of the vacuum.",
-          "fan_speeds": "List of fan speeds supported by the vacuum.",
-          "locate": "Defines actions to run when the vacuum is given a 'Locate' command.",
-          "pause": "Defines actions to run when the vacuum is paused.",
-          "return_to_base": "Defines actions to run when the vacuum is given a 'Return to dock' command.",
-          "set_fan_speed": "Defines actions to run when the vacuum is given a command to set the fan speed. Receives variable `fan_speed`.",
           "start": "Defines actions to run when the vacuum is started.",
-          "state": "Defines a template to get the state of the vacuum. Valid values are `cleaning`, `docked`, `idle`, `paused`, `returning`, and `error`.",
-          "stop": "Defines actions to run when the vacuum is stopped."
+          "state": "Defines a template to get the state of the vacuum. Valid values are `cleaning`, `docked`, `idle`, `paused`, `returning`, and `error`."
         },
         "sections": {
           "additional_options": {
@@ -680,53 +748,104 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "command_actions": {
+            "data": {
+              "clean_spot": "Actions on clean spot",
+              "locate": "Actions on locate",
+              "pause": "Actions on pause",
+              "return_to_base": "Actions on return to dock",
+              "stop": "Actions on stop"
+            },
+            "data_description": {
+              "clean_spot": "Defines actions to run when the vacuum is given a 'Clean spot' command.",
+              "locate": "Defines actions to run when the vacuum is given a 'Locate' command.",
+              "pause": "Defines actions to run when the vacuum is paused.",
+              "return_to_base": "Defines actions to run when the vacuum is given a 'Return to dock' command.",
+              "stop": "Defines actions to run when the vacuum is stopped."
+            },
+            "name": "Command actions"
+          },
+          "fan_speed_options": {
+            "data": {
+              "fan_speed": "Fan speed",
+              "fan_speeds": "Fan speeds",
+              "set_fan_speed": "Actions on set fan speed"
+            },
+            "data_description": {
+              "fan_speed": "Defines a template to get the fan speed of the vacuum.",
+              "fan_speeds": "List of fan speeds supported by the vacuum.",
+              "set_fan_speed": "Defines actions to run when the vacuum is given a command to set the fan speed. Receives variable `fan_speed`."
+            },
+            "name": "Fan speed"
           }
         },
         "title": "Template vacuum"
       },
       "water_heater": {
         "data": {
-          "current_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::current_temperature::name%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
           "operation_list": "Operation modes",
           "operation_mode": "[%key:component::water_heater::entity_component::_::state_attributes::operation_mode::name%]",
-          "set_operation_mode": "Actions on set operation mode",
-          "set_temperature": "Actions on set temperature",
-          "target_temperature": "Target temperature",
-          "temperature_unit": "[%key:component::template::common::temperature_unit%]",
-          "turn_off": "[%key:component::template::common::turn_off%]",
-          "turn_on": "[%key:component::template::common::turn_on%]"
+          "set_operation_mode": "Actions on set operation mode"
         },
         "data_description": {
-          "current_temperature": "Defines a template for the current temperature.",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "operation_list": "Defines a template for a list of available operation modes.",
           "operation_mode": "Defines a template for the current operation mode.",
-          "set_operation_mode": "Defines actions to run when the water heater is given a `set_operation_mode` command. Receives variable `operation_mode`.",
-          "set_temperature": "Defines actions to run when the water heater is given a `set_temperature` command. Receives variable `temperature` and `operation_mode`.",
-          "target_temperature": "Defines a template for the target temperature.",
-          "temperature_unit": "[%key:component::template::common::temperature_unit_description%]",
-          "turn_off": "Defines actions to run when the water heater is turned off.",
-          "turn_on": "Defines actions to run when the water heater is turned on."
+          "set_operation_mode": "Defines actions to run when the water heater is given a `set_operation_mode` command. Receives variable `operation_mode`."
         },
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
+              "availability": "[%key:component::template::common::availability%]"
+            },
+            "data_description": {
+              "availability": "[%key:component::template::common::availability_description%]"
+            },
+            "name": "[%key:component::template::common::additional_options%]"
+          },
+          "away_mode_options": {
+            "data": {
               "away_mode": "[%key:component::water_heater::entity_component::_::state_attributes::away_mode::name%]",
-              "max_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::max_temp::name%]",
-              "min_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::min_temp::name%]",
               "turn_away_mode_off": "Actions on turn away mode off",
               "turn_away_mode_on": "Actions on turn away mode on"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
               "away_mode": "Defines a template for the away mode state.",
               "turn_away_mode_off": "Defines actions to run when the water heater is given a `turn_away_mode_off` command.",
               "turn_away_mode_on": "Defines actions to run when the water heater is given a `turn_away_mode_on` command."
             },
-            "name": "[%key:component::template::common::additional_options%]"
+            "name": "Away mode"
+          },
+          "on_off_actions": {
+            "data": {
+              "turn_off": "[%key:component::template::common::turn_off%]",
+              "turn_on": "[%key:component::template::common::turn_on%]"
+            },
+            "data_description": {
+              "turn_off": "Defines actions to run when the water heater is turned off.",
+              "turn_on": "Defines actions to run when the water heater is turned on."
+            },
+            "name": "On/off actions"
+          },
+          "temperature_options": {
+            "data": {
+              "current_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::current_temperature::name%]",
+              "max_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::max_temp::name%]",
+              "min_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::min_temp::name%]",
+              "set_temperature": "Actions on set temperature",
+              "target_temperature": "Target temperature",
+              "temperature_unit": "[%key:component::template::common::temperature_unit%]"
+            },
+            "data_description": {
+              "current_temperature": "Defines a template for the current temperature.",
+              "set_temperature": "Defines actions to run when the water heater is given a `set_temperature` command. Receives variable `temperature` and `operation_mode`.",
+              "target_temperature": "Defines a template for the target temperature.",
+              "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
+            },
+            "name": "Temperature"
           }
         },
         "title": "Template water heater"
@@ -735,8 +854,6 @@
         "data": {
           "condition": "Condition",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "forecast_daily": "Forecast daily",
-          "forecast_hourly": "Forecast hourly",
           "humidity": "Humidity",
           "name": "[%key:common::config_flow::data::name%]",
           "temperature": "Temperature",
@@ -745,8 +862,6 @@
         "data_description": {
           "condition": "Defines a template to get the current weather condition",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "forecast_daily": "Defines a template to get the [daily forecast data]({daily_link})",
-          "forecast_hourly": "Defines a template to get the [hourly forecast data]({hourly_link})",
           "humidity": "Defines a template to get the current humidity",
           "temperature": "Defines a template to get the current temperature",
           "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
@@ -757,6 +872,17 @@
               "availability": "[%key:component::template::common::availability%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "forecast_options": {
+            "data": {
+              "forecast_daily": "Forecast daily",
+              "forecast_hourly": "Forecast hourly"
+            },
+            "data_description": {
+              "forecast_daily": "Defines a template to get the [daily forecast data]({daily_link})",
+              "forecast_hourly": "Defines a template to get the [hourly forecast data]({hourly_link})"
+            },
+            "name": "Forecast"
           }
         },
         "title": "Template weather"
@@ -903,29 +1029,13 @@
     "step": {
       "alarm_control_panel": {
         "data": {
-          "arm_away": "[%key:component::template::config::step::alarm_control_panel::data::arm_away%]",
-          "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::data::arm_custom_bypass%]",
-          "arm_home": "[%key:component::template::config::step::alarm_control_panel::data::arm_home%]",
-          "arm_night": "[%key:component::template::config::step::alarm_control_panel::data::arm_night%]",
-          "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::data::arm_vacation%]",
-          "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::data::code_arm_required%]",
-          "code_format": "[%key:component::template::common::code_format%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "disarm": "[%key:component::template::config::step::alarm_control_panel::data::disarm%]",
-          "trigger": "[%key:component::template::config::step::alarm_control_panel::data::trigger%]",
           "value_template": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "arm_away": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_away%]",
-          "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_custom_bypass%]",
-          "arm_home": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_home%]",
-          "arm_night": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_night%]",
-          "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::data_description::arm_vacation%]",
-          "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::data_description::code_arm_required%]",
-          "code_format": "[%key:component::template::config::step::alarm_control_panel::data_description::code_format%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "disarm": "[%key:component::template::config::step::alarm_control_panel::data_description::disarm%]",
-          "trigger": "[%key:component::template::config::step::alarm_control_panel::data_description::trigger%]",
           "value_template": "[%key:component::template::config::step::alarm_control_panel::data_description::value_template%]"
         },
         "sections": {
@@ -937,6 +1047,36 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "arm_actions": {
+            "data": {
+              "arm_away": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_away%]",
+              "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_custom_bypass%]",
+              "arm_home": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_home%]",
+              "arm_night": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_night%]",
+              "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::arm_vacation%]",
+              "trigger": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data::trigger%]"
+            },
+            "data_description": {
+              "arm_away": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_away%]",
+              "arm_custom_bypass": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_custom_bypass%]",
+              "arm_home": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_home%]",
+              "arm_night": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_night%]",
+              "arm_vacation": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::arm_vacation%]",
+              "trigger": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::data_description::trigger%]"
+            },
+            "name": "[%key:component::template::config::step::alarm_control_panel::sections::arm_actions::name%]"
+          },
+          "code_options": {
+            "data": {
+              "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data::code_arm_required%]",
+              "code_format": "[%key:component::template::common::code_format%]"
+            },
+            "data_description": {
+              "code_arm_required": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data_description::code_arm_required%]",
+              "code_format": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::data_description::code_format%]"
+            },
+            "name": "[%key:component::template::config::step::alarm_control_panel::sections::code_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::alarm_control_panel::title%]"
@@ -954,16 +1094,23 @@
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
-              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data::delay_off%]",
-              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data::delay_on%]"
+              "availability": "[%key:component::template::common::availability%]"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
-              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data_description::delay_off%]",
-              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::additional_options::data_description::delay_on%]"
+              "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "delay_options": {
+            "data": {
+              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data::delay_off%]",
+              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data::delay_on%]"
+            },
+            "data_description": {
+              "delay_off": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data_description::delay_off%]",
+              "delay_on": "[%key:component::template::config::step::binary_sensor::sections::delay_options::data_description::delay_on%]"
+            },
+            "name": "[%key:component::template::config::step::binary_sensor::sections::delay_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::binary_sensor::title%]"
@@ -1048,8 +1195,6 @@
           "close_cover": "[%key:component::template::config::step::cover::data::close_cover%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "open_cover": "[%key:component::template::config::step::cover::data::open_cover%]",
-          "position": "[%key:component::template::config::step::cover::data::position%]",
-          "set_cover_position": "[%key:component::template::config::step::cover::data::set_cover_position%]",
           "state": "[%key:component::template::common::state%]",
           "stop_cover": "[%key:component::template::config::step::cover::data::stop_cover%]"
         },
@@ -1057,8 +1202,6 @@
           "close_cover": "[%key:component::template::config::step::cover::data_description::close_cover%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "open_cover": "[%key:component::template::config::step::cover::data_description::open_cover%]",
-          "position": "[%key:component::template::config::step::cover::data_description::position%]",
-          "set_cover_position": "[%key:component::template::config::step::cover::data_description::set_cover_position%]",
           "state": "[%key:component::template::config::step::cover::data_description::state%]",
           "stop_cover": "[%key:component::template::config::step::cover::data_description::stop_cover%]"
         },
@@ -1071,6 +1214,17 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "position_options": {
+            "data": {
+              "position": "[%key:component::template::config::step::cover::sections::position_options::data::position%]",
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data::set_cover_position%]"
+            },
+            "data_description": {
+              "position": "[%key:component::template::config::step::cover::sections::position_options::data_description::position%]",
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data_description::set_cover_position%]"
+            },
+            "name": "[%key:component::template::config::step::cover::sections::position_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::cover::title%]"
@@ -1131,18 +1285,12 @@
       "fan": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "percentage": "[%key:component::template::config::step::fan::data::percentage%]",
-          "set_percentage": "[%key:component::template::config::step::fan::data::set_percentage%]",
-          "speed_count": "[%key:component::template::config::step::fan::data::speed_count%]",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "percentage": "[%key:component::template::config::step::fan::data_description::percentage%]",
-          "set_percentage": "[%key:component::template::config::step::fan::data_description::set_percentage%]",
-          "speed_count": "[%key:component::template::config::step::fan::data_description::speed_count%]",
           "state": "[%key:component::template::config::step::fan::data_description::state%]",
           "turn_off": "[%key:component::template::config::step::fan::data_description::turn_off%]",
           "turn_on": "[%key:component::template::config::step::fan::data_description::turn_on%]"
@@ -1156,6 +1304,19 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "speed_options": {
+            "data": {
+              "percentage": "[%key:component::template::config::step::fan::sections::speed_options::data::percentage%]",
+              "set_percentage": "[%key:component::template::config::step::fan::sections::speed_options::data::set_percentage%]",
+              "speed_count": "[%key:component::template::config::step::fan::sections::speed_options::data::speed_count%]"
+            },
+            "data_description": {
+              "percentage": "[%key:component::template::config::step::fan::sections::speed_options::data_description::percentage%]",
+              "set_percentage": "[%key:component::template::config::step::fan::sections::speed_options::data_description::set_percentage%]",
+              "speed_count": "[%key:component::template::config::step::fan::sections::speed_options::data_description::speed_count%]"
+            },
+            "name": "[%key:component::template::config::step::fan::sections::speed_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::fan::title%]"
@@ -1187,28 +1348,14 @@
       "light": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "hs": "[%key:component::template::config::step::light::data::hs%]",
-          "level": "[%key:component::template::config::step::light::data::level%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "set_hs": "[%key:component::template::config::step::light::data::set_hs%]",
-          "set_level": "[%key:component::template::config::step::light::data::set_level%]",
-          "set_temperature": "[%key:component::template::config::step::light::data::set_temperature%]",
           "state": "[%key:component::template::common::state%]",
-          "temperature": "Color temperature in mireds (deprecated)",
-          "temperature_kelvin": "[%key:component::template::config::step::light::data::temperature_kelvin%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "hs": "[%key:component::template::config::step::light::data_description::hs%]",
-          "level": "[%key:component::template::config::step::light::data_description::level%]",
-          "set_hs": "[%key:component::template::config::step::light::data_description::set_hs%]",
-          "set_level": "[%key:component::template::config::step::light::data_description::set_level%]",
-          "set_temperature": "[%key:component::template::config::step::light::data_description::set_temperature%]",
           "state": "[%key:component::template::config::step::light::data_description::state%]",
-          "temperature": "The color temperature template in mireds is deprecated and can no longer be changed. Define the color temperature in kelvin instead, or remove the actions on set color temperature, which removes this template.",
-          "temperature_kelvin": "[%key:component::template::config::step::light::data_description::temperature_kelvin%]",
           "turn_off": "[%key:component::template::config::step::light::data_description::turn_off%]",
           "turn_on": "[%key:component::template::config::step::light::data_description::turn_on%]"
         },
@@ -1221,6 +1368,41 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "brightness_options": {
+            "data": {
+              "level": "[%key:component::template::config::step::light::sections::brightness_options::data::level%]",
+              "set_level": "[%key:component::template::config::step::light::sections::brightness_options::data::set_level%]"
+            },
+            "data_description": {
+              "level": "[%key:component::template::config::step::light::sections::brightness_options::data_description::level%]",
+              "set_level": "[%key:component::template::config::step::light::sections::brightness_options::data_description::set_level%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::brightness_options::name%]"
+          },
+          "color_temperature_options": {
+            "data": {
+              "set_temperature": "[%key:component::template::config::step::light::sections::color_temperature_options::data::set_temperature%]",
+              "temperature": "Color temperature in mireds (deprecated)",
+              "temperature_kelvin": "[%key:component::template::config::step::light::sections::color_temperature_options::data::temperature_kelvin%]"
+            },
+            "data_description": {
+              "set_temperature": "[%key:component::template::config::step::light::sections::color_temperature_options::data_description::set_temperature%]",
+              "temperature": "The color temperature template in mireds is deprecated and can no longer be changed. Define the color temperature in kelvin instead, or remove the actions on set color temperature, which removes this template.",
+              "temperature_kelvin": "[%key:component::template::config::step::light::sections::color_temperature_options::data_description::temperature_kelvin%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::color_temperature_options::name%]"
+          },
+          "hs_options": {
+            "data": {
+              "hs": "[%key:component::template::config::step::light::sections::hs_options::data::hs%]",
+              "set_hs": "[%key:component::template::config::step::light::sections::hs_options::data::set_hs%]"
+            },
+            "data_description": {
+              "hs": "[%key:component::template::config::step::light::sections::hs_options::data_description::hs%]",
+              "set_hs": "[%key:component::template::config::step::light::sections::hs_options::data_description::set_hs%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::hs_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::light::title%]"
@@ -1258,44 +1440,16 @@
       "media_player": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "is_volume_muted": "[%key:component::template::config::step::media_player::data::is_volume_muted%]",
-          "media_next_track": "[%key:component::template::config::step::media_player::data::media_next_track%]",
-          "media_pause": "[%key:component::template::config::step::media_player::data::media_pause%]",
-          "media_play": "[%key:component::template::config::step::media_player::data::media_play%]",
-          "media_previous_track": "[%key:component::template::config::step::media_player::data::media_previous_track%]",
-          "media_stop": "[%key:component::template::config::step::media_player::data::media_stop%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "select_source": "[%key:component::template::config::step::media_player::data::select_source%]",
-          "source": "[%key:component::template::config::step::media_player::data::source%]",
-          "source_list": "[%key:component::template::config::step::media_player::data::source_list%]",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
-          "turn_on": "[%key:component::template::common::turn_on%]",
-          "volume_down": "[%key:component::template::config::step::media_player::data::volume_down%]",
-          "volume_level": "[%key:component::template::config::step::media_player::data::volume_level%]",
-          "volume_mute": "[%key:component::template::config::step::media_player::data::volume_mute%]",
-          "volume_set": "[%key:component::template::config::step::media_player::data::volume_set%]",
-          "volume_up": "[%key:component::template::config::step::media_player::data::volume_up%]"
+          "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "is_volume_muted": "[%key:component::template::config::step::media_player::data_description::is_volume_muted%]",
-          "media_next_track": "[%key:component::template::config::step::media_player::data_description::media_next_track%]",
-          "media_pause": "[%key:component::template::config::step::media_player::data_description::media_pause%]",
-          "media_play": "[%key:component::template::config::step::media_player::data_description::media_play%]",
-          "media_previous_track": "[%key:component::template::config::step::media_player::data_description::media_previous_track%]",
-          "media_stop": "[%key:component::template::config::step::media_player::data_description::media_stop%]",
-          "select_source": "[%key:component::template::config::step::media_player::data_description::select_source%]",
-          "source": "[%key:component::template::config::step::media_player::data_description::source%]",
-          "source_list": "[%key:component::template::config::step::media_player::data_description::source_list%]",
           "state": "[%key:component::template::config::step::media_player::data_description::state%]",
           "turn_off": "[%key:component::template::config::step::media_player::data_description::turn_off%]",
-          "turn_on": "[%key:component::template::config::step::media_player::data_description::turn_on%]",
-          "volume_down": "[%key:component::template::config::step::media_player::data_description::volume_down%]",
-          "volume_level": "[%key:component::template::config::step::media_player::data_description::volume_level%]",
-          "volume_mute": "[%key:component::template::config::step::media_player::data_description::volume_mute%]",
-          "volume_set": "[%key:component::template::config::step::media_player::data_description::volume_set%]",
-          "volume_up": "[%key:component::template::config::step::media_player::data_description::volume_up%]"
+          "turn_on": "[%key:component::template::config::step::media_player::data_description::turn_on%]"
         },
         "sections": {
           "additional_options": {
@@ -1306,6 +1460,62 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "mute_options": {
+            "data": {
+              "is_volume_muted": "[%key:component::template::config::step::media_player::sections::mute_options::data::is_volume_muted%]",
+              "volume_mute": "[%key:component::template::config::step::media_player::sections::mute_options::data::volume_mute%]"
+            },
+            "data_description": {
+              "is_volume_muted": "[%key:component::template::config::step::media_player::sections::mute_options::data_description::is_volume_muted%]",
+              "volume_mute": "[%key:component::template::config::step::media_player::sections::mute_options::data_description::volume_mute%]"
+            },
+            "name": "[%key:component::template::config::step::media_player::sections::mute_options::name%]"
+          },
+          "playback_options": {
+            "data": {
+              "media_next_track": "[%key:component::template::config::step::media_player::sections::playback_options::data::media_next_track%]",
+              "media_pause": "[%key:component::template::config::step::media_player::sections::playback_options::data::media_pause%]",
+              "media_play": "[%key:component::template::config::step::media_player::sections::playback_options::data::media_play%]",
+              "media_previous_track": "[%key:component::template::config::step::media_player::sections::playback_options::data::media_previous_track%]",
+              "media_stop": "[%key:component::template::config::step::media_player::sections::playback_options::data::media_stop%]"
+            },
+            "data_description": {
+              "media_next_track": "[%key:component::template::config::step::media_player::sections::playback_options::data_description::media_next_track%]",
+              "media_pause": "[%key:component::template::config::step::media_player::sections::playback_options::data_description::media_pause%]",
+              "media_play": "[%key:component::template::config::step::media_player::sections::playback_options::data_description::media_play%]",
+              "media_previous_track": "[%key:component::template::config::step::media_player::sections::playback_options::data_description::media_previous_track%]",
+              "media_stop": "[%key:component::template::config::step::media_player::sections::playback_options::data_description::media_stop%]"
+            },
+            "name": "[%key:component::template::config::step::media_player::sections::playback_options::name%]"
+          },
+          "source_options": {
+            "data": {
+              "select_source": "[%key:component::template::config::step::media_player::sections::source_options::data::select_source%]",
+              "source": "[%key:component::template::config::step::media_player::sections::source_options::data::source%]",
+              "source_list": "[%key:component::template::config::step::media_player::sections::source_options::data::source_list%]"
+            },
+            "data_description": {
+              "select_source": "[%key:component::template::config::step::media_player::sections::source_options::data_description::select_source%]",
+              "source": "[%key:component::template::config::step::media_player::sections::source_options::data_description::source%]",
+              "source_list": "[%key:component::template::config::step::media_player::sections::source_options::data_description::source_list%]"
+            },
+            "name": "[%key:component::template::config::step::media_player::sections::source_options::name%]"
+          },
+          "volume_options": {
+            "data": {
+              "volume_down": "[%key:component::template::config::step::media_player::sections::volume_options::data::volume_down%]",
+              "volume_level": "[%key:component::template::config::step::media_player::sections::volume_options::data::volume_level%]",
+              "volume_set": "[%key:component::template::config::step::media_player::sections::volume_options::data::volume_set%]",
+              "volume_up": "[%key:component::template::config::step::media_player::sections::volume_options::data::volume_up%]"
+            },
+            "data_description": {
+              "volume_down": "[%key:component::template::config::step::media_player::sections::volume_options::data_description::volume_down%]",
+              "volume_level": "[%key:component::template::config::step::media_player::sections::volume_options::data_description::volume_level%]",
+              "volume_set": "[%key:component::template::config::step::media_player::sections::volume_options::data_description::volume_set%]",
+              "volume_up": "[%key:component::template::config::step::media_player::sections::volume_options::data_description::volume_up%]"
+            },
+            "name": "[%key:component::template::config::step::media_player::sections::volume_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::media_player::title%]"
@@ -1480,31 +1690,15 @@
       },
       "vacuum": {
         "data": {
-          "clean_spot": "[%key:component::template::config::step::vacuum::data::clean_spot%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "fan_speed": "[%key:component::template::config::step::vacuum::data::fan_speed%]",
-          "fan_speeds": "[%key:component::template::config::step::vacuum::data::fan_speeds%]",
-          "locate": "[%key:component::template::config::step::vacuum::data::locate%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "pause": "[%key:component::template::config::step::vacuum::data::pause%]",
-          "return_to_base": "[%key:component::template::config::step::vacuum::data::return_to_base%]",
-          "set_fan_speed": "[%key:component::template::config::step::vacuum::data::set_fan_speed%]",
           "start": "[%key:component::template::config::step::vacuum::data::start%]",
-          "state": "[%key:component::template::common::state%]",
-          "stop": "[%key:component::template::config::step::vacuum::data::stop%]"
+          "state": "[%key:component::template::common::state%]"
         },
         "data_description": {
-          "clean_spot": "[%key:component::template::config::step::vacuum::data_description::clean_spot%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "fan_speed": "[%key:component::template::config::step::vacuum::data_description::fan_speed%]",
-          "fan_speeds": "[%key:component::template::config::step::vacuum::data_description::fan_speeds%]",
-          "locate": "[%key:component::template::config::step::vacuum::data_description::locate%]",
-          "pause": "[%key:component::template::config::step::vacuum::data_description::pause%]",
-          "return_to_base": "[%key:component::template::config::step::vacuum::data_description::return_to_base%]",
-          "set_fan_speed": "[%key:component::template::config::step::vacuum::data_description::set_fan_speed%]",
           "start": "[%key:component::template::config::step::vacuum::data_description::start%]",
-          "state": "[%key:component::template::config::step::vacuum::data_description::state%]",
-          "stop": "[%key:component::template::config::step::vacuum::data_description::stop%]"
+          "state": "[%key:component::template::config::step::vacuum::data_description::state%]"
         },
         "sections": {
           "additional_options": {
@@ -1515,53 +1709,104 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "command_actions": {
+            "data": {
+              "clean_spot": "[%key:component::template::config::step::vacuum::sections::command_actions::data::clean_spot%]",
+              "locate": "[%key:component::template::config::step::vacuum::sections::command_actions::data::locate%]",
+              "pause": "[%key:component::template::config::step::vacuum::sections::command_actions::data::pause%]",
+              "return_to_base": "[%key:component::template::config::step::vacuum::sections::command_actions::data::return_to_base%]",
+              "stop": "[%key:component::template::config::step::vacuum::sections::command_actions::data::stop%]"
+            },
+            "data_description": {
+              "clean_spot": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::clean_spot%]",
+              "locate": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::locate%]",
+              "pause": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::pause%]",
+              "return_to_base": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::return_to_base%]",
+              "stop": "[%key:component::template::config::step::vacuum::sections::command_actions::data_description::stop%]"
+            },
+            "name": "[%key:component::template::config::step::vacuum::sections::command_actions::name%]"
+          },
+          "fan_speed_options": {
+            "data": {
+              "fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::fan_speed%]",
+              "fan_speeds": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::fan_speeds%]",
+              "set_fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data::set_fan_speed%]"
+            },
+            "data_description": {
+              "fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::fan_speed%]",
+              "fan_speeds": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::fan_speeds%]",
+              "set_fan_speed": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::data_description::set_fan_speed%]"
+            },
+            "name": "[%key:component::template::config::step::vacuum::sections::fan_speed_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::vacuum::title%]"
       },
       "water_heater": {
         "data": {
-          "current_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::current_temperature::name%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
           "operation_list": "[%key:component::template::config::step::water_heater::data::operation_list%]",
           "operation_mode": "[%key:component::water_heater::entity_component::_::state_attributes::operation_mode::name%]",
-          "set_operation_mode": "[%key:component::template::config::step::water_heater::data::set_operation_mode%]",
-          "set_temperature": "[%key:component::template::config::step::water_heater::data::set_temperature%]",
-          "target_temperature": "[%key:component::template::config::step::water_heater::data::target_temperature%]",
-          "temperature_unit": "[%key:component::template::common::temperature_unit%]",
-          "turn_off": "[%key:component::template::common::turn_off%]",
-          "turn_on": "[%key:component::template::common::turn_on%]"
+          "set_operation_mode": "[%key:component::template::config::step::water_heater::data::set_operation_mode%]"
         },
         "data_description": {
-          "current_temperature": "[%key:component::template::config::step::water_heater::data_description::current_temperature%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "operation_list": "[%key:component::template::config::step::water_heater::data_description::operation_list%]",
           "operation_mode": "[%key:component::template::config::step::water_heater::data_description::operation_mode%]",
-          "set_operation_mode": "[%key:component::template::config::step::water_heater::data_description::set_operation_mode%]",
-          "set_temperature": "[%key:component::template::config::step::water_heater::data_description::set_temperature%]",
-          "target_temperature": "[%key:component::template::config::step::water_heater::data_description::target_temperature%]",
-          "temperature_unit": "[%key:component::template::common::temperature_unit_description%]",
-          "turn_off": "[%key:component::template::config::step::water_heater::data_description::turn_off%]",
-          "turn_on": "[%key:component::template::config::step::water_heater::data_description::turn_on%]"
+          "set_operation_mode": "[%key:component::template::config::step::water_heater::data_description::set_operation_mode%]"
         },
         "sections": {
           "additional_options": {
             "data": {
-              "availability": "[%key:component::template::common::availability%]",
-              "away_mode": "[%key:component::water_heater::entity_component::_::state_attributes::away_mode::name%]",
-              "max_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::max_temp::name%]",
-              "min_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::min_temp::name%]",
-              "turn_away_mode_off": "[%key:component::template::config::step::water_heater::sections::additional_options::data::turn_away_mode_off%]",
-              "turn_away_mode_on": "[%key:component::template::config::step::water_heater::sections::additional_options::data::turn_away_mode_on%]"
+              "availability": "[%key:component::template::common::availability%]"
             },
             "data_description": {
-              "availability": "[%key:component::template::common::availability_description%]",
-              "away_mode": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::away_mode%]",
-              "turn_away_mode_off": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::turn_away_mode_off%]",
-              "turn_away_mode_on": "[%key:component::template::config::step::water_heater::sections::additional_options::data_description::turn_away_mode_on%]"
+              "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "away_mode_options": {
+            "data": {
+              "away_mode": "[%key:component::water_heater::entity_component::_::state_attributes::away_mode::name%]",
+              "turn_away_mode_off": "[%key:component::template::config::step::water_heater::sections::away_mode_options::data::turn_away_mode_off%]",
+              "turn_away_mode_on": "[%key:component::template::config::step::water_heater::sections::away_mode_options::data::turn_away_mode_on%]"
+            },
+            "data_description": {
+              "away_mode": "[%key:component::template::config::step::water_heater::sections::away_mode_options::data_description::away_mode%]",
+              "turn_away_mode_off": "[%key:component::template::config::step::water_heater::sections::away_mode_options::data_description::turn_away_mode_off%]",
+              "turn_away_mode_on": "[%key:component::template::config::step::water_heater::sections::away_mode_options::data_description::turn_away_mode_on%]"
+            },
+            "name": "[%key:component::template::config::step::water_heater::sections::away_mode_options::name%]"
+          },
+          "on_off_actions": {
+            "data": {
+              "turn_off": "[%key:component::template::common::turn_off%]",
+              "turn_on": "[%key:component::template::common::turn_on%]"
+            },
+            "data_description": {
+              "turn_off": "[%key:component::template::config::step::water_heater::sections::on_off_actions::data_description::turn_off%]",
+              "turn_on": "[%key:component::template::config::step::water_heater::sections::on_off_actions::data_description::turn_on%]"
+            },
+            "name": "[%key:component::template::config::step::water_heater::sections::on_off_actions::name%]"
+          },
+          "temperature_options": {
+            "data": {
+              "current_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::current_temperature::name%]",
+              "max_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::max_temp::name%]",
+              "min_temperature": "[%key:component::water_heater::entity_component::_::state_attributes::min_temp::name%]",
+              "set_temperature": "[%key:component::template::config::step::water_heater::sections::temperature_options::data::set_temperature%]",
+              "target_temperature": "[%key:component::template::config::step::water_heater::sections::temperature_options::data::target_temperature%]",
+              "temperature_unit": "[%key:component::template::common::temperature_unit%]"
+            },
+            "data_description": {
+              "current_temperature": "[%key:component::template::config::step::water_heater::sections::temperature_options::data_description::current_temperature%]",
+              "set_temperature": "[%key:component::template::config::step::water_heater::sections::temperature_options::data_description::set_temperature%]",
+              "target_temperature": "[%key:component::template::config::step::water_heater::sections::temperature_options::data_description::target_temperature%]",
+              "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
+            },
+            "name": "[%key:component::template::config::step::water_heater::sections::temperature_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::water_heater::title%]"
@@ -1570,8 +1815,6 @@
         "data": {
           "condition": "[%key:component::template::config::step::weather::data::condition%]",
           "device_id": "[%key:common::config_flow::data::device%]",
-          "forecast_daily": "[%key:component::template::config::step::weather::data::forecast_daily%]",
-          "forecast_hourly": "[%key:component::template::config::step::weather::data::forecast_hourly%]",
           "humidity": "[%key:component::template::config::step::weather::data::humidity%]",
           "name": "[%key:common::config_flow::data::name%]",
           "temperature": "[%key:component::template::config::step::weather::data::temperature%]",
@@ -1580,8 +1823,6 @@
         "data_description": {
           "condition": "[%key:component::template::config::step::weather::data_description::condition%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "forecast_daily": "[%key:component::template::config::step::weather::data_description::forecast_daily%]",
-          "forecast_hourly": "[%key:component::template::config::step::weather::data_description::forecast_hourly%]",
           "humidity": "[%key:component::template::config::step::weather::data_description::humidity%]",
           "temperature": "[%key:component::template::config::step::weather::data_description::temperature%]",
           "temperature_unit": "[%key:component::template::common::temperature_unit_description%]"
@@ -1592,6 +1833,17 @@
               "availability": "[%key:component::template::common::availability%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "forecast_options": {
+            "data": {
+              "forecast_daily": "[%key:component::template::config::step::weather::sections::forecast_options::data::forecast_daily%]",
+              "forecast_hourly": "[%key:component::template::config::step::weather::sections::forecast_options::data::forecast_hourly%]"
+            },
+            "data_description": {
+              "forecast_daily": "[%key:component::template::config::step::weather::sections::forecast_options::data_description::forecast_daily%]",
+              "forecast_hourly": "[%key:component::template::config::step::weather::sections::forecast_options::data_description::forecast_hourly%]"
+            },
+            "name": "[%key:component::template::config::step::weather::sections::forecast_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::weather::title%]"
