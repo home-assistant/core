@@ -358,26 +358,14 @@
       "light": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "hs": "HS color",
-          "level": "Brightness level",
           "name": "[%key:common::config_flow::data::name%]",
-          "set_hs": "Actions on set HS color",
-          "set_level": "Actions on set level",
-          "set_temperature": "Actions on set color temperature",
           "state": "[%key:component::template::common::state%]",
-          "temperature_kelvin": "Color temperature",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "hs": "Defines a template to get the HS color of the light. Must render a tuple (hue, saturation).",
-          "level": "Defines a template to get the brightness of the light. Valid values are 0 to 255.",
-          "set_hs": "Defines actions to run when the light is given an HS color command. Available variables: `hs` as a tuple, `h` and `s`.",
-          "set_level": "Defines actions to run when the light is given a brightness command. The script will only be called if the `turn_on` call only has `brightness`, and optionally `transition`. Receives variables `brightness` and, optionally, `transition`.",
-          "set_temperature": "Defines actions to run when the light is given a color temperature command. Receives variable `color_temp_kelvin`. May also receive variables `brightness` and/or `transition`.",
           "state": "The light is `on` if the template evaluates as `True`, `yes`, `on`, `enable` or a positive number. Any other value will render it as `off`.",
-          "temperature_kelvin": "Defines a template to get the color temperature of the light in kelvin.",
           "turn_off": "Defines actions to run when the light is turned off.",
           "turn_on": "Defines actions to run when the light is turned on."
         },
@@ -390,6 +378,39 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "brightness_options": {
+            "data": {
+              "level": "Brightness level",
+              "set_level": "Actions on set level"
+            },
+            "data_description": {
+              "level": "Defines a template to get the brightness of the light. Valid values are 0 to 255.",
+              "set_level": "Defines actions to run when the light is given a brightness command. The script will only be called if the `turn_on` call only has `brightness`, and optionally `transition`. Receives variables `brightness` and, optionally, `transition`."
+            },
+            "name": "Brightness"
+          },
+          "color_temperature_options": {
+            "data": {
+              "set_temperature": "Actions on set color temperature",
+              "temperature_kelvin": "Color temperature"
+            },
+            "data_description": {
+              "set_temperature": "Defines actions to run when the light is given a color temperature command. Receives variable `color_temp_kelvin`. May also receive variables `brightness` and/or `transition`.",
+              "temperature_kelvin": "Defines a template to get the color temperature of the light in kelvin."
+            },
+            "name": "Color temperature"
+          },
+          "hs_options": {
+            "data": {
+              "hs": "HS color",
+              "set_hs": "Actions on set HS color"
+            },
+            "data_description": {
+              "hs": "Defines a template to get the HS color of the light. Must render a tuple (hue, saturation).",
+              "set_hs": "Defines actions to run when the light is given an HS color command. Available variables: `hs` as a tuple, `h` and `s`."
+            },
+            "name": "HS color"
           }
         },
         "title": "Template light"
@@ -1257,28 +1278,14 @@
       "light": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "hs": "[%key:component::template::config::step::light::data::hs%]",
-          "level": "[%key:component::template::config::step::light::data::level%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "set_hs": "[%key:component::template::config::step::light::data::set_hs%]",
-          "set_level": "[%key:component::template::config::step::light::data::set_level%]",
-          "set_temperature": "[%key:component::template::config::step::light::data::set_temperature%]",
           "state": "[%key:component::template::common::state%]",
-          "temperature": "Color temperature in mireds (deprecated)",
-          "temperature_kelvin": "[%key:component::template::config::step::light::data::temperature_kelvin%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "hs": "[%key:component::template::config::step::light::data_description::hs%]",
-          "level": "[%key:component::template::config::step::light::data_description::level%]",
-          "set_hs": "[%key:component::template::config::step::light::data_description::set_hs%]",
-          "set_level": "[%key:component::template::config::step::light::data_description::set_level%]",
-          "set_temperature": "[%key:component::template::config::step::light::data_description::set_temperature%]",
           "state": "[%key:component::template::config::step::light::data_description::state%]",
-          "temperature": "The color temperature template in mireds is deprecated and can no longer be changed. Define the color temperature in kelvin instead, or remove the actions on set color temperature, which removes this template.",
-          "temperature_kelvin": "[%key:component::template::config::step::light::data_description::temperature_kelvin%]",
           "turn_off": "[%key:component::template::config::step::light::data_description::turn_off%]",
           "turn_on": "[%key:component::template::config::step::light::data_description::turn_on%]"
         },
@@ -1291,6 +1298,41 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "brightness_options": {
+            "data": {
+              "level": "[%key:component::template::config::step::light::sections::brightness_options::data::level%]",
+              "set_level": "[%key:component::template::config::step::light::sections::brightness_options::data::set_level%]"
+            },
+            "data_description": {
+              "level": "[%key:component::template::config::step::light::sections::brightness_options::data_description::level%]",
+              "set_level": "[%key:component::template::config::step::light::sections::brightness_options::data_description::set_level%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::brightness_options::name%]"
+          },
+          "color_temperature_options": {
+            "data": {
+              "set_temperature": "[%key:component::template::config::step::light::sections::color_temperature_options::data::set_temperature%]",
+              "temperature": "Color temperature in mireds (deprecated)",
+              "temperature_kelvin": "[%key:component::template::config::step::light::sections::color_temperature_options::data::temperature_kelvin%]"
+            },
+            "data_description": {
+              "set_temperature": "[%key:component::template::config::step::light::sections::color_temperature_options::data_description::set_temperature%]",
+              "temperature": "The color temperature template in mireds is deprecated and can no longer be changed. Define the color temperature in kelvin instead, or remove the actions on set color temperature, which removes this template.",
+              "temperature_kelvin": "[%key:component::template::config::step::light::sections::color_temperature_options::data_description::temperature_kelvin%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::color_temperature_options::name%]"
+          },
+          "hs_options": {
+            "data": {
+              "hs": "[%key:component::template::config::step::light::sections::hs_options::data::hs%]",
+              "set_hs": "[%key:component::template::config::step::light::sections::hs_options::data::set_hs%]"
+            },
+            "data_description": {
+              "hs": "[%key:component::template::config::step::light::sections::hs_options::data_description::hs%]",
+              "set_hs": "[%key:component::template::config::step::light::sections::hs_options::data_description::set_hs%]"
+            },
+            "name": "[%key:component::template::config::step::light::sections::hs_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::light::title%]"
