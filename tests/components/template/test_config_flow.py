@@ -3069,7 +3069,10 @@ REQUIRED_OPTION_ERROR = (
         (
             "water_heater",
             "",
-            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
+            {
+                **WATER_HEATER_REQUIRED,
+                "temperature_options": {"target_temperature": "{{ 50 }}"},
+            },
             {
                 "target_temperature": REQUIRED_OPTION_ERROR.format(
                     "set_temperature", "target_temperature"
@@ -3081,7 +3084,7 @@ REQUIRED_OPTION_ERROR = (
             "",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"away_mode": "{{ 'on' }}"},
+                "away_mode_options": {"away_mode": "{{ 'on' }}"},
             },
             {
                 "away_mode": REQUIRED_OPTION_ERROR.format(
@@ -3094,7 +3097,7 @@ REQUIRED_OPTION_ERROR = (
             "",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_on": []},
+                "away_mode_options": {"turn_away_mode_on": []},
             },
             {
                 "turn_away_mode_on": REQUIRED_OPTION_ERROR.format(
@@ -3265,54 +3268,6 @@ LIGHT_REQUIRED_ACTIONS = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.parametrize(
-    ("template_type", "user_input", "error", "missing_option"),
-    [
-        pytest.param(
-            "water_heater",
-            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
-            "set_temperature_required",
-            {"set_temperature": []},
-            id="water_heater_target_temperature_without_action",
-        ),
-    ],
-)
-async def test_config_flow_required_options(
-    hass: HomeAssistant,
-    template_type: str,
-    user_input: dict[str, Any],
-    error: str,
-    missing_option: dict[str, Any],
-) -> None:
-    """Test options are rejected without the option they require."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"next_step_id": template_type},
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"name": "My template", **user_input},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": error}
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"name": "My template", **user_input, **missing_option},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {
-        "name": "My template",
-        "template_type": template_type,
-        **user_input,
-        **missing_option,
-    }
-
-
 @LIGHT_REQUIRED_ACTIONS
 async def test_config_flow_light_required_actions(
     hass: HomeAssistant,
@@ -3453,12 +3408,33 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"away_mode": "{{ 'on' }}"},
+                "temperature_options": {"target_temperature": "{{ 50 }}"},
+            },
+            "set_temperature_required",
+            {
+                **WATER_HEATER_REQUIRED,
+                "temperature_options": {
+                    "target_temperature": "{{ 50 }}",
+                    "set_temperature": [],
+                },
+            },
+            {
+                **WATER_HEATER_REQUIRED,
+                "target_temperature": "{{ 50 }}",
+                "set_temperature": [],
+            },
+            id="water_heater_target_temperature_without_action",
+        ),
+        pytest.param(
+            "water_heater",
+            {
+                **WATER_HEATER_REQUIRED,
+                "away_mode_options": {"away_mode": "{{ 'on' }}"},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "away_mode": "{{ 'on' }}",
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
@@ -3476,12 +3452,12 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_on": []},
+                "away_mode_options": {"turn_away_mode_on": []},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
                 },
@@ -3497,12 +3473,12 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_off": []},
+                "away_mode_options": {"turn_away_mode_off": []},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
                 },
