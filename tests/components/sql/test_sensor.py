@@ -688,7 +688,10 @@ async def test_multiple_sensors_using_same_db(
 async def test_engine_is_disposed_at_stop(
     recorder_mock: Recorder, hass: HomeAssistant, tmp_path: Path
 ) -> None:
-    """Test we dispose of the engine at stop."""
+    """Test we dispose of the engine at stop.
+
+    dispose() only closes connections that are checked in.
+    """
     db_url = f"sqlite:///{tmp_path / 'test.db'}"
     config = {CONF_DB_URL: db_url}
     options = {
@@ -702,32 +705,6 @@ async def test_engine_is_disposed_at_stop(
     state = hass.states.get("sensor.select_value_sql_query")
     assert state.state == "5"
     assert state.attributes["value"] == 5
-
-    with patch.object(
-        Engine, "dispose", autospec=True, side_effect=Engine.dispose
-    ) as mock_engine_dispose:
-        await hass.async_stop()
-
-    assert mock_engine_dispose.call_count == 2
-
-
-async def test_engine_disposed_with_no_connection_checked_out(
-    recorder_mock: Recorder, hass: HomeAssistant, tmp_path: Path
-) -> None:
-    """Test no connection is checked out when the engine is disposed at stop.
-
-    dispose() only closes connections that are checked in.
-    """
-    db_url = f"sqlite:///{tmp_path / 'test.db'}"
-    config = {CONF_DB_URL: db_url}
-    options = {
-        CONF_QUERY: "SELECT 5 as value",
-        CONF_COLUMN_NAME: "value",
-    }
-    await init_integration(
-        hass, title="Select value SQL query", config=config, options=options
-    )
-    assert hass.states.get("sensor.select_value_sql_query").state == "5"
 
     engine = hass.data[DOMAIN_DATA].session_makers_by_db_url[db_url].get_bind()
     checked_out_at_dispose: list[int] = []
