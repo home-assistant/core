@@ -1,9 +1,10 @@
 """Common fixtures for the ENGIE Belgium tests."""
 
-from collections.abc import Generator, Iterable
+import asyncio
+from collections.abc import Callable, Generator, Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
-from zoneinfo import ZoneInfo
 
 from aioengiebelgium import (
     AccountRelation,
@@ -15,7 +16,7 @@ from aioengiebelgium import (
     EanPrices,
     EnergyContract,
     EnergyContractsResponse,
-    EngieBeEpexNotPublishedError,
+    EngieBeCommunicationError,
     EpexGranularity,
     EpexPayload,
     EpexSlot,
@@ -28,30 +29,41 @@ from aioengiebelgium import (
     ServicePoint,
     ServicePointInstallation,
     ServicePointMarketDetails,
+    TouDirectionSchedule,
+    TouGridMeterSchedule,
+    TouSchedule,
+    TouScheduleItem,
+    TouSchedulesResponse,
+    TouSlot,
     bare_ean,
 )
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components.engie_be.const import (
+    BRUSSELS_TIME_ZONE,
     CONF_MFA_METHOD,
     CONF_REFRESH_TOKEN,
     DOMAIN,
 )
-from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ACCESS_TOKEN, CONF_EMAIL, Platform
+from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
 
-BRUSSELS_TIME_ZONE = ZoneInfo("Europe/Brussels")
 EMAIL = "user@example.com"
 PASSWORD = "hunter2"
 SUBJECT = "auth0|69f5b418f3be21cc2ede9c98"
 BAN = "000000000001"
 BAN_2 = "000000000002"
 OFFTAKE_ONLY_EAN = "541448820000000001_ID1"
+EPEX_CURRENT_HOUR_UNIQUE_ID = f"{BAN}_epex_current_hour"
+EPEX_TOMORROW_AVAILABLE_UNIQUE_ID = f"{BAN}_epex_tomorrow_available"
+OFFTAKE_TOTAL_HOURS_UNIQUE_ID = f"{BAN}_{OFFTAKE_ONLY_EAN}_offtake_TOTAL_HOURS"
+EPEX_LOW_TODAY_HOUR_UNIQUE_ID = f"{BAN}_epex_low_today_hour"
 OFFTAKE_INJECTION_EAN = "541448820000000002_ID1"
+OFFTAKE_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_offtake"
+INJECTION_SLOT_UNIQUE_ID = f"{BAN}_{OFFTAKE_INJECTION_EAN}_supplier_injection"
 GAS_CONVERSION_COEFFICIENT = 11.5
 _SERVICE_POINT_ENERGY_TYPES = {
     bare_ean(OFFTAKE_ONLY_EAN): "GAS",
@@ -59,25 +71,17 @@ _SERVICE_POINT_ENERGY_TYPES = {
 }
 
 
-def _business_agreement(ban: str, *, with_address: bool = True) -> BusinessAgreement:
-    """Build a single active business agreement."""
-    return BusinessAgreement(
-        business_agreement_number=ban,
-        active=True,
-        consumption_address=ConsumptionAddress(
-            street="Main street",
-            house_number="1",
-            postal_code="1000",
-            city="Brussels",
-        )
-        if with_address
-        else None,
-    )
+MAIN_STREET_ADDRESS = ConsumptionAddress(
+    street="Main street", house_number="1", postal_code="1000", city="Brussels"
+)
 
 
-def build_relations(*bans: str, with_address: bool = True) -> CustomerAccountRelations:
-    """Build a customer-account-relations response with the given active BANs."""
-    bans = bans or (BAN,)
+def build_relations(
+    *bans: str,
+    inactive_bans: tuple[str, ...] = (),
+    address: ConsumptionAddress | None = MAIN_STREET_ADDRESS,
+) -> CustomerAccountRelations:
+    """Build a customer-account-relations response with the given active and inactive BANs."""
     return CustomerAccountRelations(
         accounts=(
             AccountRelation(
@@ -86,8 +90,15 @@ def build_relations(*bans: str, with_address: bool = True) -> CustomerAccountRel
                 customer_account=CustomerAccount(
                     customer_account_number="can-1",
                     business_agreements=tuple(
-                        _business_agreement(ban, with_address=with_address)
-                        for ban in bans
+                        BusinessAgreement(
+                            business_agreement_number=ban,
+                            active=active,
+                            consumption_address=address,
+                        )
+                        for ban, active in (
+                            *((ban, True) for ban in bans),
+                            *((ban, False) for ban in inactive_bans),
+                        )
                     ),
                 ),
             ),
@@ -193,6 +204,96 @@ def build_contracts(*, dynamic: bool = False) -> EnergyContractsResponse:
     )
 
 
+def build_tou_direction_schedule(
+    weekday: tuple[TouSlot, ...],
+    weekend: tuple[TouSlot, ...] | None = None,
+) -> TouDirectionSchedule:
+    """Build a direction schedule with one slot list for weekdays and one for weekends."""
+    if weekend is None:
+        weekend = weekday
+    return TouDirectionSchedule(
+        monday=weekday,
+        tuesday=weekday,
+        wednesday=weekday,
+        thursday=weekday,
+        friday=weekday,
+        saturday=weekend,
+        sunday=weekend,
+    )
+
+
+def build_bi_horaire_tou_schedule(
+    *, peak_code: str = "peak", offpeak_code: str = "offpeak"
+) -> TouDirectionSchedule:
+    """Build a bi-horaire schedule: peak 07:00-22:00 on weekdays, off-peak otherwise."""
+    return build_tou_direction_schedule(
+        weekday=(
+            TouSlot(start_time="07:00", end_time="22:00", slot_code=peak_code),
+            TouSlot(start_time="22:00", end_time="07:00", slot_code=offpeak_code),
+        ),
+        weekend=(
+            TouSlot(start_time="00:00", end_time="00:00", slot_code=offpeak_code),
+        ),
+    )
+
+
+def build_single_rate_tou_schedule(
+    slot_code: str = "total_hours",
+) -> TouDirectionSchedule:
+    """Build a single-rate schedule covering every day with one slot code."""
+    return build_tou_direction_schedule(
+        weekday=(TouSlot(start_time="00:00", end_time="00:00", slot_code=slot_code),),
+    )
+
+
+def build_tou_schedules(*, supplier: TouSchedule | None = None) -> TouSchedulesResponse:
+    """Build a ToU schedules response with the given supplier schedule on the electricity EAN."""
+    if supplier is None:
+        supplier = TouSchedule(
+            active_configuration_id="supplier-config-1",
+            offtake=build_bi_horaire_tou_schedule(),
+            injection=build_bi_horaire_tou_schedule(),
+        )
+    return TouSchedulesResponse(
+        items=(
+            TouScheduleItem(
+                ean_with_suffix=OFFTAKE_INJECTION_EAN,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number="meter-1",
+                        supplier=supplier,
+                    ),
+                ),
+            ),
+        )
+    )
+
+
+def build_offtake_tou_schedules(
+    *eans: str, offtake: TouDirectionSchedule | None = None
+) -> TouSchedulesResponse:
+    """Build a ToU schedules response with the given supplier offtake schedule on each EAN, bi-horaire by default."""
+    if offtake is None:
+        offtake = build_bi_horaire_tou_schedule()
+    return TouSchedulesResponse(
+        items=tuple(
+            TouScheduleItem(
+                ean_with_suffix=ean,
+                grid_meter_schedules=(
+                    TouGridMeterSchedule(
+                        grid_meter_number=f"meter-{ean}",
+                        supplier=TouSchedule(
+                            active_configuration_id="supplier-config-1",
+                            offtake=offtake,
+                        ),
+                    ),
+                ),
+            )
+            for ean in eans
+        )
+    )
+
+
 def _api_timestamp(moment: datetime) -> datetime:
     """Return a timestamp carrying the fixed Brussels offset the API would send."""
     wall = BRUSSELS_TIME_ZONE.fromutc(moment.replace(tzinfo=BRUSSELS_TIME_ZONE))
@@ -205,7 +306,7 @@ def build_epex_payload(
     granularity: EpexGranularity = EpexGranularity.HOURLY,
 ) -> EpexPayload:
     """Build an EPEX payload of Brussels-offset slots covering the window with rising values."""
-    step = timedelta(minutes=granularity.value)
+    step = timedelta(minutes=granularity.minutes)
     slots: list[EpexSlot] = []
     moment = start.astimezone(UTC)
     end_utc = end.astimezone(UTC)
@@ -222,58 +323,11 @@ def build_epex_payload(
     return EpexPayload(slots=tuple(slots), slot_duration=step)
 
 
-def build_epex_payload_without_tomorrow(
-    start: datetime,
-    end: datetime,
-    granularity: EpexGranularity = EpexGranularity.HOURLY,
-) -> EpexPayload:
-    """Raise for any window after today and build a payload otherwise."""
-    if (
-        start.astimezone(BRUSSELS_TIME_ZONE).date()
-        > dt_util.now(BRUSSELS_TIME_ZONE).date()
-    ):
-        raise EngieBeEpexNotPublishedError("not published")
-    return build_epex_payload(start, end, granularity)
-
-
-def build_epex_payload_with_gap(
-    start: datetime,
-    end: datetime,
-    granularity: EpexGranularity = EpexGranularity.HOURLY,
-) -> EpexPayload:
-    """Return an hourly payload without the slot covering the frozen afternoon."""
-    payload = build_epex_payload(start, end, granularity)
-    if granularity is not EpexGranularity.HOURLY:
-        return payload
-    gap_start = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
-    return EpexPayload(
-        slots=tuple(slot for slot in payload.slots if slot.start != gap_start),
-        slot_duration=payload.slot_duration,
-    )
-
-
-def build_epex_payload_with_partial_tomorrow(
-    start: datetime,
-    end: datetime,
-    granularity: EpexGranularity = EpexGranularity.HOURLY,
-) -> EpexPayload:
-    """Return one slot for tomorrow windows and a full payload otherwise."""
-    if (
-        start.astimezone(BRUSSELS_TIME_ZONE).date()
-        > dt_util.now(BRUSSELS_TIME_ZONE).date()
-    ):
-        payload = build_epex_payload(start, end, granularity)
-        return EpexPayload(slots=payload.slots[:1], slot_duration=payload.slot_duration)
-    return build_epex_payload(start, end, granularity)
-
-
-def build_peak(
-    start: datetime, *, power_kw: float = 4.2, energy_kwh: float = 1.05
-) -> Peak:
+def build_peak(start: datetime, *, power_kw: float = 4.2) -> Peak:
     """Build a 15-minute capacity tariff peak starting at the given moment."""
     return Peak(
         peak_kw=power_kw,
-        peak_kwh=energy_kwh,
+        peak_kwh=1.05,
         start=start,
         end=start + timedelta(minutes=15),
     )
@@ -285,7 +339,6 @@ def build_monthly_peaks(
     *,
     peak: Peak | None = None,
     daily_peaks: tuple[Peak, ...] = (),
-    previous_peak: Peak | None = None,
 ) -> MonthlyPeaks:
     """Build a monthly peaks response for the given month."""
     return MonthlyPeaks(
@@ -293,16 +346,13 @@ def build_monthly_peaks(
         month=month,
         peak_of_the_month=peak,
         daily_peaks=daily_peaks,
-        previous_peak_of_the_month=previous_peak,
     )
 
 
-def build_monthly_peaks_for_request(
-    ban: str, year: int, month: int, *, day: int | None = None
-) -> MonthlyPeaks:
+def build_monthly_peaks_for_request(ban: str, year: int, month: int) -> MonthlyPeaks:
     """Build a peaks response with one peak on the 15th of the requested month."""
     start = datetime(year, month, 15, 18, 0, tzinfo=BRUSSELS_TIME_ZONE)
-    peak = build_peak(start, power_kw=4.2, energy_kwh=1.05)
+    peak = build_peak(start)
     return build_monthly_peaks(year, month, peak=peak, daily_peaks=(peak,))
 
 
@@ -335,10 +385,11 @@ def mock_engie_client(mock_auth_flow: MagicMock) -> Generator[MagicMock]:
         ),
     ):
         client = mock_client_class.return_value
-        client.async_get_customer_account_relations.return_value = build_relations()
+        client.async_get_customer_account_relations.return_value = build_relations(BAN)
         client.async_get_prices.return_value = build_prices()
         client.async_get_service_point.side_effect = build_service_point
         client.async_get_energy_contracts.return_value = build_contracts()
+        client.async_get_tou_schedules.return_value = build_tou_schedules()
         client.async_get_epex_prices.side_effect = build_epex_payload
         client.async_get_monthly_peaks.side_effect = build_monthly_peaks_for_request
         client.async_start_authentication.return_value = mock_auth_flow
@@ -377,11 +428,81 @@ def without_capacity_tariff(
     return [entry for entry in entries if "_capacity_tariff_" not in entry.unique_id]
 
 
+def price_sensors(
+    entries: Iterable[er.RegistryEntry],
+) -> list[er.RegistryEntry]:
+    """Return the given registry entries excluding the capacity tariff and slot sensors."""
+    return [
+        entry
+        for entry in entries
+        if "_capacity_tariff_" not in entry.unique_id
+        and not entry.unique_id.endswith(("_supplier_offtake", "_supplier_injection"))
+    ]
+
+
 async def setup_entry(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
     """Set up a loaded ENGIE Belgium entry."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def advance_time(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, delta: timedelta
+) -> None:
+    """Move the clock forward and let the scheduled refreshes finish."""
+    freezer.tick(delta)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
+@dataclass
+class BlockedContracts:
+    """Energy contracts side effect that waits until it is released."""
+
+    dynamic: bool = False
+    started: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def lookup(self, _ban: str) -> EnergyContractsResponse:
+        """Report the lookup started and answer once released."""
+        self.started.set()
+        await self.release.wait()
+        return build_contracts(dynamic=self.dynamic)
+
+
+def contracts_failing_for(
+    failing_ban: str, *, dynamic: bool = False
+) -> Callable[[str], EnergyContractsResponse]:
+    """Return a contracts side effect that fails for one household only."""
+
+    def _contracts(ban: str) -> EnergyContractsResponse:
+        if ban == failing_ban:
+            raise EngieBeCommunicationError("boom")
+        return build_contracts(dynamic=dynamic)
+
+    return _contracts
+
+
+def get_state(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    platform: Platform,
+    unique_id: str,
+) -> State:
+    """Return the state of an ENGIE Belgium entity and assert it exists."""
+    state = hass.states.get(get_entity_id(entity_registry, platform, unique_id))
+    assert state is not None
+    return state
+
+
+def get_entity_id(
+    entity_registry: er.EntityRegistry, platform: Platform, unique_id: str
+) -> str:
+    """Return the entity ID of an ENGIE Belgium entity and assert it exists."""
+    entity_id = entity_registry.async_get_entity_id(platform, DOMAIN, unique_id)
+    assert entity_id is not None
+    return entity_id
 
 
 async def setup_dynamic_entry(

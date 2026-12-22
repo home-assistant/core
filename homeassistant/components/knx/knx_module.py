@@ -23,6 +23,7 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import STORAGE_DIR
 from homeassistant.helpers.typing import ConfigType
 
@@ -49,6 +50,8 @@ from .const import (
     CONF_KNX_TUNNELING_TCP,
     CONF_KNX_TUNNELING_TCP_SECURE,
     KNX_ADDRESS,
+    SIGNAL_KNX_CONNECTION_STATE_CHANGED,
+    ExposeGroupAddress,
     GroupAddressEntity,
     KNXConfigEntryOptions,
     KnxEntityIdentifier,
@@ -81,7 +84,6 @@ class KNXModule:
         self.ui_time_server_controller = TimeServerController()
         self.entry = entry
 
-        self.project = KNXProject(hass=hass, entry=entry)
         self.config_store = KNXConfigStore(hass=hass, config_entry=entry)
 
         default_state_updater = (
@@ -91,8 +93,8 @@ class KNXModule:
                 tracker_type=StateTrackerType.INIT, update_interval_min=60
             )
         )
+        # loading the project data sets the address format
         self.xknx = XKNX(
-            address_format=self.project.get_address_format(),
             connection_config=self.connection_config(),
             rate_limit=self.entry.options[CONF_KNX_RATE_LIMIT],
             state_updater=default_state_updater,
@@ -100,6 +102,7 @@ class KNXModule:
         self.xknx.connection_manager.register_connection_state_changed_cb(
             self.connection_state_changed_cb
         )
+        self.project = KNXProject(hass=hass, entry=entry, xknx=self.xknx)
         self.telegrams = Telegrams(
             hass=hass,
             config_entry_id=entry.entry_id,
@@ -133,7 +136,7 @@ class KNXModule:
 
     async def start(self) -> None:
         """Start XKNX object. Connect to tunneling or Routing device."""
-        await self.project.load_project(self.xknx)
+        await self.project.load_project()
         await self.config_store.load_data()
         self.telegrams.async_start()
         await self.xknx.start()
@@ -306,11 +309,27 @@ class KNXModule:
             entities.sort(key=lambda entity: (entity["platform"], entity["unique_id"]))
         return result
 
+    def get_expose_groups(self) -> dict[str, list[ExposeGroupAddress]]:
+        """Return the group addresses of each exposed entity, UI and YAML."""
+        result: dict[str, list[ExposeGroupAddress]] = {
+            entity_id: [ExposeGroupAddress(ga=ga, ui=True) for ga in group_addresses]
+            for entity_id, group_addresses in (
+                self.config_store.get_expose_groups().items()
+            )
+        }
+        for exposure in self.yaml_exposures:
+            if not isinstance(exposure, KnxExposeEntity):
+                # time, date and datetime exposes have no entity_id
+                continue
+            result.setdefault(exposure.entity_id, []).extend(
+                ExposeGroupAddress(ga=ga, ui=False) for ga in exposure.group_addresses
+            )
+        return result
+
     def connection_state_changed_cb(self, state: XknxConnectionState) -> None:
         """Call invoked after a KNX connection state change was received."""
         self.connected = state is XknxConnectionState.CONNECTED
-        for device in self.xknx.devices:
-            device.after_update()
+        async_dispatcher_send(self.hass, SIGNAL_KNX_CONNECTION_STATE_CHANGED)
 
     def telegram_received_cb(self, telegram: Telegram) -> None:
         """Call invoked after a KNX telegram was received."""

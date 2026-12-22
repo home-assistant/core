@@ -36,24 +36,15 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
-    ATTR_FAN_MODES,
-    ATTR_HVAC_MODE,
-    ATTR_HVAC_MODES,
-    ATTR_MAX_TEMP,
-    ATTR_MIN_TEMP,
-    ATTR_PRESET_MODE,
-    ATTR_PRESET_MODES,
-    ATTR_TARGET_TEMP_STEP,
     DEFAULT_MAX_TEMP,
     DEFAULT_MIN_TEMP,
     DOMAIN as CLIMATE_DOMAIN,
     FAN_AUTO,
-    SERVICE_SET_FAN_MODE,
-    SERVICE_SET_HVAC_MODE,
-    SERVICE_SET_PRESET_MODE,
-    SERVICE_SET_TEMPERATURE,
+    ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
     HVACMode,
 )
 from homeassistant.components.home_connect.const import (
@@ -63,14 +54,11 @@ from homeassistant.components.home_connect.const import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
-    ATTR_ENTITY_ID,
-    ATTR_SUPPORTED_FEATURES,
-    ATTR_TEMPERATURE,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -329,8 +317,8 @@ async def test_turn_on_off(
     assert hvac_mode_state_while_turned_on not in (HVACMode.OFF, STATE_UNKNOWN)
 
     for service, expected_setting_value, expected_state, call_count in (
-        (SERVICE_TURN_OFF, BSH_POWER_STANDBY, HVACMode.OFF, 1),
-        (SERVICE_TURN_ON, BSH_POWER_ON, hvac_mode_state_while_turned_on, 2),
+        (ClimateService.TURN_OFF, BSH_POWER_STANDBY, HVACMode.OFF, 1),
+        (ClimateService.TURN_ON, BSH_POWER_ON, hvac_mode_state_while_turned_on, 2),
     ):
         await hass.services.async_call(
             CLIMATE_DOMAIN, service, {"entity_id": entity_id}, True
@@ -350,8 +338,8 @@ async def test_turn_on_off(
 @pytest.mark.parametrize(
     ("service", "expected_error"),
     [
-        (SERVICE_TURN_ON, r"Error.*turn.*on.*"),
-        (SERVICE_TURN_OFF, r"Error.*turn.*off.*"),
+        (ClimateService.TURN_ON, r"Error.*turn.*on.*"),
+        (ClimateService.TURN_OFF, r"Error.*turn.*off.*"),
     ],
 )
 async def test_turn_on_off_exception(
@@ -454,15 +442,21 @@ async def test_hvac_modes_programs_mapping_and_functionality(
     entity = entity_registry.async_get("climate.air_conditioner")
     assert entity
     assert entity.capabilities
-    assert entity.capabilities[ATTR_HVAC_MODES] == [*expected_hvac_modes, HVACMode.OFF]
+    assert entity.capabilities[ClimateEntityCapabilityAttribute.HVAC_MODES] == [
+        *expected_hvac_modes,
+        HVACMode.OFF,
+    ]
     assert entity.supported_features & (
         ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: entity.entity_id, ATTR_HVAC_MODE: expected_hvac_modes[0]},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            ClimateServiceArgument.HVAC_MODE: expected_hvac_modes[0],
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -489,8 +483,11 @@ async def test_set_hvac_mode_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: "climate.air_conditioner", ATTR_HVAC_MODE: HVACMode.COOL},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.air_conditioner",
+                ClimateServiceArgument.HVAC_MODE: HVACMode.COOL,
+            },
             blocking=True,
         )
 
@@ -509,8 +506,11 @@ async def test_hvac_mode_off_functionality(
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: "climate.air_conditioner", ATTR_HVAC_MODE: HVACMode.OFF},
+        ClimateService.SET_HVAC_MODE,
+        {
+            TargetKey.ENTITY_ID: "climate.air_conditioner",
+            ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+        },
         blocking=True,
     )
 
@@ -537,8 +537,11 @@ async def test_hvac_mode_off_exception(
     with pytest.raises(HomeAssistantError, match=r"Error.*turn.*off.*"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_HVAC_MODE,
-            {ATTR_ENTITY_ID: "climate.air_conditioner", ATTR_HVAC_MODE: HVACMode.OFF},
+            ClimateService.SET_HVAC_MODE,
+            {
+                TargetKey.ENTITY_ID: "climate.air_conditioner",
+                ClimateServiceArgument.HVAC_MODE: HVACMode.OFF,
+            },
             blocking=True,
         )
 
@@ -585,8 +588,11 @@ async def test_not_supported_functionality_if_not_power_setting(
     entity = entity_registry.async_get("climate.air_conditioner")
     assert entity
     assert entity.capabilities
-    assert entity.capabilities[ATTR_HVAC_MODES]
-    assert HVACMode.OFF not in entity.capabilities[ATTR_HVAC_MODES]
+    assert entity.capabilities[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    assert (
+        HVACMode.OFF
+        not in entity.capabilities[ClimateEntityCapabilityAttribute.HVAC_MODES]
+    )
     assert not entity.supported_features & (
         ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
     )
@@ -651,15 +657,24 @@ async def test_preset_modes_programs_mapping_and_functionality(
     entity = entity_registry.async_get("climate.air_conditioner")
     assert entity
     assert entity.capabilities
-    assert entity.capabilities[ATTR_PRESET_MODES] == expected_preset_modes
+    assert (
+        entity.capabilities[ClimateEntityCapabilityAttribute.PRESET_MODES]
+        == expected_preset_modes
+    )
     state = hass.states.get(entity.entity_id)
     assert state
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.PRESET_MODE
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.PRESET_MODE
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: entity.entity_id, ATTR_PRESET_MODE: expected_preset_modes[0]},
+        ClimateService.SET_PRESET_MODE,
+        {
+            TargetKey.ENTITY_ID: entity.entity_id,
+            ClimateServiceArgument.PRESET_MODE: expected_preset_modes[0],
+        },
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -669,7 +684,10 @@ async def test_preset_modes_programs_mapping_and_functionality(
     )
     entity_state = hass.states.get(entity.entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_PRESET_MODE] == expected_preset_modes[0]
+    assert (
+        entity_state.attributes[ClimateEntityStateAttribute.PRESET_MODE]
+        == expected_preset_modes[0]
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -688,10 +706,10 @@ async def test_set_preset_mode_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_PRESET_MODE,
+            ClimateService.SET_PRESET_MODE,
             {
-                ATTR_ENTITY_ID: "climate.air_conditioner",
-                ATTR_PRESET_MODE: "active_clean",
+                TargetKey.ENTITY_ID: "climate.air_conditioner",
+                ClimateServiceArgument.PRESET_MODE: "active_clean",
             },
             blocking=True,
         )
@@ -790,16 +808,25 @@ async def test_set_temperature_functionality(
     assert config_entry.state is ConfigEntryState.LOADED
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_MIN_TEMP] == expected_min_temperature
-    assert entity_state.attributes[ATTR_MAX_TEMP] == expected_max_temperature
-    assert entity_state.attributes.get(ATTR_TARGET_TEMP_STEP) == temperature_stepsize
+    assert (
+        entity_state.attributes[ClimateEntityCapabilityAttribute.MIN_TEMP]
+        == expected_min_temperature
+    )
+    assert (
+        entity_state.attributes[ClimateEntityCapabilityAttribute.MAX_TEMP]
+        == expected_max_temperature
+    )
+    assert (
+        entity_state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
+        == temperature_stepsize
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_TEMPERATURE,
+        ClimateService.SET_TEMPERATURE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_TEMPERATURE: target_temperature,
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.TEMPERATURE: target_temperature,
         },
     )
     await hass.async_block_till_done()
@@ -809,7 +836,10 @@ async def test_set_temperature_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_TEMPERATURE] == target_temperature
+    assert (
+        entity_state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE]
+        == target_temperature
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -846,10 +876,10 @@ async def test_set_temperature_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_TEMPERATURE,
+            ClimateService.SET_TEMPERATURE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_TEMPERATURE: 20.0,
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.TEMPERATURE: 20.0,
             },
             blocking=True,
         )
@@ -890,7 +920,7 @@ async def test_temperature_feature_supported(
     assert state
 
     assert (
-        state.attributes[ATTR_SUPPORTED_FEATURES]
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -925,7 +955,7 @@ async def test_temperature_feature_supported(
     state = hass.states.get(entity_id)
     assert state
     assert (
-        not state.attributes[ATTR_SUPPORTED_FEATURES]
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
         & ClimateEntityFeature.TARGET_TEMPERATURE
     )
 
@@ -965,7 +995,7 @@ async def test_no_issue_with_null_temperature(
     assert config_entry.state is ConfigEntryState.LOADED
     state = hass.states.get(entity_id)
     assert state
-    assert state.attributes[ATTR_TEMPERATURE] is None
+    assert state.attributes[ClimateEntityStateAttribute.TARGET_TEMPERATURE] is None
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -1063,14 +1093,17 @@ async def test_fan_mode_functionality(
     assert config_entry.state is ConfigEntryState.LOADED
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_FAN_MODES] == expected_fan_modes
+    assert (
+        entity_state.attributes[ClimateEntityCapabilityAttribute.FAN_MODES]
+        == expected_fan_modes
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
+        ClimateService.SET_FAN_MODE,
         {
-            ATTR_ENTITY_ID: entity_id,
-            ATTR_FAN_MODE: expected_fan_modes[0],
+            TargetKey.ENTITY_ID: entity_id,
+            ClimateServiceArgument.FAN_MODE: expected_fan_modes[0],
         },
     )
     await hass.async_block_till_done()
@@ -1087,7 +1120,10 @@ async def test_fan_mode_functionality(
     )
     entity_state = hass.states.get(entity_id)
     assert entity_state
-    assert entity_state.attributes[ATTR_FAN_MODE] == expected_fan_modes[0]
+    assert (
+        entity_state.attributes[ClimateEntityStateAttribute.FAN_MODE]
+        == expected_fan_modes[0]
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -1124,10 +1160,10 @@ async def test_set_fan_mode_raises_home_assistant_error_on_api_errors(
     with pytest.raises(HomeAssistantError, match="Test error"):
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            SERVICE_SET_FAN_MODE,
+            ClimateService.SET_FAN_MODE,
             {
-                ATTR_ENTITY_ID: entity_id,
-                ATTR_FAN_MODE: FAN_AUTO,
+                TargetKey.ENTITY_ID: entity_id,
+                ClimateServiceArgument.FAN_MODE: FAN_AUTO,
             },
             blocking=True,
         )
@@ -1167,7 +1203,10 @@ async def test_fan_mode_feature_supported(
     state = hass.states.get(entity_id)
     assert state
 
-    assert state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.FAN_MODE
+    assert (
+        state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.FAN_MODE
+    )
 
     client.get_available_program = AsyncMock(
         return_value=ProgramDefinition(
@@ -1199,7 +1238,10 @@ async def test_fan_mode_feature_supported(
 
     state = hass.states.get(entity_id)
     assert state
-    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.FAN_MODE
+    assert (
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.FAN_MODE
+    )
 
 
 @pytest.mark.parametrize("appliance", [ApplianceType.AIR_CONDITIONER], indirect=True)
@@ -1241,5 +1283,6 @@ async def test_preset_mode_feature_not_supported_on_missing_active_clean(
     state = hass.states.get("climate.air_conditioner")
     assert state
     assert (
-        not state.attributes[ATTR_SUPPORTED_FEATURES] & ClimateEntityFeature.PRESET_MODE
+        not state.attributes[EntityStateAttribute.SUPPORTED_FEATURES]
+        & ClimateEntityFeature.PRESET_MODE
     )

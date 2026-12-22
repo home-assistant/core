@@ -1,6 +1,9 @@
 {
   "entity": {
     "binary_sensor": {
+      "drying": {
+        "default": "mdi:weather-windy"
+      },
       "sync_chambers": {
         "default": "mdi:sync",
         "state": {
@@ -42,7 +45,6 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "advanced_sleep": "mdi:sleep",
               "auto": "mdi:fan-auto",
               "eco": "mdi:leaf",
               "normal": "mdi:fan",
@@ -130,6 +132,15 @@
           "ready": "mdi:check",
           "standby": "mdi:power-standby"
         }
+      },
+      "drying_end_time": {
+        "default": "mdi:timer-sand"
+      },
+      "hepa_filter_life": {
+        "default": "mdi:air-filter"
+      },
+      "voc": {
+        "default": "mdi:molecule"
       }
     },
     "switch": {
