@@ -640,3 +640,34 @@ async def test_next_setpoint_temperature_unknown(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "device_buckets",
+    [{"climate_controls": [climate_control_device()]}],
+    indirect=True,
+)
+async def test_next_setpoint_shares_room_device_name(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Sensor, climate and binary sensor keep one device named after the room."""
+    mock_session.room.return_value.name = "Living Room"
+    with patch(
+        "homeassistant.components.bosch_shc.PLATFORMS",
+        [Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR],
+    ):
+        await setup_integration(hass, mock_config_entry)
+
+    entry = entity_registry.async_get("sensor.living_room_next_setpoint_temperature")
+    assert entry is not None
+    device = device_registry.async_get(entry.device_id)
+    assert device is not None
+    assert device.name == "Living Room"
+    platforms = {
+        item.domain for item in er.async_entries_for_device(entity_registry, device.id)
+    }
+    assert platforms == {"binary_sensor", "climate", "sensor"}

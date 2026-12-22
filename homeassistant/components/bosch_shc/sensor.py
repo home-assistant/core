@@ -234,8 +234,8 @@ _NEXT_SETPOINT_DESCRIPTIONS: tuple[
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: (
-            dt_util.parse_datetime(device.next_setpoint_temperature_change)
-            if device.next_setpoint_temperature_change is not None
+            dt_util.parse_datetime(change)
+            if (change := device.next_setpoint_temperature_change) is not None
             else None
         ),
     ),
@@ -246,8 +246,8 @@ _NEXT_SETPOINT_DESCRIPTIONS: tuple[
         options=["automatic", "manual"],
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda device: (
-            device.next_operation_mode.value.lower()
-            if device.next_operation_mode is not None
+            mode.value.lower()
+            if (mode := device.next_operation_mode) is not None
             else None
         ),
     ),
