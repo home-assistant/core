@@ -200,8 +200,6 @@
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
           "open_cover": "Actions on open",
-          "position": "Position",
-          "set_cover_position": "Actions on set position",
           "state": "[%key:component::template::common::state%]",
           "stop_cover": "Actions on stop"
         },
@@ -209,8 +207,6 @@
           "close_cover": "Defines actions to run when the cover is closed.",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "open_cover": "Defines actions to run when the cover is opened.",
-          "position": "Defines a template to get the position of the cover. Value values are numbers between `0` (`closed`) and `100` (`open`).",
-          "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`.",
           "state": "Defines a template to get the state of the cover. Valid output values from the template are `open`, `opening`, `closing` and `closed` which are directly mapped to the corresponding states. If both a state and a position are specified, only `opening` and `closing` are set from the state template.",
           "stop_cover": "Defines actions to run when the cover is stopped."
         },
@@ -223,6 +219,17 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "position_options": {
+            "data": {
+              "position": "Position",
+              "set_cover_position": "Actions on set position"
+            },
+            "data_description": {
+              "position": "Defines a template to get the position of the cover. Valid values are numbers between `0` (`closed`) and `100` (`open`).",
+              "set_cover_position": "Defines actions to run when the cover is given a `set_cover_position` command. Receives variable `position`."
+            },
+            "name": "Position"
           }
         },
         "title": "Template cover"
@@ -1090,8 +1097,6 @@
           "close_cover": "[%key:component::template::config::step::cover::data::close_cover%]",
           "device_id": "[%key:common::config_flow::data::device%]",
           "open_cover": "[%key:component::template::config::step::cover::data::open_cover%]",
-          "position": "[%key:component::template::config::step::cover::data::position%]",
-          "set_cover_position": "[%key:component::template::config::step::cover::data::set_cover_position%]",
           "state": "[%key:component::template::common::state%]",
           "stop_cover": "[%key:component::template::config::step::cover::data::stop_cover%]"
         },
@@ -1099,8 +1104,6 @@
           "close_cover": "[%key:component::template::config::step::cover::data_description::close_cover%]",
           "device_id": "[%key:component::template::common::device_id_description%]",
           "open_cover": "[%key:component::template::config::step::cover::data_description::open_cover%]",
-          "position": "[%key:component::template::config::step::cover::data_description::position%]",
-          "set_cover_position": "[%key:component::template::config::step::cover::data_description::set_cover_position%]",
           "state": "[%key:component::template::config::step::cover::data_description::state%]",
           "stop_cover": "[%key:component::template::config::step::cover::data_description::stop_cover%]"
         },
@@ -1113,6 +1116,17 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "position_options": {
+            "data": {
+              "position": "[%key:component::template::config::step::cover::sections::position_options::data::position%]",
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data::set_cover_position%]"
+            },
+            "data_description": {
+              "position": "[%key:component::template::config::step::cover::sections::position_options::data_description::position%]",
+              "set_cover_position": "[%key:component::template::config::step::cover::sections::position_options::data_description::set_cover_position%]"
+            },
+            "name": "[%key:component::template::config::step::cover::sections::position_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::cover::title%]"

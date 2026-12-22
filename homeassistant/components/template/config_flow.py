@@ -247,6 +247,7 @@ _ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
 _BINARY_SENSOR_DELAY_SECTION = "delay_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
+_COVER_POSITION_SECTION = "position_options"
 _UPDATE_INSTALL_SECTION = "install_options"
 _UPDATE_RELEASE_SECTION = "release_options"
 
@@ -384,8 +385,12 @@ def generate_schema(
                 CLOSE_ACTION, CONF_OPEN_AND_CLOSE
             ): selector.ActionSelector(),
             probatio.Optional(STOP_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
-            probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+            probatio.Optional(_COVER_POSITION_SECTION): _section(
+                {
+                    probatio.Optional(CONF_POSITION): selector.TemplateSelector(),
+                    probatio.Optional(POSITION_ACTION): selector.ActionSelector(),
+                }
+            ),
         }
 
     if domain == Platform.DEVICE_TRACKER:
