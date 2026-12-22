@@ -58,6 +58,16 @@ async def async_setup_entry(
     async_add_entities(entry.runtime_data.devices)
 
 
+def _has_active_import_issue(hass: HomeAssistant) -> bool:
+    """Return True if any YAML import failure issue is active."""
+    return any(
+        issue.active
+        and issue.domain == DOMAIN
+        and issue.issue_id.startswith("deprecated_yaml_import_issue_")
+        for issue in ir.async_get(hass).issues.values()
+    )
+
+
 async def async_setup_platform(
     hass: HomeAssistant,
     config: ConfigType,
@@ -65,55 +75,55 @@ async def async_setup_platform(
     _discovery_info: DiscoveryInfoType | None = None,
 ) -> None:
     """Migrate YAML sensor platform configuration to a config entry."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_IMPORT}, data=config
-    )
-    if result["type"] is FlowResultType.ABORT and result["reason"] not in (
-        "already_configured",
-        "already_in_progress",
-    ):
-        reason = result["reason"]
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            f"deprecated_yaml_import_issue_{reason}",
-            breaks_in_ha_version=BREAKS_IN_HA_VERSION,
-            is_fixable=False,
-            issue_domain=DOMAIN,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=f"deprecated_yaml_import_issue_{reason}",
-            translation_placeholders={
-                "domain": DOMAIN,
-                "integration_title": INTEGRATION_TITLE,
-            },
+    # YAML blocks import concurrently; only publish the shared removal repair
+    # once every block has finished so a slow failure cannot be masked.
+    # pylint: disable=home-assistant-use-runtime-data
+    state = hass.data.setdefault(DOMAIN, {})
+    state["pending_imports"] = state.get("pending_imports", 0) + 1
+    try:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_IMPORT}, data=config
         )
-        # The shared issue tells users to remove all YAML, which would drop this one.
-        ir.async_delete_issue(hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}")
-        return
-
-    # Each instance imports on its own, so another one may already have failed.
-    if any(
-        issue.active
-        and issue.domain == DOMAIN
-        and issue.issue_id.startswith("deprecated_yaml_import_issue_")
-        for issue in ir.async_get(hass).issues.values()
-    ):
-        return
-
-    ir.async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        breaks_in_ha_version=BREAKS_IN_HA_VERSION,
-        is_fixable=False,
-        issue_domain=DOMAIN,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={
-            "domain": DOMAIN,
-            "integration_title": INTEGRATION_TITLE,
-        },
-    )
+        if result["type"] is FlowResultType.ABORT and result["reason"] not in (
+            "already_configured",
+            "already_in_progress",
+        ):
+            reason = result["reason"]
+            ir.async_create_issue(
+                hass,
+                DOMAIN,
+                f"deprecated_yaml_import_issue_{reason}",
+                breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=f"deprecated_yaml_import_issue_{reason}",
+                translation_placeholders={
+                    "domain": DOMAIN,
+                    "integration_title": INTEGRATION_TITLE,
+                },
+            )
+            # The shared issue advises removing all YAML, which would drop this one.
+            ir.async_delete_issue(
+                hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+            )
+    finally:
+        state["pending_imports"] -= 1
+        if state["pending_imports"] == 0 and not _has_active_import_issue(hass):
+            ir.async_create_issue(
+                hass,
+                HOMEASSISTANT_DOMAIN,
+                f"deprecated_yaml_{DOMAIN}",
+                breaks_in_ha_version=BREAKS_IN_HA_VERSION,
+                is_fixable=False,
+                issue_domain=DOMAIN,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="deprecated_yaml",
+                translation_placeholders={
+                    "domain": DOMAIN,
+                    "integration_title": INTEGRATION_TITLE,
+                },
+            )
 
 
 class OpenHardwareMonitorDevice(SensorEntity):

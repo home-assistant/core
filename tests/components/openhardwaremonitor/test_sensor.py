@@ -1,5 +1,6 @@
 """The tests for the Open Hardware Monitor platform."""
 
+import asyncio
 from datetime import timedelta
 import json
 import logging
@@ -617,6 +618,69 @@ async def test_yaml_already_configured(
     assert entries[0].entry_id == mock_config_entry.entry_id
 
     # The deprecated_yaml issue was created (not an import issue)
+    issue = issue_registry.async_get_issue(
+        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+    )
+    assert issue is not None
+
+
+async def test_yaml_import_shared_issue_waits_for_all(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that the shared removal repair waits for all YAML imports to finish."""
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
+    hold_second_import = asyncio.Event()
+
+    async def mock_get_data(self):
+        if self._host == "192.168.1.2":
+            await hold_second_import.wait()
+        return ohm_data
+
+    config = {
+        "sensor": [
+            {
+                "platform": "openhardwaremonitor",
+                "host": "192.168.1.1",
+                "port": 8085,
+            },
+            {
+                "platform": "openhardwaremonitor",
+                "host": "192.168.1.2",
+                "port": 8085,
+            },
+        ]
+    }
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=mock_get_data,
+    ):
+        await async_setup_component(hass, "sensor", config)
+
+        # Wait for the first (fast) import to create its entry
+        for _ in range(100):
+            if hass.config_entries.async_entries(DOMAIN):
+                break
+            await asyncio.sleep(0)
+
+        # The shared repair is not visible while the second import is in flight
+        issue = issue_registry.async_get_issue(
+            HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
+        )
+        assert issue is None
+
+        # Release the held import and let both finish
+        hold_second_import.set()
+        await hass.async_block_till_done()
+
+    # Both imports succeeded, so the shared repair is now visible
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 2
     issue = issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
