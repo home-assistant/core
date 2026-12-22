@@ -519,7 +519,7 @@ aiounifi==105
 aiousbwatcher==1.1.2
 
 # homeassistant.components.vitesy
-aiovitesy==1.4.10
+aiovitesy==1.5.1
 
 # homeassistant.components.vlc_telnet
 aiovlc==0.8.0
@@ -1421,7 +1421,7 @@ ibeacon-ble==1.2.0
 # homeassistant.components.local_calendar
 # homeassistant.components.local_todo
 # homeassistant.components.remote_calendar
-ical==14.3.1
+ical==14.4.0
 
 # homeassistant.components.caldav
 icalendar==6.3.1
@@ -2400,7 +2400,7 @@ pyhomeworks==1.1.2
 pyicloud==2026.12.0
 
 # homeassistant.components.imou
-pyimouapi==1.4.7
+pyimouapi==1.4.8
 
 # homeassistant.components.insteon
 pyinsteon==1.8.1

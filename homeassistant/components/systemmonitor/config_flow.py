@@ -4,12 +4,9 @@ from collections.abc import Mapping
 from typing import Any, override
 
 import probatio
-import psutil_home_assistant as ha_psutil
 
 from homeassistant.components.binary_sensor import DOMAIN as BINARY_SENSOR_DOMAIN
-from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import section
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.schema_config_entry_flow import (
     SchemaCommonFlowHandler,
@@ -24,46 +21,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.util import slugify
 
 from .const import CONF_PROCESS, DOMAIN
-from .util import get_all_disk_mounts, get_all_running_processes
-
-CONF_RESOURCES = "resources"
-SECTION_LEGACY = "legacy"
-
-
-def _get_disk_mounts(hass: HomeAssistant) -> set[str]:
-    """Return all disk mounts, with psutil loaded outside the event loop."""
-    return get_all_disk_mounts(hass, ha_psutil.PsutilWrapper())
-
-
-async def remove_legacy_resources(
-    handler: SchemaCommonFlowHandler, resources: list[str]
-) -> None:
-    """Keep only the selected resources imported from YAML."""
-    hass = handler.parent_handler.hass
-    removed = set(handler.options.get(CONF_RESOURCES, [])) - set(resources)
-    if resources:
-        handler.options[CONF_RESOURCES] = resources
-    else:
-        handler.options.pop(CONF_RESOURCES, None)
-
-    if not (removed_disks := [r for r in removed if r.startswith("disk_")]):
-        return
-    disk_mounts = await hass.async_add_executor_job(_get_disk_mounts, hass)
-    # Paths can hold underscores, so compare unique IDs instead of parsing
-    mounted_ids = {
-        slugify(f"{sensor_type}_{mount}")
-        for sensor_type in ("disk_free", "disk_use", "disk_use_percent")
-        for mount in disk_mounts
-    }
-    entity_registry = er.async_get(hass)
-    for resource in removed_disks:
-        # Disks that are not mounted are only created from the resource
-        if slugify(resource) not in mounted_ids and (
-            entity_id := entity_registry.async_get_entity_id(
-                SENSOR_DOMAIN, DOMAIN, slugify(resource)
-            )
-        ):
-            entity_registry.async_remove(entity_id)
+from .util import get_all_running_processes
 
 
 async def validate_sensor_setup(
@@ -87,11 +45,6 @@ async def validate_sensor_setup(
         ):
             entity_registry.async_remove(entity_id)
 
-    if SECTION_LEGACY in user_input:
-        await remove_legacy_resources(
-            handler, user_input[SECTION_LEGACY].get(CONF_RESOURCES, [])
-        )
-
     return {}
 
 
@@ -99,44 +52,26 @@ async def get_sensor_setup_schema(handler: SchemaCommonFlowHandler) -> probatio.
     """Return process sensor setup schema."""
     hass = handler.parent_handler.hass
     processes = list(await hass.async_add_executor_job(get_all_running_processes, hass))
-    schema: dict[Any, Any] = {
-        probatio.Required(CONF_PROCESS): SelectSelector(
-            SelectSelectorConfig(
-                options=processes,
-                multiple=True,
-                custom_value=True,
-                mode=SelectSelectorMode.DROPDOWN,
-                sort=True,
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_PROCESS): SelectSelector(
+                SelectSelectorConfig(
+                    options=processes,
+                    multiple=True,
+                    custom_value=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                    sort=True,
+                )
             )
-        )
-    }
-    if resources := handler.options.get(CONF_RESOURCES):
-        # Resources imported from YAML can only be removed
-        schema[probatio.Optional(SECTION_LEGACY)] = section(
-            probatio.Schema(
-                {
-                    probatio.Optional(CONF_RESOURCES): SelectSelector(
-                        SelectSelectorConfig(
-                            options=resources,
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
-                    )
-                }
-            ),
-            {"collapsed": True},
-        )
-    return probatio.Schema(schema)
+        }
+    )
 
 
 async def get_suggested_value(handler: SchemaCommonFlowHandler) -> dict[str, Any]:
     """Return suggested values for sensor setup."""
     sensors: dict[str, list] = handler.options.get(BINARY_SENSOR_DOMAIN, {})
     processes: list[str] = sensors.get(CONF_PROCESS, [])
-    suggested_values: dict[str, Any] = {CONF_PROCESS: processes}
-    if resources := handler.options.get(CONF_RESOURCES):
-        suggested_values[SECTION_LEGACY] = {CONF_RESOURCES: resources}
-    return suggested_values
+    return {CONF_PROCESS: processes}
 
 
 CONFIG_FLOW = {

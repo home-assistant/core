@@ -26,7 +26,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import BambuLabConfigEntry
 from .const import DOMAIN
-from .entity import BambuLabAmsEntity, BambuLabEntity, BambuLabExternalSpoolEntity
+from .entity import (
+    BambuLabAmsEntity,
+    BambuLabAmsSlotEntity,
+    BambuLabEntity,
+    BambuLabExternalSpoolEntity,
+)
 
 # The printer pushes its state, there is nothing to limit.
 PARALLEL_UPDATES = 0
@@ -84,6 +89,12 @@ async def async_setup_entry(
     entities += (
         BambuLabExternalSpoolLoadedBinarySensor(client, printer_device_id, position)
         for position in client.state.external_spools
+    )
+    entities += (
+        BambuLabAmsSlotLoadedBinarySensor(client, printer_device_id, ams, tray_id)
+        for ams in client.state.ams.values()
+        if ams.model is not None
+        for tray_id in ams.trays
     )
     async_add_entities(entities)
 
@@ -154,3 +165,23 @@ class BambuLabExternalSpoolLoadedBinarySensor(
     def is_on(self) -> bool:
         """Return whether the filament of the spool is loaded."""
         return self._spool.state is TrayState.LOADED
+
+
+class BambuLabAmsSlotLoadedBinarySensor(BambuLabAmsSlotEntity, BinarySensorEntity):
+    """Whether the filament in a slot of an AMS is loaded in the printer."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, client: BambuLabClient, printer_device_id: str, ams: Ams, tray_id: int
+    ) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(client, printer_device_id, ams, tray_id, "slot_loaded")
+        self._attr_unique_id = f"{self._slot_key}_loaded"
+
+    @override
+    @property
+    def is_on(self) -> bool:
+        """Return whether the filament in the slot is loaded."""
+        return self._tray.state is TrayState.LOADED
