@@ -164,45 +164,57 @@ async def test_name_translation_availability(
         )
 
 
+@pytest.mark.parametrize(
+    ("enabled", "initial_state", "service", "switched_state"),
+    [
+        pytest.param(True, STATE_ON, SwitchService.TURN_OFF, STATE_OFF, id="off"),
+        pytest.param(False, STATE_OFF, SwitchService.TURN_ON, STATE_ON, id="on"),
+    ],
+)
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_dsp_switch(
     hass: HomeAssistant,
     music_assistant_client: MagicMock,
+    enabled: bool,
+    initial_state: str,
+    service: SwitchService,
+    switched_state: str,
 ) -> None:
     """Test the DSP switch keeps the player's DSP settings when switching."""
     music_assistant_client.server_info.schema_version = 101
     config = music_assistant_client.config
-    dsp_configs = {"00:00:00:00:00:01": DSPConfig(enabled=True, preset_id="night")}
+    dsp_configs = {"00:00:00:00:00:01": DSPConfig(enabled=enabled, preset_id="night")}
     config.player_dsp_config = MagicMock(side_effect=dsp_configs.get)
     config.save_player_dsp_config = AsyncMock()
     await setup_integration_from_fixtures(hass, music_assistant_client)
     entity_id = "switch.test_player_1_dsp"
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == STATE_ON
+    assert state.state == initial_state
 
     await hass.services.async_call(
         SWITCH_DOMAIN,
-        SwitchService.TURN_OFF,
+        service,
         {TargetKey.ENTITY_ID: entity_id},
         blocking=True,
     )
+    switched_config = DSPConfig(enabled=not enabled, preset_id="night")
     assert config.save_player_dsp_config.call_args == call(
-        "00:00:00:00:00:01", DSPConfig(enabled=False, preset_id="night")
+        "00:00:00:00:00:01", switched_config
     )
 
     # the switch follows the config the server reports
-    dsp_configs["00:00:00:00:00:01"] = DSPConfig(enabled=False, preset_id="night")
+    dsp_configs["00:00:00:00:00:01"] = switched_config
     await trigger_subscription_callback(
         hass,
         music_assistant_client,
         EventType.PLAYER_DSP_CONFIG_UPDATED,
         "00:00:00:00:00:01",
-        dsp_configs["00:00:00:00:00:01"].to_dict(),
+        switched_config.to_dict(),
     )
     state = hass.states.get(entity_id)
     assert state
-    assert state.state == STATE_OFF
+    assert state.state == switched_state
 
     # without the DSP config from the server, the switch is unavailable
     dsp_configs.clear()
