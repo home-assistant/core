@@ -275,15 +275,10 @@ def _entity_info(
 ) -> dict[str, dict[str, Any]]:
     """Return where Apple Home shares entities."""
     wanted = set(entity_ids) if entity_ids is not None else None
-    entity_config = manager.data.entity_config
-    overrides = manager.data.entity_config_overrides
 
     def _show_as(entry_id: str, entity_id: str) -> str | None:
         # A bridge from before Apple Home can keep options of its own
-        options = overrides.get(entry_id, {}).get(entity_id)
-        if options is None:
-            options = entity_config.get(entity_id, {})
-        return options.get(CONF_TYPE)
+        return manager.entity_options(entry_id, entity_id).get(CONF_TYPE)
 
     info: dict[str, dict[str, Any]] = {}
     for entry_id, entities in manager.data.bridges.items():

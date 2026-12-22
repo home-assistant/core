@@ -509,7 +509,7 @@ class OptionConflictRepairFlow(RepairsFlow):
             errors["base"] = "entry_removed"
         entries = []
         for entry_id in entry_ids:
-            options = manager.entity_config_for(entry_id).get(self._entity_id, {})
+            options = manager.entity_options(entry_id, self._entity_id)
             settings = ", ".join(
                 f"{key}: {'••••' if key in SECRETS else value}"
                 for key, value in sorted(options.items())
