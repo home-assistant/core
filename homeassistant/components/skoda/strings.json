@@ -169,6 +169,9 @@
     "invalid_hvac_mode": {
       "message": "HVAC mode {hvac_mode} is not supported. Supported modes are: {hvac_modes}."
     },
+    "invalid_response": {
+      "message": "The Škoda API returned a response that could not be read."
+    },
     "invalid_step": {
       "message": "The value {value} does not match the supported increment of {step}."
     },
@@ -179,7 +182,10 @@
       "message": "The vehicle render is currently unavailable."
     },
     "update_failed": {
-      "message": "Error communicating with the Škoda API."
+      "message": "Error communicating with the Škoda API ({error_type})."
+    },
+    "update_failed_status": {
+      "message": "The Škoda API returned an error with status code {status_code} ({error_type})."
     },
     "update_rate_limit_exceeded": {
       "message": "[%key:component::skoda::config::error::rate_limit_exceeded%]"

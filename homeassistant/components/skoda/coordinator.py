@@ -11,6 +11,7 @@ from skoda_public_api.api_layer.exceptions import (
     OpenApiError,
     OpenApiForbiddenError,
     OpenApiRateLimitError,
+    OpenApiResponseValidationError,
     OpenApiServerError,
     OpenApiTimeoutError,
     OpenApiVehicleNotFoundError,
@@ -34,6 +35,7 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 _UPDATE_ERRORS: dict[type[OpenApiError], str] = {
     OpenApiForbiddenError: "access_forbidden",
     OpenApiRateLimitError: "update_rate_limit_exceeded",
+    OpenApiResponseValidationError: "invalid_response",
     OpenApiServerError: "cannot_connect",
     OpenApiTimeoutError: "update_timeout",
     OpenApiVehicleNotFoundError: "vehicle_not_found",
@@ -47,7 +49,9 @@ def _update_error_key(err: OpenApiError) -> str:
     """
     if err.status_code == HTTPStatus.GATEWAY_TIMEOUT:
         return "vehicle_not_responding"
-    return _UPDATE_ERRORS.get(type(err), "update_failed")
+    if (translation_key := _UPDATE_ERRORS.get(type(err))) is not None:
+        return translation_key
+    return "update_failed" if err.status_code is None else "update_failed_status"
 
 
 @dataclass
@@ -101,6 +105,11 @@ class SkodaUpdateCoordinator(DataUpdateCoordinator[SkodaState]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key=_update_error_key(err),
+                translation_placeholders={
+                    # The library wraps connection errors in a plain OpenApiError
+                    "error_type": type(err.__cause__ or err).__name__,
+                    "status_code": str(err.status_code),
+                },
             ) from err
 
 

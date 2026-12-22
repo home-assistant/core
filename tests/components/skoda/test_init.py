@@ -3,14 +3,17 @@
 import logging
 from unittest.mock import AsyncMock
 
+from aiohttp import ClientConnectionError
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from skoda_public_api.api_layer.exceptions import (
     OpenApiAuthenticationError,
+    OpenApiBadRequestError,
     OpenApiError,
     OpenApiForbiddenError,
     OpenApiRateLimitError,
+    OpenApiResponseValidationError,
     OpenApiServerError,
     OpenApiTimeoutError,
     OpenApiVehicleNotFoundError,
@@ -25,6 +28,13 @@ from .conftest import VIN
 
 # The library can put the request URL, and with it the VIN, in its errors.
 ERROR_TEXT = f"boom, url='https://example.com/api/v1/vehicles/{VIN}'"
+
+
+def _connection_error() -> OpenApiError:
+    """Return a connection error, wrapped like the library does."""
+    err = OpenApiError(ERROR_TEXT)
+    err.__cause__ = ClientConnectionError(ERROR_TEXT)
+    return err
 
 
 async def test_setup_and_unload(
@@ -99,8 +109,29 @@ async def test_setup_and_unload(
             OpenApiError(ERROR_TEXT),
             ConfigEntryState.SETUP_RETRY,
             "update_failed",
-            "Error communicating with the Škoda API",
+            "Error communicating with the Škoda API (OpenApiError)",
             id="api_error",
+        ),
+        pytest.param(
+            _connection_error(),
+            ConfigEntryState.SETUP_RETRY,
+            "update_failed",
+            "Error communicating with the Škoda API (ClientConnectionError)",
+            id="connection_error",
+        ),
+        pytest.param(
+            OpenApiBadRequestError(ERROR_TEXT),
+            ConfigEntryState.SETUP_RETRY,
+            "update_failed_status",
+            "The Škoda API returned an error with status code 400 (OpenApiBadRequestError)",
+            id="bad_request",
+        ),
+        pytest.param(
+            OpenApiResponseValidationError(ERROR_TEXT),
+            ConfigEntryState.SETUP_RETRY,
+            "invalid_response",
+            "The Škoda API returned a response that could not be read",
+            id="invalid_response",
         ),
     ],
 )
@@ -166,7 +197,7 @@ async def test_vin_not_logged(
     records = _skoda_records(caplog)
     messages = [record.getMessage() for record in records]
     assert (
-        "Error fetching skoda_P511 data: Error communicating with the Škoda API"
+        "Error fetching skoda_P511 data: Error communicating with the Škoda API (OpenApiError)"
         in messages
     )
     assert "Fetching skoda_P511 data recovered" in messages
