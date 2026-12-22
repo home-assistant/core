@@ -255,10 +255,11 @@ async def test_browse_media_root_multiple_consoles(
 
     await hass.config_entries.async_setup(ufp.entry.entry_id)
     await hass.async_block_till_done()
-    await _setup_second_console(hass, bootstrap, has_media=True)
-
     source = await async_get_media_source(hass)
     media_item = MediaSourceItem(hass, DOMAIN, None, None)
+    assert (await source.async_browse_media(media_item)).identifier == "test_id:browse"
+
+    await _setup_second_console(hass, bootstrap, has_media=True)
 
     browse = await source.async_browse_media(media_item)
 
