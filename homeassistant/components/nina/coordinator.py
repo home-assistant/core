@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+from http import HTTPStatus
 import re
 from typing import override
 
@@ -73,6 +74,8 @@ class NINADataUpdateCoordinator(
             self._nina.add_region(region)
 
         self._logged_warning_errors: set[tuple[str, str]] = set()
+        self._logged_region_errors: set[str] = set()
+        self._failed_regions: frozenset[str] = frozenset()
 
         super().__init__(
             hass,
@@ -82,19 +85,34 @@ class NINADataUpdateCoordinator(
             update_interval=SCAN_INTERVAL,
         )
 
+    @property
+    def failed_regions(self) -> frozenset[str]:
+        """Return the regions whose last fetch failed."""
+        return self._failed_regions
+
     @override
     async def _async_update_data(self) -> dict[str, list[NinaWarningData]]:
         """Update data."""
         async with asyncio.timeout(10):
             updates = await self._nina.update()
             current_warning_errors: set[tuple[str, str]] = set()
+            current_region_errors: set[str] = set()
+            successful_updates: dict[str, RegionUpdate] = {}
             for region_id, region_update in updates.items():
                 if region_update.error is not None:
-                    self._logged_warning_errors.update(current_warning_errors)
-                    raise UpdateFailed(
-                        translation_domain=DOMAIN,
-                        translation_key="update_failed",
-                    ) from region_update.error
+                    current_region_errors.add(region_id)
+                    log = (
+                        LOGGER.debug
+                        if region_id in self._logged_region_errors
+                        else LOGGER.warning
+                    )
+                    log(
+                        "Could not fetch region %s: %s",
+                        region_id,
+                        region_update.error,
+                    )
+                    continue
+                successful_updates[region_id] = region_update
                 for warning_id, error in region_update.warning_errors.items():
                     error_key = (region_id, warning_id)
                     current_warning_errors.add(error_key)
@@ -110,7 +128,25 @@ class NINADataUpdateCoordinator(
                         error,
                     )
             self._logged_warning_errors = current_warning_errors
-            return self._parse_data(updates)
+            self._logged_region_errors = current_region_errors
+            self._failed_regions = frozenset(current_region_errors)
+
+            fatal_errors = [
+                region_update.error
+                for region_update in updates.values()
+                if region_update.error is not None
+                and region_update.error.status_code != HTTPStatus.NOT_FOUND
+            ]
+            if not successful_updates and fatal_errors:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_failed",
+                ) from fatal_errors[0]
+
+            data = self._parse_data(successful_updates)
+            for region_id in current_region_errors:
+                data[region_id] = []
+            return data
 
     @staticmethod
     def _remove_duplicate_warnings(warnings: list[Warning]) -> list[Warning]:
