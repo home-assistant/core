@@ -73,13 +73,11 @@ rules:
   discovery-update-info:
     status: exempt
     comment: |
-      An SFTP server can't be recognized as a backup location, so there is no
-      discovery.
+      This integration is a cloud service and does not support discovery.
   discovery:
     status: exempt
     comment: |
-      An SFTP server can't be recognized as a backup location. The user has to
-      choose the server, the login and the folder.
+      This integration is a cloud service and does not support discovery.
   docs-data-update:
     status: exempt
     comment: |
@@ -92,8 +90,11 @@ rules:
   docs-supported-devices:
     status: exempt
     comment: |
-      This integration works with any SFTP server, not with specific devices.
-  docs-supported-functions: done
+      This integration is a cloud service.
+  docs-supported-functions:
+    status: exempt
+    comment: |
+      This integration does not have entities.
   docs-troubleshooting: done
   docs-use-cases: done
   dynamic-devices:
