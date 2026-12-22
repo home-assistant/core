@@ -34,5 +34,10 @@
         }
       }
     }
+  },
+  "exceptions": {
+    "auth_failed": {
+      "message": "The IoTaWatt rejected the username or password."
+    }
   }
 }

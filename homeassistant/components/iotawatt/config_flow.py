@@ -141,7 +141,7 @@ class IOTaWattConfigFlow(ConfigFlow, domain=DOMAIN):
                     probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
                 }
             ),
-            description_placeholders={CONF_HOST: reauth_entry.data[CONF_HOST]},
+            description_placeholders={"host": reauth_entry.data[CONF_HOST]},
             errors=errors,
         )
 

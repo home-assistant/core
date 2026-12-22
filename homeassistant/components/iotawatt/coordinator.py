@@ -16,7 +16,7 @@ from homeassistant.helpers import httpx_client
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import CONNECTION_ERRORS
+from .const import CONNECTION_ERRORS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,7 +67,9 @@ class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
                 raise UpdateFailed("Connection failed") from err
 
             if not is_authenticated:
-                raise ConfigEntryAuthFailed("Authentication error")
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                )
 
             self.api = api
 
@@ -79,7 +81,9 @@ class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
                 and err.response.status_code == httpx2.codes.UNAUTHORIZED
                 and await self._async_login_rejected(self.api)
             ):
-                raise ConfigEntryAuthFailed("Authentication error") from err
+                raise ConfigEntryAuthFailed(
+                    translation_domain=DOMAIN, translation_key="auth_failed"
+                ) from err
             raise UpdateFailed("Connection failed") from err
         return self.api.getSensors()
 

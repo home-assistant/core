@@ -43,6 +43,7 @@ async def test_setup_auth_failed(
     assert not await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.error_reason_translation_key == "auth_failed"
     assert [
         flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()
     ] == [SOURCE_REAUTH]
