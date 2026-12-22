@@ -242,6 +242,8 @@ _REQUIRED_OPTIONS: dict[str, tuple[tuple[str, str, str], ...]] = {
     ),
 }
 
+_ALARM_CONTROL_PANEL_ARM_SECTION = "arm_actions"
+_ALARM_CONTROL_PANEL_CODE_SECTION = "code_options"
 _CLIMATE_HVAC_MODE_SECTION = "hvac_mode_options"
 _CLIMATE_TEMPERATURE_SECTION = "temperature_options"
 _UPDATE_INSTALL_SECTION = "install_options"
@@ -271,23 +273,35 @@ def generate_schema(
         schema |= {
             probatio.Optional(CONF_VALUE_TEMPLATE): selector.TemplateSelector(),
             probatio.Optional(CONF_DISARM_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_CUSTOM_BYPASS_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_ARM_VACATION_ACTION): selector.ActionSelector(),
-            probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
-            probatio.Optional(
-                CONF_CODE_ARM_REQUIRED, default=True
-            ): selector.BooleanSelector(),
-            probatio.Optional(
-                CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[e.name for e in TemplateCodeFormat],
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    translation_key="alarm_control_panel_code_format",
-                )
+            probatio.Optional(_ALARM_CONTROL_PANEL_ARM_SECTION): _section(
+                {
+                    probatio.Optional(CONF_ARM_AWAY_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_CUSTOM_BYPASS_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_HOME_ACTION): selector.ActionSelector(),
+                    probatio.Optional(CONF_ARM_NIGHT_ACTION): selector.ActionSelector(),
+                    probatio.Optional(
+                        CONF_ARM_VACATION_ACTION
+                    ): selector.ActionSelector(),
+                    probatio.Optional(CONF_TRIGGER_ACTION): selector.ActionSelector(),
+                }
+            ),
+            probatio.Optional(_ALARM_CONTROL_PANEL_CODE_SECTION): _section(
+                {
+                    probatio.Optional(
+                        CONF_CODE_ARM_REQUIRED, default=True
+                    ): selector.BooleanSelector(),
+                    probatio.Optional(
+                        CONF_CODE_FORMAT, default=TemplateCodeFormat.number.name
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[e.name for e in TemplateCodeFormat],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="alarm_control_panel_code_format",
+                        )
+                    ),
+                }
             ),
         }
 
