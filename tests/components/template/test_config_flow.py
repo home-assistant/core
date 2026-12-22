@@ -30,7 +30,7 @@ from homeassistant.components.weather import WeatherEntityFeature
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
@@ -2422,6 +2422,183 @@ async def test_options_weather_sections(hass: HomeAssistant) -> None:
     assert state.attributes["supported_features"] == 0
 
 
+async def test_options_water_heater_sections(hass: HomeAssistant) -> None:
+    """Test the water heater options are grouped in sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "water_heater",
+            "operation_list": "{{ ['off', 'eco', 'electric'] }}",
+            "operation_mode": "{{ 'eco' }}",
+            "set_operation_mode": [],
+            "turn_on": [],
+            "turn_off": [],
+            "target_temperature": "{{ 50 }}",
+            "set_temperature": [],
+            "min_temperature": 40.0,
+            "away_mode": "{{ 'on' }}",
+            "turn_away_mode_on": [],
+            "turn_away_mode_off": [],
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("water_heater.my_template")
+    assert state.state == "eco"
+    assert state.attributes["temperature"] == 50
+    assert state.attributes["min_temp"] == 40.0
+    assert state.attributes["away_mode"] == "on"
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    on_off_section = schema["on_off_actions"]
+    temperature_section = schema["temperature_options"]
+    away_mode_section = schema["away_mode_options"]
+    assert on_off_section.options == {"collapsed": True}
+    assert temperature_section.options == {"collapsed": True}
+    assert away_mode_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(schema, "operation_list")
+        == "{{ ['off', 'eco', 'electric'] }}"
+    )
+    assert get_schema_suggested_value(on_off_section.schema.schema, "turn_on") == []
+    assert (
+        get_schema_suggested_value(temperature_section.schema.schema, "min_temperature")
+        == 40.0
+    )
+    assert (
+        get_schema_suggested_value(away_mode_section.schema.schema, "away_mode")
+        == "{{ 'on' }}"
+    )
+
+    # The operation mode and target temperature are changed, the minimum
+    # temperature and the on/off and away mode sections are cleared
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "operation_list": "{{ ['off', 'eco', 'electric'] }}",
+            "operation_mode": "{{ 'electric' }}",
+            "set_operation_mode": [],
+            "on_off_actions": {},
+            "temperature_options": {
+                "target_temperature": "{{ 55 }}",
+                "set_temperature": [],
+            },
+            "away_mode_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "water_heater",
+        "operation_list": "{{ ['off', 'eco', 'electric'] }}",
+        "operation_mode": "{{ 'electric' }}",
+        "set_operation_mode": [],
+        "target_temperature": "{{ 55 }}",
+        "set_temperature": [],
+    }
+    await hass.async_block_till_done()
+
+    # The entry is reloaded with the edited options
+    state = hass.states.get("water_heater.my_template")
+    assert state.state == "electric"
+    assert state.attributes["temperature"] == 55
+    # The cleared minimum temperature falls back to the default
+    assert state.attributes["min_temp"] == 43.3
+    assert "away_mode" not in state.attributes
+
+
+async def test_options_water_heater_additional_options_migrated(
+    hass: HomeAssistant,
+) -> None:
+    """Test v2 water heater additional options move to their sections."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "water_heater",
+            "operation_list": "{{ ['off', 'eco'] }}",
+            "set_operation_mode": [],
+            "additional_options": {
+                "availability": "{{ True }}",
+                "min_temperature": 40.0,
+                "max_temperature": 60.0,
+                "away_mode": "{{ 'off' }}",
+                "turn_away_mode_on": [],
+                "turn_away_mode_off": [],
+            },
+        },
+        title="My template",
+        version=2,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (config_entry.version, config_entry.minor_version) == (3, 1)
+    state = hass.states.get("water_heater.my_template")
+    assert state.attributes["min_temp"] == 40.0
+    assert state.attributes["max_temp"] == 60.0
+    assert state.attributes["away_mode"] == "off"
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    schema = result["data_schema"].schema
+    temperature_section = schema["temperature_options"]
+    away_mode_section = schema["away_mode_options"]
+    additional_section = schema["additional_options"]
+    assert (
+        get_schema_suggested_value(temperature_section.schema.schema, "min_temperature")
+        == 40.0
+    )
+    assert (
+        get_schema_suggested_value(temperature_section.schema.schema, "max_temperature")
+        == 60.0
+    )
+    assert (
+        get_schema_suggested_value(away_mode_section.schema.schema, "away_mode")
+        == "{{ 'off' }}"
+    )
+    assert (
+        get_schema_suggested_value(additional_section.schema.schema, "availability")
+        == "{{ True }}"
+    )
+    assert list(additional_section.schema.schema) == ["availability"]
+
+
+async def test_config_flow_water_heater_on_off_actions_inclusive(
+    hass: HomeAssistant,
+) -> None:
+    """Test the water heater on/off actions must be set together."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "water_heater"}
+    )
+
+    with pytest.raises(InvalidData, match="on_off_actions"):
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {
+                "name": "My template",
+                "operation_list": "{{ ['off', 'eco'] }}",
+                "set_operation_mode": [],
+                "on_off_actions": {"turn_on": []},
+            },
+        )
+
+
 @pytest.mark.parametrize(
     "fan_speed_input",
     [
@@ -2892,7 +3069,10 @@ REQUIRED_OPTION_ERROR = (
         (
             "water_heater",
             "",
-            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
+            {
+                **WATER_HEATER_REQUIRED,
+                "temperature_options": {"target_temperature": "{{ 50 }}"},
+            },
             {
                 "target_temperature": REQUIRED_OPTION_ERROR.format(
                     "set_temperature", "target_temperature"
@@ -2904,7 +3084,7 @@ REQUIRED_OPTION_ERROR = (
             "",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"away_mode": "{{ 'on' }}"},
+                "away_mode_options": {"away_mode": "{{ 'on' }}"},
             },
             {
                 "away_mode": REQUIRED_OPTION_ERROR.format(
@@ -2917,7 +3097,7 @@ REQUIRED_OPTION_ERROR = (
             "",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_on": []},
+                "away_mode_options": {"turn_away_mode_on": []},
             },
             {
                 "turn_away_mode_on": REQUIRED_OPTION_ERROR.format(
@@ -3088,54 +3268,6 @@ LIGHT_REQUIRED_ACTIONS = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.parametrize(
-    ("template_type", "user_input", "error", "missing_option"),
-    [
-        pytest.param(
-            "water_heater",
-            {**WATER_HEATER_REQUIRED, "target_temperature": "{{ 50 }}"},
-            "set_temperature_required",
-            {"set_temperature": []},
-            id="water_heater_target_temperature_without_action",
-        ),
-    ],
-)
-async def test_config_flow_required_options(
-    hass: HomeAssistant,
-    template_type: str,
-    user_input: dict[str, Any],
-    error: str,
-    missing_option: dict[str, Any],
-) -> None:
-    """Test options are rejected without the option they require."""
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"next_step_id": template_type},
-    )
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"name": "My template", **user_input},
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": error}
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {"name": "My template", **user_input, **missing_option},
-    )
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"] == {
-        "name": "My template",
-        "template_type": template_type,
-        **user_input,
-        **missing_option,
-    }
-
-
 @LIGHT_REQUIRED_ACTIONS
 async def test_config_flow_light_required_actions(
     hass: HomeAssistant,
@@ -3276,12 +3408,33 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"away_mode": "{{ 'on' }}"},
+                "temperature_options": {"target_temperature": "{{ 50 }}"},
+            },
+            "set_temperature_required",
+            {
+                **WATER_HEATER_REQUIRED,
+                "temperature_options": {
+                    "target_temperature": "{{ 50 }}",
+                    "set_temperature": [],
+                },
+            },
+            {
+                **WATER_HEATER_REQUIRED,
+                "target_temperature": "{{ 50 }}",
+                "set_temperature": [],
+            },
+            id="water_heater_target_temperature_without_action",
+        ),
+        pytest.param(
+            "water_heater",
+            {
+                **WATER_HEATER_REQUIRED,
+                "away_mode_options": {"away_mode": "{{ 'on' }}"},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "away_mode": "{{ 'on' }}",
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
@@ -3299,12 +3452,12 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_on": []},
+                "away_mode_options": {"turn_away_mode_on": []},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
                 },
@@ -3320,12 +3473,12 @@ async def test_config_flow_media_player_required_options(
             "water_heater",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {"turn_away_mode_off": []},
+                "away_mode_options": {"turn_away_mode_off": []},
             },
             "away_mode_actions_required",
             {
                 **WATER_HEATER_REQUIRED,
-                "additional_options": {
+                "away_mode_options": {
                     "turn_away_mode_on": [],
                     "turn_away_mode_off": [],
                 },
