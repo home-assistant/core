@@ -1,14 +1,17 @@
 """Test the Z-Wave JS init module."""
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
+from datetime import timedelta
 import logging
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, call, patch
 
 from aiohasupervisor import SupervisorError
 from aiohasupervisor.models import AddonsOptions, PartialBackupOptions
+import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
     MockConfigEntry,
@@ -539,6 +542,515 @@ async def test_listen_ending_unrecoverable_config_entry_state(
 
     assert config_entry.state is ConfigEntryState.FAILED_UNLOAD
     assert "Disconnected from server. Cannot recover entry" in caplog.text
+
+
+async def _async_lose_connection(
+    hass: HomeAssistant, client: MagicMock, listen_block: asyncio.Event
+) -> None:
+    """End the listen task with the server gone and wait for the failed retry."""
+    client.connect.side_effect = BaseZwaveJSServerError("Server gone")
+    listen_block.set()
+    await hass.async_block_till_done()
+
+
+async def _async_tick(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: float
+) -> None:
+    """Move time forward and run what became due."""
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(aiohttp.ClientError("Server gone"), id="server_down"),
+        pytest.param(
+            aiohttp.WSMessageTypeError("Received message 8:1013 is not WSMsgType.TEXT"),
+            id="driver_not_ready",
+        ),
+        pytest.param(KeyError("driverVersion"), id="greeting_without_version"),
+        pytest.param(ValueError("Invalid JSON"), id="greeting_invalid_json"),
+    ],
+)
+async def test_reconnect_probe_reloads_when_server_answers(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+) -> None:
+    """Test the reconnect probe skips a failed answer and reloads the entry before the first setup retry."""
+    # Lose the connection while the server is down
+    connect = client.connect.side_effect
+    await _async_lose_connection(hass, client, listen_block)
+
+    # The entry waits for a setup retry after one failed reconnect
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+    assert client.connect.call_count == 2
+
+    # Fail the first probe
+    get_server_version.side_effect = error
+    await _async_tick(hass, freezer, 2)
+
+    # The failed probe leaves the entry waiting
+    assert get_server_version.call_count == 1
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Let the server answer the second probe
+    get_server_version.side_effect = None
+    client.connect.side_effect = connect
+    client.connect.reset_mock()
+    await _async_tick(hass, freezer, 2)
+
+    # The probe loaded the entry at 4 seconds, before the setup retry is due at 5
+    assert get_server_version.call_count == 2
+    assert client.connect.call_count == 1
+    assert integration.state is ConfigEntryState.LOADED
+
+    # The loaded entry gets no more probes or reconnects
+    await _async_tick(hass, freezer, 10)
+
+    assert get_server_version.call_count == 2
+    assert client.connect.call_count == 1
+
+
+async def test_reconnect_probe_stops_after_window(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe stops 10 minutes after the lost connection and a later answer reloads nothing."""
+    # Lose the connection while the server stays down
+    get_server_version.side_effect = aiohttp.ClientError("Server gone")
+    await _async_lose_connection(hass, client, listen_block)
+
+    # Let the 10 minute probe window pass
+    for _ in range(300):
+        await _async_tick(hass, freezer, 2)
+
+    # The probe asked the server during the window without a reload
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+    probes = get_server_version.call_count
+    assert probes > 0
+
+    # Let the server answer after the window
+    get_server_version.side_effect = None
+    await _async_tick(hass, freezer, 2)
+
+    # No probe asks the server and the entry still waits for its setup retry
+    assert get_server_version.call_count == probes
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_reconnect_probe_ends_when_entry_loads_again(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe ends once the entry is loaded again and probes nothing after that."""
+    # Lose the connection while the server is up and let the probe see the reload
+    listen_block.set()
+    await hass.async_block_till_done()
+    await _async_tick(hass, freezer, 2)
+
+    # The reload loaded the entry
+    assert integration.state is ConfigEntryState.LOADED
+
+    # Lose the connection again while the server is down
+    get_server_version.side_effect = aiohttp.ClientError("Server gone")
+    await _async_lose_connection(hass, client, listen_block)
+    await _async_tick(hass, freezer, 2)
+
+    # Only the probe of the second lost connection asked the server
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+    assert get_server_version.call_count == 1
+
+
+async def test_reconnect_probe_skips_reload_when_retry_started(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe schedules no reload when a setup retry starts while it asks the server."""
+    # Lose the connection
+    connect = client.connect.side_effect
+    await _async_lose_connection(hass, client, listen_block)
+
+    # Hold the next connect and start the setup retry while the probe asks the server
+    release_connect = asyncio.Event()
+
+    async def blocked_connect() -> None:
+        await release_connect.wait()
+        await connect()
+
+    async def start_retry(*_: Any) -> None:
+        freezer.tick(timedelta(seconds=3))
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+    client.connect.side_effect = blocked_connect
+    client.connect.reset_mock()
+    get_server_version.side_effect = start_retry
+    await _async_tick(hass, freezer, 2)
+
+    # The setup retry runs and the probe asked the server once
+    assert integration.state is ConfigEntryState.SETUP_IN_PROGRESS
+    assert get_server_version.call_count == 1
+
+    # Release the connect and let the background setup retry finish
+    release_connect.set()
+    for _ in range(20):
+        await hass.async_block_till_done()
+
+    # The setup retry loaded the entry
+    assert integration.state is ConfigEntryState.LOADED
+
+    # No reload follows and the entry connected only once
+    await _async_tick(hass, freezer, 10)
+
+    assert integration.state is ConfigEntryState.LOADED
+    assert client.connect.call_count == 1
+
+
+async def test_reconnect_probe_continues_after_failed_retry(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe keeps going and reloads the entry when a setup retry started during it fails."""
+    # Lose the connection
+    connect = client.connect.side_effect
+    await _async_lose_connection(hass, client, listen_block)
+
+    # Make the next connect fail and start the setup retry while the probe asks the server
+    release_connect = asyncio.Event()
+
+    async def failing_connect() -> None:
+        await release_connect.wait()
+        raise BaseZwaveJSServerError("Server not up")
+
+    async def start_retry(*_: Any) -> None:
+        freezer.tick(timedelta(seconds=3))
+        async_fire_time_changed(hass)
+        await asyncio.sleep(0)
+
+    client.connect.side_effect = failing_connect
+    get_server_version.side_effect = start_retry
+    await _async_tick(hass, freezer, 2)
+
+    # The setup retry is running
+    assert integration.state is ConfigEntryState.SETUP_IN_PROGRESS
+
+    # Release the connect and let the background setup retry fail
+    release_connect.set()
+    for _ in range(20):
+        await hass.async_block_till_done()
+
+    # The entry waits for the next setup retry
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Let the server answer the next probe
+    client.connect.side_effect = connect
+    get_server_version.side_effect = None
+    await _async_tick(hass, freezer, 2)
+
+    # The probe reloaded the entry
+    assert integration.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        pytest.param("async_remove", id="remove"),
+        pytest.param("async_unload", id="unload"),
+    ],
+)
+async def test_reconnect_probe_stops_on_unload_or_remove(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    method: str,
+) -> None:
+    """Test the reconnect probe asks the server nothing after the entry is unloaded or removed."""
+    # Lose the connection
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Unload or remove the entry and let the probe interval pass
+    await getattr(hass.config_entries, method)(integration.entry_id)
+    client.connect.reset_mock()
+    await _async_tick(hass, freezer, 2)
+
+    # Nothing asks the server or connects
+    assert get_server_version.call_count == 0
+    assert client.connect.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("stop", "restart"),
+    [
+        (
+            lambda hass, entry: hass.config_entries.async_unload(entry.entry_id),
+            lambda hass, entry: hass.config_entries.async_setup(entry.entry_id),
+        ),
+        (
+            lambda hass, entry: hass.config_entries.async_set_disabled_by(
+                entry.entry_id, ConfigEntryDisabler.USER
+            ),
+            lambda hass, entry: hass.config_entries.async_set_disabled_by(
+                entry.entry_id, None
+            ),
+        ),
+    ],
+    ids=["unload_then_setup", "disable_then_enable"],
+)
+async def test_reconnect_probe_stays_stopped_after_restart(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    stop: Callable[[HomeAssistant, MockConfigEntry], Awaitable[bool]],
+    restart: Callable[[HomeAssistant, MockConfigEntry], Awaitable[bool]],
+) -> None:
+    """Test a reconnect probe stopped by an unload or disable stays stopped when the entry waits for a setup retry again."""
+    # Lose the connection
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Stop the entry
+    await stop(hass, integration)
+    await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.NOT_LOADED
+
+    # Start the entry again while the server is still down
+    await restart(hass, integration)
+    await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # No probe asks the server
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_count == 0
+
+
+async def test_reconnect_probe_replaced_on_next_lost_connection(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a new lost connection replaces the running reconnect probe, so only one probe asks the server."""
+    # Lose the connection while the server is down
+    connect = client.connect.side_effect
+    get_server_version.side_effect = aiohttp.ClientError("Server gone")
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Let the background setup retry load the entry before the first probe sees it
+    client.connect.side_effect = connect
+    await _async_tick(hass, freezer, 5)
+    for _ in range(20):
+        await hass.async_block_till_done()
+    assert integration.state is ConfigEntryState.LOADED
+
+    # Lose the connection again
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Only one probe asks the server in the next interval
+    get_server_version.reset_mock()
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_count == 1
+
+
+async def test_reconnect_probe_ignores_answer_from_old_url(
+    hass: HomeAssistant,
+    client: MagicMock,
+    integration: MockConfigEntry,
+    listen_block: asyncio.Event,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test an answer from the old server URL reloads nothing and the next probe asks the new URL."""
+    # Lose the connection
+    connect = client.connect.side_effect
+    old_url = integration.data["url"]
+    new_url = "ws://new.test.org"
+    await _async_lose_connection(hass, client, listen_block)
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Change the URL while the probe asks the old one
+    def change_url(*_: Any) -> Any:
+        hass.config_entries.async_update_entry(
+            integration, data={**integration.data, "url": new_url}
+        )
+        return DEFAULT
+
+    client.connect.reset_mock()
+    get_server_version.side_effect = change_url
+    await _async_tick(hass, freezer, 2)
+
+    # The answer from the old URL reloads nothing
+    assert get_server_version.call_args[0][0] == old_url
+    assert client.connect.call_count == 0
+    assert integration.state is ConfigEntryState.SETUP_RETRY
+
+    # Let the server at the new URL answer
+    get_server_version.side_effect = None
+    client.connect.side_effect = connect
+    await _async_tick(hass, freezer, 2)
+
+    # The probe asked the new URL and reloaded the entry
+    assert get_server_version.call_args[0][0] == new_url
+    assert client.connect.call_count == 1
+    assert integration.state is ConfigEntryState.LOADED
+
+
+async def test_reconnect_probe_reloads_setup_failed_during_start(
+    hass: HomeAssistant,
+    client: MagicMock,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a setup that fails while Home Assistant starts is reloaded once the server answers."""
+    # Fail the setup while Home Assistant starts and the server is down
+    hass.set_state(CoreState.starting)
+    connect = client.connect.side_effect
+    client.connect.side_effect = BaseZwaveJSServerError("Server not up")
+    get_server_version.side_effect = aiohttp.ClientError("Server not up")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    # The first probe gets no answer and the entry still waits
+    await _async_tick(hass, freezer, 2)
+
+    assert get_server_version.call_count == 1
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    # Let the server answer the next probe
+    get_server_version.side_effect = None
+    client.connect.side_effect = connect
+    await _async_tick(hass, freezer, 2)
+
+    # The probe loaded the entry because the setup retry waits for the started event
+    assert hass.state is CoreState.starting
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_reconnect_probe_reloads_failing_setup_only_once(
+    hass: HomeAssistant,
+    client: MagicMock,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test the reconnect probe reloads an entry once when its server answers but setup still fails."""
+    # Fail the setup with an unsupported server version while Home Assistant starts
+    hass.set_state(CoreState.starting)
+    client.connect.side_effect = InvalidServerVersion(
+        VersionInfo("a", "b", 1, 1, 1), 1, "Invalid version"
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert client.connect.call_count == 1
+
+    # Let the probe run for 20 seconds
+    for _ in range(10):
+        await _async_tick(hass, freezer, 2)
+
+    # The probe reloaded the entry once and the entry waits for its setup retry
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert client.connect.call_count == 2
+
+
+@pytest.mark.usefixtures("client")
+async def test_no_probe_for_disabled_entry_during_start(hass: HomeAssistant) -> None:
+    """Test a disabled entry gets no reconnect probe while Home Assistant starts."""
+    # Set up the integration with a disabled entry while Home Assistant starts
+    hass.set_state(CoreState.starting)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        disabled_by=ConfigEntryDisabler.USER,
+    )
+    entry.add_to_hass(hass)
+
+    with patch(
+        "homeassistant.components.zwave_js._async_start_reconnect_probe"
+    ) as start_probe:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    # The integration is set up and started no probe
+    assert DOMAIN in hass.config.components
+    start_probe.assert_not_called()
+
+
+async def test_no_reconnect_probe_after_failed_setup_while_running(
+    hass: HomeAssistant,
+    client: MagicMock,
+    get_server_version: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a setup that fails while Home Assistant runs gets no reconnect probe and waits for its setup retry."""
+    # Fail the setup while Home Assistant runs
+    client.connect.side_effect = BaseZwaveJSServerError("Server not up")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"url": "ws://test.org"},
+        unique_id=str(client.driver.controller.home_id),
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    # No probe asks the server and nothing reconnects before the setup retry
+    await _async_tick(hass, freezer, 4)
+
+    assert get_server_version.call_count == 0
+    assert client.connect.call_count == 1
+    assert entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.usefixtures("client")
