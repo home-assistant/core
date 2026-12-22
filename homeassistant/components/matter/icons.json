@@ -253,6 +253,9 @@
       "operational_state": {
         "default": "mdi:play-pause"
       },
+      "pi_heating_demand": {
+        "default": "mdi:radiator"
+      },
       "point_of_delivery": {
         "default": "mdi:transmission-tower"
       },
@@ -306,7 +309,7 @@
       "evse_discharging_switch": {
         "default": "mdi:home-lightning-bolt"
       },
-      "led_proximity_dimming": {
+      "led_idle_sensing": {
         "default": "mdi:motion-sensor"
       },
       "music_sync": {
