@@ -47,26 +47,26 @@ def test_fixable_errors(
         (
             "true",
             "::group::Warnings (1)\n"
-            "\033[1mIntegration test:\033[0m\n"
+            "\033[1mIntegration test::a,b:\033[0m\n"
             "* \033[33m[WARNING]\033[0m [TEST_PLUGIN] Careful\n"
             "\n"
             "::endgroup::\n"
             "\033[1mGeneral errors:\033[0m\n"
             "::error title=hassfest (hassfest)::[TEST_PLUGIN] Line 1%0ALine 2\n"
             "\n"
-            "\033[1mIntegration test:\033[0m\n"
-            "::error title=hassfest (test)::[TEST_PLUGIN] Use [%25key:a%25]\n"
+            "\033[1mIntegration test::a,b:\033[0m\n"
+            "::error title=hassfest (test%3A%3Aa%2Cb)::[TEST_PLUGIN] Use [%25key:a%25]\n"
             "\n",
         ),
         (
             "",
-            "Integration test:\n"
+            "Integration test::a,b:\n"
             "* [WARNING] [TEST_PLUGIN] Careful\n"
             "\n"
             "General errors:\n"
             "* [ERROR] [TEST_PLUGIN] Line 1\nLine 2\n"
             "\n"
-            "Integration test:\n"
+            "Integration test::a,b:\n"
             "* [ERROR] [TEST_PLUGIN] Use [%key:a%]\n"
             "\n",
         ),
@@ -82,7 +82,7 @@ def test_report(
     """Errors come after warnings, and use workflow commands in GitHub Actions."""
     monkeypatch.setenv("GITHUB_ACTIONS", github_actions)
     monkeypatch.delenv("NO_COLOR", raising=False)
-    integration_path = config.core_integrations_path / "test"
+    integration_path = config.core_integrations_path / "test::a,b"
     integration_path.mkdir(parents=True)
     (integration_path / "manifest.json").write_text(
         json.dumps({"domain": "test", "name": "Test"})
@@ -90,8 +90,8 @@ def test_report(
 
     def validate(integrations: dict[str, Integration], config: Config) -> None:
         """Report a warning and errors."""
-        integrations["test"].add_warning("test_plugin", "Careful")
-        integrations["test"].add_error("test_plugin", "Use [%key:a%]")
+        integrations["test::a,b"].add_warning("test_plugin", "Careful")
+        integrations["test::a,b"].add_error("test_plugin", "Use [%key:a%]")
         config.add_error("test_plugin", "Line 1\nLine 2")
 
     plugin = ModuleType("test_plugin")

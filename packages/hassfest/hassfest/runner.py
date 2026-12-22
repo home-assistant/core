@@ -112,6 +112,11 @@ def _escape_command(message: str) -> str:
     return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def _escape_property(value: str) -> str:
+    """Escape a property of a GitHub Actions workflow command."""
+    return _escape_command(value).replace(":", "%3A").replace(",", "%2C")
+
+
 def print_integration_header(config: Config, integration: Integration) -> None:
     """Print the header above the results of an integration."""
     extra = f" - {integration.path}" if config.specific_integrations else ""
@@ -121,7 +126,8 @@ def print_integration_header(config: Config, integration: Integration) -> None:
 def print_error(source: str, error: Error) -> None:
     """Print an error, as an annotation in GitHub Actions."""
     if _in_github_actions():
-        print(f"::error title=hassfest ({source})::{_escape_command(str(error))}")
+        title = _escape_property(f"hassfest ({source})")
+        print(f"::error title={title}::{_escape_command(str(error))}")
     else:
         print("*", _style("[ERROR]", _RED), error)
 
