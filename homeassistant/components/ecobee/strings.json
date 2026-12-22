@@ -60,6 +60,11 @@
         "name": "Ventilator minimum time home"
       }
     },
+    "sensor": {
+      "volatile_organic_compounds": {
+        "name": "[%key:component::sensor::entity_component::volatile_organic_compounds::name%]"
+      }
+    },
     "switch": {
       "aux_heat_only": {
         "name": "Auxiliary heat only"
