@@ -179,6 +179,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         self._unsubs: list[Callable[[], None]] = []
         self._setup_completed = False
         self._map_recovery_attempted = False
+        self._map_refresh_pending = False
 
     @cached_property
     def dock_device_info(self) -> DeviceInfo:
@@ -247,8 +248,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         """Return the map flag to reload when the device reports no map present."""
         if (current_map := self.properties_api.maps.current_map) is not None:
             return current_map
-        if (map_infos := self.properties_api.maps.map_info) and len(map_infos) == 1:
-            return map_infos[0].map_flag
+        if (map_infos := self.properties_api.maps.map_info) is not None:
+            return map_infos[0].map_flag if len(map_infos) == 1 else None
         if (home_map_info := self.properties_api.home.home_map_info) and len(
             home_map_info
         ) == 1:
@@ -272,6 +273,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
         try:
             await self.update_map()
         except HomeAssistantError as err:
+            self._map_refresh_pending = True
             _LOGGER.debug("Failed to update map: %s", err)
         if self.properties_api.status.map_present != 0:
             self._map_recovery_attempted = False
@@ -289,6 +291,7 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             ) from ex
         else:
             self.last_home_update = dt_util.utcnow()
+            self._map_refresh_pending = False
 
     async def _verify_api(self) -> None:
         """Verify that the api is reachable."""
@@ -377,7 +380,8 @@ class RoborockDataUpdateCoordinator(DataUpdateCoordinator[DeviceState | None]):
             recovered_map = await self._async_recover_missing_map()
 
         if not recovered_map and (
-            (
+            self._map_refresh_pending
+            or (
                 new_status.in_cleaning
                 and (dt_util.utcnow() - self._last_home_update_attempt)
                 > IMAGE_CACHE_INTERVAL

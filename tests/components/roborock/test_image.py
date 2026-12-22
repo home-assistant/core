@@ -713,6 +713,21 @@ async def test_recover_missing_map_single_map_fallbacks_and_no_selection(
     status_trait.refresh.assert_awaited()
     maps_trait.set_current_map.assert_not_awaited()
 
+    # Known multi-map list is authoritative even if home_map_info has one entry
+    maps_trait.set_current_map.reset_mock()
+    maps_trait.map_info = [
+        MultiMapsListMapInfo(map_flag=0, name="Upstairs"),
+        MultiMapsListMapInfo(map_flag=1, name="Downstairs"),
+    ]
+    home_trait.home_map_info = {
+        3: CombinedMapInfo(name="CachedOnly", map_flag=3, rooms=[])
+    }
+    state_value = RoborockStateCode.charging_complete
+    freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    maps_trait.set_current_map.assert_not_awaited()
+
 
 @patch("homeassistant.components.roborock.coordinator.MAP_SLEEP", 0)
 async def test_recover_missing_map_handles_command_and_refresh_errors(
@@ -751,6 +766,15 @@ async def test_recover_missing_map_handles_command_and_refresh_errors(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert maps_trait.set_current_map.await_count == 2
+
+    # Unchanged idle state retries failed map refresh without repeating LOAD_MULTI_MAP
+    home_trait.refresh.side_effect = None
+    home_trait.refresh.reset_mock()
+    freezer.tick(V1_LOCAL_NOT_CLEANING_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert maps_trait.set_current_map.await_count == 2
+    home_trait.refresh.assert_awaited_once()
 
     # When recovery fails on a transition, fallback map update error is also handled
     maps_trait.set_current_map.side_effect = RoborockException("load failed")
