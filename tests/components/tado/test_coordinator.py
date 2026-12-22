@@ -29,3 +29,24 @@ async def test_refresh_fetches_devices_once(
         for request in init_integration.request_history
         if request.url.rstrip("/").endswith("/homes/1/devices")
     ] == ["https://my.tado.com/api/v2/homes/1/devices"]
+
+
+# With 100 calls left and most of the day to go, the calls per refresh set the interval.
+@pytest.mark.freeze_time("2026-01-15 12:30:00+00:00")
+async def test_refresh_interval_spreads_remaining_calls(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: requests_mock.Mocker,
+) -> None:
+    """Test the remaining calls are spread over the time until the reset."""
+    init_integration.reset_mock()
+
+    freezer.tick(timedelta(hours=2, minutes=56))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert not init_integration.request_history
+
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert init_integration.request_history
