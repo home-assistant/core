@@ -3,23 +3,24 @@
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
+import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 import requests_mock
 
-from homeassistant.components.tado.const import DOMAIN
 from homeassistant.core import HomeAssistant
 
 
+# Shortly before the rate limit resets at noon in Berlin, a refresh runs every 5 minutes.
+@pytest.mark.freeze_time("2026-01-15 10:40:00+00:00")
 async def test_refresh_fetches_devices_once(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     init_integration: requests_mock.Mocker,
 ) -> None:
     """Test a refresh fetches the device list only once."""
-    coordinator = hass.config_entries.async_entries(DOMAIN)[0].runtime_data
     init_integration.reset_mock()
 
-    freezer.tick(coordinator.update_interval + timedelta(seconds=1))
+    freezer.tick(timedelta(minutes=5))
     async_fire_time_changed(hass)
     await hass.async_block_till_done(wait_background_tasks=True)
 
