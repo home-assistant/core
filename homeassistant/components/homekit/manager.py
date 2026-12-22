@@ -97,13 +97,18 @@ from .rules import (
     LocationLookup,
     Preview,
     Rules,
+    async_match_entity,
     async_match_state,
     async_preview_rules,
     async_rules_from_legacy_config,
     legacy_filter_shares,
 )
 from .store import AppleHomeData, AppleHomeStore
-from .util import state_needs_accessory_mode, validate_entity_config
+from .util import (
+    entity_needs_accessory_mode,
+    state_needs_accessory_mode,
+    validate_entity_config,
+)
 
 if TYPE_CHECKING:
     from . import HomeKit
@@ -205,14 +210,19 @@ def _rules_take(
 ) -> bool:
     """Return if rules take an entity, whatever HomeKit supports of it now.
 
-    What keeps an entity off must hold also while its state lacks what
-    HomeKit needs, like a speaker that lost its features while unavailable.
-    Without a state, only an exception naming it takes it.
+    What keeps an entity off must hold also while its state is missing or
+    lacks what HomeKit needs, like a speaker that lost its features while
+    unavailable.
     """
-    if state is None:
-        return rules.names_always(entity_id)
-    return async_match_state(rules, state, lookup, by_state=False) and (
-        rules.names_always(entity_id) or not state_needs_accessory_mode(state)
+    if not async_match_entity(rules, entity_id, lookup):
+        return False
+    if rules.names_always(entity_id):
+        return True
+    # A TV, camera or lock is paired on its own instead
+    if state is not None:
+        return not state_needs_accessory_mode(state)
+    return (entry := lookup.entry(entity_id)) is None or not (
+        entity_needs_accessory_mode(entry)
     )
 
 
@@ -1588,7 +1598,7 @@ class AppleHomeManager:
         self._async_check_converted(targets)
         for target in targets:
             rules = self.rules_for(target).without_exception(entity_id)
-            if state is None or _rules_take(rules, entity_id, state, lookup):
+            if _rules_take(rules, entity_id, state, lookup):
                 rules = rules.with_never([entity_id])
             self._async_store_rules(target, rules)
         self._async_unassign([entity_id])
