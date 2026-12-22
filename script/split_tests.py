@@ -16,9 +16,15 @@ import subprocess
 import sys
 from typing import Final
 
+import pytest
+
 # tests/components has ~1000 sub-directories, which makes it the natural
 # place to subdivide to keep each pytest invocation roughly equal in size.
 _FAN_OUT_DIRS: Final = frozenset({"components"})
+
+# Directories pytest never collects when walking the tree: testing_config is in
+# norecursedirs and pilight's conftest.py ignores its tests.
+_EXCLUDED_DIRS: Final = frozenset({"testing_config", "pilight"})
 
 # Cache file format version; bump on any incompatible schema change so old
 # caches are ignored rather than misread.
@@ -218,13 +224,13 @@ def _collect_batch(paths: list[Path]) -> tuple[str, str, int]:
 def _iter_eligible_children(path: Path) -> list[Path]:
     """Return immediate children of ``path`` that pytest should collect.
 
-    Filters out hidden/dunder entries, non-``test_*.py`` files (so helper
-    modules like ``conftest.py`` and ``common.py`` are not passed as
-    explicit collection targets), and pycache-style directories.
+    Filters out hidden/dunder entries, ``_EXCLUDED_DIRS``, non-``test_*.py``
+    files (so helper modules like ``conftest.py`` and ``common.py`` are not
+    passed as explicit collection targets), and pycache-style directories.
     """
     children: list[Path] = []
     for entry in sorted(path.iterdir()):
-        if entry.name.startswith((".", "_")):
+        if entry.name.startswith((".", "_")) or entry.name in _EXCLUDED_DIRS:
             continue
         if entry.is_dir() or (entry.suffix == ".py" and entry.name.startswith("test_")):
             children.append(entry)
@@ -261,12 +267,16 @@ def _walk_test_tree(root: Path) -> tuple[list[Path], list[Path]]:
     Fixtures are every non-``test_*.py`` ``.py``: conftests and helpers
     like ``common.py`` that drive parametrize imports.  Uses ``os.walk``
     (~2x faster than ``Path.rglob`` on this tree) and prunes ``.``/``_``
-    subdirs.
+    subdirs and ``_EXCLUDED_DIRS``.
     """
     test_files: list[Path] = []
     fixtures: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith((".", "_"))]
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if not d.startswith((".", "_")) and d not in _EXCLUDED_DIRS
+        ]
         base = Path(dirpath)
         for name in filenames:
             if not name.endswith(".py"):
@@ -501,7 +511,8 @@ def _run_pytest_collect(paths: list[Path]) -> dict[Path, int]:
     """Run pytest --collect-only across ``paths`` and parse the output."""
     counts: dict[Path, int] = {}
     for stdout, stderr, returncode in _run_collect_batches(paths):
-        if returncode != 0:
+        # A batch without any tests is reported by _exit_if_files_without_tests.
+        if returncode not in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
             print("Failed to collect tests:")
             print(stderr)
             print(stdout)
@@ -534,11 +545,28 @@ def _exit_if_empty(paths: list[Path], root: Path) -> None:
         sys.exit(1)
 
 
+def _exit_if_files_without_tests(
+    test_files: list[Path], counts: dict[Path, int]
+) -> None:
+    """Exit with a clear message when any test file has no tests."""
+    if files := [file for file in test_files if not counts.get(file)]:
+        print("No tests found in:")
+        for file in files:
+            print(f"  {file}")
+        print(
+            "Files named test_*.py must contain tests. "
+            "Name helper modules differently, e.g. common.py."
+        )
+        sys.exit(1)
+
+
 def _collect_tests_uncached(path: Path) -> TestFolder:
     """Hand pytest the top-level dirs; the pre-cache path when ``--cache`` is unset."""
     batch_paths = _enumerate_batch_paths(path)
     _exit_if_empty(batch_paths, path)
-    return _build_folder(path, _run_pytest_collect(batch_paths))
+    counts = _run_pytest_collect(batch_paths)
+    _exit_if_files_without_tests(_walk_test_tree(path)[0], counts)
+    return _build_folder(path, counts)
 
 
 def _collect_tests_cached(path: Path, cache_path: Path) -> TestFolder:
@@ -560,15 +588,15 @@ def _collect_tests_cached(path: Path, cache_path: Path) -> TestFolder:
         else:
             collect_paths = misses
         new_counts = _run_pytest_collect(collect_paths)
-        # Files pytest returned no count for stay at 0; cached so they
-        # aren't re-collected next run.
         for file in misses:
             entries[file] = replace(entries[file], count=new_counts.get(file, 0))
 
+    counts = {f: e.count for f, e in entries.items()}
+    _exit_if_files_without_tests(all_test_files, counts)
     _Cache(entries={str(f.relative_to(path)): e for f, e in entries.items()}).save(
         cache_path
     )
-    return _build_folder(path, {f: e.count for f, e in entries.items()})
+    return _build_folder(path, counts)
 
 
 def collect_tests(path: Path, cache_path: Path | None = None) -> TestFolder:

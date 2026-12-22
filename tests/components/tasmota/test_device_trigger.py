@@ -22,7 +22,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.trigger import async_initialize_triggers
 from homeassistant.setup import async_setup_component
 
-from .test_common import DEFAULT_CONFIG, remove_device
+from .common import DEFAULT_CONFIG, remove_device
 
 
 async def test_get_triggers_btn(

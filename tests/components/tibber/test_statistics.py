@@ -11,7 +11,7 @@ from homeassistant.components.tibber.coordinator import TibberDataCoordinator
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .test_common import CONSUMPTION_DATA_1, PRODUCTION_DATA_1, mock_get_homes
+from .common import CONSUMPTION_DATA_1, PRODUCTION_DATA_1, mock_get_homes
 
 
 async def test_async_setup_entry(

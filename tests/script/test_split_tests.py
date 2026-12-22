@@ -275,6 +275,23 @@ def test_walk_test_tree_skips_hidden_and_dunder_dirs(tmp_path: Path) -> None:
     assert {p.name for p in test_files} == {"test_real.py"}
 
 
+@pytest.mark.parametrize(
+    "excluded", ["components/pilight", "testing_config/custom_components"]
+)
+def test_excluded_dirs_are_not_collected(tree: Path, excluded: str) -> None:
+    """Excluded directories are neither walked nor passed to pytest."""
+    excluded_dir = tree / excluded
+    excluded_dir.mkdir(parents=True)
+    (excluded_dir / "test_excluded.py").write_text("def test_e(): pass\n")
+
+    test_files, _ = split_tests._walk_test_tree(tree)
+    assert {p.name for p in test_files} == {"test_one.py", "test_two.py", "test_x.py"}
+    assert split_tests._enumerate_batch_paths(tree) == [
+        tree / "components" / "alpha",
+        tree / "components" / "beta",
+    ]
+
+
 def test_collect_tests_rejects_single_file_root(tmp_path: Path) -> None:
     """A file root has no parent to anchor a TestFolder, so we exit early."""
     file = tmp_path / "test_solo.py"
@@ -532,9 +549,11 @@ def test_collect_tests_falls_back_to_dirs_when_misses_dominate(tree: Path) -> No
     _prime_cache(cache_path, tree, hits={alpha_one: 1})
     # 2 misses / 3 total = 67% miss, above the 30% default threshold; this
     # also covers the new-directory PR case (mostly-new test files).
+    test_files, _ = split_tests._walk_test_tree(tree)
+    stdout = "\n".join(f"{file}: 1" for file in test_files)
 
     with patch.object(
-        split_tests, "_run_collect_batches", side_effect=_echo_one_test_each()
+        split_tests, "_run_collect_batches", return_value=[(stdout, "", 0)]
     ) as run_batches:
         split_tests.collect_tests(tree, cache_path)
 
@@ -543,22 +562,29 @@ def test_collect_tests_falls_back_to_dirs_when_misses_dominate(tree: Path) -> No
     assert requested == set(split_tests._enumerate_batch_paths(tree))
 
 
-def test_collect_tests_caches_files_with_no_collected_tests(tree: Path) -> None:
-    """Files pytest returns nothing for are cached as 0 so we stop re-collecting them.
-
-    Helper modules named test_*.py with no actual test functions look like
-    test files to the walker but pytest reports no tests for them.  We
-    want the cache to remember that and skip them on subsequent runs.
-    """
+@pytest.mark.parametrize(
+    "cached_counts",
+    [
+        pytest.param({"alpha/test_one.py": 1}, id="miss"),
+        pytest.param(
+            {"alpha/test_one.py": 1, "alpha/test_two.py": 0, "beta/test_x.py": 1},
+            id="cache_hit",
+        ),
+    ],
+)
+def test_collect_tests_fails_on_file_without_tests(
+    tree: Path, capsys: pytest.CaptureFixture[str], cached_counts: dict[str, int]
+) -> None:
+    """A test file without tests fails the run and leaves the cache untouched."""
     cache_path = tree / "cache.json"
-    alpha_one = tree / "components" / "alpha" / "test_one.py"
-    alpha_two = tree / "components" / "alpha" / "test_two.py"
-    beta_x = tree / "components" / "beta" / "test_x.py"
-
-    # Prime the cache with one hit so collect_tests takes the file-level
-    # diff path; the cold-cache path hands pytest top-level directories
-    # rather than individual file paths.
-    _prime_cache(cache_path, tree, hits={alpha_one: 1})
+    components = tree / "components"
+    alpha_two = components / "alpha" / "test_two.py"
+    _prime_cache(
+        cache_path,
+        tree,
+        hits={components / file: count for file, count in cached_counts.items()},
+    )
+    cache_before = cache_path.read_text()
 
     with (
         patch.object(split_tests, "_DIR_LEVEL_MISS_RATIO", 1.0),
@@ -567,21 +593,73 @@ def test_collect_tests_caches_files_with_no_collected_tests(tree: Path) -> None:
             "_run_collect_batches",
             side_effect=_echo_one_test_each(skip={alpha_two}),
         ),
+        pytest.raises(SystemExit) as exc_info,
     ):
         split_tests.collect_tests(tree, cache_path)
 
-    saved = json.loads(cache_path.read_text())
-    assert saved["files"][str(alpha_two.relative_to(tree))]["count"] == 0
-    assert saved["files"][str(alpha_one.relative_to(tree))]["count"] == 1
-    assert saved["files"][str(beta_x.relative_to(tree))]["count"] == 1
+    assert exc_info.value.code == 1
+    assert (
+        f"No tests found in:\n  {alpha_two}\nFiles named test_*.py must contain tests."
+        in capsys.readouterr().out
+    )
+    assert cache_path.read_text() == cache_before
 
-    # Re-running with the same content should now be a full cache hit
-    # even though alpha_two has no tests.
-    with patch.object(split_tests, "_run_collect_batches") as run_batches:
-        folder = split_tests.collect_tests(tree, cache_path)
-    run_batches.assert_not_called()
-    # alpha_two contributes 0, only alpha_one + beta_x count.
-    assert folder.total_tests == 2
+
+def test_collect_tests_uncached_fails_on_files_without_tests(
+    tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every test file without tests is listed when no cache is used."""
+    alpha_dir = tree / "components" / "alpha"
+    stdout = f"{alpha_dir / 'test_one.py'}: 1\n"
+
+    with (
+        patch.object(
+            split_tests, "_run_collect_batches", return_value=[(stdout, "", 0)]
+        ),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        split_tests.collect_tests(tree)
+
+    assert exc_info.value.code == 1
+    assert (
+        f"No tests found in:\n  {alpha_dir / 'test_two.py'}\n"
+        f"  {tree / 'components' / 'beta' / 'test_x.py'}\n" in capsys.readouterr().out
+    )
+
+
+def test_run_pytest_collect_accepts_batch_without_tests() -> None:
+    """A batch without tests does not discard the counts of the other batches."""
+    batches = [
+        ("\n", "", pytest.ExitCode.NO_TESTS_COLLECTED),
+        ("tests/test_a.py: 2\n", "", pytest.ExitCode.OK),
+    ]
+    with patch.object(split_tests, "_run_collect_batches", return_value=batches):
+        counts = split_tests._run_pytest_collect([Path("tests")])
+    assert counts == {Path("tests/test_a.py"): 2}
+
+
+@pytest.mark.parametrize(
+    "returncode",
+    [
+        pytest.ExitCode.TESTS_FAILED,
+        pytest.ExitCode.INTERRUPTED,
+        pytest.ExitCode.INTERNAL_ERROR,
+        pytest.ExitCode.USAGE_ERROR,
+        pytest.param(-9, id="killed"),
+    ],
+)
+def test_run_pytest_collect_fails_on_other_exit_codes(
+    capsys: pytest.CaptureFixture[str], returncode: int
+) -> None:
+    """Any exit code other than success or no tests is fatal."""
+    batches = [("tests/test_a.py: 2\n", "some error", returncode)]
+    with (
+        patch.object(split_tests, "_run_collect_batches", return_value=batches),
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        split_tests._run_pytest_collect([Path("tests")])
+    assert exc_info.value.code == 1
+    assert "Failed to collect tests:\nsome error" in capsys.readouterr().out
 
 
 def test_collect_tests_drops_deleted_files_from_cache(tree: Path) -> None:

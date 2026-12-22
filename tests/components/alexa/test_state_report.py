@@ -19,7 +19,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .test_common import TEST_URL, get_default_config
+from .common import TEST_URL, get_default_config
 
 
 async def test_report_state(

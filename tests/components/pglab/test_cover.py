@@ -15,7 +15,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 
-from .test_common import get_device_discovery_payload, send_discovery_message
+from .common import get_device_discovery_payload, send_discovery_message
 
 COVER_FEATURES = (
     cover.CoverEntityFeature.OPEN

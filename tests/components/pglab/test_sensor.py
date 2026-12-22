@@ -9,7 +9,7 @@ from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.core import HomeAssistant
 
-from .test_common import get_device_discovery_payload, send_discovery_message
+from .common import get_device_discovery_payload, send_discovery_message
 
 
 @pytest.mark.freeze_time("2024-02-26 01:21:34")

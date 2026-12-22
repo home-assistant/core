@@ -13,7 +13,7 @@ from homeassistant.components.tasmota.const import DEFAULT_PREFIX, DOMAIN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .test_common import DEFAULT_CONFIG
+from .common import DEFAULT_CONFIG
 
 
 @pytest.mark.usefixtures("mqtt_mock", "setup_tasmota")

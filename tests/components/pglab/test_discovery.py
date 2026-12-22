@@ -6,7 +6,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .test_common import get_device_discovery_payload, send_discovery_message
+from .common import get_device_discovery_payload, send_discovery_message
 
 
 async def test_device_discover(
