@@ -68,7 +68,6 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zones: list[dict[Any, Any]] = []
         self.devices: list[dict[Any, Any]] = []
         self.heating_circuits: dict[str, dict[str, Any]] = {}
-        self._heating_circuits_loaded = False
         self.data: dict[str, Any] = {
             "device": {},
             "weather": {},
@@ -87,32 +86,19 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._fallback
 
     @override
-    async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch the (initial) latest data from Tado."""
+    async def _async_setup(self) -> None:
+        """Fetch the home, its zones and heating circuits once."""
 
-        def _load_tado_data() -> tuple[dict, list, list]:
-            """Load Tado data in one call."""
-            _LOGGER.debug("Preloading Tado data")
-            return (
-                self._tado.get_me(),
-                self._tado.get_zones(),
-                self._tado.get_devices(),
-            )
+        def _load_home() -> tuple[dict, list]:
+            """Load the home and its zones in one executor job."""
+            return self._tado.get_me(), self._tado.get_zones()
 
         try:
-            (
-                tado_home_call,
-                self.zones,
-                self.devices,
-            ) = await self.hass.async_add_executor_job(_load_tado_data)
+            tado_me, self.zones = await self.hass.async_add_executor_job(_load_home)
         except RequestException as err:
-            _LOGGER.debug("Checking rate limit")
-            ratelimit = self.get_rate_limit()
-            if ratelimit.get("remaining") == "0":
-                raise UpdateFailed(f"Tado API rate limit reached: {err}") from err
-            raise UpdateFailed(f"Error during Tado setup: {err}") from err
+            raise self._update_failed(err) from err
 
-        tado_home = tado_home_call["homes"][0]
+        tado_home = tado_me["homes"][0]
         # /me usually has no generation, but Tado X homes return rooms
         # (roomId) instead of zones.
         if tado_home.get("generation", "").lower() == "line_x" or any(
@@ -126,10 +112,24 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.home_id = tado_home["id"]
         self.home_name = tado_home["name"]
 
-        # Heating circuits are configuration, so fetching them once is enough.
-        if not self._heating_circuits_loaded:
-            await self._async_fetch_heating_circuits()
-            self._heating_circuits_loaded = True
+        await self._async_fetch_heating_circuits()
+
+    def _update_failed(self, err: RequestException) -> UpdateFailed:
+        """Return the error to raise when the Tado data can't be fetched."""
+        _LOGGER.debug("Checking rate limit")
+        if self.get_rate_limit().get("remaining") == "0":
+            return UpdateFailed(f"Tado API rate limit reached: {err}")
+        return UpdateFailed(f"Error during Tado setup: {err}")
+
+    @override
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Fetch the latest data from Tado."""
+        try:
+            self.devices = await self.hass.async_add_executor_job(
+                self._tado.get_devices
+            )
+        except RequestException as err:
+            raise self._update_failed(err) from err
 
         devices = await self._async_update_devices()
         zones = await self._async_update_zones()
@@ -196,11 +196,11 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return
 
-        # Each refresh cycle costs 8 + len(zones) calls
+        # Each refresh cycle costs 6 + len(zones) calls
         # Also take 10% of the remaining calls as buffer
         self._current_interval = max(
             min_interval,
-            (self._time_until_reset * (8 + len(self.zones))) / (remaining_calls * 0.9),
+            (self._time_until_reset * (6 + len(self.zones))) / (remaining_calls * 0.9),
         )
 
         self._next_update = reset_time + timedelta(seconds=self._current_interval)
@@ -215,7 +215,6 @@ class TadoDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_devices(self) -> dict[str, dict]:
         """Update the device data from Tado."""
 
-        # The devices were already fetched with the rest of the home's data.
         if not self.devices:
             raise UpdateFailed(f"No linked devices found for home ID {self.home_id}")
 
