@@ -13,6 +13,18 @@
         },
         "description": "The IoTawatt device requires authentication. Please enter the username and password and select the Submit button."
       },
+      "reauth_confirm": {
+        "data": {
+          "password": "[%key:common::config_flow::data::password%]",
+          "username": "[%key:common::config_flow::data::username%]"
+        },
+        "data_description": {
+          "password": "The new password for this user on your IoTaWatt device.",
+          "username": "The user name set on your IoTaWatt device."
+        },
+        "description": "The IoTaWatt at {host} rejected the stored username or password. Please enter the current ones.",
+        "title": "[%key:common::config_flow::title::reauth%]"
+      },
       "user": {
         "data": {
           "host": "[%key:common::config_flow::data::host%]"

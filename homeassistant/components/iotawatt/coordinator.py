@@ -4,12 +4,14 @@ from datetime import timedelta
 import logging
 from typing import override
 
+import httpx2
 from iotawattpy.iotawatt import Iotawatt
 from iotawattpy.sensor import Sensor
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import httpx_client
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -65,12 +67,25 @@ class IotawattUpdater(DataUpdateCoordinator[dict[str, dict[str, Sensor]]]):
                 raise UpdateFailed("Connection failed") from err
 
             if not is_authenticated:
-                raise UpdateFailed("Authentication error")
+                raise ConfigEntryAuthFailed("Authentication error")
 
             self.api = api
 
         try:
             await self.api.update()
         except CONNECTION_ERRORS as err:
+            if (
+                isinstance(err, httpx2.HTTPStatusError)
+                and err.response.status_code == httpx2.codes.UNAUTHORIZED
+                and await self._async_login_rejected(self.api)
+            ):
+                raise ConfigEntryAuthFailed("Authentication error") from err
             raise UpdateFailed("Connection failed") from err
         return self.api.getSensors()
+
+    async def _async_login_rejected(self, api: Iotawatt) -> bool:
+        """Return True if the device rejects the stored login when checked again."""
+        try:
+            return not await api.connect()
+        except CONNECTION_ERRORS:
+            return False
