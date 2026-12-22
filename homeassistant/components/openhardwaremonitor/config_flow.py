@@ -6,6 +6,7 @@ from typing import Any, override
 import probatio
 from pyopenhwmon import (
     OHMClient,
+    OHMData,
     OHMDataError,
     OHMError,
     OHMNotFoundError,
@@ -13,7 +14,7 @@ from pyopenhwmon import (
 )
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -28,11 +29,10 @@ USER_SCHEMA = probatio.Schema(
     }
 )
 
-# Connection, timeout and data failures can clear up on a later setup attempt.
-_RETRYABLE_IMPORT_ERRORS = {"cannot_connect", "invalid_data", "timeout_connect"}
 
-
-async def _async_validate(hass: HomeAssistant, host: str, port: int) -> dict[str, str]:
+async def _async_validate(
+    hass: HomeAssistant, host: str, port: int
+) -> OHMData | dict[str, str]:
     """Validate the host and port by fetching data once."""
     if not host:
         return {"base": "invalid_host"}
@@ -43,7 +43,7 @@ async def _async_validate(hass: HomeAssistant, host: str, port: int) -> dict[str
             session=async_get_clientsession(hass),
             timeout=REQUEST_TIMEOUT,
         )
-        await client.get_data()
+        data = await client.get_data()
     except OHMTimeoutError:
         return {"base": "timeout_connect"}
     except OHMDataError:
@@ -58,7 +58,9 @@ async def _async_validate(hass: HomeAssistant, host: str, port: int) -> dict[str
     except Exception:
         _LOGGER.exception("Unexpected error validating %s:%s", host, port)
         return {"base": "unknown"}
-    return {}
+    if not data.computers:
+        return {"base": "invalid_data"}
+    return data
 
 
 class OpenHardwareMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -75,14 +77,15 @@ class OpenHardwareMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             host: str = user_input[CONF_HOST]
             port: int = user_input[CONF_PORT]
-            await self.async_set_unique_id(f"{host}:{port}")
-            self._abort_if_unique_id_configured()
-            if not (errors := await _async_validate(self.hass, host, port)):
-                # A concurrent flow may have created the entry during validation
+            result = await _async_validate(self.hass, host, port)
+            if not isinstance(result, dict):
+                name = result.computers[0].name
+                await self.async_set_unique_id(name)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=host, data={CONF_HOST: host, CONF_PORT: port}
+                    title=name, data={CONF_HOST: host, CONF_PORT: port}
                 )
+            errors = result
 
         return self.async_show_form(
             step_id="user",
@@ -97,17 +100,12 @@ class OpenHardwareMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         host: str = import_data[CONF_HOST]
         port: int = import_data[CONF_PORT]
 
-        await self.async_set_unique_id(f"{host}:{port}")
+        result = await _async_validate(self.hass, host, port)
+        if isinstance(result, dict):
+            return self.async_abort(reason=result["base"])
+        name = result.computers[0].name
+        await self.async_set_unique_id(name)
         self._abort_if_unique_id_configured()
-
-        errors = await _async_validate(self.hass, host, port)
-        if errors and (reason := errors["base"]) not in _RETRYABLE_IMPORT_ERRORS:
-            return self.async_abort(reason=reason)
-
-        # A concurrent import may have created the entry during validation
-        self._abort_if_unique_id_configured()
-
-        data = {CONF_HOST: host, CONF_PORT: port}
-        if namespace := import_data.get(CONF_ENTITY_NAMESPACE):
-            data[CONF_ENTITY_NAMESPACE] = namespace
-        return self.async_create_entry(title=host, data=data)
+        return self.async_create_entry(
+            title=name, data={CONF_HOST: host, CONF_PORT: port}
+        )

@@ -15,8 +15,8 @@ def mock_config_entry() -> MockConfigEntry:
     """Return a mock config entry."""
     return MockConfigEntry(
         domain=DOMAIN,
-        title="localhost",
-        unique_id="localhost:8085",
+        title="TEST-PC",
+        unique_id="TEST-PC",
         data={CONF_HOST: "localhost", CONF_PORT: 8085},
     )
 

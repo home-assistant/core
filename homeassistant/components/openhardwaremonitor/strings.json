@@ -29,12 +29,28 @@
     }
   },
   "issues": {
+    "deprecated_yaml_import_issue_already_in_progress": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe same Open Hardware Monitor instance is configured more than once in your YAML, so the duplicate could not be imported. Remove the duplicate {domain} sensor YAML and restart Home Assistant.",
+      "title": "[%key:component::openhardwaremonitor::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    },
+    "deprecated_yaml_import_issue_cannot_connect": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nHome Assistant could not connect to the Open Hardware Monitor instance in your YAML, so the configuration could not be imported. Verify the host and port, and restart Home Assistant to try again, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::openhardwaremonitor::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    },
+    "deprecated_yaml_import_issue_invalid_data": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe data returned by the Open Hardware Monitor instance in your YAML could not be read, so the configuration could not be imported. Verify the host is running Open Hardware Monitor, and restart Home Assistant to try again, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::openhardwaremonitor::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    },
     "deprecated_yaml_import_issue_invalid_host": {
       "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML is not a valid address, so the configuration could not be imported. Correct the host and restart Home Assistant, or remove the {domain} sensor YAML and add the integration from the UI.",
       "title": "The {integration_title} YAML configuration import failed"
     },
     "deprecated_yaml_import_issue_not_an_ohm_server": {
       "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe host in your YAML does not appear to be running Open Hardware Monitor, so the configuration could not be imported. Verify the host and port, or remove the {domain} sensor YAML and add the integration from the UI.",
+      "title": "[%key:component::openhardwaremonitor::issues::deprecated_yaml_import_issue_invalid_host::title%]"
+    },
+    "deprecated_yaml_import_issue_timeout_connect": {
+      "description": "Configuring {integration_title} using the YAML sensor platform is deprecated.\n\nThe Open Hardware Monitor instance in your YAML did not respond in time, so the configuration could not be imported. Restart Home Assistant to try again, or remove the {domain} sensor YAML and add the integration from the UI.",
       "title": "[%key:component::openhardwaremonitor::issues::deprecated_yaml_import_issue_invalid_host::title%]"
     },
     "deprecated_yaml_import_issue_unknown": {

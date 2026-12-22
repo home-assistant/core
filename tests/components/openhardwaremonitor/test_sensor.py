@@ -14,7 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
 from homeassistant.components.openhardwaremonitor.const import DOMAIN, INTEGRATION_TITLE
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_component, issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -77,6 +77,14 @@ async def test_setup(
     assert state.attributes["level_0"] == "TEST-PC"
     assert state.attributes["level_1"] == "Intel Core i7-7700"
     assert state.attributes["level_2"] == "Clocks"
+
+    component: entity_component.EntityComponent = hass.data["sensor"]
+    entity = next(
+        e
+        for e in component.entities
+        if e.entity_id == "sensor.test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
+    )
+    assert entity.unique_id == "TEST-PC/Intel Core i7-7700/Temperatures/CPU Core #1"
 
 
 async def test_setup_sensor_without_reading(
@@ -425,7 +433,7 @@ async def test_yaml_deprecated(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     assert entries[0].data == {CONF_HOST: "localhost", CONF_PORT: 8085}
-    assert entries[0].title == "localhost"
+    assert entries[0].title == "TEST-PC"
 
     # The sensor entities were created from the imported entry
     assert len(hass.states.async_entity_ids("sensor")) == 38
@@ -437,52 +445,31 @@ async def test_yaml_deprecated(
     assert issue is not None
 
 
-async def test_yaml_import_entity_namespace(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test that YAML setup with an entity namespace preserves it."""
-    fixture = await async_load_fixture(
-        hass, "openhardwaremonitor.json", "openhardwaremonitor"
-    )
-    ohm_data = parse_data(json.loads(fixture))
-
-    with patch(
-        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
-        new=AsyncMock(return_value=ohm_data),
-    ):
-        await async_setup_component(
-            hass,
-            "sensor",
-            {
-                "sensor": {
-                    "platform": "openhardwaremonitor",
-                    "host": "localhost",
-                    "port": 8085,
-                    "entity_namespace": "ns",
-                }
-            },
-        )
-        await hass.async_block_till_done()
-
-    entries = hass.config_entries.async_entries(DOMAIN)
-    assert len(entries) == 1
-    assert entries[0].data[CONF_ENTITY_NAMESPACE] == "ns"
-
-    entity_id = "sensor.ns_test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
-    assert entity_id in hass.states.async_entity_ids("sensor")
-
-
+@pytest.mark.parametrize(
+    ("exception", "issue_key"),
+    [
+        pytest.param(
+            OHMConnectionError("Connection error"),
+            "deprecated_yaml_import_issue_cannot_connect",
+            id="connection",
+        ),
+        pytest.param(
+            OHMNotFoundError(404, "http://localhost:8085/data.json"),
+            "deprecated_yaml_import_issue_not_an_ohm_server",
+            id="not_found",
+        ),
+    ],
+)
 async def test_yaml_import_failure(
     hass: HomeAssistant,
     issue_registry: ir.IssueRegistry,
+    exception: Exception,
+    issue_key: str,
 ) -> None:
-    """Test that a non-retryable YAML import error creates an import issue."""
+    """Test that a failed YAML import aborts and creates an import issue."""
     with patch(
         "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
-        new=AsyncMock(
-            side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")
-        ),
+        new=AsyncMock(side_effect=exception),
     ):
         await async_setup_component(hass, "sensor", CONFIG)
         await hass.async_block_till_done()
@@ -491,46 +478,10 @@ async def test_yaml_import_failure(
     assert not hass.config_entries.async_entries(DOMAIN)
 
     # The import issue was created
-    issue = issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_not_an_ohm_server"
-    )
+    issue = issue_registry.async_get_issue(DOMAIN, issue_key)
     assert issue is not None
 
-
-async def test_yaml_import_failure_clears_shared_issue(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test that a failed YAML import removes the shared deprecation issue."""
-    ir.async_create_issue(
-        hass,
-        HOMEASSISTANT_DOMAIN,
-        f"deprecated_yaml_{DOMAIN}",
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key="deprecated_yaml",
-        translation_placeholders={
-            "domain": DOMAIN,
-            "integration_title": INTEGRATION_TITLE,
-        },
-    )
-
-    with patch(
-        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
-        new=AsyncMock(
-            side_effect=OHMNotFoundError(404, "http://localhost:8085/data.json")
-        ),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
-
-    # The import issue was created
-    issue = issue_registry.async_get_issue(
-        DOMAIN, "deprecated_yaml_import_issue_not_an_ohm_server"
-    )
-    assert issue is not None
-
-    # The shared issue was removed because this YAML cannot be imported
+    # The shared issue was not created because the import failed
     issue = issue_registry.async_get_issue(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
@@ -578,39 +529,24 @@ async def test_yaml_import_success_suppressed_when_other_failed(
     assert issue is None
 
 
-async def test_yaml_import_retryable(
-    hass: HomeAssistant,
-    issue_registry: ir.IssueRegistry,
-) -> None:
-    """Test that a retryable YAML import error still creates the entry."""
-    with patch(
-        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
-        new=AsyncMock(side_effect=OHMConnectionError("Connection error")),
-    ):
-        await async_setup_component(hass, "sensor", CONFIG)
-        await hass.async_block_till_done()
-
-    # A config entry was created (setup will retry)
-    entries = hass.config_entries.async_entries(DOMAIN)
-    assert len(entries) == 1
-    assert entries[0].data == {CONF_HOST: "localhost", CONF_PORT: 8085}
-
-    # The deprecated_yaml issue was created (not an import issue)
-    issue = issue_registry.async_get_issue(
-        HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
-    )
-    assert issue is not None
-
-
 async def test_yaml_already_configured(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     issue_registry: ir.IssueRegistry,
 ) -> None:
     """Test that YAML setup with an existing entry creates only the deprecation issue."""
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
     mock_config_entry.add_to_hass(hass)
-    await async_setup_component(hass, "sensor", CONFIG)
-    await hass.async_block_till_done()
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(return_value=ohm_data),
+    ):
+        await async_setup_component(hass, "sensor", CONFIG)
+        await hass.async_block_till_done()
 
     # No second entry was created
     entries = hass.config_entries.async_entries(DOMAIN)
@@ -633,12 +569,32 @@ async def test_yaml_import_shared_issue_waits_for_all(
         hass, "openhardwaremonitor.json", "openhardwaremonitor"
     )
     ohm_data = parse_data(json.loads(fixture))
+    other_data = parse_data(
+        {
+            "Text": "root",
+            "Children": [
+                {
+                    "Text": "OTHER-PC",
+                    "Children": [
+                        {
+                            "Text": "CPU Core 1",
+                            "Value": "31.0 °C",
+                            "Min": "0.0 °C",
+                            "Max": "100.0 °C",
+                            "Children": [],
+                        }
+                    ],
+                }
+            ],
+        }
+    )
 
     hold_second_import = asyncio.Event()
 
     async def mock_get_data(self):
         if self._host == "192.168.1.2":
             await hold_second_import.wait()
+            return other_data
         return ohm_data
 
     config = {

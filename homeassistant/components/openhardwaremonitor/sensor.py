@@ -2,7 +2,6 @@
 
 from datetime import timedelta
 import logging
-from typing import override
 
 import probatio
 from pyopenhwmon import OHMClient, OHMError, Sensor
@@ -84,9 +83,9 @@ async def async_setup_platform(
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_IMPORT}, data=config
         )
-        if result["type"] is FlowResultType.ABORT and result["reason"] not in (
-            "already_configured",
-            "already_in_progress",
+        if (
+            result["type"] is FlowResultType.ABORT
+            and result["reason"] != "already_configured"
         ):
             reason = result["reason"]
             ir.async_create_issue(
@@ -102,10 +101,6 @@ async def async_setup_platform(
                     "domain": DOMAIN,
                     "integration_title": INTEGRATION_TITLE,
                 },
-            )
-            # The shared issue advises removing all YAML, which would drop this one.
-            ir.async_delete_issue(
-                hass, HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
             )
     finally:
         state["pending_imports"] -= 1
@@ -136,6 +131,7 @@ class OpenHardwareMonitorDevice(SensorEntity):
         self._data = data
         self._path = sensor.path
         self._attr_name = " ".join(sensor.name_path)
+        self._attr_unique_id = sensor.unique_id
         self._apply_sensor(sensor)
 
     def _apply_sensor(self, sensor: Sensor | None) -> None:
@@ -159,14 +155,6 @@ class OpenHardwareMonitorDevice(SensorEntity):
             **{f"level_{i}": part for i, part in enumerate(parts[:-1])},
         }
 
-    @property
-    @override
-    def suggested_object_id(self) -> str | None:
-        """Return the entity id, including a legacy YAML namespace."""
-        if namespace := self._data.namespace:
-            return f"{namespace} {self._attr_name}"
-        return super().suggested_object_id
-
     async def async_update(self) -> None:
         """Update the device from a new data snapshot."""
         await self._data.async_refresh()
@@ -176,13 +164,7 @@ class OpenHardwareMonitorDevice(SensorEntity):
 class OpenHardwareMonitorData:
     """Class used to pull data from OHM and create sensors."""
 
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        host: str,
-        port: int,
-        namespace: str | None = None,
-    ) -> None:
+    def __init__(self, hass: HomeAssistant, host: str, port: int) -> None:
         """Initialize the Open Hardware Monitor data-handler."""
         self._client = OHMClient(
             host,
@@ -192,7 +174,6 @@ class OpenHardwareMonitorData:
         )
         self._sensors: dict[tuple[int, ...], Sensor] = {}
         self.devices: list[OpenHardwareMonitorDevice] = []
-        self.namespace = namespace
 
     async def async_initialize(self) -> None:
         """Fetch initial data and create the sensor entities."""
