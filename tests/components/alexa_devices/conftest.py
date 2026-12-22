@@ -3,9 +3,15 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from aioamazondevices.structures import AmazonDevice, AmazonSchedule, AmazonTimer
+from aioamazondevices.structures import (
+    AmazonDevice,
+    AmazonSchedule,
+    AmazonTimer,
+    TimerChange,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -111,6 +117,20 @@ def mock_amazon_devices_client() -> Generator[AsyncMock]:
             await timers_event_handler[0](deepcopy(TEST_TIMERS))
 
         client.sync_notifications = AsyncMock(side_effect=_sync_notifications)
+
+        async def _change_timer(timer_id: str, delta: timedelta) -> TimerChange:
+            # The library returns the resulting timer and the delta it actually
+            # applied; the integration re-reads state via sync and only consumes
+            # the applied delta.
+            timer = next(
+                timer
+                for timers in TEST_TIMERS.values()
+                for timer in timers
+                if timer.id == timer_id
+            )
+            return TimerChange(timer=deepcopy(timer), applied=delta)
+
+        client.change_timer.side_effect = _change_timer
         client.on_dnd_event = MagicMock()
         client.on_sensor_event = MagicMock()
         dnd_event_handler: list[Callable[[dict[str, bool]], Awaitable[None]]] = []

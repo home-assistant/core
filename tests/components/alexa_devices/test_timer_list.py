@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from aioamazondevices.const.schedules import TIMER_STATUS_PAUSED, TIMER_STATUS_RUNNING
-from aioamazondevices.structures import AmazonTimer
+from aioamazondevices.structures import AmazonTimer, TimerChange
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
@@ -216,7 +216,7 @@ async def test_timer_controls(
     method: str,
     expected_args: tuple[Any, ...],
 ) -> None:
-    """Test timer control actions are forwarded to the library and refreshed."""
+    """Test timer control actions are forwarded to the library."""
     await setup_integration(hass, mock_config_entry)
 
     mock_amazon_devices_client.sync_notifications.reset_mock()
@@ -229,8 +229,8 @@ async def test_timer_controls(
     )
 
     getattr(mock_amazon_devices_client, method).assert_awaited_once_with(*expected_args)
-    # The mirror is pulled back from Amazon after the change
-    mock_amazon_devices_client.sync_notifications.assert_awaited_once()
+    # Commands are fire-and-forget; the event arrives on the next push, not a sync
+    mock_amazon_devices_client.sync_notifications.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -306,6 +306,8 @@ async def test_timer_cancel(
     assert (await ws_client.receive_json())["success"]
     assert (await ws_client.receive_json())["event"]["type"] == "timers"
 
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
         TimerListService.CANCEL_TIMER,
@@ -316,6 +318,12 @@ async def test_timer_cancel(
     mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
         TEST_TIMER_RUNNING_ID
     )
+
+    # Amazon drops the deleted timer on the next push; its disappearance is
+    # reported as cancelled, not removed.
+    without_running = deepcopy(TEST_TIMERS)
+    without_running[TEST_DEVICE_1_SN] = [without_running[TEST_DEVICE_1_SN][1]]
+    await event_handler(without_running)
 
     msg = await ws_client.receive_json()
     assert msg["event"]["event_type"] == "cancelled"
@@ -346,8 +354,8 @@ async def test_timer_cancel_repeat_is_noop(
     )
     mock_amazon_devices_client.delete_timer.reset_mock()
 
-    # The device sync has not yet dropped the timer, so a second cancel is a
-    # no-op rather than raising timer_not_found.
+    # The timer has not yet dropped from a push, so a second cancel is a no-op
+    # rather than raising timer_not_found.
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
         TimerListService.CANCEL_TIMER,
@@ -386,17 +394,39 @@ async def test_timer_cancel_concurrent_is_safe(
     mock_amazon_devices_client.delete_timer.assert_awaited_once_with(
         TEST_TIMER_RUNNING_ID
     )
+
+    # Dropping it from a push then reports it cancelled, leaving none active
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+    without_running = deepcopy(TEST_TIMERS)
+    without_running[TEST_DEVICE_1_SN] = [without_running[TEST_DEVICE_1_SN][1]]
+    await event_handler(without_running)
+
     assert (state := hass.states.get(ENTITY_ID))
     assert state.state == "0"
 
 
-async def test_timer_add_time_to_paused_reports_time_changed(
+@pytest.mark.parametrize(
+    ("service", "payload_seconds", "applied"),
+    [
+        pytest.param(TimerListService.ADD_TIME, 30, timedelta(seconds=30), id="add"),
+        pytest.param(
+            TimerListService.SUBTRACT_TIME,
+            600,
+            timedelta(seconds=-119),
+            id="subtract_clamped",
+        ),
+    ],
+)
+async def test_timer_add_time_to_paused_reports_applied_delta(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    service: TimerListService,
+    payload_seconds: int,
+    applied: timedelta,
 ) -> None:
-    """Test adding time to a paused timer reports unpaused and the signed delta."""
+    """Test adding time to a paused timer reports unpaused and the applied delta."""
     await setup_integration(hass, mock_config_entry)
 
     ws_client = await hass_ws_client(hass)
@@ -415,21 +445,26 @@ async def test_timer_add_time_to_paused_reports_time_changed(
     paused.finishes_at = datetime(2023, 10, 1, 7, 7, 30, tzinfo=UTC)
     paused.remaining_duration = None
 
-    async def _sync_resumed() -> None:
-        await event_handler(deepcopy(resumed))
-
-    mock_amazon_devices_client.sync_notifications.side_effect = _sync_resumed
+    # The library reports the delta it actually applied, which is smaller than
+    # the request when a subtraction is clamped to the minimum remaining.
+    mock_amazon_devices_client.change_timer.side_effect = None
+    mock_amazon_devices_client.change_timer.return_value = TimerChange(
+        timer=deepcopy(paused), applied=applied
+    )
 
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
-        TimerListService.ADD_TIME,
+        service,
         {
             TargetKey.ENTITY_ID: ENTITY_ID,
             ATTR_TIMER_ID: TEST_TIMER_PAUSED_ID,
-            ATTR_DURATION: {"seconds": 30},
+            ATTR_DURATION: {"seconds": payload_seconds},
         },
         blocking=True,
     )
+
+    # Amazon re-arms the timer and pushes it back resumed
+    await event_handler(deepcopy(resumed))
 
     unpaused = await ws_client.receive_json()
     assert unpaused["event"]["event_type"] == "unpaused"
@@ -437,8 +472,9 @@ async def test_timer_add_time_to_paused_reports_time_changed(
     time_changed = await ws_client.receive_json()
     assert time_changed["event"]["event_type"] == "time_changed"
     assert time_changed["event"]["timer"]["timer_id"] == TEST_TIMER_PAUSED_ID
-    # The requested delta, not derived across the pause boundary
-    assert time_changed["event"]["delta"] == 30.0
+    # The delta the library applied, not the amount requested, carried across
+    # the pause boundary
+    assert time_changed["event"]["delta"] == applied.total_seconds()
 
 
 async def test_timer_cancel_survives_unrelated_update(
@@ -447,7 +483,7 @@ async def test_timer_cancel_survives_unrelated_update(
     mock_amazon_devices_client: AsyncMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a cancelled timer is not resurrected by an unrelated coordinator update."""
+    """Test an unrelated push between a cancel and its removal does not disrupt it."""
     await setup_integration(hass, mock_config_entry)
 
     ws_client = await hass_ws_client(hass)
@@ -457,19 +493,30 @@ async def test_timer_cancel_survives_unrelated_update(
     assert (await ws_client.receive_json())["success"]
     assert (await ws_client.receive_json())["event"]["type"] == "timers"
 
+    event_handler = mock_amazon_devices_client.on_timers_event.append.call_args.args[0]
+
     await hass.services.async_call(
         TIMER_LIST_DOMAIN,
         TimerListService.CANCEL_TIMER,
         {TargetKey.ENTITY_ID: ENTITY_ID, ATTR_TIMER_ID: TEST_TIMER_RUNNING_ID},
         blocking=True,
     )
-    assert (await ws_client.receive_json())["event"]["event_type"] == "cancelled"
 
     # An unrelated push (here DND) refreshes listeners while the coordinator's
-    # timer cache still lists the cancelled timer; it must not come back.
+    # timer cache still lists the just-cancelled timer; it must not emit a timer
+    # event or lose the pending cancel.
     dnd_handler = mock_amazon_devices_client.on_dnd_event.append.call_args.args[0]
     await dnd_handler({TEST_DEVICE_1_SN: True})
     await hass.async_block_till_done()
+
+    # The deletion then lands on a timer push and is reported as cancelled
+    without_running = deepcopy(TEST_TIMERS)
+    without_running[TEST_DEVICE_1_SN] = [without_running[TEST_DEVICE_1_SN][1]]
+    await event_handler(without_running)
+
+    msg = await ws_client.receive_json()
+    assert msg["event"]["event_type"] == "cancelled"
+    assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
 
     timers = await _get_timers(hass)
     assert all(timer["timer_id"] != TEST_TIMER_RUNNING_ID for timer in timers)
@@ -511,8 +558,8 @@ async def test_timer_cancel_wins_removal_race(
         blocking=True,
     )
 
-    # The reconcile deferred to the in-flight cancel, so cancelled wins the race
-    # and no stray removed event precedes it.
+    # The id is already in _cancelling when the push drops it, so the removal
+    # reports cancelled rather than a stray removed event.
     msg = await ws_client.receive_json()
     assert msg["event"]["event_type"] == "cancelled"
     assert msg["event"]["timer"]["timer_id"] == TEST_TIMER_RUNNING_ID
