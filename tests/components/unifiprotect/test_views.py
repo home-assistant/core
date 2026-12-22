@@ -3,14 +3,16 @@
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from typing import Any, cast
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientResponse
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 from uiprotect.data import Camera, Event, EventType, ModelType
 from uiprotect.exceptions import ClientError
 
+from homeassistant.components.unifiprotect.const import DOMAIN
 from homeassistant.components.unifiprotect.data import async_get_data_for_nvr_id
 from homeassistant.components.unifiprotect.views import (
     async_generate_event_video_url,
@@ -18,6 +20,7 @@ from homeassistant.components.unifiprotect.views import (
     async_generate_snapshot_url,
     async_generate_thumbnail_url,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from .utils import MockUFPFixture, init_entry
@@ -997,3 +1000,33 @@ async def test_public_only_entry_skipped_by_nvr_id_lookup(
     await setup_public_only()
 
     assert async_get_data_for_nvr_id(hass, "nvr-id") is None
+
+
+async def test_thumbnail_while_another_console_is_offline(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    ufp: MockUFPFixture,
+    offline_client: Mock,
+    camera: Camera,
+) -> None:
+    """A console that is still retrying does not break the media of another one."""
+    with patch(
+        "homeassistant.components.unifiprotect.async_create_api_client",
+        return_value=offline_client,
+    ):
+        await init_entry(hass, ufp, [camera])
+    assert ufp.entry.state is ConfigEntryState.SETUP_RETRY
+
+    online_entry = MockConfigEntry(domain=DOMAIN, data=ufp.entry.data, version=2)
+    online_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(online_entry.entry_id)
+    await hass.async_block_till_done()
+    assert online_entry.state is ConfigEntryState.LOADED
+
+    ufp.api.get_event_thumbnail = AsyncMock(return_value=b"testtest")
+    url = async_generate_thumbnail_url("test_id", ufp.api.bootstrap.nvr.id)
+    http_client = await hass_client()
+    response = cast(ClientResponse, await http_client.get(url))
+
+    assert response.status == 200
+    assert await response.content.read() == b"testtest"

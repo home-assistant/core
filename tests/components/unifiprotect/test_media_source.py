@@ -3,7 +3,7 @@
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -16,7 +16,7 @@ from uiprotect.data import (
     Permission,
     SmartDetectObjectType,
 )
-from uiprotect.exceptions import BadRequest, NvrError
+from uiprotect.exceptions import NvrError
 
 from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import MediaSourceItem
@@ -1122,15 +1122,12 @@ async def test_browse_media_after_mode_switch(
 
 
 async def test_browse_media_after_failed_start(
-    hass: HomeAssistant, ufp: MockUFPFixture, doorbell: Camera
+    hass: HomeAssistant, ufp: MockUFPFixture, offline_client: Mock, doorbell: Camera
 ) -> None:
     """A console that is offline when the platform loads gets browsable later."""
-    offline_api = Mock(is_public_only=False, update=AsyncMock(side_effect=NvrError))
-    # The library raises until the first update succeeds.
-    type(offline_api).bootstrap = PropertyMock(side_effect=BadRequest)
     with patch(
         "homeassistant.components.unifiprotect.async_create_api_client",
-        return_value=offline_api,
+        return_value=offline_client,
     ):
         await init_entry(hass, ufp, [doorbell])
     assert ufp.entry.state is ConfigEntryState.SETUP_RETRY

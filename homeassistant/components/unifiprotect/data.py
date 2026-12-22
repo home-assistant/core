@@ -937,17 +937,11 @@ class ProtectData:
 
 @callback
 def async_get_ufp_entries(hass: HomeAssistant) -> list[UFPConfigEntry]:
-    """Get all the UFP entries."""
-    return cast(
-        list[UFPConfigEntry],
-        [
-            entry
-            for entry in hass.config_entries.async_entries(
-                DOMAIN, include_ignore=True, include_disabled=True
-            )
-            if hasattr(entry, "runtime_data")
-        ],
-    )
+    """Get the loaded UFP entries.
+
+    An entry that is still retrying has runtime data, but no bootstrap yet.
+    """
+    return hass.config_entries.async_loaded_entries(DOMAIN)
 
 
 @callback

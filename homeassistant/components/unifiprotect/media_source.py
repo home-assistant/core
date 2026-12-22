@@ -25,7 +25,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .data import ProtectData, UFPConfigEntry
+from .data import ProtectData, async_get_ufp_entries
 from .views import async_generate_event_video_url, async_generate_thumbnail_url
 
 VIDEO_FORMAT = "video/mp4"
@@ -191,12 +191,9 @@ class ProtectMediaSource(MediaSource):
         Public-only entries carry no private bootstrap and the public API has
         no event media.
         """
-        entries: list[UFPConfigEntry] = self.hass.config_entries.async_loaded_entries(
-            DOMAIN
-        )
         return {
             entry.runtime_data.api.bootstrap.nvr.id: entry.runtime_data
-            for entry in entries
+            for entry in async_get_ufp_entries(self.hass)
             if not entry.runtime_data.api.is_public_only
         }
 
