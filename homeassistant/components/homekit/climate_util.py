@@ -1,7 +1,6 @@
 """Shared fan, swing, and temperature helpers for the climate accessory types."""
 
 from collections.abc import Iterable
-import math
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -16,13 +15,14 @@ from homeassistant.components.climate import (
     SWING_VERTICAL,
     ClimateEntityCapabilityAttribute,
 )
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import State
 from homeassistant.util.percentage import (
     ordered_list_item_to_percentage,
     percentage_to_ordered_list_item,
 )
 
-from .util import get_min_max, temperature_to_homekit
+from .util import get_min_max, temperature_to_homekit, temperature_to_states
 
 ORDERED_FAN_SPEEDS = [FAN_LOW, FAN_MIDDLE, FAN_MEDIUM, FAN_HIGH]
 PRE_DEFINED_FAN_MODES = set(ORDERED_FAN_SPEEDS)
@@ -149,19 +149,49 @@ def get_temperature_range_from_state(
     # Handle a reversed temperature range
     min_temp, max_temp = get_min_max(min_temp, max_temp)
 
-    # Round inward to the characteristic's 0.1 step so the slider cannot
-    # produce a write the entity's own limit validation rejects; a range
-    # too narrow to hold a step keeps the exact limits rather than
-    # expanding beyond them.
-    rounded_min = math.ceil(min_temp * 10) / 10
-    rounded_max = math.floor(max_temp * 10) / 10
-    if rounded_min <= rounded_max:
+    # Round to the characteristic's 0.1 step, as the Home app does, so a limit
+    # such as 78F (25.56C, sent as 25.6) can be selected. A write at a rounded
+    # limit is brought back within the entity's own limits by
+    # homekit_to_state_setpoint. A range too narrow to hold a step keeps the
+    # exact limits.
+    rounded_min = round(min_temp, 1)
+    rounded_max = round(max_temp, 1)
+    if rounded_min < rounded_max:
         min_temp, max_temp = rounded_min, rounded_max
 
     min_temp = max(min_temp, 0)
     max_temp = max(max_temp, min_temp)
 
     return min_temp, max_temp
+
+
+def homekit_to_state_setpoint(
+    temperature: float, state: State | None, unit: str
+) -> float:
+    """Convert a HomeKit setpoint to one the entity accepts.
+
+    HomeKit sends Celsius in 0.1 steps, so 78F arrives as 25.6C, which converts
+    to 78.08F. That is off the entity's step and can be past its limits.
+    """
+    setpoint = temperature_to_states(temperature, unit)
+    if state is None:
+        return setpoint
+
+    # The step is in the device's own unit, which can differ from the state's.
+    # Using it on Fahrenheit is safe either way, as half a step in Fahrenheit
+    # never reaches the next step of a Celsius device. The reverse is not true.
+    if unit == UnitOfTemperature.FAHRENHEIT and (
+        step := state.attributes.get(ClimateEntityCapabilityAttribute.TARGET_TEMP_STEP)
+    ):
+        setpoint = round(round(setpoint / step) * step, 2)
+
+    min_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MIN_TEMP)
+    max_temp = state.attributes.get(ClimateEntityCapabilityAttribute.MAX_TEMP)
+    if min_temp is not None:
+        setpoint = max(setpoint, min_temp)
+    if max_temp is not None:
+        setpoint = min(setpoint, max_temp)
+    return setpoint
 
 
 def temperature_attribute_to_homekit(state: State, key: str, unit: str) -> float | None:

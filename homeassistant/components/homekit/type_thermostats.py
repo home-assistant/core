@@ -43,6 +43,7 @@ from .accessories import TYPES, HomeAccessory
 from .climate_base import HomeKitClimateAccessory
 from .climate_util import (
     get_temperature_range_from_state,
+    homekit_to_state_setpoint,
     temperature_attribute_to_homekit,
 )
 from .const import (
@@ -65,7 +66,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_THERMOSTAT,
 )
-from .util import get_min_max, temperature_to_states
+from .util import get_min_max
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -687,7 +688,9 @@ class WaterHeater(HomeAccessory):
     def set_target_temperature(self, value: float) -> None:
         """Set target temperature to value if call came from HomeKit."""
         _LOGGER.debug("%s: Set target temperature to %.1f°C", self.entity_id, value)
-        temperature = temperature_to_states(value, self._unit)
+        temperature = homekit_to_state_setpoint(
+            value, self.hass.states.get(self.entity_id), self._unit
+        )
         params: dict[str, Any] = {
             TargetKey.ENTITY_ID: self.entity_id,
             WaterHeaterServiceArgument.TEMPERATURE: temperature,

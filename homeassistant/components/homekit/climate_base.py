@@ -42,6 +42,7 @@ from .climate_util import (
     get_swing_on_mode,
     get_temperature_range_from_state,
     has_swing_off_mode,
+    homekit_to_state_setpoint,
     is_swing_on,
     resolve_target_temp_range,
     temperature_attribute_to_homekit,
@@ -58,7 +59,7 @@ from .const import (
     PROP_MIN_VALUE,
     SERV_FANV2,
 )
-from .util import temperature_to_homekit, temperature_to_states
+from .util import temperature_to_homekit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -250,8 +251,10 @@ class HomeKitClimateAccessory(HomeAccessory):
         return temperature_to_homekit(temp, self._unit)
 
     def _temperature_to_states(self, temp: float) -> float:
-        """Convert a temperature in the HomeKit unit to the entity's unit."""
-        return temperature_to_states(temp, self._unit)
+        """Convert a HomeKit setpoint to one the entity accepts."""
+        return homekit_to_state_setpoint(
+            temp, self.hass.states.get(self.entity_id), self._unit
+        )
 
     def _fan_speed_params(self, speed: int) -> dict[str, Any] | None:
         """Return the set_fan_mode data for a HomeKit rotation speed."""

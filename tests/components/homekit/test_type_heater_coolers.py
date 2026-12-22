@@ -3520,3 +3520,37 @@ async def test_heatercooler_dry_only_keeps_both_thresholds(
     # Neither side is capable, so both stay to keep the setpoint controllable
     assert acc.char_cool.value == pytest.approx(23.0, abs=0.1)
     assert acc.char_heat.value == pytest.approx(23.0, abs=0.1)
+
+
+async def test_heatercooler_set_temperature_within_limits(
+    hass: HomeAssistant, hk_driver: HomeDriver
+) -> None:
+    """Test a HomeKit setpoint is one the entity accepts."""
+    entity_id = "climate.test"
+    hass.states.async_set(
+        entity_id,
+        HVACMode.COOL,
+        {
+            ClimateEntityCapabilityAttribute.TEMPERATURE_UNIT: UnitOfTemperature.FAHRENHEIT,
+            EntityStateAttribute.SUPPORTED_FEATURES: (
+                ClimateEntityFeature.TARGET_TEMPERATURE
+            ),
+            ClimateEntityCapabilityAttribute.HVAC_MODES: [HVACMode.COOL, HVACMode.OFF],
+            ClimateEntityCapabilityAttribute.MIN_TEMP: 66,
+            ClimateEntityCapabilityAttribute.MAX_TEMP: 78,
+            ClimateEntityStateAttribute.TARGET_TEMPERATURE: 70,
+        },
+    )
+    await hass.async_block_till_done()
+    acc = HeaterCooler(hass, hk_driver, "Climate", entity_id, 1, None)
+    hk_driver.add_accessory(acc)
+    acc.run()
+    await hass.async_block_till_done()
+    calls = async_mock_service(hass, CLIMATE_DOMAIN, ClimateService.SET_TEMPERATURE)
+
+    # 78F is 25.56C, which the Home app sends as 25.6
+    await _write_chars(hk_driver, acc, {CHAR_COOLING_THRESHOLD_TEMPERATURE: 25.6})
+    await hass.async_block_till_done()
+
+    assert len(calls) == 1
+    assert calls[0].data[ClimateServiceArgument.TEMPERATURE] == 78
