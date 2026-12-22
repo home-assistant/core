@@ -112,6 +112,7 @@ class RpcLinkedgoThermostatClimate(ShellyRpcAttributeEntity, ClimateEntity):
             config, "current_temperature"
         )
         self._thermostat_enable_key = get_rpc_key_by_role(config, "enable")
+        self._relay_status_key = get_rpc_key_by_role(config, "c1c2_relay_status")
 
         self._target_humidity_key = get_rpc_key_by_role(config, "target_humidity")
         if self._target_humidity_key:
@@ -180,6 +181,18 @@ class RpcLinkedgoThermostatClimate(ShellyRpcAttributeEntity, ClimateEntity):
             return THERMOSTAT_TO_HA_MODE[working_mode]
 
         return HVACMode.HEAT  # ST1820
+
+    @property
+    @override
+    def hvac_action(self) -> HVACAction | None:
+        """Return the current running hvac operation."""
+        if self._relay_status_key is None:
+            return None
+
+        if self._status[self._relay_status_key]["value"]:
+            return HVACAction.HEATING
+
+        return HVACAction.OFF if self.hvac_mode == HVACMode.OFF else HVACAction.IDLE
 
     @property
     @override
