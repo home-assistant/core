@@ -7,9 +7,11 @@ from aiohttp import web
 import probatio
 
 from homeassistant.components.http import HomeAssistantView, require_admin
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.config_editor import ConfigEditor, InvalidConfigKey
-from homeassistant.helpers.validation_errors import validation_errors_as_dicts
+from homeassistant.helpers.validation_errors import (
+    ValidationErrors,
+    validation_errors_as_dicts,
+)
 
 
 class EditConfigView(HomeAssistantView):
@@ -48,7 +50,7 @@ class EditConfigView(HomeAssistantView):
             await self.editor.async_save(config_key, data)
         except InvalidConfigKey as err:
             return self.json_message(f"Key malformed: {err}", HTTPStatus.BAD_REQUEST)
-        except (probatio.Invalid, HomeAssistantError) as err:
+        except (probatio.Invalid, ValidationErrors) as err:
             result: dict[str, Any] = {"message": f"Message malformed: {err}"}
             if self.structured_errors:
                 result["errors"] = validation_errors_as_dicts(err)
