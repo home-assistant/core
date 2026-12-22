@@ -1,11 +1,13 @@
 """Tests for the Smappee component init module."""
 
+from datetime import timedelta
 from http import HTTPStatus
 import re
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from requests.exceptions import ReadTimeout
 import requests_mock
@@ -19,7 +21,10 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import OAuth2TokenRequestReauthError
+from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -196,43 +201,101 @@ async def test_update_request_error_retries(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Test a failed cloud update is logged and retried on the next update."""
+    """Test entities update again on the next poll after a failed cloud update."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    service_location = MagicMock(
+        service_location_id=1,
+        service_location_name="Home",
+        device_serial_number="1006000212",
+        device_model="Smappee 1",
+        firmware_version="1.0",
+        local_polling=False,
+        has_reactive_value=False,
+        has_solar_production=False,
+        has_voltage_values=False,
+        is_present=True,
+        total_power=100,
+        alwayson=50,
+        aggregated_values={},
+        measurements={},
+        sensors={},
+        actuators={},
+        appliances={},
+    )
+    smappee = MagicMock(local_polling=False, service_locations={1: service_location})
+    with patch("homeassistant.components.smappee.Smappee", return_value=smappee):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+    assert cloud_entry.state is ConfigEntryState.LOADED
+
+    entity_id = "sensor.home_total_consumption_active_power"
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "100"
+
+    mock_update = smappee.update_trends_and_appliance_states
+    mock_update.reset_mock()
+    mock_update.side_effect = ReadTimeout("read timed out")
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_update.assert_called_once_with()
+    assert "Error while updating Smappee data" in caplog.text
+
+    mock_update.reset_mock(side_effect=True)
+    service_location.total_power = 200
+    freezer.tick(timedelta(seconds=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_update.assert_called_once_with()
+    assert (state := hass.states.get(entity_id))
+    assert state.state == "200"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ReadTimeout("read timed out"),
+        ConnectionRefusedError("MQTT connection refused"),
+        OAuth2TokenRequestConnectionError(domain=DOMAIN),
+    ],
+)
+async def test_setup_error_closes_and_retries(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    error: Exception,
+) -> None:
+    """Test a connection error during setup closes the instance and retries."""
+    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
+    with (
+        patch("pysmappee.Smappee.load_service_locations", side_effect=error),
+        patch("pysmappee.Smappee.close") as mock_close,
+    ):
+        await hass.config_entries.async_setup(cloud_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert cloud_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_close.assert_called_once_with()
+
+
+async def test_unload_closes_connections(
+    hass: HomeAssistant,
+    cloud_entry: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    """Test unloading a cloud entry closes its MQTT connections."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
     with patch("pysmappee.Smappee.load_service_locations"):
         await hass.config_entries.async_setup(cloud_entry.entry_id)
         await hass.async_block_till_done()
     assert cloud_entry.state is ConfigEntryState.LOADED
 
-    smappee_base = cloud_entry.runtime_data
-    with patch.object(
-        smappee_base.smappee,
-        "update_trends_and_appliance_states",
-        side_effect=ReadTimeout("read timed out"),
-    ):
-        await smappee_base.async_update()
-    assert "Error while updating Smappee data" in caplog.text
-
-    with patch.object(
-        smappee_base.smappee, "update_trends_and_appliance_states"
-    ) as mock_update:
-        await smappee_base.async_update(no_throttle=True)
-    mock_update.assert_called_once()
-
-
-async def test_setup_request_error_retries(
-    hass: HomeAssistant,
-    cloud_entry: MockConfigEntry,
-    aioclient_mock: AiohttpClientMocker,
-) -> None:
-    """Test a failed cloud request during setup retries setup."""
-    aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
-    with patch(
-        "pysmappee.Smappee.load_service_locations",
-        side_effect=ReadTimeout("read timed out"),
-    ):
-        await hass.config_entries.async_setup(cloud_entry.entry_id)
+    with patch("pysmappee.Smappee.close") as mock_close:
+        await hass.config_entries.async_unload(cloud_entry.entry_id)
         await hass.async_block_till_done()
 
-    assert cloud_entry.state is ConfigEntryState.SETUP_RETRY
+    assert cloud_entry.state is ConfigEntryState.NOT_LOADED
+    mock_close.assert_called_once_with()

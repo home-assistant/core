@@ -16,7 +16,7 @@ from homeassistant.const import (
     CONF_PLATFORM,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, OAuth2TokenRequestBaseError
 from homeassistant.helpers import config_entry_oauth2_flow, config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import Throttle
@@ -117,7 +117,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
         smappee = Smappee(api=smappee_api)
         try:
             await hass.async_add_executor_job(smappee.load_service_locations)
-        except RequestException as err:
+        except OAuth2TokenRequestBaseError:
+            # Already maps to a setup retry or a reauth.
+            await hass.async_add_executor_job(smappee.close)
+            raise
+        except OSError as err:
+            # Request errors and MQTT connection errors. Service locations that did
+            # load already have an open MQTT connection.
+            await hass.async_add_executor_job(smappee.close)
             raise ConfigEntryNotReady(
                 "Error while loading the Smappee service locations"
             ) from err
@@ -130,6 +137,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> N
 async def async_unload_entry(hass: HomeAssistant, entry: SmappeeConfigEntry) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+    await hass.async_add_executor_job(entry.runtime_data.smappee.close)
 
 
 class SmappeeBase:
