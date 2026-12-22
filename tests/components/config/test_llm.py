@@ -688,7 +688,7 @@ async def test_config_entry_removed_during_disable(
     """Handle a config entry that disappears during reload."""
     with patch.object(
         hass.config_entries,
-        "async_set_disabled_by",
+        "async_set_enabled",
         side_effect=config_entries.UnknownEntry,
     ):
         assert await llm_api.async_call_tool(

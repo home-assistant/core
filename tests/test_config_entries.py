@@ -4654,6 +4654,24 @@ async def test_entry_reload_error(
     assert entry.state is state
 
 
+async def test_set_enabled_without_unload_support(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Report a restart when the entry cannot unload or reload."""
+    mock_integration(hass, MockModule("comp"))
+    hass.config.components.add("comp")
+    entry = MockConfigEntry(domain="comp", state=config_entries.ConfigEntryState.LOADED)
+    entry.add_to_hass(hass)
+
+    assert await manager.async_set_enabled(entry.entry_id, enabled=False) is True
+    assert entry.disabled_by is config_entries.ConfigEntryDisabler.USER
+    assert entry.state is config_entries.ConfigEntryState.FAILED_UNLOAD
+
+    assert await manager.async_set_enabled(entry.entry_id, enabled=True) is True
+    assert entry.disabled_by is None
+    assert await manager.async_set_enabled(entry.entry_id, enabled=True) is False
+
+
 async def test_entry_disable_succeed(
     hass: HomeAssistant, manager: config_entries.ConfigEntries
 ) -> None:

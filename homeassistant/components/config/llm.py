@@ -61,7 +61,6 @@ from homeassistant.loader import (
 )
 from homeassistant.util.json import JsonObjectType, JsonValueType
 
-from .config_entries import async_set_config_entry_disabled_by
 from .const import DOMAIN, SUPPORTED_LABEL_THEME_COLORS
 from .core import UPDATE_CONFIG_SCHEMA, async_update_config
 
@@ -443,12 +442,9 @@ class SetConfigEntryEnabledTool(Tool):
         if entry.source == config_entries.SOURCE_IGNORE:
             return _error_result(f"Config entry '{entry_id}' is ignored.")
 
-        disabled_by = (
-            None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
-        )
         try:
-            require_restart = await async_set_config_entry_disabled_by(
-                hass, entry.entry_id, disabled_by
+            require_restart = await hass.config_entries.async_set_enabled(
+                entry.entry_id, enabled=args["enabled"]
             )
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
