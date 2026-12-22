@@ -2697,6 +2697,13 @@ async def test_replace_failed_node(
         "ready": False,
     }
     assert msg["event"]["node"] == node_details
+    # The node gets a new device, because the removed device lost its node identifier.
+    old_device_id = device.id
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "3245146787-67"), entry.entry_id
+    )
+    assert device
+    assert device.id != old_device_id
 
     msg = await ws_client.receive_json()
     assert msg["event"]["event"] == "device registered"
@@ -3006,6 +3013,14 @@ async def test_remove_failed_node(
 
     # Re-add node so we can test config entry not loaded
     client.driver.receive_event(nortek_thermostat_added_event)
+    await hass.async_block_till_done()
+    # The node gets a new device, because the removed device lost its node identifier.
+    old_device_id = device.id
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "3245146787-67"), entry.entry_id
+    )
+    assert device
+    assert device.id != old_device_id
 
     # Test sending command with not loaded entry fails
     await hass.config_entries.async_unload(entry.entry_id)
