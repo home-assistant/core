@@ -278,6 +278,7 @@
       <ClimateEntityStateAttribute.CURRENT_HUMIDITY: 'current_humidity'>: 59,
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 25.5,
       <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Test name',
+      <ClimateEntityStateAttribute.HVAC_ACTION: 'hvac_action'>: <HVACAction.IDLE: 'idle'>,
       <ClimateEntityCapabilityAttribute.HVAC_MODES: 'hvac_modes'>: list([
         <HVACMode.OFF: 'off'>,
         <HVACMode.HEAT: 'heat'>,

@@ -1587,8 +1587,6 @@ async def test_rpc_linkedgo_st1820_thermostat(
     await init_integration(hass, 3, model=MODEL_LINKEDGO_ST1820_THERMOSTAT)
 
     assert hass.states.get(entity_id) == snapshot(name=f"{entity_id}-state")
-    assert (state := hass.states.get(entity_id))
-    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
 
     assert entity_registry.async_get(entity_id) == snapshot(name=f"{entity_id}-entry")
 
@@ -1670,26 +1668,11 @@ async def test_rpc_linkedgo_st1820_thermostat_hvac_action(
     device_fixture = await async_load_json_object_fixture(
         hass, "st1820_gen3.json", DOMAIN
     )
-    config = device_fixture["config"]
-    status = device_fixture["status"]
-    config["boolean:203"] = {
-        "access": "cr",
-        "default_value": False,
-        "id": 203,
-        "meta": {
-            "cloud": ["log"],
-            "ui": {"titles": ["OFF", "ON"], "view": "label"},
-        },
-        "name": "C1C2 relay status",
-        "owner": "service:0",
-        "persisted": False,
-        "role": "c1c2_relay_status",
-    }
-    status["boolean:202"]["value"] = enabled
-    status["boolean:203"] = {"value": relay_closed}
+    device_fixture["status"]["boolean:202"]["value"] = enabled
+    device_fixture["status"]["boolean:203"]["value"] = relay_closed
     monkeypatch.setattr(mock_rpc_device, "shelly", device_fixture["shelly"])
-    monkeypatch.setattr(mock_rpc_device, "status", status)
-    monkeypatch.setattr(mock_rpc_device, "config", config)
+    monkeypatch.setattr(mock_rpc_device, "status", device_fixture["status"])
+    monkeypatch.setattr(mock_rpc_device, "config", device_fixture["config"])
 
     await init_integration(hass, 3, model=MODEL_LINKEDGO_ST1820_THERMOSTAT)
 
@@ -1710,3 +1693,25 @@ async def test_rpc_linkedgo_st1820_thermostat_hvac_action(
         state.attributes[ClimateEntityStateAttribute.HVAC_ACTION]
         == expected_action_after_toggle
     )
+
+
+async def test_rpc_linkedgo_st1820_thermostat_no_relay_status(
+    hass: HomeAssistant,
+    mock_rpc_device: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test LINKEDGO ST1820 thermostat with firmware without relay status."""
+    device_fixture = await async_load_json_object_fixture(
+        hass, "st1820_gen3.json", DOMAIN
+    )
+    del device_fixture["config"]["boolean:203"]
+    del device_fixture["status"]["boolean:203"]
+    monkeypatch.setattr(mock_rpc_device, "shelly", device_fixture["shelly"])
+    monkeypatch.setattr(mock_rpc_device, "status", device_fixture["status"])
+    monkeypatch.setattr(mock_rpc_device, "config", device_fixture["config"])
+
+    await init_integration(hass, 3, model=MODEL_LINKEDGO_ST1820_THERMOSTAT)
+
+    assert (state := hass.states.get("climate.test_name"))
+    assert state.state == HVACMode.HEAT
+    assert ClimateEntityStateAttribute.HVAC_ACTION not in state.attributes
