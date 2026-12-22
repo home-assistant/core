@@ -270,7 +270,7 @@ async def async_download_url_to_file(
     try:
         info = await _async_download_file(hass, url, options, staging, target)
     except BaseException:
-        await hass.async_add_executor_job(_discard_staging_file, staging)
+        await _async_run_file_job(hass, _discard_staging_file, staging)
         raise
     path = staging.path if target is None else target
     try:
@@ -283,11 +283,11 @@ async def async_download_url_to_file(
         )
     except BaseException:
         if target is None:
-            await hass.async_add_executor_job(_remove_file_after_error, path)
+            await _async_run_file_job(hass, _remove_file_after_error, path)
         raise
     if target is None:
         try:
-            await hass.async_add_executor_job(_remove_file, path)
+            await _async_run_file_job(hass, _remove_file, path)
         except OSError as err:
             raise os_write_error(err, str(path)) from err
 

@@ -1257,6 +1257,38 @@ async def test_cleanup_error_keeps_download_error(
     assert "Could not remove the temporary download file" in caplog.text
 
 
+async def test_cancel_waits_for_temp_file_removal(
+    hass: HomeAssistant, server: TestServer, tmp_path: Path
+) -> None:
+    """Test that a cancelled caller still removes the temporary file."""
+    started = threading.Event()
+    release = threading.Event()
+    remove_file = url_download._remove_file
+
+    def slow_remove(path: Path) -> None:
+        started.set()
+        release.wait(5)
+        remove_file(path)
+
+    async def download() -> None:
+        async with async_download_url_to_file(hass, _url(server, "/file")):
+            pass
+
+    with (
+        patch.object(url_download.tempfile, "gettempdir", return_value=str(tmp_path)),
+        patch.object(url_download, "_remove_file", slow_remove),
+    ):
+        task = hass.async_create_task(download())
+        assert await hass.async_add_executor_job(started.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert not list(tmp_path.iterdir())
+
+
 async def test_temp_file_remove_error(
     hass: HomeAssistant, server: TestServer, tmp_path: Path
 ) -> None:
