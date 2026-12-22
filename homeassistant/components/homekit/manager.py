@@ -2123,8 +2123,16 @@ class AppleHomeManager:
         data = self.data
         # Nothing else changes the bridges while they are planned and moved
         async with self._lock:
-            if preview_token is not None and (
-                self.management_preview_token(self.async_preview_management(management))
+            taking_over = (
+                management == MANAGEMENT_AUTO and data.management == MANAGEMENT_MANUAL
+            )
+            # Taking over checks the preview once it has its final plan
+            if (
+                preview_token is not None
+                and not taking_over
+                and self.management_preview_token(
+                    self.async_preview_management(management)
+                )
                 != preview_token
             ):
                 raise ChangeNotApplied(ERR_PREVIEW_OUTDATED)
