@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -23,7 +24,7 @@ type DuotecnoConfigEntry = ConfigEntry[PyDuotecno]
 async def async_setup_entry(hass: HomeAssistant, entry: DuotecnoConfigEntry) -> None:
     """Set up duotecno from a config entry."""
 
-    controller = PyDuotecno()
+    controller = PyDuotecno(session=async_get_clientsession(hass))
     try:
         await controller.connect(
             entry.data[CONF_HOST], entry.data[CONF_PORT], entry.data[CONF_PASSWORD]

@@ -1,7 +1,9 @@
 """The victron_gx integration."""
 
 import asyncio
+from functools import partial
 import logging
+from pathlib import Path
 
 from homeassistant.components.automation import (
     DOMAIN as AUTOMATION_DOMAIN,
@@ -18,7 +20,7 @@ from homeassistant.helpers import (
 )
 
 from .const import DOMAIN
-from .hub import Hub, VictronGxConfigEntry
+from .hub import Hub, VictronGxConfigEntry, checkpoint_path
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,6 +155,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
     hub.unregister_all_new_metric_callbacks()
     await hub.stop()
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: VictronGxConfigEntry) -> None:
+    """Remove the config entry's energy checkpoint."""
+    path = Path(checkpoint_path(hass, entry.entry_id))
+    await hass.async_add_executor_job(partial(path.unlink, missing_ok=True))
 
 
 async def async_remove_config_entry_device(
