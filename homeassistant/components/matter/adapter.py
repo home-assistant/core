@@ -28,6 +28,7 @@ from .helpers import (
     get_entity_unique_id,
     get_legacy_device_id,
     get_power_topology_endpoint_id,
+    invalidate_child_device_names,
 )
 from .util import get_clean_name
 
@@ -60,8 +61,7 @@ def _get_child_device_endpoint_ids(node: MatterNode, endpoint_id: int) -> set[in
     device they were created on.
     """
     return {
-        endpoint_id,
-        *node.get_compose_child_ids(endpoint_id),
+        *_get_endpoint_and_part_ids(node, endpoint_id),
         *(
             other.endpoint_id
             for other in node.endpoints.values()
@@ -226,6 +226,7 @@ class MatterAdapter:
         def endpoint_added_callback(event: EventType, data: dict[str, int]) -> None:
             """Handle endpoint added event."""
             node = self.matter_client.get_node(data["node_id"])
+            invalidate_child_device_names(node)
             endpoint = node.endpoints[data["endpoint_id"]]
             # Ensure the bridge device (endpoint 0) is registered before a
             # bridged child endpoint resolves it as its via_device.
@@ -249,6 +250,7 @@ class MatterAdapter:
             endpoint = node.endpoints.get(data["endpoint_id"])
             if not endpoint:
                 return  # race condition
+            invalidate_child_device_names(node)
             # An endpoint split into its own child device is removed on its own,
             # without touching the node (parent) device. This also applies to a
             # composed part split off from its compose parent's other composed
@@ -326,6 +328,7 @@ class MatterAdapter:
     def _setup_node(self, node: MatterNode) -> None:
         """Set up an node."""
         LOGGER.debug("Setting up entities for node %s", node.node_id)
+        invalidate_child_device_names(node)
         # Entities of a node set up before (e.g. on node update) are already live.
         node_was_set_up = any(
             node_id == node.node_id for node_id, _ in self.discovered_entities
@@ -521,10 +524,7 @@ class MatterAdapter:
         server_info = cast(ServerInfoMessage, self.matter_client.server_info)
         device_registry = dr.async_get(self.hass)
         entity_registry = er.async_get(self.hass)
-        endpoint_ids = {
-            endpoint.endpoint_id,
-            *node.get_compose_child_ids(endpoint.endpoint_id),
-        }
+        endpoint_ids = _get_endpoint_and_part_ids(node, endpoint.endpoint_id)
         unique_id_prefixes = _get_unique_id_prefixes(server_info, node, endpoint_ids)
         other_endpoint_ids = (
             _get_child_device_endpoint_ids(node, endpoint.endpoint_id) - endpoint_ids

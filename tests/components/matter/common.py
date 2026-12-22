@@ -238,6 +238,63 @@ MOCK_COMPOSED_BRIDGE_OUTLETS = {
     "5/29/4": [{"0": None, "1": 7, "2": 3}],
 }
 
+
+def _new_composed_part(
+    endpoint_id: int, device_type: int, server_list: list[int]
+) -> dict[str, Any]:
+    """Return the Descriptor attributes of a new part without parts of its own."""
+    return {
+        f"{endpoint_id}/29/0": [{"0": device_type, "1": 1}],
+        f"{endpoint_id}/29/1": server_list,
+        f"{endpoint_id}/29/2": [],
+        f"{endpoint_id}/29/3": [],
+        f"{endpoint_id}/29/65528": [],
+        f"{endpoint_id}/29/65529": [],
+        f"{endpoint_id}/29/65531": [0, 1, 2, 3, 4, 65528, 65529, 65531, 65532, 65533],
+        f"{endpoint_id}/29/65532": 0,
+        f"{endpoint_id}/29/65533": 3,
+    }
+
+
+# A Temperature Sensor endpoint 6 nested below outlet 3 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS.
+MOCK_COMPOSED_BRIDGE_NESTED_OUTLET_PART = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6],
+    "3/29/3": [6],
+    **_new_composed_part(6, 770, [29]),
+}
+
+# An Electrical Sensor endpoint 6 to 8 per outlet 3 to 5 of
+# MOCK_COMPOSED_BRIDGE_OUTLETS, composed under the bridged device, whose Power
+# Topology (Set Topology) names its outlet.
+MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_OUTLETS,
+    "2/29/3": [3, 4, 5, 6, 7, 8],
+    **{
+        attribute_path: value
+        for endpoint_id, outlet_id in ((6, 3), (7, 4), (8, 5))
+        for attribute_path, value in {
+            **_new_composed_part(endpoint_id, 1296, [29, 156]),
+            f"{endpoint_id}/156/0": [outlet_id],
+            f"{endpoint_id}/156/65532": 4,
+            f"{endpoint_id}/156/65533": 1,
+            f"{endpoint_id}/156/65531": [0, 65528, 65529, 65531, 65532, 65533],
+            f"{endpoint_id}/156/65529": [],
+            f"{endpoint_id}/156/65528": [],
+        }.items()
+    },
+}
+
+# The Electrical Sensors of MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS, tagged with
+# the same Common Number as their outlet.
+MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS = {
+    **MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+    "6/29/4": [{"0": None, "1": 7, "2": 1}],
+    "7/29/4": [{"0": None, "1": 7, "2": 2}],
+    "8/29/4": [{"0": None, "1": 7, "2": 3}],
+}
+
 # The V2X feature on the EVSE, while discharging, as a real EVSE reports it.
 EVSE_V2X_ATTRIBUTES = {
     "1/153/0": 4,

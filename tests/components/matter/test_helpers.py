@@ -21,8 +21,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from .common import (
+    MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+    MOCK_COMPOSED_BRIDGE_NESTED_OUTLET_PART,
     MOCK_COMPOSED_BRIDGE_OUTLETS,
     MOCK_COMPOSED_BRIDGE_PHASE_SENSORS,
+    MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS,
     MOCK_COMPOSED_BRIDGE_UNNAMED_PHASE_SENSORS,
     TAPO_STRIP_NUMBER_TAG_ATTRIBUTES,
     create_node_from_fixture,
@@ -67,6 +70,16 @@ from .common import (
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 3, True),
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 4, True),
         ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_OUTLETS, 5, True),
+        # Composed Electrical Sensors measuring a composed outlet through Power
+        # Topology go with that outlet instead of splitting by their own tags,
+        # so they don't collide with the outlets tagged the same.
+        ("mock_composed_bridge", MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS, 3, True),
+        (
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS,
+            6,
+            False,
+        ),
         # Real Shelly Pro 3EM behind a Matterbridge bridge: its Total, Phase A,
         # Phase B and Phase C Electrical Sensor endpoints are composed parts of
         # the bridged device, named from their Common Number semantic tags.
@@ -173,6 +186,34 @@ EVE_ENERGY_COMPOSED_PART_ATTRIBUTES = {
             4,
             None,
             id="composed_phase_sensors_without_tags_stay_on_bridged_device",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_NESTED_OUTLET_PART,
+            6,
+            3,
+            id="part_nested_below_split_composed_outlet",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+            6,
+            3,
+            id="composed_set_topology_first",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_MEASURED_OUTLETS,
+            8,
+            5,
+            id="composed_set_topology_last",
+        ),
+        pytest.param(
+            "mock_composed_bridge",
+            MOCK_COMPOSED_BRIDGE_TAGGED_MEASURED_OUTLETS,
+            7,
+            4,
+            id="composed_tagged_set_topology",
         ),
         pytest.param(
             "shelly_pro_3em", None, 464, 464, id="shelly_pro_3em_total_owns_itself"

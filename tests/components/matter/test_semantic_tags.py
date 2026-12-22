@@ -8,7 +8,10 @@ from chip.clusters.Types import NullValue
 from matter_server.client.models.device_types import OnOffLight, OnOffPlugInUnit
 import pytest
 
-from homeassistant.components.matter.helpers import get_child_device_names
+from homeassistant.components.matter.helpers import (
+    get_child_device_names,
+    invalidate_child_device_names,
+)
 from homeassistant.components.matter.semantic_tags import (
     ChildDeviceName,
     resolve_group_names,
@@ -19,6 +22,7 @@ from .common import TAPO_STRIP_NUMBER_TAG_ATTRIBUTES, create_node_from_fixture
 # The Tapo Smart Wi-Fi Outlet has two On/Off Plug-in Unit endpoints (1 and 2)
 # without semantic tags, from a vendor that isn't in the vendor labeling list.
 NODE_FIXTURE = "tapo_smart_wi_fi_outlet"
+TAPO_STRIP_FIXTURE = "tapo_smart_wi_fi_power_strip"
 
 NAMESPACE_COMMON_NUMBER = 0x07
 NAMESPACE_COMMON_POSITION = 0x08
@@ -676,6 +680,77 @@ def test_names_distinct_within_scope_only() -> None:
         11: _phase_name("1"),
         12: _phase_name("2"),
     }
+
+
+def _composed_meter(
+    endpoint_id: int, part_ids: list[int], tags: list[list[dict[str, Any]]]
+) -> dict[str, Any]:
+    """Return a composed Electrical Sensor meter with tagged composed parts."""
+    attributes = _composed_part(endpoint_id, 1296, part_ids)
+    for part_id, part_tags in zip(part_ids, tags, strict=True):
+        attributes |= _composed_part(part_id, 1296, [], AC)
+        attributes[f"{part_id}/29/4"] = part_tags
+    return attributes
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        pytest.param(
+            {
+                **_composed_meter(
+                    10, [11, 12], [_phase(AC_PHASE_1), _phase(AC_PHASE_2)]
+                ),
+                **_composed_meter(
+                    20, [21, 22], [_phase(AC_PHASE_1), _phase(AC_PHASE_2)]
+                ),
+            },
+            {},
+            id="two_composed_meters",
+        ),
+        pytest.param(
+            {
+                "1/29/4": _number(1),
+                "2/29/4": _number(2),
+                **_composed_meter(
+                    10, [11, 12, 13], [_number(0), _number(1), _number(2)]
+                ),
+            },
+            {1: _channel("1"), 2: _channel("2")},
+            id="outlets_win_over_composed_meter",
+        ),
+    ],
+)
+def test_names_distinct_on_node_device(
+    attributes: dict[str, Any], expected: dict[int, ChildDeviceName]
+) -> None:
+    """Test groups of composed parts collide on the node device they share.
+
+    On a node that isn't a bridge, all child devices hang off the node device,
+    also those of composed parts below different endpoints, so their names must
+    be distinct across these groups too. A group of the node device's own
+    endpoints keeps its names over a group of composed parts.
+    """
+    node = create_node_from_fixture(NODE_FIXTURE, attributes)
+
+    assert get_child_device_names(node) == expected
+
+
+def test_child_device_names_cached_until_invalidated() -> None:
+    """Test the names of a node are cached until they are invalidated."""
+    node = create_node_from_fixture(
+        TAPO_STRIP_FIXTURE, TAPO_STRIP_NUMBER_TAG_ATTRIBUTES
+    )
+    names = get_child_device_names(node)
+    assert names == {e: _channel(str(e)) for e in range(1, 7)}
+
+    node.update_attribute("1/29/4", [])
+
+    assert get_child_device_names(node) is names
+
+    invalidate_child_device_names(node)
+
+    assert get_child_device_names(node) == {}
 
 
 def test_electrical_sensor_siblings_dont_split_on_their_own() -> None:
