@@ -74,6 +74,9 @@
       }
     },
     "sensor": {
+      "boiler_operating_phase": {
+        "default": "mdi:fire"
+      },
       "burner_hours": {
         "default": "mdi:counter"
       },
