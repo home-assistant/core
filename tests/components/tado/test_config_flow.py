@@ -31,6 +31,19 @@ from homeassistant.helpers.service_info.zeroconf import (
 )
 
 
+def hold_device_activation(client: MagicMock) -> threading.Event:
+    """Run the device activation mock only after the returned event is set."""
+    event = threading.Event()
+    device_activation = client.device_activation
+
+    def wait_then_activate() -> None:
+        event.wait(timeout=5)
+        device_activation()
+
+    client.device_activation = wait_then_activate
+    return event
+
+
 async def test_full_flow(
     hass: HomeAssistant,
     mock_tado_api: MagicMock,
@@ -125,6 +138,7 @@ async def test_auth_timeout(
     expired_client.device_activation_status.return_value = (
         DeviceActivationStatus.PENDING
     )
+    expired_event = hold_device_activation(expired_client)
 
     event = threading.Event()
 
@@ -141,8 +155,10 @@ async def test_auth_timeout(
         result = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_USER}
         )
-        assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
-        assert result["step_id"] == "timeout"
+        assert result["type"] is FlowResultType.SHOW_PROGRESS
+
+        expired_event.set()
+        await hass.async_block_till_done()
 
         result = await hass.config_entries.flow.async_configure(result["flow_id"])
         assert result["type"] is FlowResultType.FORM
@@ -175,12 +191,15 @@ async def test_auth_timeout(
 async def test_no_homes(hass: HomeAssistant, mock_tado_api: MagicMock) -> None:
     """Test the full flow of the config flow."""
     mock_tado_api.get_me.return_value["homes"] = []
+    event = hold_device_activation(mock_tado_api)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
-    assert result["step_id"] == "finish_login"
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+
+    event.set()
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -193,12 +212,15 @@ async def test_tado_x_home_aborts(
 ) -> None:
     """Test that a Tado X (LINE_X generation) home aborts the config flow."""
     mock_tado_api.get_me.return_value["homes"][0]["generation"] = "LINE_X"
+    event = hold_device_activation(mock_tado_api)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
-    assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
-    assert result["step_id"] == "finish_login"
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+
+    event.set()
+    await hass.async_block_till_done()
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -235,12 +257,19 @@ async def test_wait_for_login_exception(
 ) -> None:
     """Test that an exception in wait for login is handled properly."""
     mock_tado_api.device_activation.side_effect = exception
+    event = hold_device_activation(mock_tado_api)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
 
-    assert result["type"] is FlowResultType.SHOW_PROGRESS_DONE
+    event.set()
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == error
 
 
@@ -252,10 +281,17 @@ async def test_wait_for_login_rate_limit(
     """Test that a rate limit error in wait_for_login is handled properly."""
     mock_tado_api.device_activation.side_effect = TadoException("rate limited")
     mock_tado_api.rate_limit_info.return_value = {"remaining": "0"}
+    event = hold_device_activation(mock_tado_api)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
     )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+
+    event.set()
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "api_rate_limit_reached"
@@ -341,7 +377,14 @@ async def test_homekit(hass: HomeAssistant, mock_tado_api: MagicMock) -> None:
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "homekit_confirm"
 
+    event = hold_device_activation(mock_tado_api)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+
+    event.set()
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "1"
