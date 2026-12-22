@@ -580,9 +580,13 @@ def _has_dot_segment(url: URL) -> bool:
 
     yarl removes these segments from the path, but not when the slashes around
     them are encoded. A server that decodes the slashes can then serve a path
-    outside the allowlisted path prefix.
+    outside the allowlisted path prefix. The path is decoded until it doesn't
+    change, for servers that decode more than once.
     """
-    return any(segment in (".", "..") for segment in _PATH_SEPARATORS.split(url.path))
+    path = url.path
+    while (decoded := unquote(path)) != path:
+        path = decoded
+    return any(segment in (".", "..") for segment in _PATH_SEPARATORS.split(path))
 
 
 def _is_same_origin(url: URL, origin: URL) -> bool:

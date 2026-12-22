@@ -8,7 +8,7 @@ import io
 import os
 from pathlib import Path
 import threading
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, _Call, call, patch
 
 from aiohttp import DummyCookieJar, encode_basic_auth, hdrs, web
 from aiohttp.test_utils import TestServer
@@ -201,6 +201,7 @@ async def test_url_not_allowed(hass: HomeAssistant, server: TestServer) -> None:
         pytest.param("/allowed/..%2Fprivate", id="encoded_slash"),
         pytest.param("/allowed/..%5Cprivate", id="encoded_backslash"),
         pytest.param("/allowed/.%2Fprivate", id="dot"),
+        pytest.param("/allowed/%252e%252e%252fprivate", id="double_encoded"),
     ],
 )
 async def test_url_dot_segment_not_allowed(
@@ -1195,18 +1196,24 @@ async def test_staging_file_removed_after_cancel(
 
 
 @pytest.mark.parametrize(
-    ("target_gid", "fchown_error", "expected_mode", "chowned"),
+    ("target_gid", "fchown_error", "expected_mode", "fchown_calls"),
     [
-        pytest.param(100, None, 0o640, False, id="same_group"),
-        pytest.param(200, None, 0o640, True, id="group_changed"),
-        pytest.param(200, PermissionError(errno.EPERM, "no"), 0o600, True, id="denied"),
+        pytest.param(100, None, 0o640, [], id="same_group"),
+        pytest.param(200, None, 0o640, [call(3, -1, 200)], id="group_changed"),
+        pytest.param(
+            200,
+            PermissionError(errno.EPERM, "no"),
+            0o600,
+            [call(3, -1, 200)],
+            id="denied",
+        ),
     ],
 )
 def test_keep_target_group(
     target_gid: int,
     fchown_error: OSError | None,
     expected_mode: int,
-    chowned: bool,
+    fchown_calls: list[_Call],
 ) -> None:
     """Test that the staging file gets the group of the target, or no group access."""
     target_stat = MagicMock(st_mode=0o100640, st_gid=target_gid)
@@ -1220,10 +1227,7 @@ def test_keep_target_group(
         mode = url_download._keep_target_group(3, target_stat)
 
     assert mode == expected_mode
-    if chowned:
-        mock_fchown.assert_called_once_with(3, -1, target_gid)
-    else:
-        mock_fchown.assert_not_called()
+    assert mock_fchown.call_args_list == fchown_calls
 
 
 async def test_cleanup_error_keeps_download_error(
