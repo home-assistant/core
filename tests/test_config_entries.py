@@ -4657,14 +4657,14 @@ async def test_entry_reload_error(
 @pytest.mark.parametrize(
     ("state", "success", "require_restart"),
     [
-        (config_entries.ConfigEntryState.NOT_LOADED, True, False),
+        (config_entries.ConfigEntryState.LOADED, True, False),
         (config_entries.ConfigEntryState.NOT_LOADED, False, True),
         (config_entries.ConfigEntryState.FAILED_UNLOAD, False, True),
         (config_entries.ConfigEntryState.SETUP_RETRY, False, False),
         (config_entries.ConfigEntryState.SETUP_ERROR, False, False),
     ],
 )
-async def test_reload_requires_restart(
+async def test_set_disabled_by_with_restart_info(
     hass: HomeAssistant,
     manager: config_entries.ConfigEntries,
     state: config_entries.ConfigEntryState,
@@ -4672,13 +4672,54 @@ async def test_reload_requires_restart(
     require_restart: bool,
 ) -> None:
     """Only some reload failures require a restart."""
-    entry = MockConfigEntry(domain="comp", state=state)
+    entry = MockConfigEntry(
+        domain="comp", state=state, disabled_by=config_entries.ConfigEntryDisabler.USER
+    )
     entry.add_to_hass(hass)
 
-    assert (
-        manager.async_reload_requires_restart(entry.entry_id, success)
-        is require_restart
+    with patch.object(manager, "async_reload", return_value=success):
+        result = await manager.async_set_disabled_by(
+            entry.entry_id, None, include_restart_info=True
+        )
+
+    assert result.success is success
+    assert result.require_restart is require_restart
+
+
+async def test_set_disabled_by_reload_not_allowed(
+    hass: HomeAssistant, manager: config_entries.ConfigEntries
+) -> None:
+    """Report a blocked reload only when restart information is requested."""
+    entry = MockConfigEntry(
+        domain="comp", state=config_entries.ConfigEntryState.FAILED_UNLOAD
     )
+    entry.add_to_hass(hass)
+    hass.config.components.add("comp")
+
+    result = await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+    assert result.success is False
+    assert result.require_restart is True
+
+    result = await manager.async_set_disabled_by(
+        entry.entry_id,
+        config_entries.ConfigEntryDisabler.USER,
+        include_restart_info=True,
+    )
+    assert result.success is True
+    assert result.require_restart is False
+
+    assert (
+        await manager.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+        is True
+    )
+    with pytest.raises(config_entries.OperationNotAllowed):
+        await manager.async_set_disabled_by(entry.entry_id, None)
 
 
 async def test_entry_disable_succeed(
@@ -4925,14 +4966,17 @@ async def test_entry_enable_without_reload_support(
     mock_platform(hass, "comp.config_flow", None)
 
     # Enable
-    assert await manager.async_set_disabled_by(entry.entry_id, None)
+    assert await manager.async_set_disabled_by(entry.entry_id, None) is True
     assert len(async_setup.mock_calls) == 1
     assert len(async_setup_entry.mock_calls) == 1
     assert entry.state is config_entries.ConfigEntryState.LOADED
 
     # Disable
-    assert not await manager.async_set_disabled_by(
-        entry.entry_id, config_entries.ConfigEntryDisabler.USER
+    assert (
+        await manager.async_set_disabled_by(
+            entry.entry_id, config_entries.ConfigEntryDisabler.USER
+        )
+        is False
     )
     assert len(async_setup.mock_calls) == 1
     assert len(async_setup_entry.mock_calls) == 1

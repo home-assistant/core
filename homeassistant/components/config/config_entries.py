@@ -605,19 +605,14 @@ async def config_entry_disable(
         disabled_by = config_entries.ConfigEntryDisabler(disabled_by)
 
     try:
-        success = await hass.config_entries.async_set_disabled_by(
-            msg["entry_id"], disabled_by
+        result = await hass.config_entries.async_set_disabled_by(
+            msg["entry_id"], disabled_by, include_restart_info=True
         )
-        require_restart = hass.config_entries.async_reload_requires_restart(
-            msg["entry_id"], success
-        )
-    except config_entries.OperationNotAllowed:
-        require_restart = True
     except config_entries.UnknownEntry:
         send_entry_not_found(connection, msg["id"])
         return
 
-    connection.send_result(msg["id"], {"require_restart": require_restart})
+    connection.send_result(msg["id"], {"require_restart": result.require_restart})
 
 
 @websocket_api.require_admin

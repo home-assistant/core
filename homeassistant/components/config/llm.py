@@ -446,20 +446,15 @@ class SetConfigEntryEnabledTool(Tool):
             None if args["enabled"] else config_entries.ConfigEntryDisabler.USER
         )
         try:
-            success = await hass.config_entries.async_set_disabled_by(
-                entry.entry_id, disabled_by
+            result = await hass.config_entries.async_set_disabled_by(
+                entry.entry_id, disabled_by, include_restart_info=True
             )
-            require_restart = hass.config_entries.async_reload_requires_restart(
-                entry.entry_id, success
-            )
-        except config_entries.OperationNotAllowed:
-            require_restart = True
         except config_entries.UnknownEntry:
             return _error_result(f"Config entry '{entry_id}' not found.")
 
-        result = _format_config_entry(entry, entry_id)
-        result["require_restart"] = require_restart
-        return ToolResult(data={"result": result})
+        data = _format_config_entry(entry, entry_id)
+        data["require_restart"] = result.require_restart
+        return ToolResult(data={"result": data})
 
 
 class SearchIntegrationsTool(Tool):
