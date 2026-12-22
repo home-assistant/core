@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 import errno
 from http import HTTPStatus
 import logging
@@ -14,6 +15,10 @@ from typing import Any
 from unittest.mock import ANY, AsyncMock, Mock, call, patch
 
 import aiohttp
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import (
@@ -50,6 +55,7 @@ from homeassistant.components.http.repairs import (
     SSLProfileOutdatedFlow,
     async_create_fix_flow,
 )
+from homeassistant.components.http.server import SSL_RELOAD_INTERVAL
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN, ConfirmRepairFlow
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, HASSIO_USER_NAME, SERVER_PORT
 from homeassistant.core import CoreState, HomeAssistant
@@ -3952,3 +3958,108 @@ async def test_websocket_configure_without_trusted_proxies(
     )
     response = await ws_client.receive_json()
     assert response["success"]
+
+
+def _write_ssl_pem_files(test_dir: Path, common_name: str) -> tuple[Path, Path]:
+    """Write a self signed certificate and its key, over the ones before."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = dt_util.utcnow()
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    test_dir.mkdir(exist_ok=True)
+    cert_path = test_dir / "cert.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path = test_dir / "key.pem"
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+async def _served_common_name(hass: HomeAssistant) -> str:
+    """Connect to the server and return the name on the certificate it serves."""
+    assert hass.http._server is not None
+    port = hass.http._server.sockets[0].getsockname()[1]
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    _, writer = await asyncio.open_connection("127.0.0.1", port, ssl=context)
+    der = writer.get_extra_info("ssl_object").getpeercert(True)
+    writer.close()
+    await writer.wait_closed()
+    cert = x509.load_der_x509_certificate(der)
+    return str(cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value)
+
+
+async def _setup_http_with_ssl(
+    hass: HomeAssistant, hass_storage: dict[str, Any], ssl_dir: Path
+) -> None:
+    """Start the server with a certificate for "first" in ssl_dir."""
+    cert_path, key_path = await hass.async_add_executor_job(
+        _write_ssl_pem_files, ssl_dir, "first"
+    )
+    hass_storage[DOMAIN] = _stable_http_storage(
+        {"ssl_certificate": str(cert_path), "ssl_key": str(key_path)}
+    )
+    assert await async_setup_component(hass, DOMAIN, {}) is True
+    await hass.async_start()
+    await hass.async_block_till_done()
+
+
+async def test_ssl_certificate_reloaded_when_renewed(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test a certificate renewed on disk is served without a restart."""
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
+    assert await _served_common_name(hass) == "first"
+
+    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Reloaded SSL certificate" not in caplog.text
+
+    await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
+    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL * 2)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Reloaded SSL certificate" in caplog.text
+    assert await _served_common_name(hass) == "second"
+
+
+async def test_ssl_certificate_kept_when_renewal_is_unusable(
+    hass: HomeAssistant,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    hass_storage: dict[str, Any],
+) -> None:
+    """Test the loaded certificate is kept until the files are usable again."""
+    await _setup_http_with_ssl(hass, hass_storage, tmp_path / "ssl")
+
+    cert_path = tmp_path / "ssl" / "cert.pem"
+    await hass.async_add_executor_job(cert_path.write_text, "garbage")
+    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert "Could not use SSL certificate" in caplog.text
+    assert await _served_common_name(hass) == "first"
+
+    await hass.async_add_executor_job(_write_ssl_pem_files, tmp_path / "ssl", "second")
+    async_fire_time_changed(hass, dt_util.utcnow() + SSL_RELOAD_INTERVAL * 2)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert await _served_common_name(hass) == "second"
