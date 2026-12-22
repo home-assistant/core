@@ -10,21 +10,22 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant import config_entries
-from homeassistant.components.dexcom.const import DOMAIN
+from homeassistant.components.dexcom.const import CONF_ACCOUNT_ID, DOMAIN
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from . import CONFIG
+from . import CONFIG, TEST_ACCOUNT_ID
 
 
 @contextmanager
 def _patch_success() -> Generator[None]:
     """Patch the Dexcom client and entry setup."""
     with (
-        patch("homeassistant.components.dexcom.config_flow.Dexcom"),
+        patch("homeassistant.components.dexcom.config_flow.Dexcom") as mock_dexcom,
         patch("homeassistant.components.dexcom.async_setup_entry", return_value=None),
     ):
+        mock_dexcom.return_value.account_id = TEST_ACCOUNT_ID
         yield
 
 
@@ -38,12 +39,13 @@ async def test_form(hass: HomeAssistant) -> None:
     assert result["errors"] == {}
 
     with (
-        patch("homeassistant.components.dexcom.config_flow.Dexcom"),
+        patch("homeassistant.components.dexcom.config_flow.Dexcom") as mock_dexcom,
         patch(
             "homeassistant.components.dexcom.async_setup_entry",
             return_value=None,
         ) as mock_setup_entry,
     ):
+        mock_dexcom.return_value.account_id = TEST_ACCOUNT_ID
         result2 = await hass.config_entries.flow.async_configure(
             result["flow_id"],
             CONFIG,
@@ -52,7 +54,7 @@ async def test_form(hass: HomeAssistant) -> None:
 
     assert result2["type"] is FlowResultType.CREATE_ENTRY
     assert result2["title"] == CONFIG[CONF_USERNAME]
-    assert result2["data"] == CONFIG
+    assert result2["data"] == CONFIG | {CONF_ACCOUNT_ID: TEST_ACCOUNT_ID}
     assert result2["result"].unique_id == CONFIG[CONF_USERNAME]
     assert len(mock_setup_entry.mock_calls) == 1
 
@@ -154,17 +156,56 @@ async def test_reauth(hass: HomeAssistant) -> None:
         patch("homeassistant.components.dexcom.config_flow.Dexcom") as mock_dexcom,
         patch("homeassistant.components.dexcom.async_setup_entry", return_value=None),
     ):
+        mock_dexcom.return_value.account_id = TEST_ACCOUNT_ID
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_PASSWORD: "new_password"}
         )
         await hass.async_block_till_done()
 
     mock_dexcom.assert_called_once_with(
-        username="test_username", password="new_password", region=Region.US
+        account_id=None,
+        username="test_username",
+        password="new_password",
+        region=Region.US,
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
-    assert entry.data == CONFIG | {CONF_PASSWORD: "new_password"}
+    assert entry.data == CONFIG | {
+        CONF_PASSWORD: "new_password",
+        CONF_ACCOUNT_ID: TEST_ACCOUNT_ID,
+    }
+
+
+async def test_reauth_with_account_id(hass: HomeAssistant) -> None:
+    """Test reauth logs in by the stored account ID instead of the username."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=CONFIG | {CONF_ACCOUNT_ID: TEST_ACCOUNT_ID},
+        unique_id=CONFIG[CONF_USERNAME],
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reauth_flow(hass)
+
+    with (
+        patch("homeassistant.components.dexcom.config_flow.Dexcom") as mock_dexcom,
+        patch("homeassistant.components.dexcom.async_setup_entry", return_value=None),
+    ):
+        mock_dexcom.return_value.account_id = TEST_ACCOUNT_ID
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "new_password"}
+        )
+        await hass.async_block_till_done()
+
+    mock_dexcom.assert_called_once_with(
+        account_id=TEST_ACCOUNT_ID,
+        username=None,
+        password="new_password",
+        region=Region.US,
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new_password"
 
 
 @pytest.mark.parametrize(

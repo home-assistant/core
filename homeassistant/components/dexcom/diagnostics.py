@@ -7,10 +7,11 @@ from homeassistant.const import CONF_PASSWORD, CONF_UNIQUE_ID, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .const import CONF_ACCOUNT_ID
 from .coordinator import DexcomConfigEntry
 
 # The entry title and unique ID are the Dexcom username.
-TO_REDACT = {CONF_PASSWORD, CONF_UNIQUE_ID, CONF_USERNAME, "title"}
+TO_REDACT = {CONF_ACCOUNT_ID, CONF_PASSWORD, CONF_UNIQUE_ID, CONF_USERNAME, "title"}
 
 
 async def async_get_config_entry_diagnostics(

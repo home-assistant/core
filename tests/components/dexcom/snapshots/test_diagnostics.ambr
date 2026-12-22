@@ -3,6 +3,7 @@
   dict({
     'config_entry': dict({
       'data': dict({
+        'account_id': '**REDACTED**',
         'password': '**REDACTED**',
         'server': 'US',
         'username': '**REDACTED**',

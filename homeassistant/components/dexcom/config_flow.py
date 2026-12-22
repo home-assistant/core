@@ -11,7 +11,7 @@ from pydexcom.errors import AccountError, SessionError
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 
-from .const import CONF_SERVER, DOMAIN, SERVER_OUS, SERVER_US
+from .const import CONF_ACCOUNT_ID, CONF_SERVER, DOMAIN, SERVER_OUS, SERVER_US
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class DexcomConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             try:
-                await self.hass.async_add_executor_job(
+                dexcom = await self.hass.async_add_executor_job(
                     lambda: Dexcom(
                         username=user_input[CONF_USERNAME],
                         password=user_input[CONF_PASSWORD],
@@ -63,7 +63,8 @@ class DexcomConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(user_input[CONF_USERNAME])
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=user_input[CONF_USERNAME], data=user_input
+                    title=user_input[CONF_USERNAME],
+                    data={**user_input, CONF_ACCOUNT_ID: dexcom.account_id},
                 )
 
         return self.async_show_form(
@@ -82,12 +83,16 @@ class DexcomConfigFlow(ConfigFlow, domain=DOMAIN):
         """Confirm reauthentication with a new password."""
         errors = {}
         reauth_entry = self._get_reauth_entry()
+        account_id: str | None = reauth_entry.data.get(CONF_ACCOUNT_ID)
 
         if user_input is not None:
             try:
-                await self.hass.async_add_executor_job(
+                dexcom = await self.hass.async_add_executor_job(
                     lambda: Dexcom(
-                        username=reauth_entry.data[CONF_USERNAME],
+                        account_id=account_id,
+                        username=None
+                        if account_id
+                        else reauth_entry.data[CONF_USERNAME],
                         password=user_input[CONF_PASSWORD],
                         region=Region.OUS
                         if reauth_entry.data[CONF_SERVER] == SERVER_OUS
@@ -103,7 +108,8 @@ class DexcomConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 return self.async_update_reload_and_abort(
-                    reauth_entry, data_updates=user_input
+                    reauth_entry,
+                    data_updates={**user_input, CONF_ACCOUNT_ID: dexcom.account_id},
                 )
 
         return self.async_show_form(

@@ -8,7 +8,7 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.dexcom.const import DOMAIN
 
-from . import CONFIG, GLUCOSE_READING
+from . import CONFIG, GLUCOSE_READING, TEST_ACCOUNT_ID
 
 
 @pytest.fixture
@@ -29,5 +29,6 @@ def mock_dexcom() -> Generator[MagicMock]:
         "homeassistant.components.dexcom.Dexcom", autospec=True
     ) as mock_dexcom_class:
         client = mock_dexcom_class.return_value
+        client.account_id = TEST_ACCOUNT_ID
         client.get_current_glucose_reading.return_value = GLUCOSE_READING
         yield client

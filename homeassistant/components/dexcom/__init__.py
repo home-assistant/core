@@ -7,16 +7,18 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .const import CONF_SERVER, DOMAIN, PLATFORMS, SERVER_OUS
+from .const import CONF_ACCOUNT_ID, CONF_SERVER, DOMAIN, PLATFORMS, SERVER_OUS
 from .coordinator import DexcomConfigEntry, DexcomCoordinator
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DexcomConfigEntry) -> None:
     """Set up Dexcom from a config entry."""
+    account_id: str | None = entry.data.get(CONF_ACCOUNT_ID)
     try:
         dexcom = await hass.async_add_executor_job(
             lambda: Dexcom(
-                username=entry.data[CONF_USERNAME],
+                account_id=account_id,
+                username=None if account_id else entry.data[CONF_USERNAME],
                 password=entry.data[CONF_PASSWORD],
                 region=Region.OUS
                 if entry.data[CONF_SERVER] == SERVER_OUS
@@ -30,6 +32,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: DexcomConfigEntry) -> No
         ) from error
     except SessionError as error:
         raise ConfigEntryNotReady from error
+
+    if account_id is None:
+        # Logging in by account ID skips the username lookup on later setups
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_ACCOUNT_ID: dexcom.account_id}
+        )
 
     coordinator = DexcomCoordinator(hass, entry=entry, dexcom=dexcom)
     await coordinator.async_config_entry_first_refresh()
