@@ -178,6 +178,17 @@ class ProtectData:
         return self._hass
 
     @property
+    def nvr(self) -> NVR | None:
+        """Return the NVR that the NVR entities represent.
+
+        API-key-only mode has no private NVR and uses the public one, which is
+        missing only until the first public fetch completes.
+        """
+        if self.api.is_public_only:
+            return cast(NVR | None, self.api.public_bootstrap.nvr)
+        return self.api.bootstrap.nvr
+
+    @property
     def disable_stream(self) -> bool:
         """Check if RTSP is disabled."""
         return self._entry.options.get(CONF_DISABLE_RTSP, False)  # type: ignore[no-any-return]
@@ -568,16 +579,9 @@ class ProtectData:
 
     @callback
     def _async_signal_nvr_update(self) -> None:
-        """Signal the NVR entities (the alarm panel reads the public arm mode).
-
-        Public-only has no private NVR, so signal the public one; it carries
-        the resolved mac the alarm panel is keyed on.
-        """
-        if self.api.is_public_only:
-            if (nvr := self.api.public_bootstrap.nvr) is not None:
-                self._async_signal_device_update(cast("ProtectDeviceType", nvr))
-        else:
-            self._async_signal_device_update(self.api.bootstrap.nvr)
+        """Signal the NVR entities (the alarm panel reads the public arm mode)."""
+        if (nvr := self.nvr) is not None:
+            self._async_signal_device_update(nvr)
 
     @callback
     def _async_events_ws_state_changed(self, state: WebsocketState) -> None:

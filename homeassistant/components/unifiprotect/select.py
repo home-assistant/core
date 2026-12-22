@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 import logging
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 from uiprotect.api import ProtectApiClient
 from uiprotect.data import (
@@ -316,12 +316,9 @@ async def async_setup_entry(
                 entities.append(ProtectPTZPatrolSelect(data, camera, patrols))
 
     if api.public_bootstrap.arm_mode is not None and api.public_bootstrap.arm_profiles:
-        # Without a private bootstrap the NVR is the public one, as for the alarm panel.
-        nvr = (
-            cast(NVR, api.public_bootstrap.nvr)
-            if api.is_public_only
-            else api.bootstrap.nvr
-        )
+        nvr = data.nvr
+        if TYPE_CHECKING:
+            assert nvr is not None
         entities.append(ProtectNVRArmProfileSelect(data, device=nvr))
 
     async_add_entities(entities)

@@ -869,7 +869,7 @@ async def test_public_only_setup_nameless_nvr(
     ufp_public_only: MockUFPFixture,
     setup_public_only: Callable[[], Coroutine[Any, Any, None]],
 ) -> None:
-    """A public NVR without name or type keeps a nameless device, not an empty name."""
+    """The device of a public NVR without name or type is named after the entry."""
     nvr = ufp_public_only.api.public_bootstrap.nvr
     nvr.name = nvr.device_type = nvr.type = None
     nvr.display_name = ""
@@ -880,7 +880,7 @@ async def test_public_only_setup_nameless_nvr(
         (DOMAIN, UNIFI_MAC), ufp_public_only.entry.entry_id
     )
     assert device is not None
-    assert device.name is None
+    assert device.name == ufp_public_only.entry.title
 
 
 async def test_public_only_forwards_only_public_platforms(

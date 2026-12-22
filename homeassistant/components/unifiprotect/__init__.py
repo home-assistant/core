@@ -254,7 +254,7 @@ async def _async_setup_public_only_entry(
         connections={(dr.CONNECTION_NETWORK_MAC, unifi_mac)},
         identifiers={(DOMAIN, unifi_mac)},
         manufacturer=DEFAULT_BRAND,
-        name=nvr.display_name or None,
+        name=nvr.display_name or entry.title,
         model=nvr.type,
         sw_version=str(meta.version),
     )
@@ -325,9 +325,10 @@ async def _async_setup_entry(
         config_entry_id=entry.entry_id,
         connections={(dr.CONNECTION_NETWORK_MAC, nvr.mac)},
         identifiers={(DOMAIN, nvr.mac)},
-        manufacturer="Ubiquiti",
-        name=nvr.display_name or None,
-        model=nvr.type,
+        manufacturer=DEFAULT_BRAND,
+        name=nvr.display_name,
+        model=nvr.market_name or nvr.type,
+        model_id=nvr.type,
         sw_version=str(nvr.version),
         configuration_url=nvr.api.base_url,
     )
