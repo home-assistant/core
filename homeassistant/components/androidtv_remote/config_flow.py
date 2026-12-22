@@ -236,11 +236,7 @@ class AndroidTVRemoteConfigFlow(ConfigFlow, domain=DOMAIN):
             and discovery_info.ip_address.version == 6
             and is_ipv4_address(existing_config_entry.data[CONF_HOST])
         ):
-            existing_host = existing_config_entry.data[CONF_HOST]
-            if existing_host != self.host and existing_host in [
-                str(ip_address) for ip_address in discovery_info.ip_addresses
-            ]:
-                self.host = existing_config_entry.data[CONF_HOST]
+            self.host = existing_config_entry.data[CONF_HOST]
         updates: dict[str, Any] = {CONF_HOST: self.host, CONF_NAME: self.name}
         if self.wake_port is not None:
             updates[CONF_WAKE_PORT] = self.wake_port
