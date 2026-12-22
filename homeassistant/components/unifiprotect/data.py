@@ -153,8 +153,9 @@ class ProtectData:
             str, set[Callable[[PublicDeviceModel | None], None]]
         ] = defaultdict(set)
         self._pending_camera_ids: set[str] = set()
-        self._known_public_macs: set[str] = set()
-        self._public_baseline_taken = False
+        # Devices the platforms already have, by mac.
+        self._known_macs: set[str] = set()
+        self._baseline_taken = False
         self._unsubs: list[CALLBACK_TYPE] = []
         self._auth_failures = 0
         self.auth_retries = 0
@@ -346,40 +347,47 @@ class ProtectData:
     async def async_update_public(self) -> None:
         """Refresh the public bootstrap through the library.
 
-        The first successful refresh fixes the add-dedup baseline: platforms
-        enumerate that snapshot at setup, so only devices appearing later are
-        offered through the add signal. Covers the same devices as the
-        dispatch gate (see _async_uses_public_add).
+        The first successful refresh fixes the baseline of known devices: the
+        platforms enumerate them at setup, so only devices appearing later are
+        offered to them.
         """
         await self.api.update_public()
-        if self._public_baseline_taken:
+        if self._baseline_taken:
             return
-        self._public_baseline_taken = True
-        self._known_public_macs.update(
+        self._baseline_taken = True
+        self._known_macs.update(
             device.mac
             for device in self.api.public_bootstrap.all_devices()
             if isinstance(device, PublicDeviceModel)
             and self._async_uses_public_add(device)
         )
+        if not self.api.is_public_only:
+            self._known_macs.update(
+                device.mac for device in self.get_by_types(DEVICES_THAT_ADOPT)
+            )
 
     @callback
-    def async_reset_public_add_baseline(self) -> None:
-        """Drop the add-dedup baseline so the next refresh retakes it.
+    def async_reset_known_devices(self) -> None:
+        """Drop the baseline of known devices so the next refresh retakes it.
 
         The baseline belongs to one setup generation, but this object outlives
         a setup that never loaded (HA only drops ``runtime_data`` after a
         successful unload), including one whose mode changed in between.
         """
-        self._public_baseline_taken = False
-        self._known_public_macs.clear()
+        self._baseline_taken = False
+        self._known_macs.clear()
+
+    @callback
+    def async_forget_devices(self, macs: Iterable[str]) -> None:
+        """Offer devices again when they come back, their entities are gone."""
+        self._known_macs.difference_update(macs)
 
     @callback
     def _async_uses_public_add(self, device: PublicDeviceModel) -> bool:
         """Whether a device is discovered through the public add signal.
 
-        Every device in public-only mode. Hybrid discovers through the private
-        adopt path, where a second add would clash on unique_id, so only the
-        families without a private counterpart qualify there.
+        Every device in public-only mode. In hybrid only the families without a
+        private counterpart; the others are offered with their private device.
         """
         return self.api.is_public_only or device.model in _PUBLIC_ONLY_MODELS
 
@@ -391,13 +399,42 @@ class ProtectData:
         platform. Dedup happens here so platforms can add without their own
         duplicate checks.
         """
+        if not self._async_uses_public_add(device):
+            if private := self.api.bootstrap.get_device_from_id(device.id):
+                self._async_offer_adopted_device(private)
+            return
+        if device.mac in self._known_macs:
+            return
+        self._known_macs.add(device.mac)
+        async_dispatcher_send(self._hass, self.public_add_signal, device)
+
+    @callback
+    def _async_offer_adopted_device(
+        self, device: ProtectAdoptableDeviceModel, *, wait_for_public: bool = True
+    ) -> None:
+        """Offer an adopted device to the platforms, once per mac.
+
+        Both APIs learn of a device on their own and in any order, so whichever
+        comes second offers it. Without the public object, a sensor would get
+        entities for capabilities it does not have.
+        """
+        if device.mac in self._known_macs or not device.is_adopted_by_us:
+            return
         if (
-            not self._async_uses_public_add(device)
-            or device.mac in self._known_public_macs
+            wait_for_public
+            and device.model in DEVICES_THAT_ADOPT
+            and self.async_get_public_device(device) is None
         ):
             return
-        self._known_public_macs.add(device.mac)
-        async_dispatcher_send(self._hass, self.public_add_signal, device)
+        self._known_macs.add(device.mac)
+        _LOGGER.debug("Device adopted: %s", device.id)
+        if isinstance(device, Camera) and device.feature_flags.is_ptz:
+            self._hass.async_create_task(
+                self._async_adopt_ptz_camera(device),
+                name="unifiprotect_adopt_ptz_camera",
+            )
+        else:
+            async_dispatcher_send(self._hass, self.adopt_signal, device)
 
     @callback
     def _async_process_public_devices_ws_message(
@@ -679,6 +716,12 @@ class ProtectData:
             self._async_update_change(False, exception=ex)
         else:
             self._async_update_change(True, force_update=True)
+            # The refresh sends no message for a device it found. While the public
+            # websocket is down, the public object is still to come.
+            for device in list(self.get_by_types(DEVICES_THAT_ADOPT)):
+                self._async_offer_adopted_device(
+                    device, wait_for_public=not self.last_public_update_success
+                )
 
     @callback
     def async_add_pending_camera_id(self, camera_id: str) -> None:
@@ -692,18 +735,14 @@ class ProtectData:
 
     @callback
     def _async_add_device(self, device: ProtectAdoptableDeviceModel) -> None:
-        if device.is_adopted_by_us:
-            _LOGGER.debug("Device adopted: %s", device.id)
-            if isinstance(device, Camera) and device.feature_flags.is_ptz:
-                self._hass.async_create_task(
-                    self._async_adopt_ptz_camera(device),
-                    name="unifiprotect_adopt_ptz_camera",
-                )
-            else:
-                async_dispatcher_send(self._hass, self.adopt_signal, device)
-        else:
+        if not device.is_adopted_by_us:
             _LOGGER.debug("New device detected: %s", device.id)
             async_dispatcher_send(self._hass, self.add_signal, device)
+        elif device.mac in self._known_macs:
+            # A console restart announces the known devices again.
+            self._async_signal_device_update(device)
+        else:
+            self._async_offer_adopted_device(device)
 
     async def _async_adopt_ptz_camera(self, camera: Camera) -> None:
         """Load PTZ patrol data and dispatch adopt signal for a PTZ camera."""
@@ -712,6 +751,7 @@ class ProtectData:
 
     @callback
     def _async_remove_device(self, device: ProtectAdoptableDeviceModel) -> None:
+        self.async_forget_devices({device.mac})
         registry = dr.async_get(self._hass)
         device_entry = registry.async_get_device_by_connection(
             (dr.CONNECTION_NETWORK_MAC, device.mac), self._entry.entry_id

@@ -82,7 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: UFPConfigEntry) -> None:
         data_service.api = protect
         # The retained object may carry the previous attempt's add-dedup
         # baseline, taken against another snapshot or another mode.
-        data_service.async_reset_public_add_baseline()
+        data_service.async_reset_known_devices()
     else:
         data_service = ProtectData(hass, protect, SCAN_INTERVAL, entry)
         entry.runtime_data = data_service
@@ -397,7 +397,8 @@ async def async_remove_config_entry_device(
         for connection in device_entry.connections
         if connection[0] == dr.CONNECTION_NETWORK_MAC
     }
-    api = config_entry.runtime_data.api
+    data = config_entry.runtime_data
+    api = data.api
     # all_devices() walks every public device family (and the NVR), including
     # the ones the private bootstrap does not have, like fobs and relays.
     if any(
@@ -406,13 +407,15 @@ async def async_remove_config_entry_device(
         if isinstance(device, PublicDeviceModel | PublicNVR)
     ):
         return False
-    if api.is_public_only:
-        return True
-    if api.bootstrap.nvr.mac in unifi_macs:
+    if not api.is_public_only and (
+        api.bootstrap.nvr.mac in unifi_macs
+        or any(
+            device.is_adopted_by_us and device.mac in unifi_macs
+            for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT)
+        )
+    ):
         return False
-    for device in async_get_devices(api.bootstrap, DEVICES_THAT_ADOPT):
-        if device.is_adopted_by_us and device.mac in unifi_macs:
-            return False
+    data.async_forget_devices(unifi_macs)
     return True
 
 

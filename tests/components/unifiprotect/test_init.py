@@ -1115,19 +1115,17 @@ async def test_public_only_setup_retakes_add_baseline(
     """A ProtectData kept from an earlier attempt retakes the add baseline.
 
     HA only drops ``runtime_data`` after a successful unload, so an entry that
-    never loaded keeps its ProtectData across a mode switch. Its baseline was
-    taken in full-access mode, where the mac set stays empty on purpose, and
-    reusing it would re-offer an enumerated device on its next add frame.
+    never loaded keeps its ProtectData. Its baseline does not have the light that
+    was adopted since, and reusing it would re-offer the enumerated light on its
+    next add frame.
     """
     api = ufp_public_only.api
-    api.public_bootstrap.lights = {light.id: make_public_light(light)}
 
-    # The object a full-access attempt leaves behind: baseline taken, no macs.
+    # The object the earlier attempt leaves behind: baseline taken, no macs.
     stale = ProtectData(hass, api, SCAN_INTERVAL, ufp_public_only.entry)
-    api.is_public_only = False
     await stale.async_update_public()
-    api.is_public_only = True
     ufp_public_only.entry.runtime_data = stale
+    api.public_bootstrap.lights = {light.id: make_public_light(light)}
 
     await setup_public_only()
     assert len(hass.states.async_entity_ids(Platform.LIGHT.value)) == 1
