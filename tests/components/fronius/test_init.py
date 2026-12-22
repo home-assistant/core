@@ -1,5 +1,6 @@
 """Test the Fronius integration."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -211,6 +212,47 @@ async def test_power_flow_unavailable_at_startup_rescan(
 
     assert hass.states.get("sensor.solarnet_power_grid")
     assert hass.states.get("binary_sensor.solarnet_backup_mode")
+
+
+async def test_rescan_cancelled_on_unload(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a re-scan in progress is cancelled when the config entry unloads."""
+    # no meter found, so a re-scan has an optional device left to look for
+    mock_responses(
+        aioclient_mock,
+        override_data={"symo/GetMeterRealtimeData.json": [(["Body", "Data"], {})]},
+    )
+    config_entry = await setup_fronius_integration(hass)
+    assert config_entry.state is ConfigEntryState.LOADED
+
+    rescan_started = asyncio.Event()
+    rescan_cancelled = asyncio.Event()
+
+    async def inverter_info_pending() -> None:
+        """Keep the re-scan waiting for a response."""
+        rescan_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            rescan_cancelled.set()
+            raise
+
+    with patch(
+        "fronius_solarapi.FroniusSolarApi.inverter_info",
+        side_effect=inverter_info_pending,
+    ):
+        freezer.tick(timedelta(minutes=SOLAR_NET_RESCAN_TIMER))
+        async_fire_time_changed(hass)
+        async with asyncio.timeout(1):
+            await rescan_started.wait()
+
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    assert rescan_cancelled.is_set()
+    assert config_entry.state is ConfigEntryState.NOT_LOADED
 
 
 async def test_device_remove_devices(

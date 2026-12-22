@@ -9,7 +9,7 @@ from fronius_solarapi import FroniusError, FroniusSolarApi
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -124,12 +124,19 @@ class FroniusSolarNet:
         self.config_entry.async_on_unload(
             async_track_time_interval(
                 self.hass,
-                self._rescan_devices,
+                self._async_schedule_rescan,
                 timedelta(minutes=SOLAR_NET_RESCAN_TIMER),
             )
         )
 
-    async def _rescan_devices(self, _now: datetime | None = None) -> None:
+    @callback
+    def _async_schedule_rescan(self, _now: datetime) -> None:
+        """Re-scan in a task that is cancelled when the entry unloads."""
+        self.config_entry.async_create_background_task(
+            self.hass, self._rescan_devices(), name=f"{DOMAIN}_rescan_{self.host}"
+        )
+
+    async def _rescan_devices(self) -> None:
         """Look for devices that were not found so far."""
         await self._init_devices_inverter()
         await self._init_devices_optional()
@@ -290,16 +297,16 @@ class FroniusSolarNet:
         self, coordinator: FroniusCoordinatorBase[Any]
     ) -> bool:
         """Refresh an update coordinator and return whether devices are found."""
-        if self.config_entry.state is ConfigEntryState.LOADED:
-            await coordinator.async_refresh()
-            if not coordinator.last_update_success:
-                return False
-        else:
+        if self.config_entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
             try:
                 await coordinator.async_config_entry_first_refresh()
             except ConfigEntryNotReady:
                 # ConfigEntryNotReady raised form FroniusError / KeyError in
                 # DataUpdateCoordinator if request not supported by the Fronius device
+                return False
+        else:
+            await coordinator.async_refresh()
+            if not coordinator.last_update_success:
                 return False
         # if no device for the request is installed an empty dict is returned
         return bool(coordinator.data)
