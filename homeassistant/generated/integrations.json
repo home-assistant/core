@@ -1949,18 +1949,6 @@
       "config_flow": false,
       "iot_class": "local_push"
     },
-    "brunt": {
-      "name": "Brunt Blind Engine",
-      "integration_type": "hub",
-      "categories": [
-        "blinds_curtains"
-      ],
-      "connectivity": [
-        "cloud"
-      ],
-      "config_flow": true,
-      "iot_class": "cloud_polling"
-    },
     "bryant_evolution": {
       "name": "Bryant Evolution",
       "integration_type": "device",
@@ -2723,19 +2711,6 @@
       ],
       "config_flow": true,
       "iot_class": "assumed_state"
-    },
-    "crownstone": {
-      "name": "Crownstone",
-      "integration_type": "hub",
-      "categories": [
-        "plugs_switches"
-      ],
-      "connectivity": [
-        "cloud",
-        "serial"
-      ],
-      "config_flow": false,
-      "iot_class": "cloud_push"
     },
     "currencylayer": {
       "name": "currencylayer",
@@ -3855,14 +3830,14 @@
     },
     "emby": {
       "name": "Emby",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "media_entertainment.tv_streaming"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_push"
     },
     "emoncms": {
@@ -6565,7 +6540,7 @@
         },
         "evohome": {
           "integration_type": "hub",
-          "config_flow": false,
+          "config_flow": true,
           "iot_class": "cloud_polling",
           "categories": [
             "climate.thermostats_heating"
@@ -7337,14 +7312,14 @@
     },
     "iperf3": {
       "name": "Iperf3",
-      "integration_type": "hub",
+      "integration_type": "service",
       "categories": [
         "computers_network.monitoring"
       ],
       "connectivity": [
         "network"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "local_polling"
     },
     "ipma": {
@@ -10570,7 +10545,7 @@
     },
     "nuheat": {
       "name": "NuHeat",
-      "integration_type": "device",
+      "integration_type": "hub",
       "categories": [
         "climate.thermostats_heating"
       ],
@@ -15173,7 +15148,7 @@
       "connectivity": [
         "cloud"
       ],
-      "config_flow": false,
+      "config_flow": true,
       "iot_class": "cloud_polling"
     },
     "tankerkoenig": {

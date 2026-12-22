@@ -28,6 +28,16 @@
       'total_pangrams': 15,
       'total_words': 362,
     }),
+    'strands': dict({
+      'current_streak': 215,
+      'found_theme_words': 3563,
+      'last_played_print_date': '2026-12-04',
+      'max_streak': 115,
+      'no_hints': 173,
+      'puzzles_completed': 315,
+      'puzzles_started': 515,
+      'spangram_first': 73,
+    }),
     'wordle': dict({
       'current_streak': 237,
       'games_played': 1119,
@@ -51,6 +61,7 @@
   dict({
     'connections': None,
     'spelling_bee': None,
+    'strands': None,
     'wordle': dict({
       'current_streak': 0,
       'games_played': 1,

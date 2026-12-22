@@ -189,6 +189,8 @@ Every check has a code following the
 | `W7467` | [`home-assistant-device-automation-static-schema-first`](#w7467-home-assistant-device-automation-static-schema-first) | Dynamic device automation validator should start with the static schema |
 | `W7468` | [`home-assistant-device-automation-validated-twice`](#w7468-home-assistant-device-automation-validated-twice) | Dynamic device automation validator should not validate the result of the static schema again |
 | `W7469` | [`home-assistant-device-automation-revalidated-config`](#w7469-home-assistant-device-automation-revalidated-config) | Device automation platform should not apply the static schema to an already validated config |
+| `W7470` | [`home-assistant-tests-direct-flow-handler`](#w7470-home-assistant-tests-direct-flow-handler) | Tests should not create an integration's flow handler themselves |
+| `W7471` | [`home-assistant-coordinator-entity-redundant-coordinator`](#w7471-home-assistant-coordinator-entity-redundant-coordinator) | `CoordinatorEntity` stores its coordinator again instead of using `self.coordinator` |
 
 ## `home_assistant_logger` checker
 
@@ -551,6 +553,30 @@ only read by `Entity.should_poll`, so setting it on a coordinator entity has
 no effect and can be removed.
 
 
+## `home_assistant_coordinator_entity_redundant_coordinator` checker
+
+Checks for coordinator entities that store their coordinator twice.
+
+### `W7471`: `home-assistant-coordinator-entity-redundant-coordinator`
+
+`CoordinatorEntity.__init__` stores the coordinator it is given as
+`self.coordinator`, so an entity doesn't need to store it again under another
+name. Use `self.coordinator` instead:
+
+```python
+class MyClimate(CoordinatorEntity[MyCoordinator], ClimateEntity):
+    def __init__(self, coordinator: MyCoordinator) -> None:
+        super().__init__(coordinator)
+        self._coordinator = coordinator  # use self.coordinator instead
+```
+
+Assigning it to `self.coordinator` again is flagged as well, as that
+assignment can be removed.
+
+Only the coordinator that reaches `CoordinatorEntity.__init__` is flagged, also
+when it is passed through a base entity. Values derived from it, such as
+`coordinator.data`, and other coordinators of the entity are not flagged.
+
 ## `home_assistant_log_and_raise` checker
 
 Checks for errors that are logged and then raised to Home Assistant.
@@ -907,6 +933,39 @@ taken from a test argument counts when all its `pytest.mark.parametrize`
 values end with `_successful`.
 
 See the [config-flow-test-coverage quality scale rule](https://contributors.home-assistant.io/core/quality-scale/config-flow-test-coverage/).
+
+
+## `home_assistant_tests_direct_flow_handler` checker
+
+Detects integration tests that create a flow handler themselves instead of
+letting the flow manager create it.
+
+Tests in `tests/components` should run a flow the way the frontend does:
+start it with `hass.config_entries.flow.async_init` (or `options` or
+`subentries`), answer its steps with `async_configure`, and assert on the
+results. Driving the handler directly skips the flow manager, so the context,
+unique ID handling, schema validation, and step routing are never exercised:
+
+```python
+# Bad
+flow = config_flow.MyIntegrationFlowHandler()
+flow.hass = hass
+result = await flow.async_step_user({CONF_HOST: "1.2.3.4"})
+
+# Good
+result = await hass.config_entries.flow.async_init(
+    DOMAIN, context={"source": SOURCE_USER}
+)
+result = await hass.config_entries.flow.async_configure(
+    result["flow_id"], {CONF_HOST: "1.2.3.4"}
+)
+```
+
+### `W7470`: `home-assistant-tests-direct-flow-handler`
+
+A test creates an instance of a flow handler defined in an integration, such
+as its config flow, options flow, subentry flow, or repair flow. Let the flow
+manager create it instead.
 
 
 ## `home_assistant_enforce_utcnow` checker

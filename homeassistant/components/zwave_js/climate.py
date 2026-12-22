@@ -241,22 +241,10 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
 
         return val
 
-    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
-        """Return Z-Wave values whose unit metadata affects this entity's state."""
-        return (
-            self._current_temp,
-            self._unit_value,
-            *self._setpoint_values.values(),
-        )
-
     @callback
     def _handle_temperature_metadata_updated(self, event_data: dict[str, Any]) -> None:
-        """Refresh entity state when a watched temperature value's metadata changes."""
-        value: ZwaveValue = event_data["value"]
-        if any(
-            watched is not None and watched.value_id == value.value_id
-            for watched in self._temperature_values()
-        ):
+        """Refresh entity state when a watched value's metadata changes."""
+        if event_data["value"].value_id in self.watched_value_ids:
             self.async_write_ha_state()
 
     @override
@@ -487,7 +475,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.min:
+            if temp.metadata.min is not None:
                 min_temp = temp.metadata.min
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
@@ -506,7 +494,7 @@ class ZWaveClimate(ZWaveBaseEntity, ClimateEntity):
         base_unit: str = UnitOfTemperature.CELSIUS
         try:
             temp = self._setpoint_value_or_raise(self._current_mode_setpoint_enums[0])
-            if temp.metadata.max:
+            if temp.metadata.max is not None:
                 max_temp = temp.metadata.max
                 base_unit = _get_temperature_unit(temp) or self.native_temperature_unit
         # In case of any error, we fallback to the default
@@ -700,15 +688,6 @@ class DynamicCurrentTempClimate(ZWaveClimate):
             DynamicCurrentTempClimateDataTemplate, self.info.platform_data_template
         )
 
-    @override
-    def _temperature_values(self) -> tuple[ZwaveValue | None, ...]:
-        """Include the dynamic current temperature value for metadata updates."""
-        assert self.info.platform_data
-        return (
-            *super()._temperature_values(),
-            self.data_template.current_temperature_value(self.info.platform_data),
-        )
-
     @property
     @override
     def native_current_temperature(self) -> float | None:
@@ -868,6 +847,39 @@ DISCOVERY_SCHEMAS: list[NewZWaveDiscoverySchema] = [
             },
             dependent_value=ZwaveValueID(
                 property_=2, command_class=CommandClass.CONFIGURATION, endpoint=0
+            ),
+        ),
+        entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,
+        entity_class=DynamicCurrentTempClimate,
+    ),
+    # Namron 16A Touch Thermostat (4512744 white, 4512745 black)
+    NewZWaveDiscoverySchema(
+        platform=Platform.CLIMATE,
+        manufacturer_id={0x0438},
+        product_id={0xD013, 0xD025},
+        product_type={0x0200},
+        primary_value=THERMOSTAT_MODE_SCHEMA,
+        data_template=DynamicCurrentTempClimateDataTemplate(
+            lookup_table={
+                "Room sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+                "Floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=2,
+                ),
+                # Regulates on the room sensor, the floor sensor only limits
+                "Room and floor sensor": ZwaveValueID(
+                    property_=THERMOSTAT_CURRENT_TEMP_PROPERTY,
+                    command_class=CommandClass.SENSOR_MULTILEVEL,
+                    endpoint=1,
+                ),
+            },
+            dependent_value=ZwaveValueID(
+                property_=10, command_class=CommandClass.CONFIGURATION, endpoint=0
             ),
         ),
         entity_description=DYNAMIC_CURRENT_TEMP_ENTITY_DESCRIPTION,

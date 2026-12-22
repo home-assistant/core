@@ -54,6 +54,15 @@ BATTERY_CIRCULATOR_FAN_2_PRO_NIGHT_LIGHT_PARAMETERS_MAP = {
 }
 
 
+CURTAIN_MODE_NORMAL = "normal"
+CURTAIN_MODE_SILENT = "silent"
+
+CURTAIN_MODE_MAP = {
+    CURTAIN_MODE_NORMAL: "0",
+    CURTAIN_MODE_SILENT: "1",
+}
+
+
 @dataclass(frozen=True)
 class SwitchbotCloudDeviceConfig:
     """Switchbot Cloud Device Config."""
@@ -125,6 +134,13 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     "Smart SwitchBot UWB Lock": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK)
     ),
+    "Keypad Touch": SwitchbotCloudDeviceConfig(False, entity_config=(Platform.SENSOR,)),
+    "Keypad Vision": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SENSOR,)
+    ),
+    "Keypad Vision Pro": SwitchbotCloudDeviceConfig(
+        False, entity_config=(Platform.SENSOR,)
+    ),
     "Strip Light": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
     "Strip Light 3": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
     "Floor Lamp": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
@@ -140,6 +156,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
     ),
     "Ceiling Light": SwitchbotCloudDeviceConfig(True, entity_config=(Platform.LIGHT,)),
     "Ceiling Light Pro": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.LIGHT,)
+    ),
+    "RGBICWW Ceiling Light": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.LIGHT,)
     ),
     "RGBIC Neon Wire Rope Light": SwitchbotCloudDeviceConfig(
@@ -197,6 +216,9 @@ DEVICE_SUPPORT_MAP: Final[dict[str, SwitchbotCloudDeviceConfig]] = {
         True, entity_config=(Platform.SWITCH, Platform.SENSOR)
     ),
     "Plug Mini (EU)": SwitchbotCloudDeviceConfig(
+        True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
+    ),
+    "Plug Mini (IT)": SwitchbotCloudDeviceConfig(
         True, entity_config=(Platform.SWITCH, Platform.SENSOR, Platform.BINARY_SENSOR)
     ),
     "Smart Radiator Thermostat": SwitchbotCloudDeviceConfig(
