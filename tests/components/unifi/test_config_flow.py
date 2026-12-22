@@ -1182,6 +1182,38 @@ async def test_flow_integration_discovery_updates_api_key_entry(
     )
 
 
+@pytest.mark.parametrize(
+    "network_device_payload",
+    [
+        [
+            {
+                "id": "90edff53-2df1-3c0a-be00-516fb6e88bdc",
+                "macAddress": "e0:63:da:00:00:01",
+                "name": "Access point",
+                "model": "U7 Pro",
+                "state": "ONLINE",
+                "supported": True,
+            }
+        ]
+    ],
+)
+async def test_flow_integration_discovery_ignores_other_api_key_device(
+    hass: HomeAssistant,
+    network_api_config_entry_setup: MockConfigEntry,
+) -> None:
+    """Test discovery ignores another device managed by an API-key entry."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_INTEGRATION_DISCOVERY},
+        data=INTEGRATION_DISCOVERY_INFO,
+    )
+
+    assert result["type"] is FlowResultType.MENU
+    assert result["step_id"] == "user"
+    assert network_api_config_entry_setup.data[CONF_HOST] == DEFAULT_HOST
+    assert network_api_config_entry_setup.unique_id == NETWORK_CONFIG_ENTRY_UNIQUE_ID
+
+
 async def test_flow_integration_discovery_ignores_entry_without_host(
     hass: HomeAssistant,
 ) -> None:
