@@ -14,9 +14,11 @@ from homeassistant.components.climate import (
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
+    HVACMode,
 )
 from homeassistant.const import TargetKey
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_component import async_update_entity
 
 ENTITY_ID = "climate.1_2_3_4"
 
@@ -116,6 +118,50 @@ async def test_turn_off_preset_set_by_home_assistant(
     await set_preset_mode(hass, PRESET_NONE)
 
     assert sent_commands(mock_aehw4a1) == ["energysave_on", "energysave_off"]
+
+
+async def test_turn_off_preset_changed_on_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_aehw4a1: AsyncMock,
+    device_status: dict[str, str],
+) -> None:
+    """Test the reported preset is turned off, not the one Home Assistant set."""
+    await setup_integration(hass, mock_config_entry)
+    device_status["low_electricity"] = "1"
+    await set_preset_mode(hass, PRESET_ECO)
+
+    device_status.update({"low_electricity": "0", "efficient": "1"})
+    await async_update_entity(hass, ENTITY_ID)
+    state = hass.states.get(ENTITY_ID)
+    assert state.attributes[ClimateEntityStateAttribute.PRESET_MODE] == PRESET_BOOST
+    mock_aehw4a1.command.reset_mock()
+
+    await set_preset_mode(hass, PRESET_NONE)
+
+    assert sent_commands(mock_aehw4a1) == ["turbo_off"]
+
+
+async def test_turn_off_sleep_after_hvac_mode_changed_on_device(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_aehw4a1: AsyncMock,
+    device_status: dict[str, str],
+) -> None:
+    """Test turning off sleep keeps an HVAC mode that was changed on the device."""
+    await setup_integration(hass, mock_config_entry)
+    assert hass.states.get(ENTITY_ID).state == HVACMode.HEAT
+    device_status["sleep_status"] = "0000001"
+    await set_preset_mode(hass, PRESET_SLEEP)
+
+    device_status["mode_status"] = "0010"
+    await async_update_entity(hass, ENTITY_ID)
+    assert hass.states.get(ENTITY_ID).state == HVACMode.COOL
+    mock_aehw4a1.command.reset_mock()
+
+    await set_preset_mode(hass, PRESET_NONE)
+
+    assert sent_commands(mock_aehw4a1) == ["mode_cool"]
 
 
 async def test_turn_off_preset_without_preset(

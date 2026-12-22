@@ -333,13 +333,12 @@ class ClimateAehW4a1(ClimateEntity):
             await self._device.command("sleep_4")
             self._previous_state = self._attr_hvac_mode
         else:
-            if self._previous_state is None:
-                # A preset set on the device itself (e.g. with its remote control)
-                # is only known from the reported status
-                if self._attr_preset_mode in (PRESET_ECO, PRESET_BOOST):
-                    self._previous_state = self._attr_preset_mode
-                elif self._attr_preset_mode in SLEEP_PRESET_MODES:
-                    self._previous_state = self._attr_hvac_mode
+            # The reported preset wins over the stored one, since it can be changed
+            # on the device itself (e.g. with its remote control)
+            if self._attr_preset_mode in (PRESET_ECO, PRESET_BOOST):
+                self._previous_state = self._attr_preset_mode
+            elif self._attr_preset_mode in SLEEP_PRESET_MODES:
+                self._previous_state = self._attr_hvac_mode
             if self._previous_state == PRESET_ECO:
                 await self._device.command("energysave_off")
             elif self._previous_state == PRESET_BOOST:
