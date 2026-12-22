@@ -534,16 +534,28 @@ async def hold_version_read(
     hass: HomeAssistant,
     mock_kodi: MagicMock,
     freezer: FrozenDateTimeFactory,
+    error: Exception | None = None,
 ) -> asyncio.Event:
     """Start an update that reads the version again and hold back the reply.
 
-    Return the event that releases the reply.
+    Return the event that releases the reply, or the error when one is given.
     """
+    players = mock_kodi.get_players.side_effect
     mock_kodi.get_players.side_effect = TransportError("Connection lost")
     await advance_time(hass, freezer, SCAN_INTERVAL)
-    mock_kodi.get_players.side_effect = None
+    mock_kodi.get_players.side_effect = players
     set_version(mock_kodi, {"major": 21, "minor": 5, "tag": "stable"})
     requested, released = hold_request(mock_kodi, "get_application_properties")
+    if error is not None:
+        held = mock_kodi.get_application_properties.side_effect
+
+        async def fail_version(properties: list[str]) -> dict[str, Any]:
+            result = await held(properties)
+            if properties == ["version"]:
+                raise error
+            return result
+
+        mock_kodi.get_application_properties.side_effect = fail_version
     assert await async_setup_component(hass, "homeassistant", {})
     hass.async_create_task(
         hass.services.async_call(
@@ -558,21 +570,32 @@ async def hold_version_read(
 
 
 @pytest.mark.usefixtures("mock_connection")
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(None, id="reply"),
+        pytest.param(TransportError("Timed out"), id="error"),
+    ],
+)
 async def test_http_version_reply_after_removal(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     mock_kodi: MagicMock,
     freezer: FrozenDateTimeFactory,
     caplog: pytest.LogCaptureFixture,
+    error: Exception | None,
 ) -> None:
-    """Test a version reply that arrives after the entry is removed is dropped."""
+    """Test a version reply or error after the entry is removed ends the update."""
+    await set_playing(hass, mock_kodi)
     await setup_integration(hass, mock_config_entry)
-    released = await hold_version_read(hass, mock_kodi, freezer)
+    released = await hold_version_read(hass, mock_kodi, freezer, error)
+    requests = mock_kodi.get_application_properties.await_count
 
     await hass.config_entries.async_remove(mock_config_entry.entry_id)
     released.set()
     await hass.async_block_till_done()
 
+    assert mock_kodi.get_application_properties.await_count == requests
     assert [
         record for record in caplog.records if record.levelno >= logging.ERROR
     ] == []

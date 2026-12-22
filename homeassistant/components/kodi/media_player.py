@@ -372,7 +372,8 @@ class KodiEntity(MediaPlayerEntity):
                 await self._manager.async_read_version()
             except TransportError, ProtocolError:
                 # The next poll asks again
-                pass
+                if generation != self._state_generation:
+                    return
             else:
                 if generation != self._state_generation:
                     return
