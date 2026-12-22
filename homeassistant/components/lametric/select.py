@@ -16,7 +16,6 @@ from demetriek import (
     ScreensaverMode,
     visible_widget,
     widgets_in_order,
-    with_visible_widget,
 )
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
@@ -263,8 +262,10 @@ class LaMetricAppSelect(LaMetricEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Show the selected widget."""
         widget = self._widgets[option]
-        await self.coordinator.lametric.activate_widget(
-            package=widget.package, widget_id=widget.widget_id
-        )
-        # The device reports the previous widget for a moment after switching.
-        self.coordinator.apps = with_visible_widget(self.coordinator.apps, widget)
+        async with self.coordinator.apps_lock:
+            await self.coordinator.lametric.activate_widget(
+                package=widget.package, widget_id=widget.widget_id
+            )
+            # The device reports the previous widget for a moment after
+            # switching.
+            self.coordinator.async_set_visible_widget(widget)

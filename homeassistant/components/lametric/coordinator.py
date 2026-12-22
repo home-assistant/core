@@ -1,18 +1,21 @@
 """DataUpdateCoordinator for the LaMatric integration."""
 
+import asyncio
 from typing import override
 
 from demetriek import (
     App,
+    AppWidget,
     Device,
     LaMetricAuthenticationError,
     LaMetricDevice,
     LaMetricError,
+    with_visible_widget,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -39,6 +42,11 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
         self.apps: dict[str, App] = {}
         # None until the apps are first fetched.
         self.apps_available: bool | None = None
+        # Changes of the app on screen go one at a time, so one answering
+        # late does not show its app over the one changed to after it.
+        self.apps_lock = asyncio.Lock()
+        # Counts the app changes, so a poll that started before one can tell.
+        self._apps_changes = 0
 
         super().__init__(
             hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL
@@ -66,8 +74,9 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
 
     async def _async_update_apps(self) -> None:
         """Fetch the installed apps of the LaMetric device."""
+        changes = self._apps_changes
         try:
-            self.apps = await self.lametric.apps()
+            apps = await self.lametric.apps()
         except LaMetricError as ex:
             if self.apps_available is not False:
                 LOGGER.info("The apps of the LaMetric device are unavailable: %s", ex)
@@ -77,3 +86,13 @@ class LaMetricDataUpdateCoordinator(DataUpdateCoordinator[Device]):
         if self.apps_available is False:
             LOGGER.info("The apps of the LaMetric device are available again")
         self.apps_available = True
+
+        # The apps were read before an app change, so they show the app before.
+        if changes == self._apps_changes:
+            self.apps = apps
+
+    @callback
+    def async_set_visible_widget(self, widget: AppWidget) -> None:
+        """Show the widget the device switched to, ahead of it reporting so."""
+        self.apps = with_visible_widget(self.apps, widget)
+        self._apps_changes += 1

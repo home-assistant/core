@@ -1,7 +1,9 @@
 """Tests for the LaMetric select platform."""
 
+import asyncio
 from dataclasses import replace
 from datetime import time
+from typing import Any
 from unittest.mock import MagicMock, call
 
 from demetriek import (
@@ -20,6 +22,7 @@ from pytest_homeassistant.common import (
 )
 from syrupy.assertion import SnapshotAssertion
 
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.components.select import (
     DOMAIN as SELECT_DOMAIN,
@@ -565,3 +568,97 @@ async def test_app_unavailable(
     assert state
     assert state.state == "Clock"
     assert "apps of the LaMetric device are available again" in caplog.text
+
+
+async def test_app_changes_one_at_a_time(
+    hass: HomeAssistant,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test selecting an app waits for a next app press that is still running.
+
+    Otherwise the press, answering last, would show its app over the selected one.
+    """
+    pressed = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def app_next() -> None:
+        """Answer only when told to."""
+        pressed.set()
+        await answer.wait()
+
+    mock_lametric.app_next.side_effect = app_next
+
+    press = hass.async_create_task(
+        hass.services.async_call(
+            BUTTON_DOMAIN,
+            ButtonService.PRESS,
+            {TargetKey.ENTITY_ID: "button.frenck_s_lametric_next_app"},
+            blocking=True,
+        )
+    )
+    await pressed.wait()
+    select = hass.async_create_task(
+        hass.services.async_call(
+            SELECT_DOMAIN,
+            SelectService.SELECT_OPTION,
+            {
+                TargetKey.ENTITY_ID: ENTITY_APP,
+                SelectServiceArgument.OPTION: "Radio",
+            },
+            blocking=True,
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+    mock_lametric.activate_widget.assert_not_called()
+
+    answer.set()
+    await press
+    await select
+
+    mock_lametric.activate_widget.assert_called_once_with(
+        package="com.lametric.radio", widget_id="4_com.lametric.radio"
+    )
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Radio"
+
+
+async def test_app_poll_from_before_select(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test a poll that read the apps before selecting one does not undo it."""
+    apps = mock_lametric.apps.return_value
+    polling = asyncio.Event()
+    answer = asyncio.Event()
+
+    async def slow_apps() -> dict[str, Any]:
+        """Read the apps right away, but answer only when told to."""
+        polling.set()
+        await answer.wait()
+        return apps
+
+    mock_lametric.apps.side_effect = slow_apps
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await polling.wait()
+
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SelectService.SELECT_OPTION,
+        {
+            TargetKey.ENTITY_ID: ENTITY_APP,
+            SelectServiceArgument.OPTION: "Radio",
+        },
+        blocking=True,
+    )
+
+    # The poll answers last, with the clock still on screen.
+    answer.set()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Radio"
