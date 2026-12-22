@@ -17,11 +17,10 @@ from homeassistant.const import (
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant, ServiceResponse, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONDITIONS, DOMAIN
+from .const import CONDITIONS
 from .coordinator import XiaomiWeatherConfigEntry, XiaomiWeatherCoordinator
 from .entity import XiaomiWeatherEntity
 
@@ -230,72 +229,3 @@ class XiaomiWeather(
                 forecast["wind_bearing"] = hour.wind_direction
             forecasts.append(forecast)
         return forecasts
-
-    async def async_get_alerts(self) -> ServiceResponse:
-        """Return cached bulletins without inferring their expiration."""
-        if (alerts := self.coordinator.data.alerts) is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="alerts_unavailable",
-            )
-        return {
-            "alerts": [
-                {
-                    "alert_id": alert.alert_id,
-                    "location_key": alert.location_key,
-                    "published_at": alert.pub_time.isoformat()
-                    if alert.pub_time
-                    else None,
-                    "title": alert.title,
-                    "type": alert.type,
-                    "level": alert.level,
-                    "detail": alert.detail,
-                    "defense": list(alert.defense),
-                }
-                for alert in alerts
-            ]
-        }
-
-    async def async_get_minute_forecast(self) -> ServiceResponse:
-        """Return the two-hour outlook on the original provider scales."""
-        forecast = self.coordinator.data.minutely
-        if forecast is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="minute_forecast_unavailable",
-            )
-        precipitation = forecast.precipitation
-        return {
-            "published_at": forecast.pub_time.isoformat()
-            if forecast.pub_time
-            else None,
-            "description": forecast.description,
-            "short_description": forecast.short_description,
-            "precipitation": list(precipitation.value) if precipitation else None,
-            "precipitation_unit": precipitation.unit if precipitation else None,
-            "probability": list(forecast.probability)
-            if forecast.probability is not None
-            else None,
-            "distance_km": forecast.distance_km,
-        }
-
-    async def async_get_air_quality_forecast(self) -> ServiceResponse:
-        """Return independent AQI series, including samples beyond weather rows."""
-        data = self.coordinator.data
-        daily = data.forecast_daily.aqi if data.forecast_daily else None
-        hourly = data.forecast_hourly.aqi if data.forecast_hourly else None
-        if daily is None and hourly is None:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="air_quality_forecast_unavailable",
-            )
-        return {
-            period: {
-                "published_at": series.pub_time.isoformat()
-                if series.pub_time
-                else None,
-                "aqi": list(series.value),
-            }
-            for period, series in (("daily", daily), ("hourly", hourly))
-            if series is not None
-        }

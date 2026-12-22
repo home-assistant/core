@@ -1,6 +1,10 @@
 rules:
-  action-exceptions: done
-  action-setup: done
+  action-exceptions:
+    status: exempt
+    comment: The integration does not register actions.
+  action-setup:
+    status: exempt
+    comment: The integration does not register actions.
   appropriate-polling: done
   async-dependency: done
   brands: done
@@ -15,7 +19,9 @@ rules:
   diagnostics: todo
   discovery: todo
   discovery-update-info: todo
-  docs-actions: done
+  docs-actions:
+    status: exempt
+    comment: Forecasts use the standard weather action.
   docs-conditions:
     status: exempt
     comment: The integration does not provide conditions.
