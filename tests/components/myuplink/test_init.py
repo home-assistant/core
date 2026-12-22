@@ -619,7 +619,7 @@ async def test_deprecated_setting_sensor_issue(
 
 
 @pytest.mark.parametrize("load_device_points_jv_file", [SG_READY_POINTS])
-@pytest.mark.parametrize("fix", ["disable", "remove"])
+@pytest.mark.parametrize("fix", ["disable", "remove", "reload"])
 async def test_deprecated_setting_sensor_issue_point_missing(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
@@ -636,6 +636,10 @@ async def test_deprecated_setting_sensor_issue_point_missing(
         SG_READY_UNIQUE_ID,
         config_entry=mock_config_entry,
         suggested_object_id="sg_ready",
+    )
+    # Left over from when the setting was a number, so not the replacement
+    entity_registry.async_get_or_create(
+        Platform.NUMBER, DOMAIN, SG_READY_UNIQUE_ID, config_entry=mock_config_entry
     )
     assert await async_setup_component(
         hass,
@@ -687,8 +691,11 @@ async def test_deprecated_setting_sensor_issue_point_missing(
         entity_registry.async_update_entity(
             sensor.entity_id, disabled_by=er.RegistryEntryDisabler.USER
         )
-    else:
+    elif fix == "remove":
         entity_registry.async_remove(sensor.entity_id)
+    else:
+        # The replacement isn't set up either without the setting
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
     await hass.async_block_till_done()
     assert not issue_registry.issues
 

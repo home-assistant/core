@@ -280,7 +280,8 @@ async def async_setup_entry(
             for point_id, device_point in point_data.items():
                 if skip_entity(device_point.category, device_point):
                     continue
-                if find_matching_platform(device_point) == Platform.SENSOR:
+                platform = find_matching_platform(device_point)
+                if platform == Platform.SENSOR:
                     entities.extend(_point_sensors(device_id, point_id, device_point))
                 elif was_sensor_before_zero_limits(
                     device_point
@@ -288,6 +289,9 @@ async def async_setup_entry(
                     Platform.SENSOR, DOMAIN, f"{device_id}-{point_id}"
                 ):
                     # Keep the old sensor for installs that have it, see the repair issue
+                    coordinator.deprecated_sensor_replacements[
+                        f"{device_id}-{point_id}"
+                    ] = platform
                     entities.extend(_point_sensors(device_id, point_id, device_point))
         return entities
 

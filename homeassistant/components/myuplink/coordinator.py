@@ -9,6 +9,7 @@ from typing import override
 from myuplink import Device, DevicePoint, MyUplinkAPI, System
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -44,6 +45,9 @@ class MyUplinkDataCoordinator(DataUpdateCoordinator[CoordinatorData]):
             update_interval=timedelta(seconds=60),
         )
         self.api = api
+        # Platform of the entity that replaces a deprecated sensor, by unique ID,
+        # as chosen when the entities were created
+        self.deprecated_sensor_replacements: dict[str, Platform] = {}
 
     @override
     async def _async_update_data(self) -> CoordinatorData:
