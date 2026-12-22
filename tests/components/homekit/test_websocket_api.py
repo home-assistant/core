@@ -1482,6 +1482,51 @@ async def test_show_as_is_the_one_of_the_bridge_sharing_it(
     assert info["show_as"] == TYPE_VALVE
 
 
+async def test_catalog_sent_again_when_support_changes(
+    hass: HomeAssistant, ws_client: AppleHomeClient, freezer: FrozenDateTimeFactory
+) -> None:
+    """Test an open page hears when HomeKit starts supporting an entity.
+
+    Ordinary state changes do not send the catalog again.
+    """
+    hass.states.async_set("light.kitchen", "on")
+    hass.states.async_set("media_player.speaker", STATE_UNAVAILABLE)
+    legacy_bridge("First", 21063, {CONF_INCLUDE_DOMAINS: ["media_player"]}).add_to_hass(
+        hass
+    )
+    await async_setup_homekit(hass)
+    await async_reconcile(hass, freezer)
+    subscription = await ws_client.subscribe()
+
+    def _unsupported(event: dict[str, Any]) -> list[str]:
+        return next(
+            domain
+            for domain in event["catalog"]["domains"]
+            if domain["id"] == "media_player"
+        )["unsupported_entities"]
+
+    assert _unsupported(await ws_client.event(subscription)) == ["media_player.speaker"]
+
+    hass.states.async_set("media_player.speaker", "playing", SPEAKER)
+    await async_reconcile(hass, freezer)
+
+    [update] = [
+        event
+        for event in await ws_client.received_events(subscription)
+        if "catalog" in event
+    ]
+    assert _unsupported(update) == []
+
+    hass.states.async_set("light.kitchen", "on", {"brightness": 100})
+    hass.states.async_set("media_player.speaker", "paused", SPEAKER)
+    await async_reconcile(hass, freezer)
+
+    assert all(
+        "catalog" not in event
+        for event in await ws_client.received_events(subscription)
+    )
+
+
 async def test_store_survives_restart(
     hass: HomeAssistant,
     hass_storage: dict[str, Any],
