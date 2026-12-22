@@ -481,8 +481,9 @@ async def _async_request(
             raise DownloadHttpError(url, response.status)
         try:
             url = url.join(URL(location))
-        except ValueError as err:
-            raise DownloadHttpError(url, response.status) from err
+        except ValueError:
+            # Not chained, as the error can hold the URL with its credentials
+            raise DownloadHttpError(url, response.status) from None
         if url.scheme not in _ALLOWED_SCHEMES or not url.host:
             raise DownloadHttpError(hops[-1], response.status)
         if (
@@ -575,8 +576,9 @@ def _parse_url(url: str) -> URL:
     """Parse an absolute http or https URL."""
     try:
         parsed = URL(url)
-    except ValueError as err:
-        raise DownloadUrlInvalidError(url) from err
+    except ValueError:
+        # Not chained, as the error can hold the URL with its credentials
+        raise DownloadUrlInvalidError(url) from None
     if parsed.scheme not in _ALLOWED_SCHEMES or not parsed.host:
         raise DownloadUrlInvalidError(parsed)
     return parsed
