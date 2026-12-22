@@ -7,7 +7,7 @@ from http import HTTPStatus
 import re
 from typing import override
 
-from pynina import Nina, RegionUpdate, Warning
+from pynina import ApiError, Nina, RegionUpdate, Warning
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -90,6 +90,28 @@ class NINADataUpdateCoordinator(
         """Return the regions whose last fetch failed."""
         return self._failed_regions
 
+    def _log_region_error(self, region_id: str, error: ApiError) -> None:
+        """Log a region error once as warning, then as debug."""
+        log = (
+            LOGGER.debug if region_id in self._logged_region_errors else LOGGER.warning
+        )
+        log("Could not fetch region %s: %s", region_id, error)
+
+    def _log_warning_error(
+        self, region_id: str, warning_id: str, error: ApiError
+    ) -> None:
+        """Log a warning error once as warning, then as debug."""
+        error_key = (region_id, warning_id)
+        log = (
+            LOGGER.debug if error_key in self._logged_warning_errors else LOGGER.warning
+        )
+        log(
+            "Could not fetch full warning %s for region %s: %s",
+            warning_id,
+            region_id,
+            error,
+        )
+
     @override
     async def _async_update_data(self) -> dict[str, list[NinaWarningData]]:
         """Update data."""
@@ -101,32 +123,13 @@ class NINADataUpdateCoordinator(
             for region_id, region_update in updates.items():
                 if region_update.error is not None:
                     current_region_errors.add(region_id)
-                    log = (
-                        LOGGER.debug
-                        if region_id in self._logged_region_errors
-                        else LOGGER.warning
-                    )
-                    log(
-                        "Could not fetch region %s: %s",
-                        region_id,
-                        region_update.error,
-                    )
+                    self._log_region_error(region_id, region_update.error)
                     continue
                 successful_updates[region_id] = region_update
                 for warning_id, error in region_update.warning_errors.items():
-                    error_key = (region_id, warning_id)
-                    current_warning_errors.add(error_key)
-                    log = (
-                        LOGGER.debug
-                        if error_key in self._logged_warning_errors
-                        else LOGGER.warning
-                    )
-                    log(
-                        "Could not fetch full warning %s for region %s: %s",
-                        warning_id,
-                        region_id,
-                        error,
-                    )
+                    current_warning_errors.add((region_id, warning_id))
+                    self._log_warning_error(region_id, warning_id, error)
+
             self._logged_warning_errors = current_warning_errors
             self._logged_region_errors = current_region_errors
             self._failed_regions = frozenset(current_region_errors)
