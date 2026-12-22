@@ -22,7 +22,7 @@
           "mac_exclude": "MAC addresses of devices to exclude from tracking.",
           "scan_options": "Raw command-line options passed to Nmap."
         },
-        "description": "Configure targets to be scanned by Nmap. Targets to scan and exclude can be IP addresses (192.168.1.1), networks in CIDR notation (192.168.0.0/24), or octet ranges (192.168.1.0-32)."
+        "description": "Configure targets to be scanned by Nmap. Targets to scan and exclude can be IP addresses (192.168.1.1), networks in CIDR notation (192.168.0.0/24), or last-octet ranges (192.168.1.0-32)."
       }
     }
   },
@@ -42,7 +42,7 @@
           "scan_options": "[%key:component::nmap_tracker::config::step::user::data::scan_options%]"
         },
         "data_description": {
-          "consider_home": "Time in seconds to wait after a device was last seen before marking it as away.",
+          "consider_home": "Time in seconds to wait after a device is first detected offline before marking it as away.",
           "home_interval": "[%key:component::nmap_tracker::config::step::user::data_description::home_interval%]",
           "hosts_exclude": "[%key:component::nmap_tracker::config::step::user::data_description::hosts_exclude%]",
           "hosts_list": "[%key:component::nmap_tracker::config::step::user::data_description::hosts_list%]",
