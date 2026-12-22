@@ -31,6 +31,7 @@ from .const import (
     SAMPLE_RATE,
     SAMPLE_WIDTH,
 )
+from .debug_recording import DEFAULT_RECORDING_MINUTES, KEY_DEBUG_RECORDING
 from .error import PipelineError, PipelineNotFound
 from .models import (
     AudioSettings,
@@ -50,6 +51,7 @@ CAPTURE_WIDTH: Final = 2
 CAPTURE_CHANNELS: Final = 1
 MAX_CAPTURE_TIMEOUT: Final = 60.0
 RECORDING_URL_EXPIRATION: Final = timedelta(minutes=5)
+MAX_RECORDING_MINUTES: Final = 24 * 60
 
 
 class DebugRecordingView(HomeAssistantView):
@@ -93,6 +95,8 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_list_runs)
     websocket_api.async_register_command(hass, websocket_list_devices)
     websocket_api.async_register_command(hass, websocket_get_run)
+    websocket_api.async_register_command(hass, websocket_get_debug_recording)
+    websocket_api.async_register_command(hass, websocket_set_debug_recording)
     websocket_api.async_register_command(hass, websocket_device_capture)
     hass.http.register_view(DebugRecordingView())
 
@@ -446,6 +450,78 @@ def websocket_get_run(
             ],
         },
     )
+
+
+@callback
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {probatio.Required("type"): "assist_pipeline/debug_recording/get"}
+)
+def websocket_get_debug_recording(
+    hass: HomeAssistant,
+    connection: websocket_api.connection.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Get the state of debug recording."""
+    connection.send_result(msg["id"], _debug_recording_state(hass))
+
+
+@callback
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "assist_pipeline/debug_recording/set",
+        probatio.Required("pipeline_id"): str,
+        probatio.Required("enabled"): bool,
+        probatio.Optional("minutes", default=DEFAULT_RECORDING_MINUTES): probatio.All(
+            int, probatio.Range(min=1, max=MAX_RECORDING_MINUTES)
+        ),
+    }
+)
+def websocket_set_debug_recording(
+    hass: HomeAssistant,
+    connection: websocket_api.connection.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Switch debug recording of a pipeline on for a limited time, or off."""
+    debug_recording = hass.data[KEY_DEBUG_RECORDING]
+    if debug_recording.yaml_directory:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_ALLOWED,
+            "debug_recording_dir is set in configuration.yaml",
+        )
+        return
+
+    pipeline_id = msg["pipeline_id"]
+    try:
+        async_get_pipeline(hass, pipeline_id)
+    except PipelineNotFound:
+        connection.send_error(
+            msg["id"],
+            websocket_api.ERR_NOT_FOUND,
+            f"pipeline_id {pipeline_id} not found",
+        )
+        return
+
+    if msg["enabled"]:
+        debug_recording.enable(pipeline_id, timedelta(minutes=msg["minutes"]))
+    else:
+        debug_recording.disable(pipeline_id)
+    connection.send_result(msg["id"], _debug_recording_state(hass))
+
+
+def _debug_recording_state(hass: HomeAssistant) -> dict[str, Any]:
+    """Return the debug recording state for the websocket API."""
+    debug_recording = hass.data[KEY_DEBUG_RECORDING]
+    return {
+        "configured_in_yaml": debug_recording.yaml_directory is not None,
+        "directory": debug_recording.directory,
+        "pipelines": {
+            pipeline_id: expires_at.isoformat()
+            for pipeline_id, expires_at in debug_recording.expires_at.items()
+        },
+    }
 
 
 @websocket_api.websocket_command(
