@@ -86,6 +86,8 @@ class CastWebRTCController(BaseController):
         self._send_lock = asyncio.Lock()
         # Set when the receiver or its connection failed, not the camera or the user.
         self.device_failed = False
+        self._camera_failed = False
+        self._replaced = False
 
     @property
     def is_streaming(self) -> bool:
@@ -107,6 +109,8 @@ class CastWebRTCController(BaseController):
 
     def start(self) -> None:
         """Start the stream, launching the receiver first if needed (executor)."""
+        if self._replaced:
+            return  # Launching now would take the device from the newer stream.
         if self.is_active:
             self._hass.loop.call_soon_threadsafe(self.async_start)
         else:
@@ -140,6 +144,7 @@ class CastWebRTCController(BaseController):
         and the entity is left to the newer stream to update.
         """
         super().unregistered()
+        self._replaced = True
         self._hass.loop.call_soon_threadsafe(self._close, None)
 
     @override
@@ -175,7 +180,7 @@ class CastWebRTCController(BaseController):
             async with asyncio.timeout(START_TIMEOUT):
                 await self._finished.wait()
         except TimeoutError:
-            self.device_failed = True
+            self.device_failed = not self._camera_failed
             self._close("timeout")
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="webrtc_timeout"
@@ -262,6 +267,9 @@ class CastWebRTCController(BaseController):
 
     async def _async_forward(self, message: WebRTCMessage) -> None:
         """Send a message of the camera, and fail the stream after an error."""
+        if isinstance(message, WebRTCError):
+            # Set before sending, so a slow send can't make this a device failure.
+            self._camera_failed = True
         await self._async_send(message.as_dict())
         if isinstance(message, WebRTCError):
             # Only now, as failing makes the caller unregister the controller.

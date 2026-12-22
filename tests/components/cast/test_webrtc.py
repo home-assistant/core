@@ -183,6 +183,18 @@ async def test_start_after_close(hass: HomeAssistant) -> None:
     socket_client.send_app_message.assert_not_called()
 
 
+async def test_start_after_unregistered(hass: HomeAssistant) -> None:
+    """Test a start that runs late doesn't take the device back."""
+    controller = CastWebRTCController(hass, _camera(), MagicMock())
+    socket_client = _socket_client()
+    controller.registered(socket_client)
+    controller.unregistered()
+
+    await hass.async_add_executor_job(controller.start)
+
+    socket_client.receiver_controller.launch_app.assert_not_called()
+
+
 async def test_streaming(hass: HomeAssistant) -> None:
     """Test the controller reports when the camera is shown and when it ends."""
     on_update = MagicMock()
@@ -535,6 +547,31 @@ async def test_candidate_rejected(hass: HomeAssistant) -> None:
     _receive(controller, session_id, type="playing")
 
     await controller.async_wait_playing()
+
+
+async def test_timeout_while_sending_camera_error(hass: HomeAssistant) -> None:
+    """Test a slow send of a camera error doesn't count against the device."""
+    camera = _camera()
+    camera.async_handle_async_webrtc_offer.side_effect = _offer_with_error
+    controller, send, session_id = await _start(hass, camera)
+    sending, release = threading.Event(), threading.Event()
+
+    def slow_send(*_args: Any, **_kwargs: Any) -> None:
+        sending.set()
+        release.wait(5)
+
+    send.side_effect = slow_send
+    _receive(controller, session_id, type="offer", sdp="offer-sdp")
+    assert await hass.async_add_executor_job(sending.wait, 5)
+
+    with (
+        patch("homeassistant.components.cast.webrtc.START_TIMEOUT", 0),
+        pytest.raises(HomeAssistantError),
+    ):
+        await controller.async_wait_playing()
+    release.set()
+
+    assert not controller.device_failed
 
 
 async def test_timeout(hass: HomeAssistant) -> None:
