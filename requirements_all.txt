@@ -1323,7 +1323,7 @@ hanna-cloud==0.0.7
 harbor-python==1.7.0
 
 # homeassistant.components.cloud
-hass-nabucasa==2.10.0
+hass-nabucasa==2.11.0
 
 # homeassistant.components.splunk
 hass-splunk==0.2.0
