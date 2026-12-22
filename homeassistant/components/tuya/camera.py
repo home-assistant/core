@@ -8,7 +8,8 @@ from tuya_device_handlers.definition.camera import (
     CameraDefinition,
     get_default_definition,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_device_handlers.device import TuyaDevice
+from tuya_sharing import Manager
 
 from homeassistant.components import ffmpeg
 from homeassistant.components.camera import (
@@ -80,7 +81,7 @@ class TuyaCameraEntity(TuyaEntity, CameraEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaCameraEntityDescription,
         definition: CameraDefinition,
@@ -88,7 +89,7 @@ class TuyaCameraEntity(TuyaEntity, CameraEntity):
         """Init Tuya Camera."""
         super().__init__(device, device_manager, description)
         CameraEntity.__init__(self)
-        self._attr_model = device.product_name
+        self._attr_model = device.sdk_device.product_name
         self._motion_detection_switch = definition.motion_detection_switch
         self._recording_status = definition.recording_status
         self._stream_creation_lock = asyncio.Lock()

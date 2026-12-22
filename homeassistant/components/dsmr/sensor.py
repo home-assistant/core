@@ -44,7 +44,6 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.util import Throttle
 
 from . import DsmrConfigEntry
 from .const import (
@@ -52,10 +51,8 @@ from .const import (
     CONF_ENCRYPTION_KEY,
     CONF_SERIAL_ID,
     CONF_SERIAL_ID_GAS,
-    CONF_TIME_BETWEEN_UPDATE,
     DEFAULT_PRECISION,
     DEFAULT_RECONNECT_INTERVAL,
-    DEFAULT_TIME_BETWEEN_UPDATE,
     DEVICE_NAME_ELECTRICITY,
     DEVICE_NAME_GAS,
     DEVICE_NAME_HEAT,
@@ -128,6 +125,8 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5EONHU",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
+            "ISKRA_IE",
         },
         device_class=SensorDeviceClass.ENUM,
         options=["low", "normal"],
@@ -146,6 +145,8 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
+            "ISKRA_IE",
         },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -164,6 +165,8 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
+            "ISKRA_IE",
         },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -200,6 +203,8 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
+            "ISKRA_IE",
         },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -218,6 +223,8 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
+            "ISKRA_IE",
         },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -292,7 +299,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="short_power_failure_count",
         translation_key="short_power_failure_count",
         obis_reference="SHORT_POWER_FAILURE_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -302,7 +309,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="long_power_failure_count",
         translation_key="long_power_failure_count",
         obis_reference="LONG_POWER_FAILURE_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -312,7 +319,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l1_count",
         translation_key="voltage_sag_l1_count",
         obis_reference="VOLTAGE_SAG_L1_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -322,7 +329,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l2_count",
         translation_key="voltage_sag_l2_count",
         obis_reference="VOLTAGE_SAG_L2_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -332,7 +339,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_sag_l3_count",
         translation_key="voltage_sag_l3_count",
         obis_reference="VOLTAGE_SAG_L3_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -342,7 +349,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l1_count",
         translation_key="voltage_swell_l1_count",
         obis_reference="VOLTAGE_SWELL_L1_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -352,7 +359,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l2_count",
         translation_key="voltage_swell_l2_count",
         obis_reference="VOLTAGE_SWELL_L2_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -362,7 +369,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
         key="voltage_swell_l3_count",
         translation_key="voltage_swell_l3_count",
         obis_reference="VOLTAGE_SWELL_L3_COUNT",
-        dsmr_versions={"2.2", "4", "5", "5L", "MSn"},
+        dsmr_versions={"2.2", "4", "5", "5L", "MSn", "5SWISS"},
         entity_registry_enabled_default=False,
         state_class=SensorStateClass.TOTAL_INCREASING,
         is_event_counter=True,
@@ -454,6 +461,7 @@ SENSORS: tuple[DSMRSensorEntityDescription, ...] = (
             "5ESOLT",
             "MSn",
             "SAGEMCOM_T210_D_R",
+            "5SWISS",
         },
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
@@ -900,11 +908,7 @@ async def async_setup_entry(
     add_entities_handler = async_dispatcher_connect(
         hass, EVENT_FIRST_TELEGRAM.format(entry.entry_id), init_async_add_entities
     )
-    min_time_between_updates = timedelta(
-        seconds=entry.options.get(CONF_TIME_BETWEEN_UPDATE, DEFAULT_TIME_BETWEEN_UPDATE)
-    )
 
-    @Throttle(min_time_between_updates)
     def update_entities_telegram(telegram: Telegram | None) -> None:
         """Update entities with latest telegram and trigger state update."""
         nonlocal initialized
