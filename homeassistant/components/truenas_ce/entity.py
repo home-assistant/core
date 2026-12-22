@@ -23,12 +23,15 @@ class TrueNASEntity(CoordinatorEntity[TrueNASCoordinator]):
         # A URL needs brackets around an IPv6 address; the client takes it bare.
         if is_ipv6_address(host):
             host = f"[{host}]"
-        self._attr_device_info = DeviceInfo(
+        device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.system_id)},
             name=entry.title,
             manufacturer=info.manufacturer,
             model=info.product,
             serial_number=info.serial,
-            sw_version=info.version,
             configuration_url=f"https://{host}",
         )
+        # Leave the key out when unknown: the registry would clear the stored version.
+        if info.version is not None:
+            device_info["sw_version"] = info.version
+        self._attr_device_info = device_info

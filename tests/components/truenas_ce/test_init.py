@@ -71,6 +71,29 @@ async def test_device_version_kept_when_unknown(
 
 
 @pytest.mark.usefixtures("mock_truenas_client")
+async def test_device_version_kept_on_reload_without_version(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_truenas_system: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a reload without a version does not clear the device's version."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_truenas_system.get_system_info.return_value = replace(
+        SYSTEM_INFO, version=None
+    )
+    assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == SYSTEM_INFO.version
+
+
+@pytest.mark.usefixtures("mock_truenas_client")
 async def test_device_version_follows_update(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,

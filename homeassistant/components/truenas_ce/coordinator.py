@@ -98,6 +98,12 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
             interfaces = await self.system.get_network_interfaces()
             stats = await self.system.get_system_stats(info)
         except TrueNASAuthenticationError as err:
+            # There is no reauth flow yet: a failure while running keeps polling,
+            # so the sensors recover once the key works again.
+            if self.data is not None:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN, translation_key="invalid_auth"
+                ) from err
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err

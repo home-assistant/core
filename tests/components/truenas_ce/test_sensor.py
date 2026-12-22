@@ -284,7 +284,7 @@ async def test_update_auth_failed(
     mock_truenas_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a rejected API key makes the sensors unavailable until a reload."""
+    """Test a rejected API key makes the sensors recover once it works again."""
     await setup_integration(hass, mock_config_entry)
 
     mock_truenas_system.get_system_info.side_effect = TrueNASAuthenticationError(
@@ -294,21 +294,14 @@ async def test_update_auth_failed(
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state == STATE_UNAVAILABLE
-    assert isinstance(
-        mock_config_entry.runtime_data.last_exception, ConfigEntryAuthFailed
-    )
+    # Without a reauth flow, polling must go on instead of stopping for good.
+    last_exception = mock_config_entry.runtime_data.last_exception
+    assert isinstance(last_exception, UpdateFailed)
+    assert not isinstance(last_exception, ConfigEntryAuthFailed)
     assert not hass.config_entries.flow.async_progress()
 
-    # Polling stops after an auth failure, so a fixed key only takes effect
-    # once the entry is reloaded.
     mock_truenas_system.get_system_info.side_effect = None
     await _async_poll(hass, freezer)
-
-    assert (state := hass.states.get("sensor.truenas_uptime"))
-    assert state.state == STATE_UNAVAILABLE
-
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state != STATE_UNAVAILABLE
