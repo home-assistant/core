@@ -158,7 +158,7 @@ class UrlManager:
         try:
             frame = get_integration_frame(exclude_integrations={DOMAIN})
         except MissingIntegrationFrame:
-            pass
+            self.integrations.pop(url, None)
         else:
             self.integrations[url] = frame.integration
         self._on_change("added", url)
