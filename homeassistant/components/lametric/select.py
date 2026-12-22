@@ -73,7 +73,8 @@ async def async_setup_entry(
     if coordinator.data.model != "sa5" and screensaver and screensaver.modes:
         entities.append(LaMetricScreensaverModeSelect(coordinator))
 
-    if coordinator.apps:
+    # Like its screensaver, the SKY is not known to support apps.
+    if coordinator.data.model != "sa5":
         entities.append(LaMetricAppSelect(coordinator))
 
     async_add_entities(entities)
@@ -213,6 +214,12 @@ class LaMetricAppSelect(LaMetricEntity, SelectEntity):
         """Initiate the LaMetric app select."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.data.serial_number}-app"
+
+    @property
+    @override
+    def available(self) -> bool:
+        """Return if the apps of the device are known."""
+        return super().available and self.coordinator.apps_available is True
 
     @property
     def _widgets(self) -> dict[str, AppWidget]:

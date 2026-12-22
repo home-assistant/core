@@ -92,10 +92,14 @@ class LaMetricButtonEntity(LaMetricEntity, ButtonEntity):
     @override
     async def async_press(self) -> None:
         """Send out a command to LaMetric."""
-        await self.entity_description.press_fn(self.coordinator.lametric)
         # The device reports the previous app for a moment after switching,
-        # and does not say which app it switched to.
-        if (step := self.entity_description.app_step) is not None and (
-            widget := step_widget(self.coordinator.apps, step)
-        ):
+        # and does not say which app it switched to. Work out the app before
+        # pressing, so a poll during the press does not move it on once more.
+        widget = None
+        if (step := self.entity_description.app_step) is not None:
+            widget = step_widget(self.coordinator.apps, step)
+
+        await self.entity_description.press_fn(self.coordinator.lametric)
+
+        if widget is not None:
             self.coordinator.apps = with_visible_widget(self.coordinator.apps, widget)

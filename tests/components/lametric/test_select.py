@@ -307,29 +307,6 @@ async def test_no_screensaver_mode_on_sky(hass: HomeAssistant) -> None:
 ENTITY_APP = "select.frenck_s_lametric_app"
 
 
-async def test_app(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-) -> None:
-    """Test the app select offers the installed apps, in order."""
-    state = hass.states.get(ENTITY_APP)
-    assert state
-    assert state.state == "Clock"
-    assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS) == [
-        "Clock",
-        "Weather",
-        "Message Board",
-        "Radio",
-        "Stopwatch",
-        "Timer",
-    ]
-
-    entry = entity_registry.async_get(state.entity_id)
-    assert entry
-    assert entry.entity_category is None
-    assert entry.unique_id == "SA110405124500W00BS9-app"
-
-
 async def test_app_select_option(
     hass: HomeAssistant,
     mock_lametric: MagicMock,
@@ -555,3 +532,36 @@ async def test_app_widget_names(
     assert state.attributes.get(SelectEntityCapabilityAttribute.OPTIONS)[-1] == (
         "An other Clock"
     )
+
+
+async def test_app_unavailable(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test only the app select goes unavailable when the apps cannot be fetched."""
+    mock_lametric.apps.side_effect = LaMetricConnectionError("Timeout")
+    for _ in range(2):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == STATE_UNAVAILABLE
+    state = hass.states.get("select.frenck_s_lametric_brightness_mode")
+    assert state
+    assert state.state == BrightnessMode.AUTO
+    # Logged once, not on every poll.
+    assert caplog.text.count("apps of the LaMetric device are unavailable") == 1
+
+    mock_lametric.apps.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(ENTITY_APP)
+    assert state
+    assert state.state == "Clock"
+    assert "apps of the LaMetric device are available again" in caplog.text

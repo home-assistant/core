@@ -1,14 +1,20 @@
 """Tests for the LaMetric button platform."""
 
+import asyncio
 from unittest.mock import MagicMock
 
 from demetriek import LaMetricConnectionError, LaMetricError
+from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
-from homeassistant.components.lametric.const import DOMAIN
+from homeassistant.components.lametric.const import DOMAIN, SCAN_INTERVAL
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -313,3 +319,40 @@ async def test_button_app_step_nothing_visible(
     state = hass.states.get("select.frenck_s_lametric_app")
     assert state
     assert state.state == "unknown"
+
+
+async def test_button_app_step_poll_during_press(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_lametric: MagicMock,
+) -> None:
+    """Test a poll that sees the switch during the press is not stepped past."""
+    apps = mock_lametric.apps.return_value
+
+    async def app_next() -> None:
+        """Switch to the weather, and have a poll see it before answering."""
+        apps["com.lametric.clock"].widgets["1_com.lametric.clock"].visible = False
+        apps["com.lametric.weather"].widgets["2_com.lametric.weather"].visible = True
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        # Waiting for everything would wait for this press too, so only wait
+        # for the poll to show the weather.
+        for _ in range(100):
+            await asyncio.sleep(0)
+            state = hass.states.get("select.frenck_s_lametric_app")
+            if state and state.state == "Weather":
+                return
+        pytest.fail("The poll did not run during the press")
+
+    mock_lametric.app_next.side_effect = app_next
+
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        ButtonService.PRESS,
+        {TargetKey.ENTITY_ID: "button.frenck_s_lametric_next_app"},
+        blocking=True,
+    )
+
+    state = hass.states.get("select.frenck_s_lametric_app")
+    assert state
+    assert state.state == "Weather"
