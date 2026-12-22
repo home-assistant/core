@@ -15,7 +15,13 @@ from pytest_homeassistant.common import (
 from starlink_grpc import GrpcError
 from syrupy.assertion import SnapshotAssertion
 
-from homeassistant.const import PERCENTAGE, STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
+from homeassistant.const import (
+    PERCENTAGE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    Platform,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.json import JsonArrayType
@@ -50,6 +56,83 @@ async def test_signal_quality(hass: HomeAssistant, expected_state: str) -> None:
     assert state is not None
     assert state.state == expected_state
     assert state.attributes["unit_of_measurement"] == PERCENTAGE
+
+
+def _status_with_obstruction(
+    fraction: float | None, duration: float | None, interval: float | None
+) -> JsonArrayType:
+    """Return status data with the given obstruction statistics."""
+    status_data = deepcopy(STATUS_DATA_FIXTURE)
+    status_data[0]["fraction_obstructed"] = fraction
+    status_data[0]["obstruction_duration"] = duration
+    status_data[0]["obstruction_interval"] = interval
+    return status_data
+
+
+@pytest.mark.parametrize(
+    ("status_data", "obstruction", "duration", "interval"),
+    [
+        pytest.param(
+            _status_with_obstruction(0.25, 1.5, 14400.0),
+            "25.0",
+            "1.5",
+            "240.0",
+            id="obstructed",
+        ),
+        pytest.param(
+            _status_with_obstruction(0.0, None, None),
+            "0.0",
+            STATE_UNKNOWN,
+            STATE_UNKNOWN,
+            id="no_prolonged_obstructions",
+        ),
+        pytest.param(
+            _status_with_obstruction(None, None, None),
+            STATE_UNKNOWN,
+            STATE_UNKNOWN,
+            STATE_UNKNOWN,
+            id="not_reported",
+        ),
+    ],
+    indirect=["status_data"],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "init_integration")
+async def test_obstruction_sensors(
+    hass: HomeAssistant, obstruction: str, duration: str, interval: str
+) -> None:
+    """Test the obstruction sensors."""
+    state = hass.states.get("sensor.starlink_obstruction")
+    assert state is not None
+    assert state.state == obstruction
+    assert state.attributes["unit_of_measurement"] == PERCENTAGE
+
+    state = hass.states.get("sensor.starlink_obstruction_duration")
+    assert state is not None
+    assert state.state == duration
+    assert state.attributes["unit_of_measurement"] == UnitOfTime.SECONDS
+
+    state = hass.states.get("sensor.starlink_obstruction_interval")
+    assert state is not None
+    assert state.state == interval
+    assert state.attributes["unit_of_measurement"] == UnitOfTime.MINUTES
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_obstruction_sensors_enabled_by_default(
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test only the obstruction percentage is enabled by default."""
+    entry = entity_registry.async_get("sensor.starlink_obstruction")
+    assert entry is not None
+    assert entry.disabled_by is None
+
+    for entity_id in (
+        "sensor.starlink_obstruction_duration",
+        "sensor.starlink_obstruction_interval",
+    ):
+        entry = entity_registry.async_get(entity_id)
+        assert entry is not None
+        assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
 async def _poll_with_ping(
