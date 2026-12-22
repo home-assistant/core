@@ -1,6 +1,7 @@
 """Test the Open Hardware Monitor config flow."""
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from pyopenhwmon import (
@@ -20,7 +21,7 @@ from pytest_homeassistant.common import (
 
 from homeassistant.components.openhardwaremonitor.const import DOMAIN
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -229,9 +230,26 @@ async def test_user_concurrent(
     assert result["reason"] == "already_configured"
 
 
+@pytest.mark.parametrize(
+    ("import_data", "expected_data"),
+    [
+        pytest.param(
+            IMPORT_DATA,
+            {CONF_HOST: "localhost", CONF_PORT: 8085},
+            id="without_namespace",
+        ),
+        pytest.param(
+            {**IMPORT_DATA, CONF_ENTITY_NAMESPACE: "ns"},
+            {CONF_HOST: "localhost", CONF_PORT: 8085, CONF_ENTITY_NAMESPACE: "ns"},
+            id="with_namespace",
+        ),
+    ],
+)
 async def test_import(
     hass: HomeAssistant,
     mock_setup_entry: AsyncMock,
+    import_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ) -> None:
     """Test importing a configuration."""
     ohm_data = await _async_load_ohm_data(hass)
@@ -242,12 +260,12 @@ async def test_import(
         result = await hass.config_entries.flow.async_init(
             DOMAIN,
             context={"source": SOURCE_IMPORT},
-            data=IMPORT_DATA,
+            data=import_data,
         )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "localhost"
-    assert result["data"] == {CONF_HOST: "localhost", CONF_PORT: 8085}
+    assert result["data"] == expected_data
     assert result["result"].unique_id == "localhost:8085"
     assert len(mock_setup_entry.mock_calls) == 1
 

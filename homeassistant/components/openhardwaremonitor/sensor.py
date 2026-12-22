@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 import logging
+from typing import override
 
 import probatio
 from pyopenhwmon import OHMClient, OHMError, Sensor
@@ -137,6 +138,14 @@ class OpenHardwareMonitorDevice(SensorEntity):
             **{f"level_{i}": part for i, part in enumerate(parts[:-1])},
         }
 
+    @property
+    @override
+    def suggested_object_id(self) -> str | None:
+        """Return the entity id, including a legacy YAML namespace."""
+        if namespace := self._data.namespace:
+            return f"{namespace} {self._attr_name}"
+        return super().suggested_object_id
+
     async def async_update(self) -> None:
         """Update the device from a new data snapshot."""
         await self._data.async_refresh()
@@ -146,7 +155,13 @@ class OpenHardwareMonitorDevice(SensorEntity):
 class OpenHardwareMonitorData:
     """Class used to pull data from OHM and create sensors."""
 
-    def __init__(self, hass: HomeAssistant, host: str, port: int) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        host: str,
+        port: int,
+        namespace: str | None = None,
+    ) -> None:
         """Initialize the Open Hardware Monitor data-handler."""
         self._client = OHMClient(
             host,
@@ -156,6 +171,7 @@ class OpenHardwareMonitorData:
         )
         self._sensors: dict[tuple[int, ...], Sensor] = {}
         self.devices: list[OpenHardwareMonitorDevice] = []
+        self.namespace = namespace
 
     async def async_initialize(self) -> None:
         """Fetch initial data and create the sensor entities."""

@@ -13,7 +13,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_load_fixture
 
 from homeassistant.components.openhardwaremonitor.const import DOMAIN
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
 from homeassistant.core import DOMAIN as HOMEASSISTANT_DOMAIN, HomeAssistant
 from homeassistant.helpers import entity_component, issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -434,6 +434,42 @@ async def test_yaml_deprecated(
         HOMEASSISTANT_DOMAIN, f"deprecated_yaml_{DOMAIN}"
     )
     assert issue is not None
+
+
+async def test_yaml_import_entity_namespace(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    """Test that YAML setup with an entity namespace preserves it."""
+    fixture = await async_load_fixture(
+        hass, "openhardwaremonitor.json", "openhardwaremonitor"
+    )
+    ohm_data = parse_data(json.loads(fixture))
+
+    with patch(
+        "homeassistant.components.openhardwaremonitor.config_flow.OHMClient.get_data",
+        new=AsyncMock(return_value=ohm_data),
+    ):
+        await async_setup_component(
+            hass,
+            "sensor",
+            {
+                "sensor": {
+                    "platform": "openhardwaremonitor",
+                    "host": "localhost",
+                    "port": 8085,
+                    "entity_namespace": "ns",
+                }
+            },
+        )
+        await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    assert entries[0].data[CONF_ENTITY_NAMESPACE] == "ns"
+
+    entity_id = "sensor.ns_test_pc_intel_core_i7_7700_temperatures_cpu_core_1"
+    assert entity_id in hass.states.async_entity_ids("sensor")
 
 
 async def test_yaml_import_failure(

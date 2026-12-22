@@ -2,7 +2,7 @@
 
 from pyopenhwmon import OHMError
 
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 
@@ -16,7 +16,8 @@ async def async_setup_entry(
     """Set up Open Hardware Monitor from a config entry."""
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
-    data = OpenHardwareMonitorData(hass, host, port)
+    namespace = entry.data.get(CONF_ENTITY_NAMESPACE)
+    data = OpenHardwareMonitorData(hass, host, port, namespace)
     try:
         await data.async_initialize()
     except OHMError as err:

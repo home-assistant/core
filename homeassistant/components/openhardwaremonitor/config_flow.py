@@ -13,7 +13,7 @@ from pyopenhwmon import (
 )
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_HOST, CONF_PORT
+from homeassistant.const import CONF_ENTITY_NAMESPACE, CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -107,6 +107,7 @@ class OpenHardwareMonitorConfigFlow(ConfigFlow, domain=DOMAIN):
         # A concurrent import may have created the entry during validation
         self._abort_if_unique_id_configured()
 
-        return self.async_create_entry(
-            title=host, data={CONF_HOST: host, CONF_PORT: port}
-        )
+        data = {CONF_HOST: host, CONF_PORT: port}
+        if namespace := import_data.get(CONF_ENTITY_NAMESPACE):
+            data[CONF_ENTITY_NAMESPACE] = namespace
+        return self.async_create_entry(title=host, data=data)
