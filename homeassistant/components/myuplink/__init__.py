@@ -37,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Settings that used to be sensors keep their sensor until this release
 DEPRECATED_SETTING_SENSORS_BREAK_IN = "2027.7.0"
+DEPRECATED_SETTING_SENSOR_ISSUE = "deprecated_setting_sensor_"
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -199,41 +200,68 @@ async def async_migrate_entry(
 
 
 @callback
+def _async_get_sensor_in_use(
+    hass: HomeAssistant, unique_id: str
+) -> er.RegistryEntry | None:
+    """Return the sensor if it is enabled and an automation or script uses it."""
+    entity_registry = er.async_get(hass)
+    if (
+        (
+            entity_id := entity_registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, unique_id
+            )
+        )
+        and (entity_entry := entity_registry.async_get(entity_id))
+        and not entity_entry.disabled
+        and (
+            automations_with_entity(hass, entity_id)
+            or scripts_with_entity(hass, entity_id)
+        )
+    ):
+        return entity_entry
+    return None
+
+
+@callback
 def _async_check_deprecated_setting_sensors(
     hass: HomeAssistant, config_entry: MyUplinkConfigEntry
 ) -> None:
     """Raise a repair issue for each deprecated setting sensor still in use."""
     entity_registry = er.async_get(hass)
+
+    # Start from the issues, as a poll can leave out the point of a fixed sensor
+    for issue in list(ir.async_get(hass).issues.values()):
+        if (
+            issue.domain == DOMAIN
+            and issue.config_entry_id == config_entry.entry_id
+            and issue.issue_id.startswith(DEPRECATED_SETTING_SENSOR_ISSUE)
+            and not _async_get_sensor_in_use(
+                hass, issue.issue_id.removeprefix(DEPRECATED_SETTING_SENSOR_ISSUE)
+            )
+        ):
+            ir.async_delete_issue(hass, DOMAIN, issue.issue_id)
+
     for device_id, point_data in config_entry.runtime_data.data.points.items():
         for point_id, device_point in point_data.items():
             if not was_sensor_before_zero_limits(device_point):
                 continue
             unique_id = f"{device_id}-{point_id}"
-            issue_id = f"deprecated_setting_sensor_{unique_id}"
-            if not (
-                entity_id := entity_registry.async_get_entity_id(
-                    Platform.SENSOR, DOMAIN, unique_id
-                )
-            ):
-                ir.async_delete_issue(hass, DOMAIN, issue_id)
+            if not (entity_entry := _async_get_sensor_in_use(hass, unique_id)):
                 continue
-            entity_entry = entity_registry.async_get(entity_id)
-            automations = automations_with_entity(hass, entity_id)
-            scripts = scripts_with_entity(hass, entity_id)
+            entity_id = entity_entry.entity_id
+            issue_id = f"{DEPRECATED_SETTING_SENSOR_ISSUE}{unique_id}"
             replacement_entity_id = entity_registry.async_get_entity_id(
                 find_matching_platform(device_point), DOMAIN, unique_id
             )
-            if (
-                entity_entry is None
-                or entity_entry.disabled
-                or replacement_entity_id is None
-                or not (automations or scripts)
-            ):
+            if replacement_entity_id is None:
                 ir.async_delete_issue(hass, DOMAIN, issue_id)
                 continue
 
             items = []
-            for domain, used_by in (("automation", automations), ("script", scripts)):
+            for domain, used_by in (
+                ("automation", automations_with_entity(hass, entity_id)),
+                ("script", scripts_with_entity(hass, entity_id)),
+            ):
                 for item_id in used_by:
                     if item := entity_registry.async_get(item_id):
                         items.append(

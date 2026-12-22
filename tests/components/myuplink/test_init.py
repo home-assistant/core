@@ -614,6 +614,62 @@ async def test_deprecated_setting_sensor_issue(
     )
 
 
+@pytest.mark.parametrize("load_device_points_jv_file", [SG_READY_POINTS])
+@pytest.mark.parametrize("fix", ["disable", "remove"])
+async def test_deprecated_setting_sensor_issue_point_missing(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    issue_registry: ir.IssueRegistry,
+    mock_myuplink_client: MagicMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    fix: str,
+) -> None:
+    """Test that the repair clears when a poll has left out the setting."""
+    sensor = entity_registry.async_get_or_create(
+        Platform.SENSOR,
+        DOMAIN,
+        SG_READY_UNIQUE_ID,
+        config_entry=mock_config_entry,
+        suggested_object_id="sg_ready",
+    )
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "alias": "SG Ready watch",
+                "triggers": {"trigger": "state", "entity_id": sensor.entity_id},
+                "actions": [],
+            }
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+    await hass.async_block_till_done()
+    assert len(issue_registry.issues) == 1
+
+    mock_myuplink_client.async_get_device_points.return_value = []
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not any(mock_config_entry.runtime_data.data.points.values())
+
+    # Still in use, so an unrelated change leaves the repair alone
+    entity_registry.async_get_or_create(Platform.SENSOR, "test", "other")
+    entity_registry.async_remove("sensor.test_other")
+    await hass.async_block_till_done()
+    assert len(issue_registry.issues) == 1
+
+    if fix == "disable":
+        entity_registry.async_update_entity(
+            sensor.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+    else:
+        entity_registry.async_remove(sensor.entity_id)
+    await hass.async_block_till_done()
+    assert not issue_registry.issues
+
+
 @pytest.mark.parametrize(
     "load_device_points_jv_file",
     [
@@ -758,8 +814,14 @@ async def test_degree_minutes_sensor_kept(
     state = hass.states.get(sensor.entity_id)
     assert state
     assert state.state == "0.0"
-    assert entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)
+    number_id = entity_registry.async_get_entity_id(Platform.NUMBER, DOMAIN, unique_id)
+    assert number_id
     assert len(issue_registry.issues) == expected_issues
+
+    # Without the number there is nothing to switch to
+    entity_registry.async_remove(number_id)
+    await hass.async_block_till_done()
+    assert not issue_registry.issues
 
 
 @pytest.mark.parametrize("load_device_points_jv_file", [SG_READY_POINTS])
