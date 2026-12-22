@@ -24,7 +24,7 @@ from syrupy.assertion import SnapshotAssertion
 from homeassistant.components.truenas_ce.coordinator import SCAN_INTERVAL
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
@@ -276,7 +276,7 @@ async def test_update_auth_failed(
     mock_truenas_client: MagicMock,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    """Test a rejected API key makes the sensors unavailable and keeps polling."""
+    """Test a rejected API key makes the sensors unavailable until a reload."""
     await setup_integration(hass, mock_config_entry)
 
     mock_truenas_system.get_system_info.side_effect = TrueNASAuthenticationError(
@@ -286,12 +286,21 @@ async def test_update_auth_failed(
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state == STATE_UNAVAILABLE
-    assert isinstance(mock_config_entry.runtime_data.last_exception, ConfigEntryError)
+    assert isinstance(
+        mock_config_entry.runtime_data.last_exception, ConfigEntryAuthFailed
+    )
     assert not hass.config_entries.flow.async_progress()
 
-    # Polling goes on, so a key that works again recovers the sensors.
+    # Polling stops after an auth failure, so a fixed key only takes effect
+    # once the entry is reloaded.
     mock_truenas_system.get_system_info.side_effect = None
     await _async_poll(hass, freezer)
+
+    assert (state := hass.states.get("sensor.truenas_uptime"))
+    assert state.state == STATE_UNAVAILABLE
+
+    await hass.config_entries.async_reload(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
 
     assert (state := hass.states.get("sensor.truenas_uptime"))
     assert state.state != STATE_UNAVAILABLE

@@ -24,7 +24,7 @@ from aiotruenas import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -96,7 +96,7 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
             interfaces = await self.system.get_network_interfaces()
             stats = await self.system.get_system_stats(info)
         except TrueNASAuthenticationError as err:
-            raise ConfigEntryError(
+            raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
             ) from err
         except TrueNASError as err:
@@ -121,6 +121,9 @@ class TrueNASCoordinator(DataUpdateCoordinator[TrueNASData]):
 
     def _async_update_device_version(self, version: str | None) -> None:
         """Show the version TrueNAS reports now, e.g. after an update."""
+        if version is None:
+            # Writing None would clear the version the device page still shows.
+            return
         registry = dr.async_get(self.hass)
         device = registry.async_get_device_by_identifier(
             (DOMAIN, self.system_id), self.config_entry.entry_id

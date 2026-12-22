@@ -46,6 +46,31 @@ async def test_setup_and_unload(
 
 
 @pytest.mark.usefixtures("mock_truenas_client")
+async def test_device_version_kept_when_unknown(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+    mock_truenas_system: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a poll without a version keeps the version already shown."""
+    await setup_integration(hass, mock_config_entry)
+
+    mock_truenas_system.get_system_info.return_value = replace(
+        SYSTEM_INFO, version=None
+    )
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, SYSTEM_ID), mock_config_entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == SYSTEM_INFO.version
+
+
+@pytest.mark.usefixtures("mock_truenas_client")
 async def test_device_version_follows_update(
     hass: HomeAssistant,
     device_registry: dr.DeviceRegistry,
