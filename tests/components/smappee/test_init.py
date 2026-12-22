@@ -20,7 +20,10 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_CLIENT_ID, CONF_CLIENT_SECRET
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import OAuth2TokenRequestReauthError
+from homeassistant.exceptions import (
+    OAuth2TokenRequestConnectionError,
+    OAuth2TokenRequestReauthError,
+)
 from homeassistant.helpers.config_entry_oauth2_flow import (
     ImplementationUnavailableError,
 )
@@ -193,11 +196,13 @@ async def test_token_refresh_auth_failure_after_setup(
     assert flows[0]["context"]["entry_id"] == cloud_entry.entry_id
 
 
+@pytest.mark.parametrize("error", [ReadTimeout("read timed out"), TimeoutError()])
 async def test_update_request_error_retries(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
     """Test a failed cloud update is logged and retried on the next update."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
@@ -210,7 +215,7 @@ async def test_update_request_error_retries(
     with patch.object(
         smappee_base.smappee,
         "update_trends_and_appliance_states",
-        side_effect=ReadTimeout("read timed out"),
+        side_effect=error,
     ):
         await smappee_base.async_update()
     assert "Error while updating Smappee data" in caplog.text
@@ -222,17 +227,26 @@ async def test_update_request_error_retries(
     mock_update.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        ReadTimeout("read timed out"),
+        TimeoutError(),
+        OAuth2TokenRequestConnectionError(domain=DOMAIN),
+    ],
+)
 async def test_setup_request_error_closes_and_retries(
     hass: HomeAssistant,
     cloud_entry: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
+    error: Exception,
 ) -> None:
     """Test a failed cloud request during setup closes the instance and retries."""
     aioclient_mock.post(TOKEN_URL["PRODUCTION"], json=MOCK_TOKEN_RESPONSE)
     with (
         patch(
             "pysmappee.Smappee.load_service_locations",
-            side_effect=ReadTimeout("read timed out"),
+            side_effect=error,
         ),
         patch("pysmappee.Smappee.close") as mock_close,
     ):

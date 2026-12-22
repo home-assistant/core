@@ -2713,7 +2713,7 @@ pyskyqhub==0.1.4
 pysma==1.1.16
 
 # homeassistant.components.smappee
-pysmappee-ng==0.3.1
+pysmappee-ng==0.3.2
 
 # homeassistant.components.smarla
 pysmarlaapi==1.0.2

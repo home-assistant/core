@@ -14,7 +14,7 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "loggers": ["paho_mqtt", "pysmappee"],
-  "requirements": ["pysmappee-ng==0.3.1"],
+  "requirements": ["pysmappee-ng==0.3.2"],
   "zeroconf": [
     {
       "name": "smappee1*",
