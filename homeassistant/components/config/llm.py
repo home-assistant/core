@@ -50,6 +50,7 @@ from homeassistant.helpers.llm import (
     ToolInput,
     ToolResult,
     format_short_ids,
+    resolve_short_entry_id,
     substitute_translation_placeholders,
 )
 from homeassistant.helpers.network import NoURLAvailableError, get_url
@@ -99,23 +100,6 @@ def _resolve_language(hass: HomeAssistant, language: str | None) -> str:
 def _format_short_entry_ids(entries: Iterable[ConfigEntry]) -> dict[str, str]:
     """Return a mapping of full entry_id to short '<domain>:<suffix>' ID."""
     return format_short_ids((entry.domain, entry.entry_id) for entry in entries)
-
-
-def _resolve_short_entry_id(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
-    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
-    domain, sep, suffix = entry_id.partition(":")
-    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    matches = [
-        candidate
-        for candidate in hass.config_entries.async_entries(domain)
-        if candidate.entry_id.endswith(suffix)
-    ]
-    if len(matches) != 1:
-        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
-
-    return matches[0]
 
 
 def _resolve_short_subentry_id(entry: ConfigEntry, subentry_id: str) -> ConfigSubentry:
@@ -372,7 +356,7 @@ class ReloadConfigEntryTool(Tool):
         entry_id: str = args["entry_id"]
 
         try:
-            entry = _resolve_short_entry_id(hass, entry_id)
+            entry = resolve_short_entry_id(hass, entry_id)
         except HomeAssistantError as err:
             return _error_result(str(err))
 
@@ -872,7 +856,7 @@ class StartFlowTool(Tool):
                     f"'entry_id' is required when flow_type is '{flow_type}'."
                 )
             try:
-                entry = _resolve_short_entry_id(hass, entry_id)
+                entry = resolve_short_entry_id(hass, entry_id)
             except HomeAssistantError as err:
                 return _error_result(str(err))
             if entry.disabled_by is not None:

@@ -5,7 +5,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as dc_field
 import re
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 import probatio
 import slugify as unicode_slug
@@ -34,6 +34,9 @@ from . import (
 )
 from .deprecation import deprecated_function
 from .singleton import singleton
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
 
 ACTION_PARAMETERS_CACHE: HassKey[
     dict[str, dict[str, tuple[str | None, probatio.Schema]]]
@@ -451,6 +454,23 @@ def format_short_ids(pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
         for fid in group:
             result[fid] = f"{prefix}:{fid[-length:]}"
     return result
+
+
+def resolve_short_entry_id(hass: HomeAssistant, entry_id: str) -> ConfigEntry:
+    """Resolve a ConfigEntry from a '<domain>:<suffix>' short ID."""
+    domain, sep, suffix = entry_id.partition(":")
+    if not sep or not domain or len(suffix) < SHORT_ID_MIN_LENGTH:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    matches = [
+        candidate
+        for candidate in hass.config_entries.async_entries(domain)
+        if candidate.entry_id.endswith(suffix)
+    ]
+    if len(matches) != 1:
+        raise HomeAssistantError(f"Config entry '{entry_id}' not found.")
+
+    return matches[0]
 
 
 class IntentTool(Tool):
