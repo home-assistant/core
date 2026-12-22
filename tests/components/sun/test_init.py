@@ -10,13 +10,14 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.components import sun
-from homeassistant.components.sun import entity
 from homeassistant.components.sun.const import SunEntityStateAttribute
 from homeassistant.const import EVENT_STATE_CHANGED, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
+
+SUN_ENTITY_ID = "sun.sun"
 
 
 async def test_setting_rising(hass: HomeAssistant) -> None:
@@ -26,7 +27,7 @@ async def test_setting_rising(hass: HomeAssistant) -> None:
         await async_setup_component(hass, sun.DOMAIN, {sun.DOMAIN: {}})
 
     await hass.async_block_till_done()
-    state = hass.states.get(entity.ENTITY_ID)
+    state = hass.states.get(SUN_ENTITY_ID)
 
     utc_today = utc_now.date()
 
@@ -119,20 +120,18 @@ async def test_state_change(
     await hass.async_block_till_done()
 
     test_time = dt_util.parse_datetime(
-        hass.states.get(entity.ENTITY_ID).attributes[
-            SunEntityStateAttribute.NEXT_RISING
-        ]
+        hass.states.get(SUN_ENTITY_ID).attributes[SunEntityStateAttribute.NEXT_RISING]
     )
     assert test_time is not None
 
-    assert hass.states.get(entity.ENTITY_ID).state == sun.STATE_BELOW_HORIZON
+    assert hass.states.get(SUN_ENTITY_ID).state == sun.STATE_BELOW_HORIZON
 
     patched_time = test_time + timedelta(seconds=5)
     with freeze_time(patched_time):
         async_fire_time_changed(hass, patched_time)
         await hass.async_block_till_done()
 
-    assert hass.states.get(entity.ENTITY_ID).state == sun.STATE_ABOVE_HORIZON
+    assert hass.states.get(SUN_ENTITY_ID).state == sun.STATE_ABOVE_HORIZON
 
     # Update core configuration
     with patch(
@@ -141,11 +140,11 @@ async def test_state_change(
         await hass.config.async_update(longitude=hass.config.longitude + 90)
         await hass.async_block_till_done()
 
-    assert hass.states.get(entity.ENTITY_ID).state == sun.STATE_ABOVE_HORIZON
+    assert hass.states.get(SUN_ENTITY_ID).state == sun.STATE_ABOVE_HORIZON
 
     # Test listeners are not duplicated after a core configuration change
     test_time = dt_util.parse_datetime(
-        hass.states.get(entity.ENTITY_ID).attributes[SunEntityStateAttribute.NEXT_DUSK]
+        hass.states.get(SUN_ENTITY_ID).attributes[SunEntityStateAttribute.NEXT_DUSK]
     )
     assert test_time is not None
 
@@ -160,7 +159,7 @@ async def test_state_change(
     # Called once by time listener, once from Sun.update_events
     assert caplog.text.count("sun position_update") == 2
 
-    assert hass.states.get(entity.ENTITY_ID).state == sun.STATE_BELOW_HORIZON
+    assert hass.states.get(SUN_ENTITY_ID).state == sun.STATE_BELOW_HORIZON
 
 
 async def test_norway_in_june(hass: HomeAssistant) -> None:
@@ -175,7 +174,7 @@ async def test_norway_in_june(hass: HomeAssistant) -> None:
     ):
         assert await async_setup_component(hass, sun.DOMAIN, {sun.DOMAIN: {}})
 
-    state = hass.states.get(entity.ENTITY_ID)
+    state = hass.states.get(SUN_ENTITY_ID)
     assert state is not None
 
     assert dt_util.parse_datetime(
@@ -205,7 +204,7 @@ async def test_state_change_count(hass: HomeAssistant) -> None:
 
     @callback
     def state_change_listener(event):
-        if event.data.get("entity_id") == "sun.sun":
+        if event.data.get("entity_id") == SUN_ENTITY_ID:
             events.append(event)
 
     hass.bus.async_listen(EVENT_STATE_CHANGED, state_change_listener)
@@ -230,30 +229,28 @@ async def test_setup_and_remove_config_entry(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
     # Check the platform is setup correctly
-    state = hass.states.get(entity.ENTITY_ID)
+    state = hass.states.get(SUN_ENTITY_ID)
     assert state is not None
 
     test_time = dt_util.parse_datetime(
-        hass.states.get(entity.ENTITY_ID).attributes[
-            SunEntityStateAttribute.NEXT_RISING
-        ]
+        hass.states.get(SUN_ENTITY_ID).attributes[SunEntityStateAttribute.NEXT_RISING]
     )
     assert test_time is not None
-    assert hass.states.get(entity.ENTITY_ID).state == sun.STATE_BELOW_HORIZON
+    assert hass.states.get(SUN_ENTITY_ID).state == sun.STATE_BELOW_HORIZON
 
     # Remove the config entry
     assert await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
 
     # Check the state is removed, and does not reappear
-    assert hass.states.get(entity.ENTITY_ID) is None
+    assert hass.states.get(SUN_ENTITY_ID) is None
 
     patched_time = test_time + timedelta(seconds=5)
     with freeze_time(patched_time):
         async_fire_time_changed(hass, patched_time)
         await hass.async_block_till_done()
 
-    assert hass.states.get(entity.ENTITY_ID) is None
+    assert hass.states.get(SUN_ENTITY_ID) is None
 
 
 async def test_cleanup_deprecated_solar_rising(
@@ -282,3 +279,27 @@ async def test_cleanup_deprecated_solar_rising(
     assert not entity_registry.async_get_entity_id(
         Platform.SENSOR, sun.DOMAIN, f"{config_entry.entry_id}-solar_rising"
     )
+
+
+async def test_sun_entity_registry(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test the sun entity is registered with a unique_id and translation_key."""
+    config_entry = MockConfigEntry(domain=sun.DOMAIN)
+    config_entry.add_to_hass(hass)
+    now = datetime(2016, 6, 1, 8, 0, 0, tzinfo=dt_util.UTC)
+    with freeze_time(now):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    entry = entity_registry.async_get(SUN_ENTITY_ID)
+    assert entry is not None
+    assert entry.unique_id == config_entry.entry_id
+    assert entry.translation_key == sun.DOMAIN
+    assert hass.states.get(SUN_ENTITY_ID).name == "Sun"
+
+    assert await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entity_registry.async_get(SUN_ENTITY_ID) is None

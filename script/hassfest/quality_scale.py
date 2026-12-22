@@ -856,7 +856,6 @@ INTEGRATIONS_WITHOUT_QUALITY_SCALE_FILE = [
     "synology_chat",
     "synology_srm",
     "syslog",
-    "systemmonitor",
     "tado",
     "tailscale",
     "tami4",

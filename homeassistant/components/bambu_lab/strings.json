@@ -26,8 +26,17 @@
     }
   },
   "device": {
+    "external_spool": {
+      "name": "External spool"
+    },
     "hotend_rack": {
       "name": "Hotend rack"
+    },
+    "left_external_spool": {
+      "name": "Left external spool"
+    },
+    "right_external_spool": {
+      "name": "Right external spool"
     },
     "tool_rack": {
       "name": "Tool rack"
@@ -37,6 +46,9 @@
     "binary_sensor": {
       "drying": {
         "name": "Drying"
+      },
+      "external_spool_loaded": {
+        "name": "Loaded"
       },
       "top_cover": {
         "name": "Top cover"
@@ -97,6 +109,16 @@
       },
       "drying_finish": {
         "name": "Drying finish"
+      },
+      "external_spool": {
+        "state": {
+          "empty": "[%key:common::state::empty%]"
+        },
+        "state_attributes": {
+          "color": {
+            "name": "[%key:component::bambu_lab::entity::sensor::loaded_filament::state_attributes::color::name%]"
+          }
+        }
       },
       "hotend": {
         "name": "Hotend {number}",
