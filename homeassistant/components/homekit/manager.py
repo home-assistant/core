@@ -601,7 +601,7 @@ class AppleHomeManager:
             else:
                 shared.pop(entity_id, None)
             overrides.pop(entity_id, None)
-        await self._async_drop_entity_config(entry)
+        await self._async_drop_entity_config([entry])
         return True
 
     async def _async_take_entity_configs(
@@ -643,19 +643,30 @@ class AppleHomeManager:
                     overrides.setdefault(entry_id, {})[entity_id] = config.get(
                         entity_id, {}
                     )
-        for entry in entries:
-            if CONF_ENTITY_CONFIG in entry.data | entry.options:
-                await self._async_drop_entity_config(entry)
-
-    async def _async_drop_entity_config(self, entry: HomeKitConfigEntry) -> None:
-        """Remove the entity options from an entry, once the store has them."""
-        # Saved before they leave the entry, so they are never only in memory
-        await self._store.async_save()
-        self.hass.config_entries.async_update_entry(
-            entry,
-            data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
-            options={k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG},
+        await self._async_drop_entity_config(
+            [
+                entry
+                for entry in entries
+                if CONF_ENTITY_CONFIG in entry.data | entry.options
+            ]
         )
+
+    async def _async_drop_entity_config(
+        self, entries: list[HomeKitConfigEntry]
+    ) -> None:
+        """Remove the entity options from entries, once the store has them."""
+        if not entries:
+            return
+        # Saved before they leave the entries, so they are never only in memory
+        await self._store.async_save()
+        for entry in entries:
+            self.hass.config_entries.async_update_entry(
+                entry,
+                data={k: v for k, v in entry.data.items() if k != CONF_ENTITY_CONFIG},
+                options={
+                    k: v for k, v in entry.options.items() if k != CONF_ENTITY_CONFIG
+                },
+            )
 
     def entity_config_for(self, entry_id: str) -> dict[str, dict[str, Any]]:
         """Return the entity options a bridge or accessory uses."""
