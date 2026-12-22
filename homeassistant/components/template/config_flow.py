@@ -780,6 +780,7 @@ def validate_user_input(
     """Do post validation of user input.
 
     For sensors: Validate unit of measurement.
+    For covers: Validate an open or set position action is set.
     For media players and vacuums: Validate options that require another option.
     For all domaines: Flatten sections and set template type.
     """
@@ -814,6 +815,12 @@ def validate_user_input(
         for option, required_option, error in _REQUIRED_OPTIONS.get(template_type, ()):
             if option in user_input and required_option not in user_input:
                 raise SchemaFlowError(error)
+        if (
+            template_type == Platform.COVER
+            and OPEN_ACTION not in user_input
+            and POSITION_ACTION not in user_input
+        ):
+            raise SchemaFlowError("open_or_position_action_required")
         if template_type == Platform.WATER_HEATER:
             tcv.requires_option(
                 CONF_WATER_HEATER_TARGET_TEMPERATURE,
@@ -1197,6 +1204,11 @@ def ws_start_preview(
                 tcv.requires_option(option, required_option)(required_input)
             except probatio.Invalid as ex:
                 errors[option] = str(ex.msg)
+        if domain == Platform.COVER:
+            try:
+                probatio.AtLeastOne(OPEN_ACTION, POSITION_ACTION)(user_input)
+            except probatio.Invalid as ex:
+                errors[OPEN_ACTION] = str(ex.msg)
 
         return errors
 
