@@ -620,6 +620,7 @@ async def test_frame_interval_property(hass: HomeAssistant) -> None:
     assert mock_handle_still_stream.call_args_list[0][0][1] == pytest.approx(0.2)
 
 
+@respx.mock
 async def test_stream_resends_cached_image_on_failure(
     hass: HomeAssistant, hass_client: ClientSessionGenerator
 ) -> None:
@@ -627,39 +628,25 @@ async def test_stream_resends_cached_image_on_failure(
     options = {
         CONF_NAME: "config_test",
         CONF_STILL_IMAGE_URL: "http://example.com/still.jpg",
+        CONF_FRAMERATE: 20,
     }
     await help_setup_mock_config_entry(hass, options)
 
-    results = iter(
-        [
-            (b"start", False),
-            (b"frame", True),
-            (b"frame", True),
-            (b"frame", False),
-            (b"frame", True),
-            (b"other", False),
-            (b"other", True),
-            (b"other", True),
-            (b"cached", True),
-            (b"final", False),
-            (None, False),
-        ]
-    )
-
-    async def _async_camera_image(self: Any, *args: Any, **kwargs: Any) -> bytes | None:
-        image, failed = next(results)
-        _last_fetch_failed.set(failed)
-        return image
+    respx.get("http://example.com/still.jpg").side_effect = [
+        httpx2.Response(200, content=b"first"),
+        httpx2.Response(200, content=b"second"),
+        httpx2.Response(200, content=b"third"),
+        httpx2.TimeoutException,
+        httpx2.TimeoutException,
+        httpx2.Response(200, content=b"recovered"),
+        httpx2.Response(200, content=b""),
+    ]
 
     client = await hass_client()
-    with patch(
-        "homeassistant.components.generic.camera.GenericCamera.async_camera_image",
-        _async_camera_image,
-    ):
-        response = await client.get(
-            "/api/camera_proxy_stream/camera.config_test?interval=0.5"
-        )
-        body = await response.read()
+    response = await client.get(
+        "/api/camera_proxy_stream/camera.config_test?interval=0.5"
+    )
+    body = await response.read()
 
     assert response.status == HTTPStatus.OK
     parts = [
@@ -667,18 +654,13 @@ async def test_stream_resends_cached_image_on_failure(
         for segment in body.split(b"--frameboundary\r\n")[1:]
     ]
     assert parts == [
-        b"start",
-        b"start",
-        b"frame",
-        b"frame",
-        b"frame",
-        b"other",
-        b"other",
-        b"other",
-        b"cached",
-        b"cached",
-        b"final",
-        b"final",
+        b"first",
+        b"first",
+        b"second",
+        b"third",
+        b"third",
+        b"recovered",
+        b"recovered",
     ]
 
 

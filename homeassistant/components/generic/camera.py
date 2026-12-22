@@ -19,12 +19,12 @@ from homeassistant.components.stream import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    CONTENT_TYPE_MULTIPART,
     CONF_AUTHENTICATION,
     CONF_NAME,
     CONF_PASSWORD,
     CONF_USERNAME,
     CONF_VERIFY_SSL,
+    CONTENT_TYPE_MULTIPART,
     HTTP_DIGEST_AUTHENTICATION,
 )
 from homeassistant.core import HomeAssistant
@@ -171,7 +171,7 @@ class GenericCamera(Camera):
             if failed:
                 # A failed fetch returns the cached image. Resend it so
                 # Chromium paints it, including a newer image from another
-                # request. A non-failed poll starts a new outage.
+                # request. A non-failed poll ends the current outage.
                 if not last_poll_failed or not unchanged:
                     await write_to_mjpeg_stream(img_bytes)
                     if not unchanged:
