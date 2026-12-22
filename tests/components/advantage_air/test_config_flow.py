@@ -113,7 +113,7 @@ async def test_form_without_rid_uses_mid(hass: HomeAssistant) -> None:
         ),
         patch(
             "homeassistant.components.advantage_air.async_setup_entry",
-            return_value=True,
+            return_value=None,
         ),
     ):
         result = await hass.config_entries.flow.async_configure(

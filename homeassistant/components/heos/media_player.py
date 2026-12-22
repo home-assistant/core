@@ -623,6 +623,9 @@ class HeosMediaPlayer(CoordinatorEntity[HeosCoordinator], MediaPlayerEntity):
             for source in self.coordinator.heos.music_sources.values()
             if source.available or source.source_id == heos_const.MUSIC_SOURCE_TUNEIN
         ]
+        for source in children:
+            if not source.thumbnail:
+                source.thumbnail = "/api/brands/integration/heos/logo.png"
         root = BrowseMedia(
             title="Music Sources",
             media_class=MediaClass.DIRECTORY,

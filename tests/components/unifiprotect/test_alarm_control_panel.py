@@ -18,17 +18,16 @@ from uiprotect.websocket import WebsocketState
 
 from homeassistant.components.alarm_control_panel import (
     DOMAIN as ALARM_DOMAIN,
+    AlarmControlPanelService,
     AlarmControlPanelState,
 )
 from homeassistant.components.unifiprotect.const import DEFAULT_ATTRIBUTION
 from homeassistant.const import (
-    ATTR_ATTRIBUTION,
-    ATTR_ENTITY_ID,
-    SERVICE_ALARM_ARM_AWAY,
-    SERVICE_ALARM_DISARM,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    EntityStateAttribute,
     Platform,
+    TargetKey,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -110,24 +109,13 @@ def _nvr_frame(ufp: MockUFPFixture, nvr: NVR) -> None:
     ufp.devices_ws_subscription(msg)
 
 
-async def test_alarm_panel_not_created_without_public_bootstrap(
-    hass: HomeAssistant,
-    ufp: MockUFPFixture,
-) -> None:
-    """Alarm panel entity is NOT created when has_public_bootstrap is False."""
-    ufp.api.has_public_bootstrap = False
-
-    await init_entry(hass, ufp, [])
-    assert_entity_counts(hass, Platform.ALARM_CONTROL_PANEL, 0, 0)
-
-
-async def test_alarm_panel_created_with_public_bootstrap(
+async def test_alarm_panel_created(
     hass: HomeAssistant,
     entity_registry: er.EntityRegistry,
     ufp: MockUFPFixture,
     nvr: NVR,
 ) -> None:
-    """Alarm panel entity IS created when has_public_bootstrap is True."""
+    """The alarm panel is created when the NVR reports an arm mode."""
     arm_mode = _make_arm_mode(NvrArmModeStatus.DISABLED)
     pb = _make_public_bootstrap(arm_mode)
     ufp.api.has_public_bootstrap = True
@@ -143,7 +131,7 @@ async def test_alarm_panel_created_with_public_bootstrap(
     state = hass.states.get(ALARM_ENTITY_ID)
     assert state is not None
     assert state.state == AlarmControlPanelState.DISARMED
-    assert state.attributes[ATTR_ATTRIBUTION] == DEFAULT_ATTRIBUTION
+    assert state.attributes[EntityStateAttribute.ATTRIBUTION] == DEFAULT_ATTRIBUTION
 
 
 @pytest.mark.parametrize(
@@ -203,8 +191,8 @@ async def test_alarm_panel_disarm(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_DISARM,
-        {ATTR_ENTITY_ID: ALARM_ENTITY_ID},
+        AlarmControlPanelService.DISARM,
+        {TargetKey.ENTITY_ID: ALARM_ENTITY_ID},
         blocking=True,
     )
 
@@ -226,8 +214,8 @@ async def test_alarm_panel_arm_away(
 
     await hass.services.async_call(
         ALARM_DOMAIN,
-        SERVICE_ALARM_ARM_AWAY,
-        {ATTR_ENTITY_ID: ALARM_ENTITY_ID},
+        AlarmControlPanelService.ARM_AWAY,
+        {TargetKey.ENTITY_ID: ALARM_ENTITY_ID},
         blocking=True,
     )
 
@@ -250,8 +238,8 @@ async def test_alarm_panel_disarm_global_manager_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_DISARM,
-            {ATTR_ENTITY_ID: ALARM_ENTITY_ID},
+            AlarmControlPanelService.DISARM,
+            {TargetKey.ENTITY_ID: ALARM_ENTITY_ID},
             blocking=True,
         )
     assert exc_info.value.translation_key == "global_alarm_manager"
@@ -273,8 +261,8 @@ async def test_alarm_panel_arm_away_global_manager_error(
     with pytest.raises(HomeAssistantError) as exc_info:
         await hass.services.async_call(
             ALARM_DOMAIN,
-            SERVICE_ALARM_ARM_AWAY,
-            {ATTR_ENTITY_ID: ALARM_ENTITY_ID},
+            AlarmControlPanelService.ARM_AWAY,
+            {TargetKey.ENTITY_ID: ALARM_ENTITY_ID},
             blocking=True,
         )
     assert exc_info.value.translation_key == "global_alarm_manager"
@@ -527,8 +515,8 @@ async def test_external_profile_state_mapping(
 @pytest.mark.parametrize(
     ("service", "method"),
     [
-        (SERVICE_ALARM_ARM_AWAY, "arm_external_arm_profile_public"),
-        (SERVICE_ALARM_DISARM, "disarm_external_arm_profile_public"),
+        (AlarmControlPanelService.ARM_AWAY, "arm_external_arm_profile_public"),
+        (AlarmControlPanelService.DISARM, "disarm_external_arm_profile_public"),
     ],
 )
 async def test_external_profile_arm_disarm(
@@ -544,7 +532,7 @@ async def test_external_profile_arm_disarm(
 
     await init_entry(hass, ufp, [])
     await hass.services.async_call(
-        ALARM_DOMAIN, service, {ATTR_ENTITY_ID: NIGHT_ENTITY_ID}, blocking=True
+        ALARM_DOMAIN, service, {TargetKey.ENTITY_ID: NIGHT_ENTITY_ID}, blocking=True
     )
 
     api_method.assert_called_once_with("p2")
