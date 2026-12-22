@@ -1357,7 +1357,7 @@
     'state': 'off',
   })
 # ---
-# name: test_switches[inovelli_vtm30][switch.white_series_onoff_switch_switch_load_control-entry]
+# name: test_switches[inovelli_vtm30][switch.inovelli_on_off_switch_switch_load_control-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([
       None,
@@ -1371,7 +1371,7 @@
     'disabled_by': None,
     'domain': 'switch',
     'entity_category': None,
-    'entity_id': 'switch.white_series_onoff_switch_switch_load_control',
+    'entity_id': 'switch.inovelli_on_off_switch_switch_load_control',
     'has_entity_name': True,
     'hidden_by': None,
     'icon': None,
@@ -1394,14 +1394,14 @@
     'unit_of_measurement': None,
   })
 # ---
-# name: test_switches[inovelli_vtm30][switch.white_series_onoff_switch_switch_load_control-state]
+# name: test_switches[inovelli_vtm30][switch.inovelli_on_off_switch_switch_load_control-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <EntityStateAttribute.DEVICE_CLASS: 'device_class'>: 'outlet',
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'White Series OnOff Switch Switch (Load Control)',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Inovelli On/Off Switch Switch (Load Control)',
     }),
     'context': <ANY>,
-    'entity_id': 'switch.white_series_onoff_switch_switch_load_control',
+    'entity_id': 'switch.inovelli_on_off_switch_switch_load_control',
     'last_changed': <ANY>,
     'last_reported': <ANY>,
     'last_updated': <ANY>,
