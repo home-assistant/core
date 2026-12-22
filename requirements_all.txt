@@ -1993,7 +1993,7 @@ plexauth==0.0.6
 plexwebsocket==0.1.0
 
 # homeassistant.components.plugwise
-plugwise==1.17.1
+plugwise==1.17.2
 
 # homeassistant.components.serial_pm
 pmsensor==0.4
