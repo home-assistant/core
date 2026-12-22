@@ -3,7 +3,11 @@
 import pytest
 from smarttub import SpaLight
 
+from homeassistant.components.light import EFFECT_COLORLOOP, LightEntityStateAttribute
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
+
+from . import trigger_update
 
 
 # the light in light_zone should have initial state light_state. we will call
@@ -44,3 +48,36 @@ async def test_light(
         blocking=True,
     )
     light.set_mode.assert_called_with(*set_mode_args)
+
+
+@pytest.mark.parametrize(
+    ("light_mode", "expected_effect"),
+    [
+        pytest.param(SpaLight.LightMode.PURPLE, "purple", id="purple"),
+        pytest.param(
+            SpaLight.LightMode.HIGH_SPEED_COLOR_WHEEL,
+            EFFECT_COLORLOOP,
+            id="high_speed_color_wheel",
+        ),
+        pytest.param(SpaLight.LightMode.from_api("DISCO"), None, id="unknown"),
+    ],
+)
+async def test_light_effect(
+    spa,
+    spa_state,
+    setup_entry,
+    hass: HomeAssistant,
+    light_mode: SpaLight.LightMode,
+    expected_effect: str | None,
+) -> None:
+    """Test the effect reported for each light mode."""
+    entity_id = f"light.{spa.brand}_{spa.model}_light_2"
+    light = next(light for light in spa_state.lights if light.zone == 2)
+
+    light.mode = light_mode
+    await trigger_update(hass)
+
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_ON
+    assert state.attributes.get(LightEntityStateAttribute.EFFECT) == expected_effect
