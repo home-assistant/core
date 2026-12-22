@@ -8,8 +8,9 @@ from tuya_device_handlers.definition.light import (
     LightDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.light import ColorTempWrapper
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.light import (
     ColorMode,
@@ -468,7 +469,7 @@ class TuyaLightEntity(TuyaEntity, LightEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaLightEntityDescription,
         definition: LightDefinition,

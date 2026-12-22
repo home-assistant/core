@@ -7,13 +7,14 @@ from tuya_device_handlers.definition.event import (
     EventDefinition,
     get_default_definition,
 )
+from tuya_device_handlers.device import TuyaDevice
 from tuya_device_handlers.device_wrapper.common import DPCodeTypeInformationWrapper
 from tuya_device_handlers.device_wrapper.event import (
     Base64Utf8RawEventWrapper,
     Base64Utf8StringEventWrapper,
     SimpleEventEnumWrapper,
 )
-from tuya_sharing import CustomerDevice, Manager
+from tuya_sharing import Manager
 
 from homeassistant.components.event import (
     EventDeviceClass,
@@ -155,7 +156,7 @@ class TuyaEventEntity(TuyaEntity, EventEntity):
 
     def __init__(
         self,
-        device: CustomerDevice,
+        device: TuyaDevice,
         device_manager: Manager,
         description: TuyaEventEntityDescription,
         definition: EventDefinition,
