@@ -20,6 +20,6 @@
       "learn_more_url": "https://support.nabucasa.com/hc/en-us/articles/29718084245149-Speech-to-text-STT"
     }
   },
-  "requirements": ["hass-nabucasa==2.10.0", "openai==3.60.0"],
+  "requirements": ["hass-nabucasa==2.11.0", "openai==3.60.0"],
   "single_config_entry": true
 }
