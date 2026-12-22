@@ -294,18 +294,12 @@
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
           "name": "[%key:common::config_flow::data::name%]",
-          "percentage": "Percentage",
-          "set_percentage": "Actions on set percentage",
-          "speed_count": "Speed count",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "percentage": "Defines a template to get the speed percentage of the fan.",
-          "set_percentage": "Defines actions to run when the fan is given a speed percentage command. Receives variable `percentage`.",
-          "speed_count": "The number of speeds the fan supports. Used to calculate the percentage step for the `fan.increase_speed` and `fan.decrease_speed` actions.",
           "state": "The fan is `on` if the template evaluates as `True`, `yes`, `on`, `enable` or a positive number. Any other value will render it as `off`.",
           "turn_off": "Defines actions to run when the fan is turned off.",
           "turn_on": "Defines actions to run when the fan is turned on. Receives variables `percentage` and/or `preset_mode`."
@@ -319,6 +313,19 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "speed_options": {
+            "data": {
+              "percentage": "Percentage",
+              "set_percentage": "Actions on set percentage",
+              "speed_count": "Speed count"
+            },
+            "data_description": {
+              "percentage": "Defines a template to get the speed percentage of the fan.",
+              "set_percentage": "Defines actions to run when the fan is given a speed percentage command. Receives variable `percentage`.",
+              "speed_count": "The number of speeds the fan supports. Used to calculate the percentage step for the `fan.increase_speed` and `fan.decrease_speed` actions."
+            },
+            "name": "Speed"
           }
         },
         "title": "Template fan"
@@ -1187,18 +1194,12 @@
       "fan": {
         "data": {
           "device_id": "[%key:common::config_flow::data::device%]",
-          "percentage": "[%key:component::template::config::step::fan::data::percentage%]",
-          "set_percentage": "[%key:component::template::config::step::fan::data::set_percentage%]",
-          "speed_count": "[%key:component::template::config::step::fan::data::speed_count%]",
           "state": "[%key:component::template::common::state%]",
           "turn_off": "[%key:component::template::common::turn_off%]",
           "turn_on": "[%key:component::template::common::turn_on%]"
         },
         "data_description": {
           "device_id": "[%key:component::template::common::device_id_description%]",
-          "percentage": "[%key:component::template::config::step::fan::data_description::percentage%]",
-          "set_percentage": "[%key:component::template::config::step::fan::data_description::set_percentage%]",
-          "speed_count": "[%key:component::template::config::step::fan::data_description::speed_count%]",
           "state": "[%key:component::template::config::step::fan::data_description::state%]",
           "turn_off": "[%key:component::template::config::step::fan::data_description::turn_off%]",
           "turn_on": "[%key:component::template::config::step::fan::data_description::turn_on%]"
@@ -1212,6 +1213,19 @@
               "availability": "[%key:component::template::common::availability_description%]"
             },
             "name": "[%key:component::template::common::additional_options%]"
+          },
+          "speed_options": {
+            "data": {
+              "percentage": "[%key:component::template::config::step::fan::sections::speed_options::data::percentage%]",
+              "set_percentage": "[%key:component::template::config::step::fan::sections::speed_options::data::set_percentage%]",
+              "speed_count": "[%key:component::template::config::step::fan::sections::speed_options::data::speed_count%]"
+            },
+            "data_description": {
+              "percentage": "[%key:component::template::config::step::fan::sections::speed_options::data_description::percentage%]",
+              "set_percentage": "[%key:component::template::config::step::fan::sections::speed_options::data_description::set_percentage%]",
+              "speed_count": "[%key:component::template::config::step::fan::sections::speed_options::data_description::speed_count%]"
+            },
+            "name": "[%key:component::template::config::step::fan::sections::speed_options::name%]"
           }
         },
         "title": "[%key:component::template::config::step::fan::title%]"

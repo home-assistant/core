@@ -12,6 +12,7 @@ from pytest_unordered import unordered
 from homeassistant import config_entries
 from homeassistant.components.alarm_control_panel import AlarmControlPanelEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.template import DOMAIN, async_setup_entry
 from homeassistant.components.template.config_flow import (
     OPTIONS_FLOW,
@@ -262,9 +263,23 @@ NUMBER_OPTIONS = {
             "on",
             {"one": "on", "two": "off"},
             {},
-            {"turn_on": [], "turn_off": []},
-            {"turn_on": [], "turn_off": []},
-            {},
+            {
+                "turn_on": [],
+                "turn_off": [],
+                "speed_options": {
+                    "percentage": "{{ 50 }}",
+                    "set_percentage": [],
+                    "speed_count": 4,
+                },
+            },
+            {
+                "turn_on": [],
+                "turn_off": [],
+                "percentage": "{{ 50 }}",
+                "set_percentage": [],
+                "speed_count": 4,
+            },
+            {"percentage": 50, "percentage_step": 25},
         ),
         (
             "fan",
@@ -1837,6 +1852,102 @@ async def test_options_cover_sections(hass: HomeAssistant) -> None:
 
     state = hass.states.get("cover.my_template")
     assert not state.attributes["supported_features"] & CoverEntityFeature.SET_POSITION
+
+
+async def test_options_fan_sections(hass: HomeAssistant) -> None:
+    """Test the fan speed options are grouped in a section."""
+    config_entry = MockConfigEntry(
+        data={},
+        domain=DOMAIN,
+        options={
+            "name": "My template",
+            "template_type": "fan",
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "percentage": "{{ 50 }}",
+            "set_percentage": [],
+            "speed_count": 4,
+        },
+        title="My template",
+        version=3,
+        minor_version=1,
+    )
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert state.attributes["percentage"] == 50
+    assert state.attributes["percentage_step"] == 25
+    assert state.attributes["supported_features"] & FanEntityFeature.SET_SPEED
+
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    speed_section = result["data_schema"].schema["speed_options"]
+    assert speed_section.options == {"collapsed": True}
+    assert (
+        get_schema_suggested_value(speed_section.schema.schema, "percentage")
+        == "{{ 50 }}"
+    )
+    assert (
+        get_schema_suggested_value(speed_section.schema.schema, "set_percentage") == []
+    )
+    assert get_schema_suggested_value(speed_section.schema.schema, "speed_count") == 4
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "speed_options": {
+                "percentage": "{{ 75 }}",
+                "set_percentage": [],
+                "speed_count": 2,
+            },
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "fan",
+        "state": "{{ 'on' }}",
+        "turn_on": [],
+        "turn_off": [],
+        "percentage": "{{ 75 }}",
+        "set_percentage": [],
+        "speed_count": 2,
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert state.attributes["percentage"] == 75
+    assert state.attributes["percentage_step"] == 50
+
+    # Clearing the section removes all speed options
+    result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        user_input={
+            "state": "{{ 'on' }}",
+            "turn_on": [],
+            "turn_off": [],
+            "speed_options": {},
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {
+        "name": "My template",
+        "template_type": "fan",
+        "state": "{{ 'on' }}",
+        "turn_on": [],
+        "turn_off": [],
+    }
+    await hass.async_block_till_done()
+
+    state = hass.states.get("fan.my_template")
+    assert not state.attributes["supported_features"] & FanEntityFeature.SET_SPEED
 
 
 async def test_config_flow_light_temperature_kelvin(hass: HomeAssistant) -> None:
