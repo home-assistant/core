@@ -472,7 +472,7 @@ async def test_water_alarm_mute_button(
     assert entry.unique_id == "test-mac_com.bosch.tt.wateralarm.system_mute"
     device = device_registry.async_get(entry.device_id)
     assert device is not None
-    assert device.identifiers == {(DOMAIN, "com.bosch.tt.wateralarm.system")}
+    assert device.identifiers == {(DOMAIN, "test-mac_com.bosch.tt.wateralarm.system")}
 
     await hass.services.async_call(
         BUTTON_DOMAIN,
@@ -482,3 +482,31 @@ async def test_water_alarm_mute_button(
     )
 
     mock_session.water_alarm_system.mute.assert_called_once_with()
+
+
+async def test_water_alarm_mute_button_availability(
+    hass: HomeAssistant,
+    mock_session: MagicMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """The mute button is unavailable while the water alarm system is unavailable."""
+    system = water_alarm_system_device()
+    mock_session.water_alarm_system = system
+    await setup_integration(hass, mock_config_entry)
+
+    entity_id = "button.water_alarm_system_mute_alarm"
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    callback = system.subscribe_callback.call_args.args[1]
+    system.available = False
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    system.available = True
+    callback()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state != STATE_UNAVAILABLE
+
+    assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+    system.unsubscribe_callback.assert_called_once()

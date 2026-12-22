@@ -704,6 +704,7 @@ def water_alarm_system_device() -> SHCWaterAlarmSystem:
     device.manufacturer = "Bosch"
     device.device_model = "WATER_ALARM"
     device.deleted = False
+    device.available = True
     return device
 
 
