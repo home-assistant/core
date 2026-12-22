@@ -22,7 +22,7 @@ from homeassistant.components.nina.const import (
     SCAN_INTERVAL,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.util.dt import utcnow
 
@@ -156,8 +156,10 @@ async def test_sensors_connection_error(
     mock_config_entry: MockConfigEntry,
     mock_nina_class: AsyncMock,
     nina_warnings: list[Warning],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Test the creation and values of the NINA sensors with no connected."""
+    caplog.set_level(logging.WARNING, logger="homeassistant.components.nina")
     mock_nina_class.update.return_value = {
         region: RegionUpdate(error=ApiError("Could not connect to Api"))
         for region in mock_config_entry.data[CONF_REGIONS]
@@ -170,6 +172,11 @@ async def test_sensors_connection_error(
     assert mock_config_entry.reason == "Error fetching data from the NINA API"
     assert mock_config_entry.error_reason_translation_domain == DOMAIN
     assert mock_config_entry.error_reason_translation_key == "update_failed"
+    assert not any(
+        "Could not fetch region" in record.getMessage()
+        for record in caplog.records
+        if record.name == "homeassistant.components.nina"
+    )
 
 
 async def test_warning_errors_do_not_fail_update(
@@ -310,20 +317,41 @@ async def test_region_recovers_after_error(
     mock_nina_class: AsyncMock,
     nina_warnings: list[Warning],
 ) -> None:
-    """Test a failed region becomes available again after a successful update."""
+    """Test a region failure during polling and its recovery."""
     mock_nina_class.update.return_value = {
-        "083350000000": RegionUpdate(warnings=deepcopy(nina_warnings)),
-        "010590000000": RegionUpdate(error=ApiResponseError(HTTPStatus.NOT_FOUND)),
+        region: RegionUpdate(warnings=deepcopy(nina_warnings))
+        for region in mock_config_entry_multiple_regions.data[CONF_REGIONS]
     }
 
     await hass.config_entries.async_setup(mock_config_entry_multiple_regions.entry_id)
     await hass.async_block_till_done()
 
+    state = hass.states.get("binary_sensor.aach_stadt_warning_1")
+    assert state is not None
+    assert state.state == STATE_ON
+    state = hass.states.get("binary_sensor.test_stadt_warning_1")
+    assert state is not None
+    assert state.state == STATE_ON
+
+    mock_nina_class.update.return_value = {
+        "083350000000": RegionUpdate(warnings=[]),
+        "010590000000": RegionUpdate(error=ApiResponseError(HTTPStatus.NOT_FOUND)),
+    }
+    async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL)
+    await hass.async_block_till_done()
+
+    state = hass.states.get("binary_sensor.aach_stadt_warning_1")
+    assert state is not None
+    assert state.state == STATE_OFF
+    state = hass.states.get("binary_sensor.test_stadt_warning_1")
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+
     mock_nina_class.update.return_value = {
         region: RegionUpdate(warnings=deepcopy(nina_warnings))
         for region in mock_config_entry_multiple_regions.data[CONF_REGIONS]
     }
-    async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL)
+    async_fire_time_changed(hass, utcnow() + SCAN_INTERVAL * 2)
     await hass.async_block_till_done()
 
     state = hass.states.get("binary_sensor.aach_stadt_warning_1")

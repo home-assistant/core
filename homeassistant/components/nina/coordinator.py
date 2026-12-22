@@ -117,15 +117,34 @@ class NINADataUpdateCoordinator(
         """Update data."""
         async with asyncio.timeout(10):
             updates = await self._nina.update()
-            current_warning_errors: set[tuple[str, str]] = set()
-            current_region_errors: set[str] = set()
             successful_updates: dict[str, RegionUpdate] = {}
+            failed_updates: list[tuple[str, ApiError]] = []
+            fatal_errors: list[ApiError] = []
             for region_id, region_update in updates.items():
                 if region_update.error is not None:
-                    current_region_errors.add(region_id)
-                    self._log_region_error(region_id, region_update.error)
+                    failed_updates.append((region_id, region_update.error))
+                    if (
+                        getattr(region_update.error, "status_code", None)
+                        != HTTPStatus.NOT_FOUND
+                    ):
+                        fatal_errors.append(region_update.error)
                     continue
                 successful_updates[region_id] = region_update
+
+            if not successful_updates and fatal_errors:
+                raise UpdateFailed(
+                    translation_domain=DOMAIN,
+                    translation_key="update_failed",
+                ) from fatal_errors[0]
+
+            current_warning_errors: set[tuple[str, str]] = set()
+            current_region_errors: set[str] = set()
+
+            for region_id, error in failed_updates:
+                current_region_errors.add(region_id)
+                self._log_region_error(region_id, error)
+
+            for region_id, region_update in successful_updates.items():
                 for warning_id, error in region_update.warning_errors.items():
                     current_warning_errors.add((region_id, warning_id))
                     self._log_warning_error(region_id, warning_id, error)
@@ -133,21 +152,6 @@ class NINADataUpdateCoordinator(
             self._logged_warning_errors = current_warning_errors
             self._logged_region_errors = current_region_errors
             self._failed_regions = frozenset(current_region_errors)
-
-            fatal_errors = [
-                region_update.error
-                for region_update in updates.values()
-                if region_update.error is not None
-                and (
-                    getattr(region_update.error, "status_code", None)
-                    != HTTPStatus.NOT_FOUND
-                )
-            ]
-            if not successful_updates and fatal_errors:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="update_failed",
-                ) from fatal_errors[0]
 
             data = self._parse_data(successful_updates)
             for region_id in current_region_errors:
